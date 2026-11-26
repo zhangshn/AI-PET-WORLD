@@ -407,6 +407,12 @@ def observation(prediction, sample, correlations, shared, epoch):
 
 
 def subject_artifacts(reader, plan, sample, evidence, model, order, output, publish, *, shared):
+    """Compatibility entry for existing workers that supply the legacy wrapper."""
+    return subject_artifacts_from_core(reader, plan, sample, evidence, model, order,
+                                       output, publish, core=shared.v24.core)
+
+
+def subject_artifacts_from_core(reader, plan, sample, evidence, model, order, output, publish, *, core):
     from ai_painter.complete_world.stage4_v17_responsibility_artifact import INTERFACE_ID, encode_responsibility_artifact
     interface_path = "data/ai-painter/system-governance/" + INTERFACE_ID + ".json"
     release = read_json(reader, plan["datasetManifest"])
@@ -414,14 +420,14 @@ def subject_artifacts(reader, plan, sample, evidence, model, order, output, publ
     rows = [row for row in src["samples"] if row["sampleId"] == SUBJECT_ID]
     require(len(rows) == 1 and rows[0]["split"] == "validation", "preselected189 source differs")
     row = rows[0]
-    _decoded, identity = shared.v24.core.cpu.load_sample(
+    _decoded, identity = core.cpu.load_sample(
         reader, row, order, release["identityPayload"]["continuousChannelIds"])
     candidate = read_json(reader, plan["sourceCandidate"])
     scope = read_json(reader, candidate["frozenBindings"]["dryScope"])["preselectedSubject"]
     expected = {"worldId": identity["worldId"], "regionId": scope["regionId"], "tick": identity["tick"],
         "factHash": identity["factHash"], "visualFactManifestSha256": identity["visualFactManifestContentSha256"],
         "conditionPackSha256": identity["conditionPack"]["sha256"],
-        "modelStateSha256": shared.v24.core.cpu.state_hash(model)}
+        "modelStateSha256": core.cpu.state_hash(model)}
     interface = {"path": interface_path,
                  "sha256": hashlib.sha256(reader.path(interface_path).read_bytes()).hexdigest()}
     schema = read_bytes(reader, interface)
@@ -433,7 +439,7 @@ def subject_artifacts(reader, plan, sample, evidence, model, order, output, publ
     archive_binding = publish(responsibility["tensorArchive"]["path"], archive)
     subject = {**expected, "sampleId": SUBJECT_ID, "split": "validation",
                "conditionPack": identity["conditionPack"], "referenceRgb": row["image"]}
-    original = publish(output + "/original-256.png", shared.v24.core.png_bytes(sample["image"]))
+    original = publish(output + "/original-256.png", core.png_bytes(sample["image"]))
     return subject, original, {"archive": archive_binding, "interface": interface, "evidence": responsibility}
 
 

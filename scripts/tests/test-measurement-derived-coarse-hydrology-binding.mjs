@@ -94,3 +94,29 @@ test("explicit run does not weaken downstream raster checks", t => {
   f.write("data/drainage.gz", gzipSync(Buffer.alloc(256 * 192, 0)));
   assert.throws(() => build({ root: f.root, assignment, naturalizedRunBinding: f.run }), /raster hash mismatch/);
 });
+
+test("lineage, manifests and each raster role consume the bytes that were hashed", t => {
+  const f = fixture(t);
+  const reads = new Map();
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    const name = path.basename(file);
+    reads.set(name, (reads.get(name) ?? 0) + 1);
+    return read(file, ...args);
+  });
+  build({ root: f.root, assignment, naturalizedRunBinding: f.run });
+  assert.deepEqual(Object.fromEntries(reads), {
+    "run.json": 1, "lineage.json": 1, "hydrology.json": 1, "removal.json": 1,
+    "accumulation.gz": 1, "drainage.gz": 1, "float.gz": 2, "mask.gz": 1,
+  });
+});
+
+test("an intact raster whose expansion exceeds the declared grid fails during decompression", t => {
+  const f = fixture(t);
+  const mask = f.write("data/mask.gz", gzipSync(Buffer.alloc(1024 * 768 + 1)));
+  const run = JSON.parse(fs.readFileSync(path.join(f.root, f.run.path)));
+  run.combinedHumanRemovalMaskSha256 = mask.sha256;
+  const binding = f.json(f.run.path, run);
+  assert.throws(() => build({ root: f.root, assignment, naturalizedRunBinding: binding }), error =>
+    error.message.includes("source raster byte length mismatch") && error.cause?.code === "ERR_BUFFER_TOO_LARGE");
+});

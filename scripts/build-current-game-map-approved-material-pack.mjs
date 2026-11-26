@@ -1,13 +1,11 @@
 import fs from "node:fs"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 
 const runtimeFrameRoot = path.resolve(process.argv[2] ?? ".runtime/game-map-runtime-frame")
 const materialDirArg = process.argv[3] ? path.resolve(process.argv[3]) : null
 const outputRoot = path.resolve(process.argv[4] ?? ".runtime/game-map-approved-material-packs")
-const compileOutputDir = path.resolve(".runtime/check-game-map-frame-material-pack-builder")
-const sourceDir = "src/world/game-map-frame"
 const inferenceRoot = path.resolve(".runtime/game-map-material-slot-inference-runs")
 let resolvedMaterialDirForReport = materialDirArg
 
@@ -30,41 +28,6 @@ function getRuntimeFrameFromLatestRecord(record) {
     : record
 }
 
-function compileGameMapFrameModules() {
-  fs.rmSync(compileOutputDir, { recursive: true, force: true })
-  fs.mkdirSync(compileOutputDir, { recursive: true })
-
-  const sourceFiles = fs
-    .readdirSync(sourceDir)
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => `${sourceDir}/${file}`)
-
-  const compile = spawnSync(
-    process.execPath,
-    [
-      "node_modules/typescript/bin/tsc",
-      ...sourceFiles,
-      "--outDir",
-      compileOutputDir,
-      "--module",
-      "commonjs",
-      "--target",
-      "es2020",
-      "--moduleResolution",
-      "node",
-      "--skipLibCheck",
-      "--esModuleInterop",
-      "--strict",
-      "--noEmit",
-      "false",
-    ],
-    { stdio: "inherit" },
-  )
-
-  if (compile.status !== 0) {
-    throw new Error("game_map_frame_compile_failed")
-  }
-}
 
 function collectMaterialFiles(manifest, qualityReport) {
   const reportSlotById = new Map(
@@ -158,72 +121,72 @@ async function main() {
     return
   }
 
-  compileGameMapFrameModules()
-  const require = createRequire(import.meta.url)
-  const materialPackBuilder = require(
-    path.join(compileOutputDir, "game-map-approved-visual-unit-material-pack-builder.js"),
-  )
+  return withCompiledGameMapModules(async (compileOutputDir) => {
+    const require = createRequire(import.meta.url)
+    const materialPackBuilder = require(
+      path.join(compileOutputDir, "game-map-approved-visual-unit-material-pack-builder.js"),
+    )
 
-  const latestRecord = readJson(latestRuntimeFramePath)
-  const runtimeFrame = getRuntimeFrameFromLatestRecord(latestRecord)
-  if (!runtimeFrame?.composition) {
-    writeBlockedReport({
-      ok: false,
-      status: "blocked_runtime_frame_composition_missing",
-      runtimeFrameRoot,
-      materialDir,
+    const latestRecord = readJson(latestRuntimeFramePath)
+    const runtimeFrame = getRuntimeFrameFromLatestRecord(latestRecord)
+    if (!runtimeFrame?.composition) {
+      writeBlockedReport({
+        ok: false,
+        status: "blocked_runtime_frame_composition_missing",
+        runtimeFrameRoot,
+        materialDir,
+        outputRoot,
+        runtimeFrameId: runtimeFrame?.runtimeFrameId ?? null,
+        blockedReasons: ["runtime_frame_composition_missing"],
+        tags: ["approved_material_pack_build", "blocked"],
+      })
+      return
+    }
+
+    const manifest = runtimeFrame.composition
+    const qualityReportLoad = findQualityReport(materialDir)
+    if (!qualityReportLoad) {
+      writeBlockedReport({
+        ok: false,
+        status: "blocked_material_quality_report_missing",
+        runtimeFrameId: runtimeFrame.runtimeFrameId ?? null,
+        materialDir,
+        outputRoot,
+        blockedReasons: ["material_quality_report_missing"],
+        tags: ["approved_material_pack_build", "blocked"],
+      })
+      return
+    }
+
+    const materialFiles = collectMaterialFiles(manifest, qualityReportLoad.report)
+    const missingFiles = materialFiles
+      .filter((file) => !fs.existsSync(file.imagePath))
+      .map((file) => file.slotId)
+    if (missingFiles.length > 0) {
+      writeBlockedReport({
+        ok: false,
+        status: "blocked_material_files_missing",
+        runtimeFrameId: runtimeFrame.runtimeFrameId ?? null,
+        materialDir,
+        outputRoot,
+        missingSlotIds: missingFiles,
+        blockedReasons: ["material_files_missing", ...missingFiles],
+        tags: ["approved_material_pack_build", "blocked"],
+      })
+      return
+    }
+
+    const result = await materialPackBuilder.buildGameMapApprovedMaterialPackFromFiles({
+      manifest,
+      materialFiles,
       outputRoot,
-      runtimeFrameId: runtimeFrame?.runtimeFrameId ?? null,
-      blockedReasons: ["runtime_frame_composition_missing"],
-      tags: ["approved_material_pack_build", "blocked"],
-    })
-    return
-  }
-
-  const manifest = runtimeFrame.composition
-  const qualityReportLoad = findQualityReport(materialDir)
-  if (!qualityReportLoad) {
-    writeBlockedReport({
-      ok: false,
-      status: "blocked_material_quality_report_missing",
-      runtimeFrameId: runtimeFrame.runtimeFrameId ?? null,
-      materialDir,
-      outputRoot,
-      blockedReasons: ["material_quality_report_missing"],
-      tags: ["approved_material_pack_build", "blocked"],
-    })
-    return
-  }
-
-  const materialFiles = collectMaterialFiles(manifest, qualityReportLoad.report)
-  const missingFiles = materialFiles
-    .filter((file) => !fs.existsSync(file.imagePath))
-    .map((file) => file.slotId)
-  if (missingFiles.length > 0) {
-    writeBlockedReport({
-      ok: false,
-      status: "blocked_material_files_missing",
-      runtimeFrameId: runtimeFrame.runtimeFrameId ?? null,
-      materialDir,
-      outputRoot,
-      missingSlotIds: missingFiles,
-      blockedReasons: ["material_files_missing", ...missingFiles],
-      tags: ["approved_material_pack_build", "blocked"],
-    })
-    return
-  }
-
-  const result = await materialPackBuilder.buildGameMapApprovedMaterialPackFromFiles({
-    manifest,
-    materialFiles,
-    outputRoot,
-    reviewer: "visual_judge",
-    qualityReport: qualityReportLoad.report,
-    reviewedAt: new Date().toISOString(),
-    notes: [
-      "Built from AI Painter visual unit files that passed material VisualJudge.",
-      `Material quality report: ${qualityReportLoad.reportPath}`,
-    ],
+      reviewer: "visual_judge",
+      qualityReport: qualityReportLoad.report,
+      reviewedAt: new Date().toISOString(),
+      notes: [
+        "Built from AI Painter visual unit files that passed material VisualJudge.",
+        `Material quality report: ${qualityReportLoad.reportPath}`,
+      ],
   })
 
   const report = {
@@ -251,6 +214,7 @@ async function main() {
   } else {
     writeBlockedReport(report)
   }
+  })
 }
 
 main().catch((error) => {

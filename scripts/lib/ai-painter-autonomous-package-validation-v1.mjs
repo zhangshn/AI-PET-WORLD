@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { projectRoot as configuredProjectRoot, physicalRuntimeRoot } from './ai-pet-world-storage.mjs';
 
 // Read-only contract and byte-binding validation. No adapter import or execution.
 export const CLOSED_LOOP_CONTRACT_PATH =
@@ -85,7 +86,44 @@ export function resolveExistingProjectFile(root, relativePath) {
   assert(!path.isAbsolute(relativePath) && !/^[A-Za-z]:[\\/]/.test(relativePath), "absolute paths are forbidden");
   const absolutePath = resolveInsideRoot(root, relativePath);
   assert(fs.existsSync(absolutePath) && fs.statSync(absolutePath).isFile(), `file does not exist: ${relativePath}`);
+  assertPermittedRealPath(root, absolutePath, fs.realpathSync(absolutePath));
   return absolutePath;
+}
+
+// Validate the nearest existing ancestor before creating a publication path.
+// lstat deliberately observes dangling links instead of treating them as absent.
+export function resolveWritableProjectPath(root, relativePath) {
+  const absolutePath = resolveInsideRoot(root, relativePath);
+  let ancestor = absolutePath;
+  for (;;) {
+    try { fs.lstatSync(ancestor); break; }
+    catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      const parent = path.dirname(ancestor);
+      assert(parent !== ancestor, "publication path has no existing ancestor");
+      ancestor = parent;
+    }
+  }
+  assertPermittedRealPath(root, absolutePath, fs.realpathSync(ancestor));
+  return absolutePath;
+}
+
+function assertPermittedRealPath(root, absolutePath, realFile) {
+  const realRoot = fs.realpathSync(root);
+  if (!isWithin(realRoot, realFile)) {
+    const runtimeRoot = path.join(path.resolve(root), ".runtime");
+    const registeredRuntime = isWithin(runtimeRoot, absolutePath)
+      && realRoot === fs.realpathSync(configuredProjectRoot)
+      && fs.existsSync(physicalRuntimeRoot)
+      && fs.realpathSync(runtimeRoot) === fs.realpathSync(physicalRuntimeRoot);
+    assert(registeredRuntime && isWithin(fs.realpathSync(runtimeRoot), realFile),
+      'project file real path escapes permitted roots: ' + path.relative(root, absolutePath));
+  }
+}
+
+function isWithin(parent, candidate) {
+  const relative = path.relative(parent, candidate);
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export function resolveInsideRoot(root, relativePath) {

@@ -1,3 +1,4 @@
+import { writeGzipAtomic } from "./lib/earth-raster-evidence.mjs"
 import crypto from "node:crypto"
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -11,8 +12,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs"
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { indexArtifactFile } from "./lib/ai-pet-world-storage-catalog.mjs"
 
 class MinHeap {
   items = []
@@ -726,26 +726,10 @@ function writeImmutableBytes(filePath, bytes) {
   fs.writeFileSync(filePath, bytes)
 }
 
-function writeGzipAtomic(filePath, bytes) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(temporaryPath, zlib.gzipSync(bytes, { level: 9 }))
-  fs.renameSync(temporaryPath, filePath)
-}
 
 function indexFile(filePath, artifactRunId) {
-  const stats = fs.statSync(filePath)
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: filePath.includes(`${path.sep}.runtime${path.sep}`)
-      ? "hot"
-      : "project",
-    runId: artifactRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  })
+  const layer = filePath.includes(`${path.sep}.runtime${path.sep}`) ? "hot" : "project"
+  indexArtifactFile(filePath, artifactRunId, layer)
 }
 
 function requireSource(registry, role) {

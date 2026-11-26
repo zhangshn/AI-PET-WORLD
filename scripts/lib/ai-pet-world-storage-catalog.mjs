@@ -1,7 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
+import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { catalogPath, ensureStorageRoots } from "./ai-pet-world-storage.mjs"
+import { catalogPath, ensureStorageRoots, logicalProjectPath } from "./ai-pet-world-storage.mjs"
+import { withReadHandle } from "../../src/server/read-handle.mjs"
 
 let database = null
 
@@ -141,6 +143,45 @@ export function indexProgramEvent(event) {
     event.evidencePath ?? null,
     JSON.stringify(event),
   )
+}
+
+function sameFileRevision(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
+    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
+}
+
+export function readArtifactFileMetadata(filePath) {
+  const physicalUri = fs.realpathSync(filePath)
+  const initial = fs.statSync(physicalUri, { bigint: true })
+  if (!initial.isFile() || initial.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`Cannot index artifact file: ${filePath}`)
+  }
+  const changed = () => new Error(`Artifact changed while indexing: ${filePath}`)
+  const metadata = withReadHandle(physicalUri, fd => {
+    if (!sameFileRevision(initial, fs.fstatSync(fd, { bigint: true }))) throw changed()
+    // Use the same millisecond rounding as the existing catalog.
+    const { size, mtime } = fs.fstatSync(fd)
+    if (BigInt(size) !== initial.size) throw changed()
+    const hash = createHash("sha256")
+    const chunk = Buffer.allocUnsafe(Math.min(size, 1024 * 1024))
+    let bytesRead = 0
+    while (bytesRead < size) {
+      const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - bytesRead), null)
+      if (!count) throw changed()
+      hash.update(chunk.subarray(0, count))
+      bytesRead += count
+    }
+    if (!sameFileRevision(initial, fs.fstatSync(fd, { bigint: true })) ||
+        !sameFileRevision(initial, fs.statSync(filePath, { bigint: true })) ||
+        fs.realpathSync(filePath) !== physicalUri) throw changed()
+    return { byteSize: size, modifiedAtUtc: mtime.toISOString(), sha256: hash.digest("hex") }
+  })
+  return { physicalUri, ...metadata }
+}
+
+export function indexArtifactFile(filePath, runId, storageLayer = "hot") {
+  const metadata = readArtifactFileMetadata(filePath)
+  indexArtifact({ logicalPath: logicalProjectPath(filePath), runId, storageLayer, ...metadata })
 }
 
 export function indexArtifact(input) {

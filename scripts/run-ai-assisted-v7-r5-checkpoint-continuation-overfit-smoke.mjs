@@ -1,3 +1,4 @@
+import { isReviewedCapacityMap, countSelectedSplits } from "./lib/ai-assisted-v7-dataset-selection.mjs"
 import crypto from "node:crypto"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -53,8 +54,8 @@ const datasetPointer = readJson("data/world-samples/ai-assisted-cold-start-datas
 const datasetManifest = readJson(datasetPointer.manifestPath)
 const sourceIndex = readJson(datasetManifest.sourceIndexPath)
 const autoencoderPointer = readJson(".runtime/ai-painter/project-owned-complete-world-model-ai-assisted-v2/latest.json")
-const selectedRows = sourceIndex.samples.filter(isV7CapacityRow)
-const splitCounts = countSplits(selectedRows)
+const selectedRows = sourceIndex.samples.filter(isReviewedCapacityMap)
+const splitCounts = countSelectedSplits(selectedRows, EXPECTED_SPLITS)
 const overfitRow = selectedRows.find((row) => row.sampleId === EXPECTED_SAMPLE_ID && row.conditionLabel === EXPECTED_CONDITION_LABEL && row.split === "train")
 const derivedConfig = deepMerge(sourceConfig, {
   status: AUTHORIZATION_STATUS,
@@ -439,8 +440,6 @@ function finishBlocked(status, blockers, child = null, metrics = {}) {
 function appendEvent(kind, status, detail, evidencePath = null) {
   appendAiPainterProgramEvent({ action: "run_ai_assisted_v7_r5_checkpoint_continuation_overfit_smoke", runId, kind, status, title: kind.replaceAll("_", " "), titleZh: `V7 R5 Checkpoint延续单样本Smoke：${kind}`, detail, detailZh: detail, script: "scripts/run-ai-assisted-v7-r5-checkpoint-continuation-overfit-smoke.mjs", currentStep: kind, evidencePath, finalGameMapSuccess: false, canEnterWorld: false })
 }
-function isV7CapacityRow(row) { return row.categoryId === "complete-maps" && row.v7CapacityContributionRegistered === true && row.ownerReviewStatus === "owner_approved" && row.machineReviewStatus === "passed" && row.formalConditionalTrainingEligible === true && row.conditionBound === true }
-function countSplits(rows) { return Object.fromEntries(Object.keys(EXPECTED_SPLITS).map((split) => [split, rows.filter((row) => row.split === split).length])) }
 function deepMerge(base, patch) { if (Array.isArray(patch)) return [...patch]; if (!patch || typeof patch !== "object") return patch; const result = { ...(base ?? {}) }; for (const [key, value] of Object.entries(patch)) result[key] = value && typeof value === "object" && !Array.isArray(value) ? deepMerge(result[key], value) : value; return result }
 function readJson(value) { const absolute = resolve(value); return fs.existsSync(absolute) ? JSON.parse(fs.readFileSync(absolute, "utf8")) : null }
 function writeJson(value, body) { fs.mkdirSync(path.dirname(value), { recursive: true }); fs.writeFileSync(value, `${JSON.stringify(body, null, 2)}\n`, "utf8") }

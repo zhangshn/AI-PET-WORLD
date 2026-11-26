@@ -50,6 +50,45 @@ test("legacy id-less ledger rows remain byte-identical while a new id-bearing ev
   assert.equal(readCatalogEvent(fixture, current.id)?.event_id, current.id)
 })
 
+test("the receipt reports the ledger revision compared with the catalog", (t) => {
+  const fixture = createFixture(t)
+  runStore(fixture, `
+    import assert from "node:assert/strict"
+    import fs from "node:fs"
+    import { DatabaseSync } from "node:sqlite"
+    const committed = store.ensureAiPainterProgramEventCommitted(${JSON.stringify(event("receipt-revision", "verify_revision"))})
+    const ledgerPath = ${JSON.stringify(fixture.ledgerPath)}
+    const prepare = DatabaseSync.prototype.prepare
+    let changed = false
+    DatabaseSync.prototype.prepare = function (sql) {
+      const statement = prepare.call(this, sql)
+      if (sql.includes("FROM artifacts")) {
+        const get = statement.get.bind(statement)
+        statement.get = (key) => {
+          const result = get(key)
+          if (key.endsWith("/latest.json") && !changed) {
+            fs.appendFileSync(ledgerPath, "\\n")
+            changed = true
+          }
+          return result
+        }
+      }
+      return statement
+    }
+    let receipt
+    try {
+      receipt = store.verifyAiPainterProgramEventCommitted(committed)
+    } finally {
+      DatabaseSync.prototype.prepare = prepare
+    }
+    assert.equal(changed, true)
+    assert.equal(fs.statSync(ledgerPath).size, receipt.catalog.ledgerArtifact.byteSize + 1)
+    assert.deepEqual(receipt.ledger, receipt.catalog.ledgerArtifact)
+    assert.deepEqual(receipt.latest, receipt.catalog.latestArtifact)
+    assert.throws(() => store.verifyAiPainterProgramEventCommitted(committed), /artifact catalog .* mismatch/)
+  `)
+})
+
 test("power loss before the ledger rename leaves the previous JSONL intact and retry commits once", (t) => {
   const fixture = createFixture(t)
   const first = event("atomic-event-1", "atomic_first")

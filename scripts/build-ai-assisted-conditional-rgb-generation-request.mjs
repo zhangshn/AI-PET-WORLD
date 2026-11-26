@@ -1,3 +1,4 @@
+import { countRouteOverlap } from "./lib/condition-route-overlap.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -1019,16 +1020,7 @@ async function auditRouteCondition(conditionPack) {
   const water = await readConditionChannel(conditionPack, "terrain_water")
   const route = await readConditionChannel(conditionPack, "terrain_path_ground")
   const collision = await readConditionChannel(conditionPack, "collision")
-  let pathPixels = 0
-  let pathWaterOverlapPixels = 0
-  let pathCollisionOverlapPixels = 0
-  for (let index = 0; index < route.data.length; index += 1) {
-    if (route.data[index] === 0) continue
-    pathPixels += 1
-    if (water.data[index] > 0) pathWaterOverlapPixels += 1
-    if (collision.data[index] > 0) pathCollisionOverlapPixels += 1
-  }
-  return { pathPixels, pathWaterOverlapPixels, pathCollisionOverlapPixels }
+  return countRouteOverlap(water.data, route.data, collision.data)
 }
 
 async function readConditionChannel(conditionPack, channelId) {

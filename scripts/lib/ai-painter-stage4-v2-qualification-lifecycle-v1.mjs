@@ -7,6 +7,7 @@ import {
 import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
+  readBoundProjectJson,
   readJsonObject,
   resolveProjectPath,
 } from "./ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
@@ -72,11 +73,7 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
   qualificationTerminalBinding,
 } = {}) {
   assertQualificationTerminalBinding(projectRoot, qualificationTerminalBinding);
-  const statePath = resolveProjectPath(projectRoot, STAGE4_V2_LIFECYCLE_STATE_PATH, {
-    mustExist: true,
-    kind: "file",
-  });
-  const state = readJsonObject(statePath);
+  const { value: state, binding: stateBinding } = readBoundProjectJson(projectRoot, STAGE4_V2_LIFECYCLE_STATE_PATH);
   assert.equal(state.schemaVersion, "ai-painter-capability-lifecycle-state-v1");
   assert.equal(state.capabilityVersion, STAGE4_V2_CAPABILITY);
   assert.equal(state.state, "readonly_gpu_qualified",
@@ -95,11 +92,9 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
   assert.match(state.latestEvidence.sha256 ?? "", /^[a-f0-9]{64}$/u,
     "canonical Stage4 V2 lifecycle evidence SHA-256 is invalid");
   const evidencePath = `${CAPABILITY_LIFECYCLE_ROOT}/${STAGE4_V2_CAPABILITY}/${state.latestEvidence.path}`;
-  const evidenceBinding = bindProjectFile(projectRoot, evidencePath, state.latestEvidence.sha256);
-  const evidence = readJsonObject(resolveProjectPath(projectRoot, evidenceBinding.path, {
-    mustExist: true,
-    kind: "file",
-  }));
+  const { value: evidence, binding: evidenceBinding } = readBoundProjectJson(
+    projectRoot, evidencePath, state.latestEvidence.sha256,
+  );
   assert.equal(evidence.schemaVersion, "ai-painter-capability-stage-evidence-v1");
   assert.equal(evidence.capabilityVersion, STAGE4_V2_CAPABILITY);
   assert.equal(evidence.targetState, "readonly_gpu_qualified");
@@ -114,7 +109,7 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
     "canonical readonly-GPU lifecycle evidence does not uniquely bind this qualification terminal");
   return Object.freeze({
     state,
-    stateBinding: bindProjectFile(projectRoot, STAGE4_V2_LIFECYCLE_STATE_PATH),
+    stateBinding: bindProjectFile(projectRoot, stateBinding.path, stateBinding.sha256),
     evidence,
     evidenceBinding,
   });
@@ -122,11 +117,7 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
 
 function assertQualificationTerminalBinding(projectRoot, binding) {
   assert.ok(binding && typeof binding === "object", "qualification terminal binding is missing");
-  const rebound = bindProjectFile(projectRoot, binding.path, binding.sha256);
-  const terminal = readJsonObject(resolveProjectPath(projectRoot, rebound.path, {
-    mustExist: true,
-    kind: "file",
-  }));
+  const { value: terminal } = readBoundProjectJson(projectRoot, binding.path, binding.sha256);
   assert.equal(terminal.schemaVersion, "ai-painter-stage4-v2-readonly-gpu-terminal-v1");
   assert.equal(terminal.capabilityVersion, STAGE4_V2_CAPABILITY);
   assert.equal(terminal.executionState, "completed");

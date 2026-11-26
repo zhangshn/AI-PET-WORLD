@@ -1,6 +1,7 @@
 """Strict private seasonal input. Metadata eligibility grants no execution right."""
 from __future__ import annotations
 import hashlib
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -97,3 +98,32 @@ def bound_regime(reader, record):
         "climate registry record differs")
     return encode_season(season), {"season": season, "canonicalPackageSha256": expected,
         "canonicalProgram": module_binding, "snapshotUsage": snapshot["usage"], "executionAuthorityGranted": False}
+
+
+def _binding_from_source(reader, source, key):
+    path = source[key + "Path"]
+    _, binding = reader.snapshot(path)
+    if key != "realEarthRegionSourcePackage":
+        require(binding["sha256"] == source[key + "Sha256"], "source raw identity differs: " + key)
+    else:
+        binding["taskBoundCanonicalPackageSha256"] = source[key + "Sha256"]
+    return binding
+
+
+def derive_regime_record(reader, identity):
+    """Read pack/task/provenance only, never validation target RGB or metrics."""
+    require(identity["split"] in ("train", "validation"), "unsupported metadata split")
+    pack = reader.json(identity["conditionPack"])
+    task = reader.json(identity["taskPackage"])
+    source = task["sourceBindings"]
+    region_binding = _binding_from_source(reader, source, "realEarthRegionSourcePackage")
+    region = reader.json(region_binding)
+    provenance = region["sourceProvenance"]
+    record = {"conditionPack": deepcopy(identity["conditionPack"]), "taskPackage": deepcopy(identity["taskPackage"]),
+        "seasonSnapshot": _binding_from_source(reader, source, "seasonSnapshot"),
+        "regionalProfile": _binding_from_source(reader, source, "regionalProfile"),
+        "regionSourcePackage": region_binding,
+        "sourceRegistry": {"path": provenance["sourceRegistryPath"], "sha256": provenance["sourceRegistrySha256"]}}
+    code, facts = bound_regime(reader, record)
+    require(pack["categoricalConditions"]["ecologyPlan"]["season"] == facts["season"], "source season differs")
+    return record, code, facts

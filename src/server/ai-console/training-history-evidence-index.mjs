@@ -82,8 +82,11 @@ async function validateSource(root, logical, sourceBytes, digest) {
 
 export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2000, maxMs = 5000, now = Date.now } = {}) {
   if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 2000 || !Number.isInteger(maxMs) || maxMs < 1 || maxMs > 5000) throw new Error('history_index_budget_invalid')
-  const db = openIndex(root, false), began = now()
+  const db = openIndex(root, false)
+  const errors = []
+  let leaseUntil = null
   try {
+    const began = now()
     db.exec('BEGIN IMMEDIATE')
     const meta = db.prepare('SELECT * FROM meta WHERE id=1').get()
     if (meta.lease_until > began) { db.exec('COMMIT'); return { status: 'busy', indexRevision: meta.revision } }
@@ -96,10 +99,16 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
     for (const pending of db.prepare('SELECT logical_path FROM queue WHERE priority=0 AND logical_path NOT IN (?,?) LIMIT 2000').all(...SCAN_ROOTS)) {
       if (migrationExamined >= maxEntries || now() - began >= maxMs) break
       migrationExamined++
-      try { db.prepare('UPDATE queue SET priority=? WHERE logical_path=?').run(Math.trunc((await stat(path.join(root, pending.logical_path))).mtimeMs), pending.logical_path) }
-      catch { /* An inaccessible queued directory is removed by the scanner. */ }
+      let priority
+      try { priority = Math.trunc((await stat(path.join(root, pending.logical_path))).mtimeMs) }
+      catch { continue /* An inaccessible queued directory is removed by the scanner. */ }
+      db.prepare('UPDATE queue SET priority=? WHERE logical_path=?').run(priority, pending.logical_path)
     }
     db.exec('COMMIT')
+    leaseUntil = began + 15_000
+    // Publish source rows, discovery cursors and revision as one bounded batch.
+    // WAL readers keep seeing the previous committed snapshot until COMMIT.
+    db.exec('BEGIN IMMEDIATE')
     let examined = migrationExamined, changed = 0
     while (examined < maxEntries && now() - began < maxMs) {
       const job = db.prepare('SELECT * FROM queue ORDER BY priority DESC,logical_path LIMIT 1').get()
@@ -129,19 +138,20 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
           db.prepare('INSERT OR IGNORE INTO queue(logical_path,cursor,priority) VALUES(?,?,?)').run(logical, '', priority)
           db.prepare('INSERT OR IGNORE INTO directories(logical_path) VALUES(?)').run(logical)
         } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+          let source
           try {
             const data = await bytes(root, logical, 8 * 1024 * 1024)
-            const source = await validateSource(root, logical, data.value, data.sha256)
-            if (source) {
-              const old = db.prepare('SELECT content_sha,status,reason_code FROM sources WHERE logical_path=?').get(logical)
-              if (!old || old.content_sha !== source.contentSha || old.status !== source.status || old.reason_code !== source.reasonCode) changed++
-              db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(logical_path) DO UPDATE SET
-                content_sha=excluded.content_sha,run_id=excluded.run_id,kind=excluded.kind,terminal_path=excluded.terminal_path,terminal_sha=excluded.terminal_sha,
-                parent_path=excluded.parent_path,parent_sha=excluded.parent_sha,status=excluded.status,reason_code=excluded.reason_code,discovered_at=excluded.discovered_at`)
-                .run(logical, source.contentSha, source.runId, source.kind, source.terminalPath, source.terminalSha,
-                  source.parentPath, source.parentSha, source.status, source.reasonCode, new Date(now()).toISOString())
-            }
+            source = await validateSource(root, logical, data.value, data.sha256)
           } catch { /* A changed, over-limit or inaccessible source remains untrusted. */ }
+          if (source) {
+            const old = db.prepare('SELECT content_sha,status,reason_code FROM sources WHERE logical_path=?').get(logical)
+            db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(logical_path) DO UPDATE SET
+              content_sha=excluded.content_sha,run_id=excluded.run_id,kind=excluded.kind,terminal_path=excluded.terminal_path,terminal_sha=excluded.terminal_sha,
+              parent_path=excluded.parent_path,parent_sha=excluded.parent_sha,status=excluded.status,reason_code=excluded.reason_code,discovered_at=excluded.discovered_at`)
+              .run(logical, source.contentSha, source.runId, source.kind, source.terminalPath, source.terminalSha,
+                source.parentPath, source.parentSha, source.status, source.reasonCode, new Date(now()).toISOString())
+            if (!old || old.content_sha !== source.contentSha || old.status !== source.status || old.reason_code !== source.reasonCode) changed++
+          }
         }
         if (now() - began >= maxMs) break
       }
@@ -150,24 +160,37 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
         db.prepare('INSERT INTO directories(logical_path,last_scanned) VALUES(?,?) ON CONFLICT(logical_path) DO UPDATE SET last_scanned=excluded.last_scanned').run(job.logical_path, now())
       } else db.prepare('UPDATE queue SET cursor=? WHERE logical_path=?').run(last, job.logical_path)
     }
-    db.exec('BEGIN IMMEDIATE')
     const complete = db.prepare('SELECT COUNT(*) AS n FROM queue').get().n === 0
-    db.prepare('UPDATE meta SET revision=revision+?,scanned_at=?,lease_until=0,complete=? WHERE id=1')
-      .run(changed ? 1 : 0, new Date(now()).toISOString(), complete ? 1 : 0)
+    const completed = db.prepare('UPDATE meta SET revision=revision+?,scanned_at=?,lease_until=0,complete=? WHERE id=1 AND lease_until=?')
+      .run(changed ? 1 : 0, new Date(now()).toISOString(), complete ? 1 : 0, leaseUntil)
+    if (completed.changes !== 1) throw new Error('history_index_lease_lost')
     db.exec('COMMIT')
+    leaseUntil = null
     return { status: 'scanned', examined, changed, complete, elapsedMs: now() - began }
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK')
-    db.prepare('UPDATE meta SET lease_until=0 WHERE id=1').run()
+    errors.push(error)
+    try { if (db.isTransaction) db.exec('ROLLBACK') } catch (rollbackError) { errors.push(rollbackError) }
+    if (leaseUntil !== null) {
+      try { db.prepare('UPDATE meta SET lease_until=0 WHERE id=1 AND lease_until=?').run(leaseUntil) }
+      catch (leaseError) { errors.push(leaseError) }
+    }
     throw error
-  } finally { db.close() }
+  } finally {
+    try { db.close() } catch (closeError) { errors.push(closeError) }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'history_index_scan_and_cleanup_failed', { cause: errors[0] })
+  }
 }
 
 export function readHistoryEvidenceIndex(root = process.cwd(), runId = null) {
   const db = openIndex(root, true)
   if (!db) return { dataStatus: 'not_connected', reasonCode: 'history_index_not_started', indexRevision: null, sources: [],
     coverage: { scope: 'registered_hot_and_cold_roots_only', roots: SCAN_ROOTS, complete: false, scannedAtUtc: null } }
+  const errors = []
   try {
+    // Keep metadata, source rows and coverage on the same committed WAL snapshot.
+    // Closing this read-only connection ends the transaction without any writes.
+    db.exec('BEGIN')
     const meta = db.prepare('SELECT * FROM meta WHERE id=1').get()
     if (!meta || meta.schema !== 'ai_console_training_history_index_v1') throw new Error('history_index_schema_conflict')
     const rows = runId ? db.prepare('SELECT * FROM sources WHERE run_id=? ORDER BY kind,logical_path LIMIT 129').all(runId)
@@ -184,5 +207,12 @@ export function readHistoryEvidenceIndex(root = process.cwd(), runId = null) {
       coverage: { scope: 'registered_hot_and_cold_roots_only', roots: SCAN_ROOTS.filter(entry => existsSync(path.join(root, entry))),
         complete: meta.complete === 1 && !listLimitReached && partialSourceCount === 0,
         partialSourceCount, scannedAtUtc: meta.scanned_at } }
-  } finally { db.close() }
+  } catch (error) {
+    errors.push(error)
+    throw error
+  } finally {
+    try { db.close() } catch (closeError) { errors.push(closeError) }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'history_index_read_and_close_failed', { cause: errors[0] })
+  }
 }

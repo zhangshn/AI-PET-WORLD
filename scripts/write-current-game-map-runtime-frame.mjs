@@ -1,14 +1,12 @@
 import { buildSourceFactIds } from "./lib/legacy-runtime-source-facts.mjs"
 import fs from "node:fs"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 
 const runtimeIndexPath = path.resolve(process.argv[2] ?? "data/world-runtime/latest-world.json")
 const approvedRoot = path.resolve(process.argv[3] ?? "data/world-approved-frames")
 const outputRoot = path.resolve(process.argv[4] ?? ".runtime/game-map-runtime-frame")
-const compileOutputDir = path.resolve(".runtime/check-game-map-frame-current-pipeline")
-const sourceDir = "src/world/game-map-frame"
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"))
@@ -18,41 +16,6 @@ function writeReport(report) {
   console.log(JSON.stringify(report, null, 2))
 }
 
-function compileGameMapFrameModules() {
-  fs.rmSync(compileOutputDir, { recursive: true, force: true })
-  fs.mkdirSync(compileOutputDir, { recursive: true })
-
-  const sourceFiles = fs
-    .readdirSync(sourceDir)
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => `${sourceDir}/${file}`)
-
-  const compile = spawnSync(
-    process.execPath,
-    [
-      "node_modules/typescript/bin/tsc",
-      ...sourceFiles,
-      "--outDir",
-      compileOutputDir,
-      "--module",
-      "commonjs",
-      "--target",
-      "es2020",
-      "--moduleResolution",
-      "node",
-      "--skipLibCheck",
-      "--esModuleInterop",
-      "--strict",
-      "--noEmit",
-      "false",
-    ],
-    { stdio: "inherit" },
-  )
-
-  if (compile.status !== 0) {
-    throw new Error("game_map_frame_compile_failed")
-  }
-}
 
 function readCurrentRuntime() {
   if (!fs.existsSync(runtimeIndexPath)) {
@@ -137,19 +100,19 @@ async function main() {
   const sourceFactIds = buildSourceFactIds(runtimeSave)
   const approvedRead = readApprovedFrameRecord(runtimeSave)
 
-  compileGameMapFrameModules()
-  const require = createRequire(import.meta.url)
-  const approvedSourceModule = require(
-    path.join(compileOutputDir, "game-map-approved-frame-source.js"),
-  )
+  return withCompiledGameMapModules(async (compileOutputDir) => {
+    const require = createRequire(import.meta.url)
+    const approvedSourceModule = require(
+      path.join(compileOutputDir, "game-map-approved-frame-source.js"),
+    )
 
-  const result = await approvedSourceModule.runCurrentWorldRuntimeFramePipeline({
-    saveRecord: runtimeSave,
-    sourceFactIds,
-    approvedFrameRecord: approvedRead.approvedFrameRecord,
-    allowStructuredFallback: true,
-    outputRoot,
-    createdAt: new Date().toISOString(),
+    const result = await approvedSourceModule.runCurrentWorldRuntimeFramePipeline({
+      saveRecord: runtimeSave,
+      sourceFactIds,
+      approvedFrameRecord: approvedRead.approvedFrameRecord,
+      allowStructuredFallback: true,
+      outputRoot,
+      createdAt: new Date().toISOString(),
   })
 
   writeReport({
@@ -171,6 +134,7 @@ async function main() {
         ? "approved_frame_visual_layer_used"
         : "structured_fallback_visual_layer_used",
     ],
+  })
   })
 }
 

@@ -175,6 +175,10 @@ const files = {
 const texts = Object.fromEntries(
   Object.entries(files).map(([key, file]) => [key, fs.readFileSync(file, "utf8")])
 )
+texts.patternCatalog += ["ziwei-pattern-types.ts", "ziwei-pattern-definitions.ts", "ziwei-pattern-matcher.ts"]
+  .map((name) => fs.readFileSync(path.join(path.dirname(files.patternCatalog), name), "utf8"))
+  .join("\n")
+
 
 function fail(message) {
   console.error(`[check-pattern-overview-panel] ${message}`)
@@ -730,7 +734,7 @@ const registryMarkers = [
   'id: "pattern-gaps"',
   'id: "pattern-statistics"',
   'id: "pattern-source-index"',
-  'label: "格局字典"',
+  'label: "盘中格局结果"',
   'label: "格局宫位聚合"',
   'label: "格局一致性校准"',
   'label: "格局缺口校准"',
@@ -796,89 +800,12 @@ for (const marker of styleMarkers) {
   requireIncludes(texts.styles, marker, "ziwei-page.module.css")
 }
 
-const docMarkers = [
-  "pattern-overview-panel.tsx",
-  "pattern-palace-summary-panel.tsx",
-  "pattern-consistency-panel.tsx",
-  "pattern-gap-panel.tsx",
-  "pattern-statistics-panel.tsx",
-  "pattern-source-index-panel.tsx",
-  "ziwei-pattern-catalog.ts",
-  "ziwei-pattern-explanation.ts",
-  "ziwei-pattern-filter.ts",
-  "ziwei-pattern-gaps.ts",
-  "ziwei-pattern-statistics.ts",
-  "ziwei-pattern-export-summary.ts",
-  "ziwei-pattern-priority.ts",
-  "ziwei-pattern-palace-summary.ts",
-  "ziwei-pattern-consistency.ts",
-  "ziwei-pattern-source-index.ts",
-  "ziwei-pattern-detailed-analysis.ts",
-  "格局字典",
-  "格局宫位聚合",
-  "格局一致性校准",
-  "格局缺口校准",
-  "格局统计",
-  "格局来源索引",
-  "文星拱命",
-  "check-pattern-overview-panel.mjs",
-  "check-pattern-detailed-analysis.mjs",
-  "| 62 | P13 | 格局目录与格局字典模块",
-  "| 63 | P13 | 格局判定细则第一批",
-  "| 64 | P13 | 格局判定细则第二批",
-  "| 65 | P13 | 格局判定细则第三批",
-  "| 66 | P13 | 格局强弱等级展示",
-  "| 67 | P13 | 格局筛选与宫位联动",
-  "| 68 | P13 | 凶格破格目录第一批",
-  "| 69 | P13 | 格局解释层",
-  "| 70 | P13 | 格局来源索引与校准表",
-  "| 71 | P13 | 格局统计面板",
-  "| 72 | P13 | 格局筛选状态联动升级",
-  "| 73 | P13 | 格局状态 URL 同步",
-  "| 74 | P13 | 格局命中导出摘要",
-  "| 75 | P13 | 格局命中排序与重点置顶",
-  "| 76 | P13 | 格局未成格缺口面板",
-  "| 77 | P13 | 格局规则补全第二批",
-  "| 78 | P13 | 格局规则补全第三批：庙旺条件",
-  "| 79 | P13 |",
-  "| 80 | P13 | 格局按宫位聚合视图",
-  "| 82 | P13 | 格局规则补全第五批：不良格局与破格条件扩展",
-  "| 83 | P13 | 格局规则补全第六批：主星化忌与组合败格扩展",
-  "| 84 | P13 | 格局规则补全第七批：吉格成格条件补强",
-  "| 85 | P13 | 格局目录一致性校准"
-]
-
-for (const marker of docMarkers) {
-  const text =
-    marker.startsWith("| 62 |") ||
-    marker.startsWith("| 63 |") ||
-    marker.startsWith("| 64 |") ||
-    marker.startsWith("| 65 |") ||
-    marker.startsWith("| 66 |") ||
-    marker.startsWith("| 67 |") ||
-    marker.startsWith("| 68 |") ||
-    marker.startsWith("| 69 |") ||
-    marker.startsWith("| 70 |") ||
-    marker.startsWith("| 71 |") ||
-    marker.startsWith("| 72 |") ||
-    marker.startsWith("| 73 |") ||
-    marker.startsWith("| 74 |") ||
-    marker.startsWith("| 75 |") ||
-    marker.startsWith("| 76 |") ||
-    marker.startsWith("| 77 |") ||
-    marker.startsWith("| 78 |") ||
-    marker.startsWith("| 79 |") ||
-    marker.startsWith("| 80 |") ||
-    marker.startsWith("| 82 |") ||
-    marker.startsWith("| 83 |") ||
-    marker.startsWith("| 84 |") ||
-    marker.startsWith("| 85 |")
-    ? texts.executionDoc
-    : marker === "check-pattern-overview-panel.mjs"
-      ? `${texts.pageDoc}\n${texts.directoryDoc}`
-      : `${texts.pageDoc}\n${texts.directoryDoc}`
-
-  requireIncludes(text, marker, "ziwei pattern docs")
+// Formal documents define stable acceptance, not historical execution rows.
+for (const marker of ["格局面板只显示盘中命中的结果", "原盘、大限、流年、流月、流日、流时的格局要分层标注", "不良格局和破格必须显示", "数据字典是数据字典，当前盘解释是当前盘解释"] ) {
+  requireIncludes(texts.pageDoc, marker, "PAGE_ACCEPTANCE.md")
+}
+for (const marker of ["页面展示，不直接改写底层算法", "黄金样本、校准和机器数据"]) {
+  requireIncludes(texts.directoryDoc, marker, "DIRECTORY_STRUCTURE.md")
 }
 
 console.log("[check-pattern-overview-panel] ok")

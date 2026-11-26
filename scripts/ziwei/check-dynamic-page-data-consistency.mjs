@@ -1,24 +1,9 @@
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { createZiweiCheckRequire } from "../lib/ziwei-check-module-loader.mjs"
 import path from "node:path"
-import ts from "typescript"
 
 const root = process.cwd()
-const require = createRequire(import.meta.url)
-
-require.extensions[".ts"] = (module, filename) => {
-  const source = readFileSync(filename, "utf8")
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-      jsx: ts.JsxEmit.ReactJSX
-    }
-  }).outputText
-
-  module._compile(output, filename)
-}
+const require = createZiweiCheckRequire(import.meta.url, { reactJsx: true })
 
 const {
   buildFullZiweiChart,
@@ -51,8 +36,7 @@ const files = {
     root,
     "src/app/ziwei/_components/pattern-overview-panel.tsx"
   ),
-  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md"),
-  executionTable: path.join(root, "data/ziwei/legacy-execution-verification-baseline-v1.txt")
+  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md")
 }
 
 function fail(message) {
@@ -139,13 +123,8 @@ requireIncludes(
 )
 requireIncludes(
   texts.pageStructure,
-  ["动态盘页面数据一致性复核", "check-dynamic-page-data-consistency.mjs"],
+  ["格局面板只显示盘中命中的结果", "页面只读取正式结构化数据与命中结果"],
   "PAGE_ACCEPTANCE.md"
-)
-requireIncludes(
-  texts.executionTable,
-  ["| 138 | P18 | 动态盘页面数据一致性复核 |", "check-dynamic-page-data-consistency.mjs"],
-  "EXECUTION_TABLE.md"
 )
 
 const chart = buildFullZiweiChart({

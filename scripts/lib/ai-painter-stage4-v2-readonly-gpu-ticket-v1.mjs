@@ -94,17 +94,18 @@ export function resolveProjectPath(projectRoot, logicalPath, {
 }
 
 export function bindProjectFile(projectRoot, logicalPath, expectedSha256 = null) {
+  return readBoundProjectFile(projectRoot, logicalPath, expectedSha256).binding;
+}
+
+export function readBoundProjectFile(projectRoot, logicalPath, expectedSha256 = null) {
   const absolutePath = resolveProjectPath(projectRoot, logicalPath, { mustExist: true, kind: "file" });
-  const sha256 = sha256File(absolutePath);
+  const bytes = fs.readFileSync(absolutePath);
+  const sha256 = sha256Of(bytes);
   if (expectedSha256 !== null) {
     requireSha256(expectedSha256, `${logicalPath} expected SHA-256`);
     assert.equal(sha256, expectedSha256, `${logicalPath} SHA-256 mismatch`);
   }
-  return Object.freeze({
-    path: logicalPath,
-    sha256,
-    byteSize: fs.statSync(absolutePath).size,
-  });
+  return { bytes, binding: Object.freeze({ path: logicalPath, sha256, byteSize: bytes.length }) };
 }
 
 export function writeExclusiveJson(filePath, value) {
@@ -884,7 +885,16 @@ export function closeStage4V2UnconsumedQualificationTicket({
 }
 
 export function readJsonObject(filePath) {
-  const value = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/u, ""));
+  return parseJsonObject(fs.readFileSync(filePath, "utf8"), filePath);
+}
+
+export function readBoundProjectJson(projectRoot, logicalPath, expectedSha256) {
+  const { bytes, binding } = readBoundProjectFile(projectRoot, logicalPath, expectedSha256);
+  return { value: parseJsonObject(bytes.toString("utf8"), logicalPath), binding };
+}
+
+function parseJsonObject(text, filePath) {
+  const value = JSON.parse(text.replace(/^\uFEFF/u, ""));
   assert.ok(value && typeof value === "object" && !Array.isArray(value), `${filePath} must contain a JSON object`);
   return value;
 }

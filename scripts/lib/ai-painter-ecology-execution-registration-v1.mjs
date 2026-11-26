@@ -153,7 +153,7 @@ export function createActiveIdentity(input, execution) {
     heartbeat:structuredClone(execution.heartbeat)};
 }
 
-// Minimal safe immutable reads. Only the established F: runtime mount may leave
+// Minimal safe immutable reads. Only the registered production runtime mount may leave
 // the checkout. Other junctions/symlinks, including in a fixture, fail closed.
 function readBinding(projectRoot, item) {
   binding(item);
@@ -165,7 +165,7 @@ function readBinding(projectRoot, item) {
     const meta = fs.lstatSync(current);
     if (meta.isSymbolicLink()) {
       const registered = i === 0 && parts[i] === '.runtime' && process.platform === 'win32'
-        && root.toLowerCase() === path.resolve('F:/ai-pet-world').toLowerCase()
+        && root.toLowerCase() === path.resolve('D:/AI-PET-WORLD/workspace').toLowerCase()
         && fs.realpathSync(current).toLowerCase() === path.resolve('D:/AI-PET-WORLD-DATA/hot/runtime').toLowerCase();
       need(registered, 'unregistered_link');
     }

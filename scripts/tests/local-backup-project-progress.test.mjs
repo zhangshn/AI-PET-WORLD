@@ -116,7 +116,7 @@ for(const kind of ['progress','truth','work-plan'])for(const scenario of ['stabl
   }
   const same=(a,b)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase()
   const globals={fs:io,path,need,ModuleError,TextDecoder,Buffer,hash:sha,sha,same,samePath:same,root,runtime,cache:new Map(),began:Date.now(),caps:{files:24,total:4*1024*1024},CURRENT_WORLD_BASELINE_SOURCE_PATHS:[]}
-  const handleTree=ts.createSourceFile('read-handle.mjs',fs.readFileSync('src/server/local-backup/read-handle.mjs','utf8'),ts.ScriptTarget.Latest,true)
+  const handleTree=ts.createSourceFile('read-handle.mjs',fs.readFileSync('src/server/read-handle.mjs','utf8'),ts.ScriptTarget.Latest,true)
   const handleFunction=handleTree.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='withReadHandle').getText(handleTree).replace(/^export\s+/,'')
   const code='let files=0,totalBytes=0,reads=0,bytes=0;'+handleFunction+';'+fn.getText(tree)+';return '+(kind==='progress'?'fixedReader(root,runtime).read':'read')+';'
   const invoke=new Function(...Object.keys(globals),code)(...Object.values(globals))

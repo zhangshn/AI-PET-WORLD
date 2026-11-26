@@ -31,8 +31,7 @@ def replace_with_retry(source: Path, target: Path) -> None:
             time.sleep(0.15 * (attempt + 1))
     if source.exists():
         try:
-            if target.exists():
-                target.unlink()
+            # Retain the previous checkpoint until atomic replacement succeeds.
             source.replace(target)
             return
         except PermissionError as error:

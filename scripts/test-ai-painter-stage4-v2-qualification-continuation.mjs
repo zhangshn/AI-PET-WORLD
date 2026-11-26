@@ -8,6 +8,7 @@ import {
   QUALIFICATION_SUCCESS_LAUNCH_ACTION,
   QUALIFICATION_SUCCESS_PLAN_ACTION,
   continueStage4V2AfterReadonlyGpuQualification,
+  invokeRegisteredLocalAction,
 } from "./lib/ai-painter-stage4-v2-qualification-continuation-v1.mjs";
 import {
   STAGE4_V2_CAPABILITY,
@@ -21,6 +22,40 @@ import {
 
 const tests = [];
 const fixedNow = () => new Date("2026-09-01T03:00:00.000Z");
+
+await test("continuation refuses absent source identity before loading an action", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-painter-v2-action-binding-"));
+  const logical = "scripts/plan-ai-painter-stage4-v2-controlled-smoke.mjs";
+  fs.mkdirSync(path.join(root, "scripts"));
+  const marker = path.join(root, "invoked.txt");
+  fs.writeFileSync(path.join(root, logical),
+    `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'loaded');
+     export function materializeStage4V2ControlledSmoke() { return 'private-stub'; }`);
+  for (const sha256 of [undefined, null, "", "invalid", 0]) {
+    await assert.rejects(invokeRegisteredLocalAction({ root, action: QUALIFICATION_SUCCESS_PLAN_ACTION,
+      entrypoint: { action: QUALIFICATION_SUCCESS_PLAN_ACTION, entryFile: { path: logical, sha256 } },
+    }), /SHA-256/);
+    assert.equal(fs.existsSync(marker), false, "invalid identity must not execute module top-level code");
+  }
+});
+
+await test("continuation binds changed source and does not reuse a prior entry module", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-painter-v2-action-version-"));
+  const logical = "scripts/plan-ai-painter-stage4-v2-controlled-smoke.mjs";
+  fs.mkdirSync(path.join(root, "scripts"));
+  const write = version => fs.writeFileSync(path.join(root, logical),
+    `export function materializeStage4V2ControlledSmoke({ projectRoot }) { return { projectRoot, version: ${version} }; }`);
+  const invoke = entryFile => invokeRegisteredLocalAction({ root, action: QUALIFICATION_SUCCESS_PLAN_ACTION,
+    entrypoint: { action: QUALIFICATION_SUCCESS_PLAN_ACTION, entryFile } });
+  write(1);
+  const first = bindProjectFile(root, logical);
+  assert.deepEqual(await invoke(first), { projectRoot: root, version: 1 });
+  write(2);
+  await assert.rejects(invoke(first), /SHA-256 mismatch/);
+  const second = bindProjectFile(root, logical);
+  assert.notEqual(first.sha256, second.sha256);
+  assert.deepEqual(await invoke(second), { projectRoot: root, version: 2 });
+});
 
 await test("passed qualification plans Smoke then starts its detached background launcher", async () => {
   const fixture = buildFixture("success", "completed", "stage4_v2_readonly_gpu_qualification_passed");

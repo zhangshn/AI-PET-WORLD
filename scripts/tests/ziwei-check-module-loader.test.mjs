@@ -67,3 +67,14 @@ test('world smoke loader resolves aliases, nested TypeScript and builtins in a p
     fs.rmSync(root,{recursive:true})
   }
 })
+
+
+test('current Ziwei page and dictionary checks reach real ViewModel assertions', () => {
+  for (const name of ['check-dynamic-page-data-consistency', 'check-star-dictionary-modal']) {
+    const result = spawnSync(process.execPath, [`scripts/ziwei/${name}.mjs`], {
+      cwd: process.cwd(), windowsHide: true, timeout: 30000, encoding: 'utf8', maxBuffer: 1024 * 1024,
+    })
+    assert.equal(result.status, 0, result.stderr || result.error?.message)
+    assert(result.stdout.includes(`[${name}] ok`), result.stdout)
+  }
+})

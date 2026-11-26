@@ -234,9 +234,11 @@ export type CurrentExecutionActivity = {
     | "local_program"
     | "owner"
     | "codex"
+    | "unknown"
     | "idle";
   actorLabelZh: string;
   lifecycle:
+    | "unknown_or_stale"
     | "idle"
     | "waiting_authorization"
     | "initializing"
@@ -247,7 +249,7 @@ export type CurrentExecutionActivity = {
     | "blocked"
     | "stalled";
   lifecycleLabelZh: string;
-  localAiProcessActive: boolean;
+  localAiProcessActive: boolean | null;
   taskId: string | null;
   taskKind: string | null;
   taskLabelZh: string;
@@ -263,9 +265,9 @@ export type CurrentExecutionActivity = {
   stalled: boolean;
   process: {
     controllerPid: number | null;
-    controllerAlive: boolean;
+    controllerAlive: boolean | null;
     childPid: number | null;
-    childAlive: boolean;
+    childAlive: boolean | null;
     commandIdentity: string | null;
   };
   progress: {

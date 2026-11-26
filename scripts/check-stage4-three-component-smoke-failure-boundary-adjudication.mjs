@@ -23,7 +23,11 @@ const positive = [
   ["complete_exact_chain_with_persistent_semantic_failure_selects_A", () => adjudicateThreeComponentSmokeFailure(fixture()).selectedCause === "A"],
   ["explicit_wiring_defect_selects_B", () => adjudicateThreeComponentSmokeFailure({ ...fixture(), directWiringDefectEvidence: true }).selectedCause === "B"],
   ["bound_final_erasure_comparison_selects_C", () => adjudicateThreeComponentSmokeFailure({ ...fixture(), finalErasureComparisonEvidence: true }).selectedCause === "C"],
-  ["fixed_parent_namespace_is_created_before_fresh_run_directory", () => { const source = fs.readFileSync(path.resolve(process.cwd(), "scripts/run-stage4-three-component-smoke-failure-boundary-adjudication.mjs"), "utf8"); return source.indexOf("fs.mkdirSync(path.dirname(output), { recursive: true })") < source.indexOf("fs.mkdirSync(output, { recursive: false })") }],
+  ["fixed_parent_namespace_is_created_before_fresh_run_directory", () => {
+    const source = fs.readFileSync(path.resolve(process.cwd(), "scripts/run-stage4-three-component-smoke-failure-boundary-adjudication.mjs"), "utf8")
+    const parentIndex = source.indexOf("fs.mkdirSync(path.dirname(output), { recursive: true })")
+    return parentIndex >= 0 && parentIndex < source.indexOf("fs.mkdirSync(output, { recursive: false })")
+  }],
 ]
 const negative = [
   ["broken_predecessor_hash_cannot_select_A", () => { const value = fixture(); value.manifests[1].predecessorConsumption.outputIdentitySha256 = "wrong"; return adjudicateThreeComponentSmokeFailure(value).selectedCause !== "A" }],

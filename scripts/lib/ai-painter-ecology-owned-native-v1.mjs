@@ -11,7 +11,7 @@ import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { createNativeOwnerCommand, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
-import { inside, read, json, bind, write, sha, withOutputBudget, directoryBytes } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
+import { inside, read, json, bind, write, sha, withOutputBudget, directoryBytes, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
 import { validatePlan } from "./ai-painter-ecology-managed-package-chain-v1.mjs"
 const SELF=fileURLToPath(import.meta.url),STREAM=8*1024*1024
 const PROOF_BYTES=65536,OUTER_TERMINAL_BYTES=65536
@@ -55,52 +55,8 @@ export function validateNativeReceipt({proof,ownerPid,bindingBase64,ownerClosed,
 }
 export function cleanupForCurrentCall(error,lastReceipt){return Object.hasOwn(error,"ownedReceipt")?error.ownedReceipt?.cleanupConfirmed===true:lastReceipt?.cleanupConfirmed===true}
 
-function nativeEvidenceNamespace(root,outputRoot,currentScope){
-  const logical=outputRoot+"/native-evidence-root.json",file=inside(root,logical)
-  const key=sha(outputRoot).slice(0,32),namespace=[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
-  const expectedRoot=`.runtime/ai-painter/owned-worker-guards/${namespace}`
-  if(!fs.existsSync(file)){
-    const siblings=fs.readdirSync(inside(root,outputRoot)).filter(name=>name.startsWith("owned-")&&outputRoot+"/"+name!==currentScope)
-    assert.equal(siblings.length,0,"previous call exists but namespace pointer is missing")
-    const nativeEvidenceRoot=expectedRoot
-    assert.equal(fs.existsSync(inside(root,nativeEvidenceRoot)),false,"existing namespace cannot be silently replaced")
-    fs.mkdirSync(inside(root,nativeEvidenceRoot),{recursive:false})
-    const value={schema:"detail-weight-native-evidence-root-v1",outputRoot,nativeEvidenceRoot}
-    write(root,nativeEvidenceRoot+"/binding.json",value);write(root,logical,value)
-  }
-  const binding=bind(root,logical),value=json(root,binding)
-  assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
-  assert.equal(value.schema,"detail-weight-native-evidence-root-v1");assert.equal(value.outputRoot,outputRoot)
-  assert.equal(value.nativeEvidenceRoot,expectedRoot,"namespace identity must derive from this Run outputRoot")
-  assert.match(value.nativeEvidenceRoot,/^\.runtime\/ai-painter\/owned-worker-guards\/[a-f0-9-]{36}$/u)
-  assert.deepEqual(read(root,bind(root,value.nativeEvidenceRoot+"/binding.json")),read(root,binding))
-  return value.nativeEvidenceRoot
-}
-export function nativeAccountingRoots(root,outputRoot,nativeEvidenceRoot,cpuAccountingRoot=null,phase="cpu"){
-  const roots=cpuAccountingRoot?[cpuAccountingRoot]:phase==="review"?[outputRoot,outputRoot.replace(/-owned$/u,"")]:[outputRoot]
-  const namespaces=new Set(nativeEvidenceRoot?[nativeEvidenceRoot]:[])
-  if(cpuAccountingRoot){
-    assert.ok(outputRoot.startsWith(cpuAccountingRoot+"/"),"CPU output must belong to its accounting task")
-    // Only this explicitly bound CPU task is inspected, never historical GPU
-    // directories or alternative current execution registries.
-    const visit=logical=>{const entries=fs.readdirSync(inside(root,logical),{withFileTypes:true})
-      if(entries.some(entry=>entry.isDirectory()&&entry.name.startsWith("owned-cpu-")))assert.ok(entries.some(entry=>entry.isFile()&&entry.name==="native-evidence-root.json"),"prior CPU owned call is missing its namespace pointer")
-      for(const entry of entries){
-      const child=logical+"/"+entry.name;assert.equal(fs.lstatSync(inside(root,child)).isSymbolicLink(),false,"output junction prohibited")
-      if(entry.isDirectory())visit(child)
-      else if(entry.isFile()&&entry.name==="native-evidence-root.json"){
-        const value=json(root,bind(root,child)),runRoot=logical,key=sha(runRoot).slice(0,32)
-        const expected=".runtime/ai-painter/owned-worker-guards/"+[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
-        assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
-        assert.equal(value.schema,"detail-weight-native-evidence-root-v1");assert.equal(value.outputRoot,runRoot);assert.equal(value.nativeEvidenceRoot,expected,"CPU namespace must derive from its Run")
-        assert.deepEqual(read(root,bind(root,child)),read(root,bind(root,expected+"/binding.json")))
-        namespaces.add(expected);assert.ok(namespaces.size<=31,"CPU namespace bound exceeded")
-      }
-    }}
-    if(fs.existsSync(inside(root,cpuAccountingRoot)))visit(cpuAccountingRoot)
-  }
-  return [...new Set([...roots,...namespaces])]
-}
+const nativeEvidenceNamespace=createNativeEvidenceNamespace({schema:"detail-weight-native-evidence-root-v1",inside,sha,write,bind,json,read})
+export const nativeAccountingRoots=createNativeAccountingRoots({schema:"detail-weight-native-evidence-root-v1",inside,json,bind,sha,read})
 export async function withNativeReceiptBudget(root,receipt,action,files=[]){
   assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
   const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)

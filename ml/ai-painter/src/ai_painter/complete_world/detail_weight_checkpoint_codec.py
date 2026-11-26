@@ -20,8 +20,8 @@ _KEYS = {"schema", "capability", "architecture", "numericRule", "bindings", "gra
 
 def frozen_training_config():
     # Use the actual immutable execution plan rather than a second configuration.
-    from painter_stage4_appearance_regime_probe import core
-    return deepcopy(core.TRAINING)
+    from painter_stage4_v21_full_train_exposure_probe import TRAINING
+    return deepcopy(TRAINING)
 
 
 def _counts(counts):

@@ -1,6 +1,7 @@
+import { stageAiConsoleControlModules } from "./lib/stage-ai-console-control-modules.mjs"
 import { readAiConsoleControlSource } from "./lib/ai-console-control-source-reader.mjs"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -41,18 +42,15 @@ let capabilityModule
 let reviewModule
 let runtimeModule
 try {
-  const capabilityTarget = path.join(moduleRoot, "capability-lifecycle-store.ts")
-  const reviewTarget = path.join(moduleRoot, "review-adjudication-store.ts")
-  const runtimeTarget = path.join(moduleRoot, "runtime-release-registry-store.ts")
-  writeFileSync(capabilityTarget, readFileSync(path.join(sourceRoot, "capability-lifecycle-store.ts"), "utf8"), "utf8")
-  writeFileSync(reviewTarget, readFileSync(path.join(sourceRoot, "review-adjudication-store.ts"), "utf8"), "utf8")
-  const runtimeSource = readFileSync(storeSourcePath, "utf8")
-    .replace('from "./capability-lifecycle-store"', 'from "./capability-lifecycle-store.ts"')
-    .replace('from "./review-adjudication-store"', 'from "./review-adjudication-store.ts"')
-  writeFileSync(runtimeTarget, runtimeSource, "utf8")
-  capabilityModule = await import(pathToFileURL(capabilityTarget).href)
-  reviewModule = await import(pathToFileURL(reviewTarget).href)
-  runtimeModule = await import(pathToFileURL(runtimeTarget).href)
+  stageAiConsoleControlModules(sourceRoot, moduleRoot, [
+    "capability-lifecycle-contract",
+    "capability-lifecycle-store",
+    "review-adjudication-store",
+    "runtime-release-registry-store",
+  ])
+  capabilityModule = await import(pathToFileURL(path.join(moduleRoot, "capability-lifecycle-store.ts")).href)
+  reviewModule = await import(pathToFileURL(path.join(moduleRoot, "review-adjudication-store.ts")).href)
+  runtimeModule = await import(pathToFileURL(path.join(moduleRoot, "runtime-release-registry-store.ts")).href)
 } catch (error) {
   failures.push(`runtime_release_module_load_failed:${error instanceof Error ? error.message : String(error)}`)
 }

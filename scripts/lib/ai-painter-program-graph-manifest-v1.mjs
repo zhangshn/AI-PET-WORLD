@@ -9,7 +9,8 @@ import { createJavascriptLoaderClassifier } from "./javascript-loader-bindings.m
 
 import {
   bindProjectFile,
-  readJsonObject,
+  readBoundProjectFile,
+  readBoundProjectJson,
   resolveProjectPath,
 } from "./ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
 
@@ -162,12 +163,8 @@ export function buildAiPainterProgramGraphManifest({
     const logicalPath = pending.shift();
     if (processed.has(logicalPath)) continue;
     processed.add(logicalPath);
-    const absolute = resolveProjectPath(root, logicalPath, {
-      mustExist: true,
-      kind: "file",
-    });
     const language = languageFor(logicalPath);
-    const binding = bindProjectFile(root, logicalPath);
+    const { bytes, binding } = readBoundProjectFile(root, logicalPath);
     nodes.set(logicalPath, {
       path: binding.path,
       sha256: binding.sha256,
@@ -176,7 +173,7 @@ export function buildAiPainterProgramGraphManifest({
       importedBy: new Set(),
     });
     if (language === "json") continue;
-    const source = fs.readFileSync(absolute, "utf8").replace(/^\uFEFF/u, "");
+    const source = bytes.toString("utf8").replace(/^\uFEFF/u, "");
     const imports = language === "python"
       ? parsePythonImports(source, logicalPath, root)
       : language === "typescript" ? parseTypescriptImports(source, logicalPath)
@@ -236,6 +233,10 @@ export function buildAiPainterProgramGraphManifest({
     `declared non-literal dynamic dispatch is absent: ${declaration.importer.path}`);
   }
 
+  for (const declared of [...roots, ...successors, ...dispatches.flatMap(item => [item.importer, ...item.targets])]) {
+    assert.equal(nodes.get(declared.path)?.sha256, declared.sha256,
+      `program graph source changed during collection: ${declared.path}`);
+  }
   const files = [...nodes.values()].map((value) => ({
     role: [...(rootByPath.get(value.path) ?? [])].sort()[0]
       ?? "transitive_dependency",
@@ -278,10 +279,8 @@ export function validateAiPainterProgramGraphManifest({
 } = {}) {
   assert.ok(manifestBinding?.path && manifestBinding?.sha256,
     "program graph manifest binding is missing");
-  const rebound = bindProjectFile(projectRoot,
+  const { value: manifest, binding: rebound } = readBoundProjectJson(projectRoot,
     manifestBinding.path, manifestBinding.sha256);
-  const manifest = readJsonObject(resolveProjectPath(projectRoot,
-    rebound.path, { mustExist: true, kind: "file" }));
   assert.equal(manifest.schemaVersion, AI_PAINTER_PROGRAM_GRAPH_SCHEMA,
     "program graph manifest schema mismatch");
   const requiredGraphId = graphId ?? expectedGraphId;
@@ -326,6 +325,8 @@ function stage4V2GraphDefinition({ graphId, programLineage }) {
   const entrypoints = Object.entries(programLineage).map(([role, binding]) => ({
     role,
     path: binding?.path,
+    sha256: binding?.sha256,
+    byteSize: binding?.byteSize,
   }));
   return {
     graphId,
@@ -412,7 +413,10 @@ function normalizeRoots(root, entries, label) {
     assert.equal(roles.has(entry.role), false,
       `program graph ${label} role is duplicated: ${entry.role}`);
     roles.add(entry.role);
-    const binding = bindProjectFile(root, normalizeLogicalPath(root, entry.path));
+    const binding = bindProjectFile(root, normalizeLogicalPath(root, entry.path), entry.sha256);
+    if (entry.byteSize !== undefined) {
+      assert.equal(binding.byteSize, entry.byteSize, `program graph ${label} byte size mismatch: ${binding.path}`);
+    }
     const language = entry.language ?? languageFor(binding.path);
     assert.equal(language, languageFor(binding.path),
       `program graph ${label} language mismatch: ${binding.path}`);

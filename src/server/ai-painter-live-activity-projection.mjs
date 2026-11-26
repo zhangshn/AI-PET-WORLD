@@ -5,17 +5,17 @@ export function selectLiveActivityState(input) {
     input.processTableClaimsExecution ||
     (input.heartbeatClaimsExecution &&
       !input.heartbeatStale &&
-      input.childAlive);
+      input.childAlive === true && input.controllerAlive === true);
   const stalled =
     input.heartbeatClaimsExecution &&
     !input.processTableClaimsExecution &&
-    (input.heartbeatStale || !input.childAlive || !input.controllerAlive);
+    (input.heartbeatStale || input.childAlive === false || input.controllerAlive === false);
 
   if (stalled) {
     return {
       actor: "local_program",
       lifecycle: "stalled",
-      localAiProcessActive: false,
+      localAiProcessActive: input.processTableClaimsExecution === null ? null : false,
       stalled: true,
     };
   }
@@ -35,7 +35,7 @@ export function selectLiveActivityState(input) {
     return {
       actor: "owner",
       lifecycle: "waiting_authorization",
-      localAiProcessActive: false,
+      localAiProcessActive: input.processTableClaimsExecution === null ? null : false,
       stalled: false,
     };
   }
@@ -43,7 +43,7 @@ export function selectLiveActivityState(input) {
     return {
       actor: "local_program",
       lifecycle: "failed",
-      localAiProcessActive: false,
+      localAiProcessActive: input.processTableClaimsExecution === null ? null : false,
       stalled: false,
     };
   }
@@ -51,7 +51,16 @@ export function selectLiveActivityState(input) {
     return {
       actor: "local_program",
       lifecycle: "completed",
-      localAiProcessActive: false,
+      localAiProcessActive: input.processTableClaimsExecution === null ? null : false,
+      stalled: false,
+    };
+  }
+  if (input.processTableClaimsExecution === null ||
+      (input.heartbeatClaimsExecution && (input.childAlive === null || input.controllerAlive === null))) {
+    return {
+      actor: "unknown",
+      lifecycle: "unknown_or_stale",
+      localAiProcessActive: null,
       stalled: false,
     };
   }

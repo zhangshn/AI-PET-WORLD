@@ -1,8 +1,8 @@
 import json
-from hashlib import sha256
 from pathlib import Path
 
 from .layout import DatasetLayout
+from .splits import split_sample_ids
 
 
 def build_dataset_indexes(dataset_root: Path, validation_ratio: float = 0.1) -> dict[str, int]:
@@ -14,17 +14,8 @@ def build_dataset_indexes(dataset_root: Path, validation_ratio: float = 0.1) -> 
         path for path in sorted(layout.module_d_accepted.glob("scene/world/*/metadata.json"))
         if _is_eligible(path, layout)
     ]
-    train: list[str] = []
-    validation: list[str] = []
-    threshold = round(validation_ratio * 10_000)
-    for path in manifests:
-        sample_id = json.loads(path.read_text(encoding="utf-8"))["sampleId"]
-        bucket = int(sha256(sample_id.encode("utf-8")).hexdigest()[:8], 16) % 10_000
-        (validation if bucket < threshold else train).append(sample_id)
-    if len(train) + len(validation) >= 2 and not validation:
-        validation.append(train.pop(_stable_validation_index(train)))
-    if len(train) + len(validation) >= 2 and not train:
-        train.append(validation.pop())
+    sample_ids = (json.loads(path.read_text(encoding="utf-8"))["sampleId"] for path in manifests)
+    train, validation = split_sample_ids(sample_ids, validation_ratio)
     _write_index(layout.indexes / "train.json", "train", train)
     _write_index(layout.indexes / "validation.json", "validation", validation)
     summary = {
@@ -52,13 +43,6 @@ def _is_eligible(path: Path, layout: DatasetLayout) -> bool:
         and data.get("judge", {}).get("status") == "passed"
         and isinstance(sample_id, str)
         and not (layout.quarantine / sample_id).exists()
-    )
-
-
-def _stable_validation_index(sample_ids: list[str]) -> int:
-    return min(
-        range(len(sample_ids)),
-        key=lambda index: sha256(sample_ids[index].encode("utf-8")).hexdigest(),
     )
 
 

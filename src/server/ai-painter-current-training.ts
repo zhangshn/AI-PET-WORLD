@@ -1,21 +1,18 @@
-import { createTrainingStageHistoryReader, type CurrentTrainingSource } from "@/server/ai-painter-training-stage-history";
+import { createDashboardEvidenceReader, createDashboardTrainingSources } from "@/server/ai-painter-training-sources";
+import { createTrainingStageHistoryReader } from "@/server/ai-painter-training-stage-history";
 import { createValidationHistoryReader } from "@/server/ai-painter-training-validation-history";
-import { projectCurrentExecutionActivity, projectPostDecodeFormalExecutionActivity, projectFormalTrainingStatusEvidence, type PostDecodeFormalExecutionProjection, type LocalProcessEvidence } from "@/server/ai-painter-training-activity-projection";
+import { projectCurrentExecutionActivity, projectPostDecodeFormalExecutionActivity, projectFormalTrainingStatusEvidence, type PostDecodeFormalExecutionProjection } from "@/server/ai-painter-training-activity-projection";
 import {
-  classifyBoundActiveTrainingProgress,
   countSplits, sameCounts, formatSplits,
   object, arrayObjects, text, readableHumanText, number, strings,
   type JsonObject,
 } from "@/server/ai-painter-training-progress-projection";
 export { classifyBoundActiveTrainingProgress, adaptV24TrainingProgress } from "@/server/ai-painter-training-progress-projection";
-import { readGpu, readHardware } from "@/server/ai-painter-training-hardware";
+import { readGpu, readHardware, readRelevantLocalProcesses } from "@/server/ai-painter-training-hardware";
 import {runtimeWorkingDirectory,resolveRuntimePath} from '../../scripts/lib/runtime-working-directory.mjs'
-import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 
 import path from "node:path";
-import { promisify } from "node:util";
 import type {
   CurrentTrainingDashboardSnapshot,
   AiPainterTaskCapsule,
@@ -30,12 +27,7 @@ import {
 import { selectAuthoritativeTrainingEvidence } from "@/server/ai-painter-training-status-projection.mjs";
 import { readCurrentExecutionRegistry } from "@/server/ai-painter-current-execution-registry.mjs";
 
-const execFileAsync = promisify(execFile);
 const root = runtimeWorkingDirectory();
-type CurrentExecutionRegistrySnapshot = Awaited<
-  ReturnType<typeof readCurrentExecutionRegistry>
->;
-
 const configPath =
   "ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json";
 const datasetPointerPath =
@@ -57,17 +49,6 @@ const expectedSplits = {
   challenge: 4,
   regression: 4,
 };
-const readStrictValidationBatches = createValidationHistoryReader({
-  readJson,
-  sha256,
-  listDirectories: (relativePath) => readdir(resolveInsideRoot(relativePath), { withFileTypes: true }),
-});
-
-const readTrainingStages = createTrainingStageHistoryReader({
-  discoverCurrentTrainingSources, readJson, sha256, expectedSplits,
-  listDirectory: (absolutePath) => readdir(absolutePath, { withFileTypes: true }),
-});
-
 const cacheTtlMs = 2_500;
 
 let cached: {
@@ -92,6 +73,24 @@ export function readCurrentTrainingDashboard() {
 }
 
 async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
+  const evidence = createDashboardEvidenceReader(name => readFile(resolveInsideRoot(name)));
+  const { readJson, sha256 } = evidence;
+  const readStrictValidationBatches = createValidationHistoryReader({
+    readJson,
+    sha256,
+    listDirectories: (relativePath) => readdir(resolveInsideRoot(relativePath), { withFileTypes: true }),
+  });
+
+  const {discoverCurrentTrainingSources, readActiveDirectCleanLatentStage0Execution} = createDashboardTrainingSources({
+    readJson, resolveInsideRoot,
+    hasTrainingOutput: name => stat(resolveInsideRoot(name)).then(info => info.isDirectory()).catch(() => false),
+  });
+
+  const readTrainingStages = createTrainingStageHistoryReader({
+    discoverCurrentTrainingSources, readJson, sha256, expectedSplits,
+    listDirectory: (absolutePath) => readdir(absolutePath, { withFileTypes: true }),
+  });
+
   const [
     config,
     datasetPointer,
@@ -114,7 +113,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     readGpu(),
     readHardware(),
     readTrainingProcessLedger(),
-    readAuthorization(),
+    readAuthorization(evidence),
     readJson(migrationRegistryPath),
     readJson(validationReconciliationPointerPath),
     readJson(fullTrainingFinalizationPath),
@@ -142,13 +141,12 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
       requiredBoundarySides: [],
     },
   } satisfies AiPainterTaskCapsule;
-  const activeDirectCleanLatentExecution = currentRegistry.ok
-    ? await readActiveDirectCleanLatentStage0Execution(currentRegistry.registry)
+  const latestVerifiedExecution = currentRegistry.ok
+    ? currentRegistry.latestTrainingExecution as PostDecodeFormalExecutionProjection | null
     : null;
-  const postDecodeFormalExecution = currentRegistry.ok
-    ? activeDirectCleanLatentExecution ??
-      (currentRegistry.latestTrainingExecution as PostDecodeFormalExecutionProjection | null)
-    : null;
+  const activeExecution = await readActiveDirectCleanLatentStage0Execution(currentRegistry);
+  const postDecodeFormalExecution = activeExecution && activeExecution.runId !== latestVerifiedExecution?.runId
+    ? activeExecution : latestVerifiedExecution;
   const validationReconciliationPath =
     text(validationReconciliationPointer?.reportPath) ?? "";
   const validationReconciliation = validationReconciliationPath
@@ -256,14 +254,17 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     currentControlStatus === "running" || currentControlStatus === "training";
   const stages = rawStages.map((stage) =>
     !hasActiveTraining &&
-    localProcesses.length === 0 &&
+    (localProcesses === null || localProcesses.length === 0) &&
     (stage.status === "running" || stage.status === "starting")
       ? {
           ...stage,
-          status: "stale_historical_record_no_active_process",
+          status: localProcesses === null
+            ? "historical_record_process_observation_unavailable"
+            : "stale_historical_record_no_active_process",
           verdict: "quarantined" as const,
-          error:
-            "历史记录未形成终态，但当前不存在对应训练进程；不得投影为当前运行任务。",
+          error: localProcesses === null
+            ? "历史记录缺少终态，当前进程表读取失败或不受支持。"
+            : "历史记录未形成终态，但当前不存在对应训练进程；不得投影为当前运行任务。",
         }
       : stage,
   );
@@ -350,7 +351,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
           ...activeTaskIdentity,
           trainingChainId: runtimeStatus.heartbeat?.activeTaskId ?? null,
         },
-        valid: currentRegistry.ok && activity.lifecycle === "running" && !activity.stalled && activity.process.childAlive,
+        valid: currentRegistry.ok && activity.lifecycle === "running" && !activity.stalled && activity.process.childAlive === true,
       },
       {
         code: "resource_blocked",
@@ -764,126 +765,6 @@ function buildUnknownRegistryTaskCapsule(
   };
 }
 
-async function readRelevantLocalProcesses(): Promise<LocalProcessEvidence[]> {
-  if (process.platform !== "win32") return [];
-  const command = [
-    "$rows = Get-CimInstance Win32_Process | Where-Object {",
-    "  $_.Name -in @('python.exe','pythonw.exe','node.exe','cmd.exe') -and",
-    "  $_.CommandLine -match '(train_ai_assisted|run-ai-assisted-v7|run-ai-painter-stage4|run:ai-assisted|post-training-validation|strict-revalidation|single-sample-overfit|ai-painter-training-controller)' -and",
-    "  $_.CommandLine -notmatch '(check-ai-painter|check:ai-painter)'",
-    "} | Select-Object @{Name='pid';Expression={$_.ProcessId}}, @{Name='parentPid';Expression={$_.ParentProcessId}}, @{Name='name';Expression={$_.Name}}, @{Name='startedAtUtc';Expression={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, @{Name='commandLine';Expression={$_.CommandLine}}",
-    "@($rows) | ConvertTo-Json -Compress",
-  ].join("\n");
-  try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", command],
-      { timeout: 4_000, windowsHide: true, maxBuffer: 512 * 1024 },
-    );
-    const parsed = JSON.parse(stdout || "[]") as unknown;
-    return (Array.isArray(parsed) ? parsed : [parsed])
-      .map((value) => object(value))
-      .filter((value): value is JsonObject => Boolean(value))
-      .map((value) => {
-        const commandLine = text(value.commandLine) ?? "";
-        const commandIdentity: LocalProcessEvidence["commandIdentity"] =
-          /train_ai_assisted|full-training|single-sample-overfit/i.test(
-            commandLine,
-          )
-            ? "model_training"
-            : /infer|generate/i.test(commandLine)
-              ? "model_inference"
-              : /validation|revalidation|review/i.test(commandLine)
-                ? "validation"
-                : /dataset|package/i.test(commandLine)
-                  ? "dataset_build"
-                  : "training_controller";
-        return {
-          pid: number(value.pid) ?? 0,
-          parentPid: number(value.parentPid),
-          name: text(value.name) ?? "unknown",
-          startedAtUtc: text(value.startedAtUtc),
-          commandIdentity,
-        };
-      })
-      .filter((value) => value.pid > 0)
-      .sort((left, right) => {
-        const priority = (value: LocalProcessEvidence) =>
-          value.commandIdentity === "model_training" ||
-          value.commandIdentity === "model_inference"
-            ? 0
-            : 1;
-        return priority(left) - priority(right) || left.pid - right.pid;
-      });
-  } catch {
-    return [];
-  }
-}
-
-async function readActiveDirectCleanLatentStage0Execution(
-  registry: JsonObject,
-): Promise<PostDecodeFormalExecutionProjection | null> {
-  if (
-    text(registry.capabilityVersion) !==
-      "stage4-direct-condition-clean-latent-generator-change-candidate-v1" ||
-    text(registry.taskId) !== "compile_direct_condition_clean_latent_stage0"
-  )
-    return null;
-  const relativeRoot =
-    ".runtime/ai-painter/stage4-direct-clean-latent-formal-stage0";
-  const entries = await readdir(resolveInsideRoot(relativeRoot), {
-    withFileTypes: true,
-  }).catch(() => []);
-  const candidates: PostDecodeFormalExecutionProjection[] = [];
-  for (const entry of entries) {
-    if (
-      !entry.isDirectory() ||
-      !entry.name.startsWith("stage4-direct-clean-latent-stage0-")
-    )
-      continue;
-    const runRoot = `${relativeRoot}/${entry.name}`;
-    const statePath = `${runRoot}/execution-state.json`;
-    const state = await readJson(statePath);
-    if (
-      !state ||
-      text(state.status) !== "running" ||
-      text(state.runId) !== entry.name ||
-      text(state.capabilityVersion) !== text(registry.capabilityVersion)
-    )
-      continue;
-    const terminalPath = `${runRoot}/phase-terminal.json`;
-    const reviewPath = `${runRoot}/machine-review.json`;
-    const reviewProgressPath = `${runRoot}/review-progress.json`;
-    const progressPath = `${runRoot}/training-output/progress.json`;
-    const [terminal, review, reviewProgress, progress] = await Promise.all([
-      readJson(terminalPath),
-      readJson(reviewPath),
-      readJson(reviewProgressPath),
-      readJson(progressPath),
-    ]);
-    candidates.push({
-      runId: entry.name,
-      statePath,
-      state,
-      terminalPath,
-      terminal,
-      reviewPath,
-      review,
-      reviewProgressPath,
-      reviewProgress,
-      progressPath,
-      progress,
-      occurredAtUtc:
-        text(state.updatedAtUtc) ??
-        text(progress?.updatedAtUtc) ??
-        text(state.startedAtUtc),
-    });
-  }
-  if (candidates.length > 1)
-    throw new Error("multiple_active_direct_clean_latent_stage0_executions");
-  return candidates[0] ?? null;
-}
-
 function projectRelativePath(value: string) {
   const relative = path.relative(root, value);
   return relative && !relative.startsWith("..")
@@ -891,106 +772,7 @@ function projectRelativePath(value: string) {
     : value;
 }
 
-/**
- * The dashboard is a projection of the single current-execution registry. It
- * never scans historical directories to choose the current Run. Active work is
- * bound from the verified registry lock; the latest terminal remains a
- * separate read-only source for historical continuity.
- */
-async function discoverCurrentTrainingSources(
-  registry: CurrentExecutionRegistrySnapshot,
-): Promise<CurrentTrainingSource[]> {
-  if (!registry.ok) return [];
-  const sources = new Map<string, CurrentTrainingSource>();
-  const activeProbe = classifyBoundActiveTrainingProgress(
-    registry.registry,
-    null,
-  );
-  if (activeProbe.source) {
-    const activeProgress = await readJson(activeProbe.source.progressPath);
-    const active = classifyBoundActiveTrainingProgress(
-      registry.registry,
-      activeProgress,
-    );
-    if (active.status === "connected" && active.source) {
-      const relativeRoot = path.posix.dirname(active.source.outputRoot);
-      sources.set(`active:${active.source.outputRoot}`, {
-        absoluteRoot: resolveInsideRoot(relativeRoot),
-        relativeRoot,
-        runId: active.source.runId,
-        packageId: active.source.packageId,
-        artifactDirectory: null,
-        role: "active",
-      });
-    }
-  }
-  const latest = object(registry.registry.latestTrainingTerminal);
-  const evidence = object(latest?.evidence);
-  const evidencePaths = [
-    text(latest?.path),
-    ...Object.values(evidence ?? {}).flatMap((value) => {
-      const item = object(value);
-      return item ? [text(item.path)] : [];
-    }),
-  ].filter((value): value is string => Boolean(value));
-  for (const evidencePath of evidencePaths) {
-    const source = await resolveTrainingSourceFromEvidencePath(evidencePath);
-    if (source)
-      sources.set(`latest:${source.relativeRoot}/${source.runId}`, source);
-  }
-  return [...sources.values()];
-}
-
-async function resolveTrainingSourceFromEvidencePath(
-  relativeEvidencePath: string,
-): Promise<CurrentTrainingSource | null> {
-  const normalized = relativeEvidencePath.replaceAll("\\", "/");
-  if (
-    !normalized ||
-    normalized.startsWith("/") ||
-    normalized.split("/").some((segment) => segment === "..")
-  )
-    return null;
-  let candidate = path.dirname(resolveInsideRoot(normalized));
-  const projectRoot = resolveRuntimePath(root);
-  while (
-    candidate === projectRoot ||
-    candidate.startsWith(`${projectRoot}${path.sep}`)
-  ) {
-    const artifactDirectory = path.join(candidate, "training-output");
-    const artifactEntries = await readdir(artifactDirectory, {
-      withFileTypes: true,
-    }).catch(() => null);
-    if (artifactEntries !== null) {
-      const runRoot = candidate;
-      const parentRoot = path.dirname(runRoot);
-      const relativeRoot = projectRelativePath(parentRoot);
-      const runId = path.basename(runRoot);
-      if (
-        runId &&
-        relativeRoot &&
-        !relativeRoot.startsWith("..") &&
-        relativeRoot !== runId
-      ) {
-        return {
-          absoluteRoot: parentRoot,
-          relativeRoot,
-          runId,
-          packageId: null,
-          artifactDirectory: "training-output",
-          role: "latest",
-        };
-      }
-      return null;
-    }
-    const parent = path.dirname(candidate);
-    if (parent === candidate) break;
-    candidate = parent;
-  }
-  return null;
-}
-
-async function readAuthorization() {
+async function readAuthorization({ readJson, sha256 }: ReturnType<typeof createDashboardEvidenceReader>) {
   const pointer = await readJson(ownerActionRequestPointerPath);
   const pointerRequestPath = text(pointer?.runPath);
   const requestCandidates: Array<{ path: string; request: JsonObject }> = [];
@@ -1141,26 +923,6 @@ function selectLatestRepairedStages(stages: TrainingStageDetail[]) {
     if (latest) selected.push(latest);
   }
   return selected;
-}
-
-async function readJson(relativePath: string): Promise<JsonObject | null> {
-  try {
-    return JSON.parse(
-      await readFile(resolveInsideRoot(relativePath), "utf8"),
-    ) as JsonObject;
-  } catch {
-    return null;
-  }
-}
-
-async function sha256(relativePath: string) {
-  try {
-    return createHash("sha256")
-      .update(await readFile(resolveInsideRoot(relativePath)))
-      .digest("hex");
-  } catch {
-    return null;
-  }
 }
 
 function resolveInsideRoot(relativePath: string) {

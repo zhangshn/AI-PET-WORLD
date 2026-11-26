@@ -1,9 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import { createRequire } from 'node:module'
-import ts from 'typescript'
+import { createHash } from 'node:crypto'
+import { createLocalBackupComponentLoader } from './helpers/local-backup-component-loader.mjs'
 import React from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import { createDocumentReader } from '../../src/server/local-backup/document-reader.mjs'
@@ -35,8 +34,16 @@ test('all prior main designs remain precise source-index1 IDs and old hashes/unk
 })
 test('new registered source listing performs no directory discovery or retired/dictionary-body reads',()=>{const native=fs.readdirSync;fs.readdirSync=()=>{throw Error('unexpected discovery')};try{const p=query.list(new URLSearchParams({module:'ziwei'}));assert(p.records.every(r=>!r.relativePath.includes('ai-painter-progress')&&!r.relativePath.includes('FULL_DICTIONARY')))}finally{fs.readdirSync=native}})
 
-const require=createRequire(import.meta.url),cache=new Map()
-function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file);const out={};cache.set(file,out);new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText)(name=>{if(name.endsWith('.css'))return{__esModule:true,default:{}};if(name.startsWith('.')){const p=path.resolve(path.dirname(file),name);return load(p+(fs.existsSync(p+'.tsx')?'.tsx':'.ts'))}return require(name)},out);return out}
+const load = createLocalBackupComponentLoader(import.meta.url)
 const {selectBusinessMap,businessMapSection}=load('src/app/local-backup/business-map/business-map-binding.ts')
-test('business panorama selects only the one exact formal section; never first-main/fallback/duplicate',()=>{const p=query.list(new URLSearchParams({documentId:'docs-architecture',type:'mermaid',q:businessMapSection}));assert.equal(p.knownRecordCount,1);const d=selectBusinessMap(p.records,p.knownRecordCount,p.nextCursor);assert(d);assert.equal(d.section,'2.1 全业务线与子系统导航');assert.equal(query.detail(d.diagramId).documentVersion,'AI-PET-WORLD-ARCHITECTURE-1.19');assert.equal(selectBusinessMap([],0,null),null);assert.equal(selectBusinessMap([d,d],2,null),null);assert.equal(selectBusinessMap([{...d,section:'2. 业务架构图'}],1,null),null);assert.equal(selectBusinessMap([{...d,documentId:'foreign'}],1,null),null);assert.equal(selectBusinessMap([d],1,'more'),null)})
+test('business panorama selects only the one exact formal section; never first-main/fallback/duplicate',()=>{const p=query.list(new URLSearchParams({documentId:'docs-architecture',type:'mermaid',q:businessMapSection}));assert.equal(p.knownRecordCount,1);const d=selectBusinessMap(p.records,p.knownRecordCount,p.nextCursor);assert(d);assert.equal(d.section,'2.1 全业务线与子系统导航');
+ const sourceBytes=fs.readFileSync('docs/ARCHITECTURE.md')
+ const declarations=sourceBytes.toString('utf8').split(/\r?\n/).filter(line=>line.startsWith('文档版本：'))
+ assert.equal(declarations.length,1)
+ const declaredVersion=declarations[0].match(/^文档版本：`(AI-PET-WORLD-ARCHITECTURE-\d+\.\d+)`$/)?.[1]
+ assert(declaredVersion,'formal architecture version declaration is required')
+ const detail=query.detail(d.diagramId)
+ assert.equal(detail.documentVersion,declaredVersion)
+ assert.equal(detail.sourceDocumentSha256,createHash('sha256').update(sourceBytes).digest('hex'))
+ assert.equal(selectBusinessMap([],0,null),null);assert.equal(selectBusinessMap([d,d],2,null),null);assert.equal(selectBusinessMap([{...d,section:'2. 业务架构图'}],1,null),null);assert.equal(selectBusinessMap([{...d,documentId:'foreign'}],1,null),null);assert.equal(selectBusinessMap([d],1,'more'),null)})
 test('canvas provides keyboard-focusable bounded view controls and escapes text without executable SVG injection',()=>{const {DiagramCanvas}=load('src/app/local-backup/diagrams/diagram-canvas.tsx');const html=renderToStaticMarkup(React.createElement(DiagramCanvas,{title:'紫微结构'},React.createElement('pre',null,'<script>not executable</script>')));for(const text of ['缩小设计图','放大设计图','当前缩放比例','适配','还原 100%','全屏查看','tabindex="0"','Esc'])assert(html.includes(text));assert(html.includes('&lt;script&gt;'));assert(!html.includes('<script>'));assert.equal(architectureLevels.length,4);assert(architectureModules.some(m=>m.id==='ziwei'))})

@@ -1,3 +1,4 @@
+import {createPreparationFailureClassifier} from './lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
 // Existing closed-loop six-phase exports. No separate service or fixture CLI.
 import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';
 import {advanceCurrentExecutionRegistry,readCurrentExecutionRegistry} from '../src/server/ai-painter-current-execution-registry.mjs';
@@ -335,22 +336,7 @@ export function parsePreparationArguments(args){
  else{assert.match(values['--package'],/^\.runtime\/ai-painter\/autonomous-closed-loop-packages\/[a-z0-9][a-z0-9-]{7,127}\/package\.json$/u);assert.match(values['--sha256'],/^[a-f0-9]{64}$/u);}
  return {mode,values};
 }
-export function classifyPreparationFailure(error,stage){
- const reasons=new Map([
-  ['active execution refused','active_execution'],['concurrent active execution refused','active_execution'],['unknown or active guard refused','owned_guard'],
-  ['same live CPU call required','cpu_live_proof'],['same retained CPU call must confirm all fixture links removed','cpu_fixture_cleanup'],
-  ['GPU qualification cannot be consumed twice','qualification_consumed'],['consumed qualification cannot retry','qualification_consumed'],
-  ['consumed qualification without accepted result cannot retry','qualification_consumed'],['CPU preparation deadline','cpu_deadline'],
-  ['existing Run requires its exact registered preparation request','existing_run'],['existing model/CPU/consumed namespace refused','existing_run'],
-  ['source file ceiling','source_limit'],['unique source closure ceiling','source_limit'],
-  ...['key_missing','key_short','key_conflict','load_failed','root_mismatch','loader_source_mismatch','loader_version_mismatch','state_changed'].map(s=>['local_v2_deployment_'+s,'stable_configuration_'+s])
- ]);
- const ioCodes=new Set(['ENOENT','EACCES','EPERM','EBUSY','EEXIST','ETIMEDOUT','ENOSPC','EIO','OWNED_GUARD_BUSY']);
- const observed=boundedNativeFailureMetadata(error);
- const reason=reasons.get(error?.message)??(ioCodes.has(error?.code)?'io_'+error.code.toLowerCase():error?.code==='ERR_ASSERTION'?'contract_refused':observed.reason.replace(/[^a-z0-9]+/giu,'_').toLowerCase().slice(0,120));
- const type=['Error','AssertionError','TypeError','SyntaxError','RangeError'].includes(error?.name)?error.name:'Error';
- return {errorCode:'decode1_'+stage+'_'+reason,primaryError:{...observed,type,reason,code:ioCodes.has(error?.code)?error.code:observed.code},messageRecorded:observed.messageRecorded,rawStackRecorded:false};
-}
+export const classifyPreparationFailure = createPreparationFailureClassifier(boundedNativeFailureMetadata);
 export async function preservePreparationCliFailure({request,ready,error,root=process.cwd()}){
  const failure=classifyPreparationFailure(error,request?.mode==='qualify-only'?'qualification':request?.mode==='prepare-only'?'preparation':'arguments');
  const refused={schema:'ecology-terrain-detail-weight-quality-entry-refusal-v1',status:'failed_closed',...failure,automaticRetries:0};

@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
 import { enrichTrainingProcessLedgerEvent } from "./lib/ai-painter-training-ledger-event-analysis.mjs"
@@ -13,8 +13,6 @@ const compositorOutputRoot = path.resolve(
   process.argv[4] ?? ".runtime/game-map-runtime-compositor",
 )
 const outputRoot = path.resolve(process.argv[5] ?? runtimeFrameRoot)
-const compileOutputDir = path.resolve(".runtime/check-game-map-frame-composite-writer")
-const sourceDir = "src/world/game-map-frame"
 const approvedPackRoot = path.resolve(".runtime/game-map-approved-material-packs")
 let resolvedMaterialPackPathForReport = materialPackPathArg
 
@@ -185,41 +183,6 @@ async function writeBlockedLatestRuntimeFrame({
   })
 }
 
-function compileGameMapFrameModules() {
-  fs.rmSync(compileOutputDir, { recursive: true, force: true })
-  fs.mkdirSync(compileOutputDir, { recursive: true })
-
-  const sourceFiles = fs
-    .readdirSync(sourceDir)
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => `${sourceDir}/${file}`)
-
-  const compile = spawnSync(
-    process.execPath,
-    [
-      "node_modules/typescript/bin/tsc",
-      ...sourceFiles,
-      "--outDir",
-      compileOutputDir,
-      "--module",
-      "commonjs",
-      "--target",
-      "es2020",
-      "--moduleResolution",
-      "node",
-      "--skipLibCheck",
-      "--esModuleInterop",
-      "--strict",
-      "--noEmit",
-      "false",
-    ],
-    { stdio: "inherit" },
-  )
-
-  if (compile.status !== 0) {
-    throw new Error("game_map_frame_compile_failed")
-  }
-}
 
 function collectFiles(root, fileName) {
   if (!fs.existsSync(root)) return []
@@ -269,56 +232,56 @@ async function main() {
     return
   }
 
-  compileGameMapFrameModules()
-  const require = createRequire(import.meta.url)
-  const materialPackModule = require(
-    path.join(compileOutputDir, "game-map-approved-visual-unit-material-pack.js"),
-  )
-  const runtimeCompositorModule = require(
-    path.join(compileOutputDir, "game-map-runtime-compositor.js"),
-  )
-  const runtimeFrameFinalizerModule = require(
-    path.join(compileOutputDir, "game-map-runtime-frame-finalizer.js"),
-  )
-  const runtimeFrameStoreModule = require(
-    path.join(compileOutputDir, "game-map-runtime-frame-store.js"),
-  )
+  return withCompiledGameMapModules(async (compileOutputDir) => {
+    const require = createRequire(import.meta.url)
+    const materialPackModule = require(
+      path.join(compileOutputDir, "game-map-approved-visual-unit-material-pack.js"),
+    )
+    const runtimeCompositorModule = require(
+      path.join(compileOutputDir, "game-map-runtime-compositor.js"),
+    )
+    const runtimeFrameFinalizerModule = require(
+      path.join(compileOutputDir, "game-map-runtime-frame-finalizer.js"),
+    )
+    const runtimeFrameStoreModule = require(
+      path.join(compileOutputDir, "game-map-runtime-frame-store.js"),
+    )
 
-  const latestRecord = readJson(latestRuntimeFramePath)
-  const runtimeFrame = getRuntimeFrameFromLatestRecord(latestRecord)
-  if (!runtimeFrame?.composition) {
-    writeReport({
-      ok: false,
-      status: "blocked_runtime_frame_composition_missing",
-      latestRuntimeFramePath,
+    const latestRecord = readJson(latestRuntimeFramePath)
+    const runtimeFrame = getRuntimeFrameFromLatestRecord(latestRecord)
+    if (!runtimeFrame?.composition) {
+      writeReport({
+        ok: false,
+        status: "blocked_runtime_frame_composition_missing",
+        latestRuntimeFramePath,
+        materialPackPath,
+        outputRoot,
+        runtimeFrameId: runtimeFrame?.runtimeFrameId ?? null,
+        blockedReasons: ["runtime_frame_composition_missing"],
+        tags: ["game_map_composite_runtime_frame_write", "blocked"],
+      })
+      return
+    }
+
+    const packLoad = await materialPackModule.loadGameMapApprovedVisualUnitMaterialPack(
       materialPackPath,
-      outputRoot,
-      runtimeFrameId: runtimeFrame?.runtimeFrameId ?? null,
-      blockedReasons: ["runtime_frame_composition_missing"],
-      tags: ["game_map_composite_runtime_frame_write", "blocked"],
-    })
-    return
-  }
+    )
+    if (!packLoad.passed || !packLoad.pack) {
+      writeReport({
+        ok: false,
+        status: "blocked_material_pack_invalid",
+        latestRuntimeFramePath,
+        materialPackPath,
+        outputRoot,
+        blockedReasons: packLoad.blockedReasons,
+        tags: ["game_map_composite_runtime_frame_write", "blocked"],
+      })
+      return
+    }
 
-  const packLoad = await materialPackModule.loadGameMapApprovedVisualUnitMaterialPack(
-    materialPackPath,
-  )
-  if (!packLoad.passed || !packLoad.pack) {
-    writeReport({
-      ok: false,
-      status: "blocked_material_pack_invalid",
-      latestRuntimeFramePath,
-      materialPackPath,
-      outputRoot,
-      blockedReasons: packLoad.blockedReasons,
-      tags: ["game_map_composite_runtime_frame_write", "blocked"],
-    })
-    return
-  }
-
-  const materialBinding = materialPackModule.bindGameMapCompositeMaterialsFromPack({
-    manifest: runtimeFrame.composition,
-    pack: packLoad.pack,
+    const materialBinding = materialPackModule.bindGameMapCompositeMaterialsFromPack({
+      manifest: runtimeFrame.composition,
+      pack: packLoad.pack,
   })
   if (!materialBinding.passed || !materialBinding.manifest) {
     const blockedWrite = await writeBlockedLatestRuntimeFrame({
@@ -427,6 +390,7 @@ async function main() {
       writeResult.status === "written"
         ? ["game_map_composite_runtime_frame_write", "written", "world_page_ready"]
         : ["game_map_composite_runtime_frame_write", "blocked"],
+  })
   })
 }
 

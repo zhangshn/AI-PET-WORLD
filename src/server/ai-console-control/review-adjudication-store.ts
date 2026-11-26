@@ -1,3 +1,4 @@
+import { readWritableStoreVersion } from "./sqlite-store-version.mjs"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
 import path from "node:path"
@@ -213,6 +214,8 @@ export function executeAiConsoleReviewCommand(input: AiConsoleReviewCommandInput
   const errors: unknown[] = []
   let transactionActive = false
   try {
+    database.exec("BEGIN IMMEDIATE")
+    transactionActive = true
     const existingRow = database.prepare(`${receiptSelectSql} WHERE command_id = ?`).get(commandId)
     if (existingRow) {
       const receipt = receiptFromRow(existingRow)
@@ -220,7 +223,10 @@ export function executeAiConsoleReviewCommand(input: AiConsoleReviewCommandInput
       const event = receipt.eventId ? readEventById(database, receipt.eventId) : null
       const reviewContract = receipt.commandType === "register_review_contract" && receipt.targetIdentity ? readContractById(database, receipt.targetIdentity) : null
       const reviewResult = receipt.commandType === "register_machine_review_observation" && receipt.targetIdentity ? readResultById(database, receipt.targetIdentity) : null
-      return { receipt, reviewContract, reviewResult, event, replayed: true, httpStatus: 200 }
+      const replay: AiConsoleReviewCommandResult = { receipt, reviewContract, reviewResult, event, replayed: true, httpStatus: 200 }
+      database.exec("COMMIT")
+      transactionActive = false
+      return replay
     }
 
     const metadata = readAndVerifyMetadata(database)
@@ -318,8 +324,6 @@ export function executeAiConsoleReviewCommand(input: AiConsoleReviewCommandInput
       executorIdentity, previousCommandReceiptSha256: metadata.headCommandReceiptSha256,
     }
     const receipt = { ...unsignedReceipt, commandReceiptSha256: sha256Text(JSON.stringify(unsignedReceipt)) }
-    database.exec("BEGIN IMMEDIATE")
-    transactionActive = true
     if (event && input.commandType === "register_review_contract" && reviewContract) insertContract(database, reviewContract, creationContentBlob as Uint8Array)
     if (event && input.commandType === "register_machine_review_observation" && reviewResult) insertResult(database, reviewResult, creationContentBlob as Uint8Array)
     if (event) insertEvent(database, event)
@@ -405,7 +409,8 @@ function validateCommandInput(input: AiConsoleReviewCommandInput) {
 function openWritableStore(): DatabaseSync {
   const storePath = getStorePath(); mkdirSync(path.dirname(storePath), { recursive: true }); const database = new DatabaseSync(storePath)
   try {
-    database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")
+    const version = readWritableStoreVersion(database, "ai_console_review_sqlite_version_invalid")
+    database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL")
     database.exec(`
     CREATE TABLE IF NOT EXISTS metadata (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema_version TEXT NOT NULL, registry_identity TEXT NOT NULL, source_boundary TEXT NOT NULL, writer_identity TEXT NOT NULL, store_revision INTEGER NOT NULL CHECK (store_revision >= 0), registry_revision INTEGER NOT NULL CHECK (registry_revision >= 0), review_contract_count INTEGER NOT NULL CHECK (review_contract_count >= 0), review_result_count INTEGER NOT NULL CHECK (review_result_count >= 0), command_count INTEGER NOT NULL CHECK (command_count >= 0), event_count INTEGER NOT NULL CHECK (event_count >= 0), created_at_utc TEXT NOT NULL, updated_at_utc TEXT NOT NULL, head_event_record_sha256 TEXT, head_command_receipt_sha256 TEXT, metadata_sha256 TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS review_contracts (review_contract_id TEXT PRIMARY KEY, contract_sequence INTEGER NOT NULL UNIQUE CHECK (contract_sequence >= 1), capability_domain TEXT NOT NULL, reviewer_identity TEXT NOT NULL, reviewer_version TEXT NOT NULL, metric_definition_id TEXT NOT NULL, threshold_operator TEXT NOT NULL, threshold_value REAL NOT NULL, threshold_unit TEXT NOT NULL, evidence_requirement_id TEXT NOT NULL, failure_code TEXT NOT NULL, previous_review_contract_id TEXT, contract_status TEXT NOT NULL, command_id TEXT NOT NULL UNIQUE, registered_at_utc TEXT NOT NULL, creation_content_sha256 TEXT NOT NULL, creation_content_blob BLOB NOT NULL, review_contract_record_sha256 TEXT NOT NULL, FOREIGN KEY (previous_review_contract_id) REFERENCES review_contracts(review_contract_id));
@@ -417,7 +422,7 @@ function openWritableStore(): DatabaseSync {
     const count = Number((database.prepare("SELECT COUNT(*) AS count FROM metadata").get() as { count: number }).count)
     if (count === 0) insertInitialMetadata(database)
     if (count > 1) throw new Error("ai_console_review_metadata_cardinality_invalid")
-    database.exec("PRAGMA user_version = 1")
+    if (version === 0) database.exec("PRAGMA user_version = 1")
     return database
   } catch (error) {
     try { database.close() } catch (closeError) {
@@ -430,7 +435,7 @@ function insertInitialMetadata(database: DatabaseSync) {
   const createdAtUtc = new Date().toISOString()
   const unsigned: Omit<AiConsoleReviewAdjudicationMetadata, "metadataSha256"> = { schemaVersion, registryIdentity, sourceBoundary: "new_ai_console_only", writerIdentity, storeRevision: 0, registryRevision: 0, reviewContractCount: 0, reviewResultCount: 0, commandCount: 0, eventCount: 0, createdAtUtc, updatedAtUtc: createdAtUtc, headEventRecordSha256: null, headCommandReceiptSha256: null }
   const metadata = { ...unsigned, metadataSha256: sha256Text(JSON.stringify(unsigned)) }
-  database.prepare("INSERT INTO metadata VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(metadata.schemaVersion, metadata.registryIdentity, metadata.sourceBoundary, metadata.writerIdentity, metadata.storeRevision, metadata.registryRevision, metadata.reviewContractCount, metadata.reviewResultCount, metadata.commandCount, metadata.eventCount, metadata.createdAtUtc, metadata.updatedAtUtc, metadata.headEventRecordSha256, metadata.headCommandReceiptSha256, metadata.metadataSha256)
+  database.prepare("INSERT INTO metadata VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING").run(metadata.schemaVersion, metadata.registryIdentity, metadata.sourceBoundary, metadata.writerIdentity, metadata.storeRevision, metadata.registryRevision, metadata.reviewContractCount, metadata.reviewResultCount, metadata.commandCount, metadata.eventCount, metadata.createdAtUtc, metadata.updatedAtUtc, metadata.headEventRecordSha256, metadata.headCommandReceiptSha256, metadata.metadataSha256)
 }
 function insertContract(database: DatabaseSync, r: AiConsoleReviewContractRecord, blob: Uint8Array) { database.prepare("INSERT INTO review_contracts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(r.reviewContractId, r.contractSequence, r.capabilityDomain, r.reviewerIdentity, r.reviewerVersion, r.metricDefinitionId, r.thresholdOperator, r.thresholdValue, r.thresholdUnit, r.evidenceRequirementId, r.failureCode, r.previousReviewContractId, r.contractStatus, r.commandId, r.registeredAtUtc, r.creationContentSha256, blob, r.reviewContractRecordSha256) }
 function insertResult(database: DatabaseSync, r: AiConsoleMachineReviewResultRecord, blob: Uint8Array) { database.prepare("INSERT INTO review_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(r.reviewResultId, r.resultSequence, r.reviewRunId, r.validationInputIdentity, r.capabilityDomain, r.reviewContractId, r.reviewContractRecordSha256, r.reviewNodeId, r.reviewerIdentity, r.metricDefinitionId, r.metricValue, r.thresholdOperator, r.thresholdValue, r.thresholdUnit, r.reviewStatus, r.failureCode, r.affectedScope, r.evidenceTypeId, r.evidenceSha256, r.resultTerminalStatus, r.commandId, r.registeredAtUtc, r.creationContentSha256, blob, r.reviewResultRecordSha256) }

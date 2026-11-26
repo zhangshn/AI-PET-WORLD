@@ -1,8 +1,12 @@
+import type { HomeMapState, MapPlacement } from "@/world/map-state/home-map-state-schema"
 import type { TraceFact, TraceField } from "@/world/trace"
 import { clamp } from "@/shared/math/clamp"
 
+import type { IndexedPlacement } from "./space-grid-layout"
 import type {
   SpaceCell,
+  SpaceFamiliarityLevel,
+  SpaceTraceStrength,
   SpaceGrid,
   SpaceRegionKind,
   SpaceTraceInfluence,
@@ -31,46 +35,40 @@ export function buildTraceInfluenceForSpaceGrid(input: {
     }
   }
 
-  const traceInfluenceByCellId = input.spaceGrid.cells.reduce<
-    Record<string, SpaceTraceInfluence>
-  >((result, cell) => {
-    const factors = input.traceField
-      ? buildTraceInfluenceFactorsForCell({
-          cell,
-          traces: input.traceField.traces,
-        })
-      : []
+  const influences = new Map<string, SpaceTraceInfluence>()
+  for (const cell of input.spaceGrid.cells) {
+    const factors = buildTraceInfluenceFactorsForCell({
+      cell,
+      traces: input.traceField.traces,
+    })
+    if (factors.length === 0) continue
 
-    if (factors.length === 0) return result
-
-    return {
-      ...result,
-      [cell.id]: {
-        cellId: cell.id,
-        strength: clamp(
-          Math.round(average(factors.map((factor) => factor.strength))),
-          0,
-          100
-        ),
-        movementCostDelta: clamp(
-          Math.round(sum(factors.map((factor) => factor.movementCostDelta))),
-          -24,
-          36
-        ),
-        familiarityDelta: clamp(
-          Math.round(sum(factors.map((factor) => factor.familiarityDelta))),
-          -10,
-          40
-        ),
-        visualIntensityDelta: clamp(
-          Math.round(sum(factors.map((factor) => factor.visualIntensityDelta))),
-          -20,
-          50
-        ),
-        factors,
-      },
-    }
-  }, {})
+    influences.set(cell.id, {
+      cellId: cell.id,
+      strength: clamp(
+        Math.round(average(factors.map((factor) => factor.strength))),
+        0,
+        100
+      ),
+      movementCostDelta: clamp(
+        Math.round(sum(factors.map((factor) => factor.movementCostDelta))),
+        -24,
+        36
+      ),
+      familiarityDelta: clamp(
+        Math.round(sum(factors.map((factor) => factor.familiarityDelta))),
+        -10,
+        40
+      ),
+      visualIntensityDelta: clamp(
+        Math.round(sum(factors.map((factor) => factor.visualIntensityDelta))),
+        -20,
+        50
+      ),
+      factors,
+    })
+  }
+  const traceInfluenceByCellId = Object.fromEntries(influences)
   const summary = summarizeTraceInfluence({
     spaceGrid: input.spaceGrid,
     traceInfluenceByCellId,
@@ -230,4 +228,112 @@ function sum(values: number[]): number {
 
 function roundMetric(value: number): number {
   return Number(value.toFixed(2))
+}
+
+export function applyTraceInfluenceToCells(input: {
+  cells: SpaceCell[]
+  traceInfluenceByCellId: ReturnType<
+    typeof buildTraceInfluenceForSpaceGrid
+  >["traceInfluenceByCellId"]
+}): SpaceCell[] {
+  return input.cells.map((cell) => {
+    const influence = input.traceInfluenceByCellId[cell.id]
+
+    if (!influence) return cell
+
+    const movementCostBeforeTrace = cell.movementCost
+    const canApplyMovementDelta =
+      cell.passability !== "blocked" && cell.passability !== "unknown"
+    const movementCostAfterTrace = canApplyMovementDelta
+      ? clamp(movementCostBeforeTrace + influence.movementCostDelta, 12, 180)
+      : movementCostBeforeTrace
+    const familiarity = clamp(
+      Math.round((cell.familiarity ?? 0) + influence.familiarityDelta),
+      0,
+      100
+    )
+    const traceStrength = clamp(
+      Math.max(cell.traceStrength, influence.strength),
+      0,
+      100
+    )
+    const movementCostFactors =
+      canApplyMovementDelta && influence.factors.length > 0
+        ? [
+            ...cell.movementCostFactors,
+            {
+              source: "trace_effect" as const,
+              amount: movementCostAfterTrace - movementCostBeforeTrace,
+              reason: `trace_effect:${influence.factors
+                .map((factor) => factor.traceId)
+                .join("+")}`,
+            },
+          ]
+        : cell.movementCostFactors
+
+    return {
+      ...cell,
+      movementCost: movementCostAfterTrace,
+      movementCostFactors,
+      traceStrength,
+      traceLevel: resolveTraceLevel(traceStrength),
+      traceInfluenceStrength: influence.strength,
+      traceInfluenceFactors: influence.factors,
+      movementCostBeforeTrace,
+      movementCostAfterTrace,
+      familiarity,
+      familiarityLevel: resolveFamiliarityLevel(familiarity),
+    }
+  })
+}
+
+function resolveFamiliarityLevel(value: number): SpaceFamiliarityLevel {
+  if (value >= 72) return "habitual"
+  if (value >= 52) return "trusted"
+  if (value >= 28) return "familiar"
+  if (value > 0) return "noticed"
+
+  return "unknown"
+}
+
+export function resolveTraceStrength(input: {
+  homeMapState: HomeMapState
+  indexedPlacements: IndexedPlacement[]
+  row: number
+  column: number
+}): number {
+  const tracePlacements = input.indexedPlacements.filter((indexedPlacement) =>
+    isMovementTraceCompatibilityPlacement(indexedPlacement.placement)
+  )
+
+  if (tracePlacements.length === 0) {
+    return 0
+  }
+
+  const strongestSignal = tracePlacements.reduce((strength, indexedPlacement) => {
+    const distance = Math.hypot(
+      indexedPlacement.column - input.column,
+      indexedPlacement.row - input.row
+    )
+    const localSignal = clamp(Math.round(100 - distance * 42), 0, 100)
+    return Math.max(strength, localSignal)
+  }, 0)
+  const resourceBias = Math.round(
+    input.homeMapState.resources.groundHealth * 0.08 +
+      input.homeMapState.resources.naturalGrowth * 0.12
+  )
+
+  return clamp(strongestSignal + resourceBias, 0, 100)
+}
+
+export function resolveTraceLevel(traceStrength: number): SpaceTraceStrength {
+  if (traceStrength >= 72) return "strong"
+  if (traceStrength >= 38) return "medium"
+  if (traceStrength > 0) return "weak"
+
+  return "none"
+}
+
+function isMovementTraceCompatibilityPlacement(placement: MapPlacement): boolean {
+  return placement.layer === "path" || placement.tags.includes("path")
 }

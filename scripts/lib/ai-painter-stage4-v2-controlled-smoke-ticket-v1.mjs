@@ -17,6 +17,8 @@ import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
   projectLogicalPath,
+  readBoundProjectFile,
+  readBoundProjectJson,
   readJsonObject,
   resolveProjectPath,
   sha256File,
@@ -259,10 +261,9 @@ export function validateStage4V2SmokeTicket({ projectRoot, ticket, packagePayloa
   }
   const { ticketSha256, machineSignature, ...body } = ticket;
   assert.equal(sha256Of(body), ticketSha256, "Smoke ticket payload SHA-256 mismatch");
-  const issuer = readBoundJson(projectRoot, ticket.issuerRecord);
-  validateIssuer(path.resolve(projectRoot), issuer);
+  const { value: issuer } = readBoundProjectJson(projectRoot, ticket.issuerRecord.path, ticket.issuerRecord.sha256);
+  const publicPem = validateIssuer(path.resolve(projectRoot), issuer);
   assert.equal(issuer.issuerKeyId, ticket.issuerKeyId); assert.equal(issuer.issuerIdentity, ticket.issuerIdentity);
-  const publicPem = fs.readFileSync(resolveProjectPath(projectRoot, issuer.publicKey.path, { mustExist: true, kind: "file" }));
   assert.equal(verifyBytes(null, Buffer.from(canonicalJson({ ...body, ticketSha256 })), createPublicKey(publicPem), Buffer.from(machineSignature, "base64url")), true, "Smoke ticket machine signature mismatch");
   if (packagePayload !== null) {
     assert.equal(packagePayload.packageId, ticket.packageId); assert.equal(packagePayload.runId, ticket.runId);
@@ -603,8 +604,9 @@ function validateIssuer(root, issuer, expectedRoot = null) {
     assert.ok(issuer.publicKey.path.startsWith(`${expectedRoot}/`));
     assert.ok(issuer.protectedPrivateKey.path.startsWith(`${expectedRoot}/`));
   }
-  bindProjectFile(root, issuer.publicKey.path, issuer.publicKey.sha256);
+  const publicKey = readBoundProjectFile(root, issuer.publicKey.path, issuer.publicKey.sha256);
   bindProjectFile(root, issuer.protectedPrivateKey.path, issuer.protectedPrivateKey.sha256);
+  return publicKey.bytes;
 }
 function validateIssuerShape(issuer) {
   assert.equal(issuer?.schemaVersion, STAGE4_V2_SMOKE_ISSUER_SCHEMA);
@@ -618,7 +620,6 @@ function assertPrivateKey(privateKey, issuer) {
   const derived = Buffer.from(createPublicKey(privateKey).export({ type: "spki", format: "pem" }));
   assert.equal(sha256Of(derived), issuer.publicKey.sha256, "Smoke private key does not match issuer");
 }
-function readBoundJson(root, binding) { bindProjectFile(root, binding.path, binding.sha256); return readJsonObject(resolveProjectPath(root, binding.path)); }
 function bindAbsolute(root, absolute) { return Object.freeze({ path: projectLogicalPath(root, absolute), sha256: sha256File(absolute), byteSize: fs.statSync(absolute).size }); }
 function validateBinding(value, label) { assert.ok(value && typeof value.path === "string" && SHA256.test(value.sha256 ?? ""), `${label} is invalid`); }
 function validateBindingList(values, label) { assert.ok(Array.isArray(values) && values.length > 0, `${label} is empty`); const paths = new Set(); for (const value of values) { validateBinding(value, label); assert.equal(paths.has(value.path), false, `${label} contains duplicate path`); paths.add(value.path); } }

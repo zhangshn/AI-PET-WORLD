@@ -9,7 +9,9 @@ import random
 import numpy as np
 import torch
 import painter_stage4_v24_object_head_core_priority_probe as v24
-from ai_painter.complete_world.object_appearance_regime_input_cpu import require, bound_regime, validate_regime
+from ai_painter.complete_world.object_appearance_regime_input_cpu import (
+    require, bound_regime, validate_regime, _binding_from_source, derive_regime_record,
+)
 from ai_painter.complete_world.object_appearance_regime_bias_precision import (
     build_fresh_object_appearance_regime_bias_precision, seasonal_parameter, CAPABILITY, ARCHITECTURE)
 from ai_painter.complete_world.object_appearance_regime_priority_update import (
@@ -19,35 +21,6 @@ from ai_painter.complete_world.native_rgb_conditional_texture_cpu import build_c
 from ai_painter.complete_world.native_rgb_object_core_fidelity_candidate_cpu import train_object_core_fidelity_candidate_objective
 
 core = v24.core
-
-
-def _binding_from_source(reader, source, key):
-    path = source[key + "Path"]
-    _, binding = reader.snapshot(path)
-    if key != "realEarthRegionSourcePackage":
-        require(binding["sha256"] == source[key + "Sha256"], "source raw identity differs: " + key)
-    else:
-        binding["taskBoundCanonicalPackageSha256"] = source[key + "Sha256"]
-    return binding
-
-
-def derive_regime_record(reader, identity):
-    """Read pack/task/provenance only, never validation target RGB or metrics."""
-    require(identity["split"] in ("train", "validation"), "unsupported metadata split")
-    pack = reader.json(identity["conditionPack"])
-    task = reader.json(identity["taskPackage"])
-    source = task["sourceBindings"]
-    region_binding = _binding_from_source(reader, source, "realEarthRegionSourcePackage")
-    region = reader.json(region_binding)
-    provenance = region["sourceProvenance"]
-    record = {"conditionPack": deepcopy(identity["conditionPack"]), "taskPackage": deepcopy(identity["taskPackage"]),
-        "seasonSnapshot": _binding_from_source(reader, source, "seasonSnapshot"),
-        "regionalProfile": _binding_from_source(reader, source, "regionalProfile"),
-        "regionSourcePackage": region_binding,
-        "sourceRegistry": {"path": provenance["sourceRegistryPath"], "sha256": provenance["sourceRegistrySha256"]}}
-    code, facts = bound_regime(reader, record)
-    require(pack["categoricalConditions"]["ecologyPlan"]["season"] == facts["season"], "source season differs")
-    return record, code, facts
 
 
 def prepare_metadata(reader, diagnostic_binding, condition_binding, *, collect_train_assets=False):

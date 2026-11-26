@@ -31,6 +31,7 @@ export function projectPostDecodeFormalExecutionActivity({
   const reviewing = !failed && !completed &&
     stateStatus === "running" && statePhase === "automatic_machine_review";
   if (!running && !reviewing && !failed && !completed) return activity;
+  if ((running || reviewing) && activity.lifecycle === "unknown_or_stale") return activity;
 
   const observedRunId = activity.progress.runId ?? activity.taskId;
   const sameRun = observedRunId === execution.runId;
@@ -39,7 +40,7 @@ export function projectPostDecodeFormalExecutionActivity({
   // The latest training record must not replace a different current execution.
   if (activeLifecycle && !sameRun) return activity;
   const matchingLiveExecution = sameRun && activeLifecycle &&
-    !activity.stalled && activity.process.childAlive;
+    !activity.stalled && activity.process.childAlive === true;
   const stalled = (running || reviewing) && !matchingLiveExecution;
 
   const stage = stages.find((value) => value.runId === execution.runId) ?? null;
@@ -222,7 +223,7 @@ export function projectFormalTrainingStatusEvidence(
   const failed = isFormalStage0TerminalStatus(terminalStatus, "real_visual_failure");
   const completed = isFormalStage0TerminalStatus(terminalStatus, "completed");
   const matchingActivity = activity.progress.runId === execution.runId &&
-    activity.process.childAlive && !activity.stalled && !failed && !completed;
+    activity.process.childAlive === true && !activity.stalled && !failed && !completed;
   const reviewCompleted = number(execution.reviewProgress?.completedPreviewCount) ??
     number(execution.reviewProgress?.completedReviewCount);
   const reviewTotal = number(execution.reviewProgress?.previewCount) ??
@@ -291,7 +292,7 @@ export function projectCurrentExecutionActivity({
   runtimeStatus: Awaited<ReturnType<typeof readTrainingRuntimeStatus>>;
   stages: TrainingStageDetail[];
   epochTarget: number | null;
-  localProcesses: LocalProcessEvidence[];
+  localProcesses: LocalProcessEvidence[] | null;
   projectRelativePath: (value: string) => string;
   activeRunId: string | null;
 }): CurrentExecutionActivity {
@@ -312,7 +313,9 @@ export function projectCurrentExecutionActivity({
   const heartbeatClaimsExecution = Boolean(
     heartbeat && liveStatuses.has(heartbeat.status),
   );
-  const discoveredProcess = localProcesses.at(0) ?? null;
+  const discoveredProcess = (heartbeatClaimsExecution
+    ? localProcesses?.find(row => row.pid === childPid)
+    : localProcesses?.at(0)) ?? null;
   const processTableClaimsExecution = Boolean(discoveredProcess);
   const waitingForOwner =
     heartbeat?.status === "waiting_owner_review" && !runtimeStatus.stale;
@@ -328,7 +331,7 @@ export function projectCurrentExecutionActivity({
     heartbeatStatus: heartbeat?.status ?? null,
     controllerAlive,
     childAlive,
-    processTableClaimsExecution,
+    processTableClaimsExecution: localProcesses === null ? null : processTableClaimsExecution,
     discoveredCommandIdentity: discoveredProcess?.commandIdentity ?? null,
     waitingForOwner,
     recentFailure,
@@ -395,8 +398,16 @@ export function projectCurrentExecutionActivity({
   const heartbeatAgeSeconds = observedAgeSeconds(latestActivityAtUtc);
   const tokenAccounting = progressStage?.tokenAccounting ?? null;
   const localTokenTotal = liveProgress?.localTrainingTokenCount ?? null;
-  const status =
-    activityState.lifecycle === "stalled"
+  const status = activityState.lifecycle === "unknown_or_stale"
+    ? {
+        actor: "unknown" as const,
+        actorLabelZh: "执行者未知",
+        lifecycle: "unknown_or_stale" as const,
+        lifecycleLabelZh: "运行状态未知",
+        taskLabelZh: "当前无法确认训练进程",
+        detailZh: "现有心跳和进程查询结果不足以确认当前任务是否运行。",
+      }
+    : activityState.lifecycle === "stalled"
       ? {
           actor: "local_program" as const,
           actorLabelZh: "本地训练程序",
@@ -456,7 +467,7 @@ export function projectCurrentExecutionActivity({
                 taskLabelZh: control.currentStep ?? "本地任务执行失败",
                 detailZh:
                   control.error ??
-                  "本地任务已失败停止；失败证据保留，当前没有模型进程在运行。",
+                  "本次任务已登记失败，失败记录可查。",
               }
             : activityState.lifecycle === "completed"
               ? {
@@ -536,8 +547,7 @@ export function projectCurrentExecutionActivity({
       childPid: heartbeatClaimsExecution
         ? childPid
         : (discoveredProcess?.pid ?? null),
-      childAlive:
-        (heartbeatClaimsExecution && childAlive) || processTableClaimsExecution,
+      childAlive: discoveredProcess ? true : heartbeatClaimsExecution ? childAlive : localProcesses === null ? null : false,
       commandIdentity:
         heartbeatClaimsExecution || waitingForOwner
           ? (heartbeat?.activeScript ?? null)
@@ -615,8 +625,9 @@ function isProcessAlive(pid: number | null | undefined) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    return null;
   }
 }
 

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveExistingProjectFile } from "./lib/ai-painter-autonomous-package-validation-v1.mjs";
 import {
   runAutonomousClosedLoop,
   sha256File,
@@ -10,9 +11,7 @@ const packagePath = valueOf("--package");
 const expectedSha256 = valueOf("--package-sha256");
 if (!packagePath || !expectedSha256) throw new Error("--package and --package-sha256 are required");
 if (path.isAbsolute(packagePath) || /^[A-Za-z]:[\\/]/.test(packagePath) || packagePath.includes("..")) throw new Error("package path must be project-relative");
-const absolutePackagePath = path.resolve(process.cwd(), packagePath);
-if (!absolutePackagePath.startsWith(`${path.resolve(process.cwd())}${path.sep}`)) throw new Error("package path escapes project root");
-if (!fs.existsSync(absolutePackagePath)) throw new Error("package file does not exist");
+const absolutePackagePath = resolveExistingProjectFile(process.cwd(), packagePath);
 const actualSha256 = sha256File(absolutePackagePath);
 if (actualSha256 !== expectedSha256) throw new Error("package SHA-256 mismatch");
 const spec = JSON.parse(fs.readFileSync(absolutePackagePath, "utf8"));

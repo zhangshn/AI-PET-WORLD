@@ -214,8 +214,8 @@ test('M004 historical v4 freeze binds original four-source bytes and remaining25
  assert.deepEqual(changed.sort(),['executionAuth','nativeRunner','reviewDriver','reviewWorker']);assert(!Object.values(frozen.programBindings).some(b=>b.path.endsWith('ai-painter-independent-review-adoption-004-cpu.test.mjs')))
 })
 
-test('M004 Python verified-history reader accepts real atomic heartbeat replacement without freezing mutable bytes',()=>{
- const root=scope(),script=String.raw`
+test('M004 private historical context rejects current norms and verifies atomic heartbeat replacement',()=>{
+ const root=scope(),actualAuthSha=sha(fs.readFileSync('ml/ai-painter/scripts/decode1_entry_weight_quality_auth_v1.py')),script=String.raw`
 import sys,json,hashlib,os,shutil,subprocess,contextlib
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
@@ -234,7 +234,16 @@ plan['outputRoot']=output
 for key in ['sourceExecutionPackage','sourceTrainingPlan','sourcePreservation']:copy(plan[key]['path'])
 preservation=json.loads((source/plan['sourcePreservation']['path']).read_bytes())
 for row in preservation['entries']:
-    if row['role'] in {'executionAuth','reviewWorker','nativeRunner','reviewDriver'}:copy(row['snapshotPath'])
+    # Restore immutable historical inputs as data, never execute these copies.
+    copy(row['snapshotPath'])
+    old=(private/row['snapshotPath']).read_bytes()
+    assert hashlib.sha256(old).hexdigest()==row['sha256']
+    b=plan['programBindings'][row['role']];assert b['path']==row['originalPath']
+    if row['role'] in {'executionAuth','reviewWorker','nativeRunner','reviewDriver'}:
+        copy(b['path']);b['sha256']=hashlib.sha256((private/b['path']).read_bytes()).hexdigest()
+    else:
+        assert b['sha256']==row['sha256']
+        target=private/b['path'];target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(old);copied.add(b['path'])
 for logical,digest,snapshot,current in auth._REVIEW_NORMALS:copy(logical);copy(snapshot)
 for b in plan['programBindings'].values():copy(b['path'])
 raw=json.dumps(plan).encode();logical=output+'/plan.json';target=private/logical;target.parent.mkdir(parents=True);target.write_bytes(raw)
@@ -248,9 +257,22 @@ class PrivateMap:
         p=private/logical;assert p.is_relative_to(private);return p
     def binding(self,b,maximum):
         p=self.path(b['path']);s=p.lstat();assert p.is_file() and not p.is_symlink() and s.st_nlink==1 and s.st_size<=maximum
-        raw=p.read_bytes();assert hashlib.sha256(raw).hexdigest()==b['sha256'];return raw
+        raw=p.read_bytes();assert hashlib.sha256(raw).hexdigest()==b['sha256'],'private binding SHA differs: '+b['path'];return raw
 mapping=PrivateMap()
 with patch.object(auth.RuntimeMap,'current',side_effect=lambda root: mapping if Path(root)==private else (_ for _ in ()).throw(AssertionError('wrong fixture root'))):
+    # Current documents cannot silently inherit this old execution identity.
+    try:auth.verified_review_history(private,binding)
+    except AssertionError as error:
+        assert str(error)=='private binding SHA differs: docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md'
+    else:raise AssertionError('current documents accepted as historical authority')
+    normative_archives={
+        'docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md':'data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.111-89a0d3f9.txt',
+        'docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md':'data/ai-painter/system-governance/document-baselines/ai-painter-review-storage-1.28-4b4e4d08.txt',
+    }
+    for logical,_digest,_snapshot,expected in auth._REVIEW_NORMALS:
+        original=(source/normative_archives[logical]).read_bytes()
+        assert hashlib.sha256(original).hexdigest()==expected
+        (private/logical).write_bytes(original)
     history=auth.verified_review_history(private,binding)
     reader=auth.Reader(private,review_history=history)
     heart=auth._INDEPENDENT_CASE+'/control-heartbeat/'+identity+'/heartbeat.json'
@@ -294,8 +316,8 @@ with patch.object(auth.RuntimeMap,'current',side_effect=lambda root: mapping if 
     except ValueError:failures.append('unverified-context')
     else:raise AssertionError('unverified context accepted')
     assert len(failures)==6
-    print(json.dumps({'status':'passed','actualAuthSha256':hashlib.sha256(Path(auth.__file__).read_bytes()).hexdigest(),'snapshotVersions':3,'observedMutableBytes':False,'realWindowsSharedHandle':True,'realJsAtomicReplace':True,'failuresRejected':failures,'copiedFiles':len(copied),'modelForwards':0}))
+    print(json.dumps({'status':'passed','actualAuthSha256':hashlib.sha256(Path(auth.__file__).read_bytes()).hexdigest(),'snapshotVersions':3,'observedMutableBytes':False,'realWindowsSharedHandle':True,'realJsAtomicReplace':True,'failuresRejected':failures,'copiedFiles':len(copied),'modelForwards':0,'currentNormsRejected':True,'privateHistoricalFixtureOnly':True,'qualificationGranted':False}))
 `
  const result=spawnSync(path.resolve('ml/ai-painter/.venv/Scripts/python.exe'),['-B','-c',script,process.cwd(),root,process.execPath],{cwd:process.cwd(),encoding:'utf8',timeout:30000,maxBuffer:128*1024,windowsHide:true,env:{...process.env,CUDA_VISIBLE_DEVICES:'-1',OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2'}})
- put(root,'m004-python-heartbeat.json',{status:result.status,errorCode:result.error?.code??null,stdout:result.stdout,stderr:result.stderr});assert.equal(result.status,0,result.stderr);const resultLine=result.stdout.trim().split('\n').at(-1),record=JSON.parse(resultLine);assert.equal(record.status,'passed');assert.equal(record.actualAuthSha256,'9a0a4fc577f56bdabdea19225ac052d612bf5dc59b28a386c298e7833864fc29');assert.equal(record.modelForwards,0);console.log('M004-private-Python-heartbeat '+root)
+ put(root,'m004-python-heartbeat.json',{status:result.status,errorCode:result.error?.code??null,stdout:result.stdout,stderr:result.stderr});assert.equal(result.status,0,result.stderr);const resultLine=result.stdout.trim().split('\n').at(-1),record=JSON.parse(resultLine);assert.equal(record.status,'passed');assert.equal(record.actualAuthSha256,actualAuthSha);assert.equal(record.currentNormsRejected,true);assert.equal(record.privateHistoricalFixtureOnly,true);assert.equal(record.qualificationGranted,false);assert.equal(record.modelForwards,0);console.log('M004-private-Python-heartbeat '+root)
 })

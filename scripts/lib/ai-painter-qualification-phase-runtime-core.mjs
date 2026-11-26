@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {createOwnedAccounting,directoryBytes} from '../diagnose-ai-painter-parameter48-causal-gpu-v2.mjs';
+import {createOwnedAccounting,directoryBytes,proofPassed} from '../diagnose-ai-painter-parameter48-causal-gpu-v2.mjs';
 
 // Each version owns separate ledger, receipt and guard identity state.
 export function createQualificationPhaseRuntime({runOwnedWorker,validateNativeProof}) {
@@ -172,4 +172,48 @@ export function createQualificationPhaseRuntime({runOwnedWorker,validateNativePr
   }
 
   return Object.freeze({createAccounting,runOwnedPhase});
+}
+
+// v1/v2 preserve their original phase accounting contract; v3/v4 use the live-call runtime above.
+export function createLegacyQualificationAccounting(root,absolute,p){
+  const entries=[];let active=null;
+  const fileBytes=file=>{if(!fs.existsSync(file))return 0;const st=fs.lstatSync(file);assert(st.isFile()&&!st.isSymbolicLink());return st.size;};
+  function common(entry){const value=entry.base.measure(),live=entry.scope?.getStreamBytes?.()??{stdout:0,stderr:0};
+    const rawStreams=live.stdout+live.stderr;let guardBytes=0;
+    if(entry.scope&&fs.existsSync(entry.scope.guard.path)){
+      const bytes=fs.readFileSync(entry.scope.guard.path);assert.equal(JSON.parse(bytes).identity,entry.scope.guardRecord.identity);guardBytes=bytes.length;}
+    return {...value,extraBytes:entry.preparationBytes+entry.retiredBytes+entry.externalBytes+8*rawStreams+65536+16384+guardBytes};}
+  function measure(){assert(active,'phase accounting required');const current=common(active),diagnosticBytes=directoryBytes(absolute);
+    const claimBytes=fileBytes(path.join(root,p.attemptClaimPath));
+    const totalBytes=diagnosticBytes+claimBytes+entries.reduce((sum,e)=>{const v=common(e);return sum+v.nativeBytes+v.registryBytes+v.streamBytes+v.atomicCopyBytes+v.extraBytes;},0);
+    const phaseBytes=diagnosticBytes-active.initialDirectoryBytes+current.nativeBytes+current.registryBytes+current.streamBytes+
+      current.atomicCopyBytes+current.extraBytes+(active.mode==='cpu_prepare'?claimBytes:0);
+    return {phase:active.mode,phaseBytes,totalBytes,diagnosticBytes,claimBytes,nativeBytes:current.nativeBytes,
+      registryBytes:current.registryBytes,streamBytes:current.streamBytes,atomicCopyBytes:current.atomicCopyBytes,
+      preparationStreamBytes:active.preparationBytes,conservativeTransportAndRetiredBytes:current.extraBytes-active.preparationBytes-active.externalBytes};}
+  function requireBudget(extra=0){assert(Number.isSafeInteger(extra)&&extra>=0);const value=measure(),reserve=active.failure?0:65536;
+    assert(value.phaseBytes+extra<=active.maximum-reserve,'qualification phase cumulative output ceiling');
+    assert(value.totalBytes+extra<=p.resources.totalOutputBytes-reserve,'qualification total output ceiling');return value;}
+  return {measure,requireBudget,
+    begin(mode){assert(p.allowedModes.includes(mode));assert(!entries.some(e=>e.mode===mode),'phase already consumed');
+      const base=createOwnedAccounting(root,absolute,{outputRoot:p.outputRoot,resources:{...p.resources,maxOutputBytes:p.resources.totalOutputBytes}});
+      active={base,mode,initialDirectoryBytes:mode==='cpu_prepare'?0:directoryBytes(absolute),
+        maximum:mode==='cpu_prepare'?p.resources.cpuOutputBytes:p.resources.gpuOutputBytes,
+        scope:null,failure:false,preparationBytes:0,retiredBytes:0,externalBytes:0};entries.push(active);return active;},
+    preparation(bytes){assert(Number.isSafeInteger(bytes)&&bytes>=0);active.preparationBytes+=bytes;requireBudget();},
+    external(bytes){assert(Number.isSafeInteger(bytes)&&bytes>=0);active.externalBytes+=bytes;requireBudget();},
+    retired(bytes){assert(Number.isSafeInteger(bytes)&&bytes>=0);active.retiredBytes+=bytes;requireBudget();},
+    failure(){active.failure=true;active.base.beginFailureClosure();},
+    observe(scope){assert.equal(active.scope,null,'one owner per phase');
+      assert.equal(path.resolve(scope.guard.path),path.join(root,'.runtime/ai-painter/owned-worker-guards/active.json'));
+      active.base.observe(scope);active.scope=scope;requireBudget();},
+    observeFailure(error){if(active.scope||error.ownedReceipt?.guard?.state==='existing_guard_refused')return;
+      const guard=error.ownedReceipt?.guard;if(!guard)return;assert(/^[a-f0-9-]{36}$/.test(guard.identity));
+      const native=path.join(root,'.runtime/ai-painter/owned-worker-guards',guard.identity+'-native');
+      if(fs.existsSync(native)){active.base.observe({guard,guardRecord:{identity:guard.identity},nativeBuildDirectory:native});}},
+    requireLive(receipt){const scope=active.scope;assert(scope,'this phase retained owner observation required');
+      assert.equal(receipt.guard.identity,scope.guardRecord.identity);assert.equal(receipt.ownerIdentity.pid,scope.ownerPid);
+      assert.equal(receipt.proof.bindingBase64,scope.bindingBase64);proofPassed(receipt);},
+    observeRegistryTransaction(name){active.base.observeRegistryTransaction(name);requireBudget();},
+    beforeAtomicWrite(name,bytes){requireBudget(bytes);active.base.beforeAtomicWrite(name,bytes);requireBudget();}};
 }

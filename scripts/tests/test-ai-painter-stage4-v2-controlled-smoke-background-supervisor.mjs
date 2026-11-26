@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
+import { createProgramGraphFixture } from "./helpers/stage4-program-graph-fixture.mjs";
 import path from "node:path";
 
 import {
@@ -22,8 +23,11 @@ import {
 } from "../lib/ai-painter-program-graph-manifest-v1.mjs";
 
 const RECEIPT_ROOT = ".runtime/ai-painter/stage4-v2-controlled-smoke-background-launches";
+const runnerRelativePath = "scripts/run-ai-painter-stage4-v2-controlled-smoke.mjs";
+const copyProgramGraphFixture = createProgramGraphFixture(buildStage4V2SmokeProgramGraph, {
+  outerRunner: runnerRelativePath,
+});
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage4-v2-smoke-supervisor-"));
-const repositoryRoot = process.cwd();
 
 try {
   await testTopLevelLaunchIntent();
@@ -420,12 +424,8 @@ async function testTopLevelPostSpawnRecovery() {
 
 function materializeLaunchFixture(projectRoot) {
   fs.mkdirSync(projectRoot, { recursive: true });
-  const runnerPath = path.join(projectRoot,
-    "scripts/run-ai-painter-stage4-v2-controlled-smoke.mjs");
-  fs.mkdirSync(path.dirname(runnerPath), { recursive: true });
-  fs.writeFileSync(runnerPath, "export const fixtureRunner = true;\n", "utf8");
-  writeProgramGraphFixtureFiles(projectRoot);
-  const runner = bindFile(projectRoot, runnerPath);
+  copyProgramGraphFixture(projectRoot);
+  const runner = bindFile(projectRoot, path.join(projectRoot, runnerRelativePath));
   const packageId = "stage4-v2-launch-fixture-package";
   const runId = "stage4-v2-launch-fixture-run";
   const packageRoot = path.join(projectRoot, ".runtime", "fixture", packageId);
@@ -587,40 +587,6 @@ function materializeLaunchFixture(projectRoot) {
       currentTaskTerminal: JSON.parse(fs.readFileSync(terminalPath, "utf8")),
     },
   };
-}
-
-function writeProgramGraphFixtureFiles(projectRoot) {
-  // The production program graph includes this Python AST helper as a bound
-  // entrypoint. Keep the fixture complete so the supervisor test exercises
-  // the same graph contract as a real package.
-  writeFixtureText(projectRoot,
-    "scripts/lib/ai-painter-python-import-ast-v1.py",
-    fs.readFileSync(path.join(repositoryRoot,
-      "scripts", "lib", "ai-painter-python-import-ast-v1.py"), "utf8"));
-  writeFixtureText(projectRoot,
-    "scripts/lib/ai-painter-stage4-v2-qualification-continuation-v1.mjs",
-    "export async function dispatch(url) { return import(url.href); }\n");
-  writeFixtureText(projectRoot,
-    "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
-    "export async function dispatch(url) { return import(url); }\n");
-  writeFixtureText(projectRoot,
-    "scripts/launch-ai-painter-stage4-v2-controlled-smoke-background.mjs",
-    "export async function launch() { return import('./run-ai-painter-stage4-v2-controlled-smoke.mjs'); }\n");
-  for (const logicalPath of [
-    "scripts/plan-ai-painter-stage4-v2-controlled-smoke.mjs",
-    "scripts/plan-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs",
-    "scripts/run-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs",
-    "scripts/adjudicate-ai-painter-stage4-v2-controlled-smoke-failure-boundary.mjs",
-    "scripts/adjudicate-ai-painter-stage4-v2-readonly-gpu-qualification-failure.mjs",
-    "scripts/lib/ai-painter-stage4-v2-controlled-smoke-adapters-v1.mjs",
-  ]) writeFixtureText(projectRoot, logicalPath, `fixture:${logicalPath}\n`);
-}
-
-function writeFixtureText(projectRoot, logicalPath, bytes) {
-  const target = path.join(projectRoot, ...logicalPath.split("/"));
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, bytes, "utf8");
-  return target;
 }
 
 function fakeBackgroundProcess(processId) {

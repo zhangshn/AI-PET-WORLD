@@ -423,10 +423,12 @@ return { ...manifest, manifestPath: projectPath(manifestPath), manifestFileSha25
 
 async function writeChannel({ id, pixels, kind, semantics, derivation, sourceRefs }) {
   const filePath = path.join(channelDir, `${id}.png`)
-  await sharp(pixels, { raw: { width, height, channels: 1 } })
+  const encoded = await sharp(pixels, { raw: { width, height, channels: 1 } })
     .toColourspace("b-w")
     .png({ compressionLevel: 9 })
-    .toFile(filePath)
+    .toBuffer()
+  // Node handles long Windows paths that the native image writer rejects.
+  fs.writeFileSync(filePath, encoded)
   const bytes = fs.readFileSync(filePath)
   const statistics = channelStatistics(pixels)
   return {

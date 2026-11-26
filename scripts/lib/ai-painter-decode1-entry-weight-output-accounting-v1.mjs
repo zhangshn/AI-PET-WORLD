@@ -1,3 +1,4 @@
+import { writeExclusiveEvidence } from './exclusive-evidence-write.mjs';
 // Candidate-local adoption of the existing three-scan atomic accounting rule.
 // Historical IO and its source bytes remain unchanged. No skipped output bytes.
 import assert from 'node:assert/strict';
@@ -93,7 +94,6 @@ export function write(root,logical,value){
   const fileBytes=(scope?.files??[]).reduce((total,relative)=>{const target=historicalIo.inside(budgetRoot,relative);if(!fs.existsSync(target))return total;const stat=fs.lstatSync(target);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),'explicit budget file must be regular');return total+stat.size;},0);
   assert.ok(roots.reduce((total,relative)=>total+directoryBytes(historicalIo.inside(budgetRoot,relative)),0)+fileBytes+data.length<=maximum-reserve,'total output reserve');
  }
- fs.mkdirSync(path.dirname(file),{recursive:true});const fd=fs.openSync(file,'wx');
- try{fs.writeFileSync(fd,data);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ fs.mkdirSync(path.dirname(file),{recursive:true});writeExclusiveEvidence(file,data);
  return {path:logical,sha256:historicalIo.sha(data)};
 }

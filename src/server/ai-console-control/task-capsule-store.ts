@@ -1,3 +1,4 @@
+import { readWritableStoreVersion } from "./sqlite-store-version.mjs"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
 import path from "node:path"
@@ -314,7 +315,8 @@ function openWritableStore(): DatabaseSync {
   mkdirSync(path.dirname(storePath), { recursive: true })
   const database = new DatabaseSync(storePath)
   try {
-    database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")
+    const version = readWritableStoreVersion(database, "ai_console_task_capsule_sqlite_version_invalid")
+    database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL")
     database.exec(`
     CREATE TABLE IF NOT EXISTS metadata (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -362,7 +364,7 @@ function openWritableStore(): DatabaseSync {
     const metadataCount = Number((database.prepare("SELECT COUNT(*) AS count FROM metadata").get() as { count: number }).count)
     if (metadataCount === 0) insertInitialMetadata(database)
     if (metadataCount > 1) throw new Error("ai_console_task_capsule_metadata_cardinality_invalid")
-    database.exec("PRAGMA user_version = 1")
+    if (version === 0) database.exec("PRAGMA user_version = 1")
     return database
   } catch (error) {
     try { database.close() } catch (closeError) {

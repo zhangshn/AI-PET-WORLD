@@ -2,7 +2,7 @@
 import ast
 import builtins
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -13,7 +13,7 @@ from ai_painter.complete_world.state_restoration import restore_state_callbacks,
 ROOT = Path(__file__).resolve().parents[3]
 GUARDS = (
     ("painter_stage4_v21_full_train_exposure_probe.py", "preserve_rng_and_modes", True),
-    ("painter_stage4_v24_dry_single_world_checkpoint_worker.py", "_preserve_rng_and_mode", False),
+    ("../src/ai_painter/complete_world/state_restoration.py", "preserve_torch_rng_and_mode", False),
 )
 
 
@@ -203,3 +203,121 @@ class RestoreCallbacksTests(unittest.TestCase):
         restore_state_callbacks([("inner", bad)], primary=primary)
         restore_state_callbacks([("outer", bad)], primary=primary)
         self.assertEqual([row["step"] for row in primary.state_restoration_errors], ["inner", "outer"])
+
+
+def observation_fixture(*, failures=None, source_text=None):
+    """Run the actual observation guard body with synthetic state APIs only."""
+    calls = []
+    errors = {} if failures is None else failures
+    py_state, np_state = object(), object()
+
+    def restore(name, value):
+        calls.append((name, value))
+        if name in errors:
+            raise errors[name]
+
+    def require(value, message):
+        if not value:
+            raise ValueError(message)
+
+    source = ROOT / "ml/ai-painter/scripts/painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1.py"
+    text = source.read_text(encoding="utf-8-sig") if source_text is None else source_text
+    node = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == "observation_scope")
+    namespace = {
+        "contextmanager": contextmanager, "require": require,
+        "restore_state_callbacks": restore_state_callbacks,
+        "random": SimpleNamespace(getstate=lambda: py_state, setstate=lambda v: restore("python_rng", v)),
+        "profile": SimpleNamespace(np=SimpleNamespace(random=SimpleNamespace(
+            get_state=lambda: np_state, set_state=lambda v: restore("numpy_rng", v)))),
+        "torch": SimpleNamespace(no_grad=nullcontext),
+        "core": SimpleNamespace(cpu=SimpleNamespace(state_hash=lambda network: network.state)),
+        "preserve_torch_rng_and_mode": lambda _: nullcontext(),
+        "shared": SimpleNamespace(v24=SimpleNamespace(core=SimpleNamespace(cpu=SimpleNamespace(
+            state_hash=lambda network: network.state))), _preserve_rng_and_mode=lambda _: nullcontext()),
+    }
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+    networks = tuple(SimpleNamespace(state=state, parameters=lambda: iter(())) for state in ("generator", "critic"))
+    return namespace["observation_scope"], networks, calls, [("python_rng", py_state), ("numpy_rng", np_state)]
+
+
+class ObservationGuardRestorationTests(unittest.TestCase):
+    def test_normal_exit_preserves_both_rng_values_and_order(self):
+        guard, networks, calls, expected = observation_fixture()
+        with guard(*networks):
+            pass
+        self.assertEqual(calls, expected)
+
+    def test_python_restore_failure_still_attempts_numpy(self):
+        failure = RuntimeError("python restore failed")
+        guard, networks, calls, expected = observation_fixture(failures={"python_rng": failure})
+        with self.assertRaises(RuntimeError) as caught:
+            with guard(*networks):
+                pass
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(calls, expected)
+        self.assertEqual(failure.state_restoration_errors[0]["step"], "python_rng")
+
+    def test_numpy_failure_is_reported_after_python_restores(self):
+        failure = RuntimeError("numpy restore failed")
+        guard, networks, calls, expected = observation_fixture(failures={"numpy_rng": failure})
+        with self.assertRaises(RuntimeError) as caught:
+            with guard(*networks):
+                pass
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(calls, expected)
+        self.assertEqual(failure.state_restoration_errors[0]["step"], "numpy_rng")
+
+    def test_both_restore_failures_keep_first_and_record_both(self):
+        failures = {name: RuntimeError(name) for name in ("python_rng", "numpy_rng")}
+        guard, networks, calls, expected = observation_fixture(failures=failures)
+        with self.assertRaises(RuntimeError) as caught:
+            with guard(*networks):
+                pass
+        self.assertIs(caught.exception, failures["python_rng"])
+        self.assertEqual(calls, expected)
+        self.assertEqual([r["step"] for r in caught.exception.state_restoration_errors], list(failures))
+
+    def test_original_body_exception_keeps_identity_and_all_secondary_errors(self):
+        for error_type in (ValueError, KeyboardInterrupt, SystemExit):
+            primary = error_type("original failure")
+            failures = {name: RuntimeError(name) for name in ("python_rng", "numpy_rng")}
+            guard, networks, calls, expected = observation_fixture(failures=failures)
+            with self.subTest(error_type=error_type), self.assertRaises(error_type) as caught:
+                with guard(*networks):
+                    raise primary
+            self.assertIs(caught.exception, primary)
+            self.assertEqual(calls, expected)
+            evidence = state_restoration_evidence(primary)
+            self.assertEqual([r["step"] for r in evidence["stateRestorationErrors"]], list(failures))
+            self.assertEqual(json.loads(json.dumps(evidence)), evidence)
+
+    def test_broken_secondary_message_cannot_replace_body_error(self):
+        class BrokenMessage(RuntimeError):
+            def __str__(self):
+                raise RuntimeError("message formatting failed")
+        primary = ValueError("original failure")
+        guard, networks, calls, expected = observation_fixture(failures={"python_rng": BrokenMessage()})
+        with self.assertRaises(ValueError) as caught:
+            with guard(*networks):
+                raise primary
+        self.assertIs(caught.exception, primary)
+        self.assertEqual(calls, expected)
+        self.assertEqual(primary.state_restoration_errors[0]["message"], "<exception message unavailable>")
+
+    def test_state_change_rejection_is_not_replaced_by_restore_failures(self):
+        guard, networks, calls, expected = observation_fixture(failures={"python_rng": RuntimeError("secondary")})
+        with self.assertRaisesRegex(ValueError, "observation mutated G/D state") as caught:
+            with guard(*networks):
+                networks[0].state = "changed"
+        self.assertEqual(calls, expected)
+        self.assertEqual(caught.exception.state_restoration_errors[0]["step"], "python_rng")
+
+    def test_ordinary_body_failure_has_no_spurious_restoration_evidence(self):
+        primary = ValueError("body only")
+        guard, networks, calls, expected = observation_fixture()
+        with self.assertRaises(ValueError) as caught:
+            with guard(*networks):
+                raise primary
+        self.assertIs(caught.exception, primary)
+        self.assertEqual(calls, expected)
+        self.assertEqual(state_restoration_evidence(primary), {})

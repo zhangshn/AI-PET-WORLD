@@ -1,3 +1,4 @@
+import {readQualificationCanonicalFixture} from './helpers/qualification-canonical-fixture.mjs';
 // Synthetic source/ledger/ABI fixtures only; never calls a real owned worker.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,8 +8,9 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {createAccounting as createAccountingV2,POLICY as POLICY_V2} from '../qualify-ai-painter-decode1-entry-gpu-v2.mjs';
 import {POLICY,bindPolicy,CAPABILITY,MODEL,validatePolicy,makePackage,validatePackage,validateRequest,
-  validateWorkerResult,validateCpuAcceptance,sequenceQualification,createAccounting,createHostPaths,
+  validateWorkerResult,validateCpuAcceptance,sequenceQualification,createAccounting,createHostPaths,createReader,
   collectSourceClosure,requireDeadline,validateGpuResources} from '../qualify-ai-painter-decode1-entry-gpu-v1.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
@@ -91,6 +93,55 @@ test('phase ledger counts final writes and shared claim once, preserves failure 
   fs.writeFileSync(path.join(absolute,'gpu-terminal.json'),'gpu');assert.equal(a.requireBudget().phaseBytes-gpu.phaseBytes,3);
   assert.throws(()=>a.begin('gpu_qualify'),/already consumed/);
 });
+for(const [version,makeAccounting,policyPath] of [['v1',createAccounting,POLICY.path],['v2',createAccountingV2,POLICY_V2.path]]){
+  const policy=JSON.parse(fs.readFileSync(path.join(ROOT,policyPath)));
+  function fixture(t,resources={}){
+    const root=privateRoot(t),absolute=path.join(root,policy.outputRoot,'accounting-fixture');
+    fs.mkdirSync(absolute,{recursive:true});
+    const accounting=makeAccounting(root,absolute,{...policy,resources:{...policy.resources,...resources}});
+    return {root,absolute,accounting};
+  }
+  test(version+' accounting preserves byte categories, phase history and instance isolation',t=>{
+    const {accounting:a}=fixture(t),{accounting:b}=fixture(t);
+    assert.throws(()=>a.measure(),/phase accounting required/);
+    a.begin('cpu_prepare');b.begin('cpu_prepare');
+    const initial=a.requireBudget();a.preparation(19);a.external(23);a.retired(29);
+    assert.equal(a.measure().totalBytes-initial.totalBytes,71);
+    assert.equal(a.measure().preparationStreamBytes,19);
+    assert.equal(a.measure().conservativeTransportAndRetiredBytes-initial.conservativeTransportAndRetiredBytes,29);
+    assert.equal(b.measure().totalBytes,initial.totalBytes);
+    const before=a.measure();
+    for(const method of ['preparation','external','retired','requireBudget'])for(const invalid of [-1,NaN,0.5,Infinity])assert.throws(()=>a[method](invalid));
+    assert.deepEqual(a.measure(),before);
+    a.begin('gpu_qualify');const next=a.measure();
+    assert.equal(next.totalBytes-next.phaseBytes,before.totalBytes);
+    assert.equal(next.preparationStreamBytes,0);
+    assert.throws(()=>a.begin('cpu_prepare'),/already consumed/);
+  });
+  test(version+' phase and total ceilings retain exact failure reserve boundaries',t=>{
+    const {accounting:a}=fixture(t);a.begin('cpu_prepare');
+    const used=a.measure().phaseBytes,available=policy.resources.cpuOutputBytes-65536-used;
+    a.requireBudget(available);assert.throws(()=>a.requireBudget(available+1),/phase cumulative output ceiling/);
+    a.failure();a.requireBudget(available+65536);assert.throws(()=>a.requireBudget(available+65537),/phase cumulative output ceiling/);
+    // This private fixture narrows only the injected total limit to exercise its independent branch.
+    const {accounting:total}=fixture(t,{totalOutputBytes:200000});total.begin('cpu_prepare');
+    const extra=200000-65536-total.measure().totalBytes;
+    total.requireBudget(extra);assert.throws(()=>total.requireBudget(extra+1),/total output ceiling/);
+    total.failure();total.requireBudget(extra+65536);assert.throws(()=>total.requireBudget(extra+65537),/total output ceiling/);
+  });
+  test(version+' registry transactions and atomic copies are charged without duplicate transaction registration',t=>{
+    const {root,accounting:a}=fixture(t);a.begin('cpu_prepare');
+    const logical='.runtime/ai-painter/current-execution-registry/transactions/current-execution-registry-advance-fixture';
+    fs.mkdirSync(path.join(root,logical),{recursive:true});fs.writeFileSync(path.join(root,logical,'receipt.json'),'1234567');
+    const initial=a.measure();a.observeRegistryTransaction(logical);
+    assert.equal(a.measure().registryBytes,7);a.observeRegistryTransaction(logical);assert.equal(a.measure().registryBytes,7);
+    a.beforeAtomicWrite(logical+'/next.json',13);assert.equal(a.measure().atomicCopyBytes,13);
+    assert.equal(a.measure().totalBytes-initial.totalBytes,20);
+    const before=a.measure();assert.throws(()=>a.observeRegistryTransaction('../outside'),/actual prepared registry transaction/);
+    assert.throws(()=>a.beforeAtomicWrite(logical+'/next.json',-1));assert.deepEqual(a.measure(),before);
+  });
+}
+
 test('current live receipt identity is mandatory, no disk boolean or wrong UUID clears active',t=>{
   const root=privateRoot(t),absolute=path.join(root,p.outputRoot,runId);fs.mkdirSync(absolute,{recursive:true});
   const a=createAccounting(root,absolute,p);a.begin('cpu_prepare');assert.throws(()=>a.requireLive({cleanupConfirmed:true}),/retained owner/);
@@ -111,9 +162,61 @@ test('deadline, GPU identity/thermal/free-memory and nested redirects fail close
   assert.throws(()=>createHostPaths(root).directory('.runtime/redirect'),/redirect/);
 });
 
+test('source reader pins observed bytes and enforces explicit binding and size before returning data',t=>{
+  const root=privateRoot(t);fs.mkdirSync(path.join(root,'data'));
+  const bytes=Buffer.from('{"value":1}'),logical='data/source.json';fs.writeFileSync(path.join(root,logical),bytes);
+  const reader=createReader(root);assert.equal(reader.bytes(logical,hash(bytes)).toString(),bytes.toString());
+  assert.deepEqual(reader.receipts(),[{path:logical,sha256:hash(bytes)}]);
+  assert.deepEqual(reader.bound({path:logical,sha256:hash(bytes),bytes:bytes.length}),{value:1});
+  assert.throws(()=>reader.bytes(logical,undefined,bytes.length-1),/input byte ceiling/);
+  assert.throws(()=>reader.bytes(logical,'0'.repeat(64)),/source SHA mismatch/);
+  assert.throws(()=>reader.bound({path:logical,sha256:hash(bytes),bytes:bytes.length+1}));
+  reader.verifyStable();fs.writeFileSync(path.join(root,logical),'{"value":2}');
+  assert.throws(()=>reader.bytes(logical),/source changed/);
+  assert.throws(()=>reader.verifyStable(),/source SHA mismatch/);
+});
+
+test('source reader failures do not register an unverified binding or share another reader cache',t=>{
+  const root=privateRoot(t);fs.mkdirSync(path.join(root,'data'));
+  const logical='data/source.json',target=path.join(root,logical);fs.writeFileSync(target,'first');
+  const first=createReader(root),second=createReader(root);
+  assert.throws(()=>first.bytes(logical,'0'.repeat(64)),/source SHA mismatch/);assert.deepEqual(first.receipts(),[]);
+  first.bytes(logical);const receipts=first.receipts();receipts[0].sha256='changed';assert.equal(first.receipts()[0].sha256,hash(Buffer.from('first')));
+  fs.writeFileSync(target,'second');assert.equal(second.bytes(logical).toString(),'second');
+  assert.throws(()=>first.bytes(logical),/source changed/);
+  assert.throws(()=>second.bytes('data/missing.json'),/ENOENT/);assert.equal(second.receipts().length,1);
+});
+
+test('pinned host paths reject directory replacement while independent new readers can use the new directory',t=>{
+  const root=privateRoot(t),original=path.join(root,'data'),retained=path.join(root,'retained-data');
+  fs.mkdirSync(original);const paths=createHostPaths(root);paths.directory('data');
+  assert.equal(path.dirname(retained),root);assert.equal(path.dirname(original),root);
+  fs.renameSync(original,retained);fs.mkdirSync(original);
+  assert.throws(()=>paths.directory('data'),/directory identity changed/);
+  assert.equal(createHostPaths(root).directory('data'),original);
+});
+
+test('host path methods reject escaping names, non-files and synthetic linked-file metadata',t=>{
+  const root=privateRoot(t);fs.mkdirSync(path.join(root,'data'));const paths=createHostPaths(root);
+  for(const name of ['../outside','data/../outside','/absolute','C:/absolute','data\\outside','data//file','data/./file','data/\0file','']){
+    assert.throws(()=>paths.file(name));assert.throws(()=>paths.mkdir(name));
+  }
+  assert.throws(()=>paths.file('data/missing/child.json'),/ENOENT/);
+  assert.equal(paths.mkdir('data/nested'),path.join(root,'data/nested'));
+  assert.equal(paths.mkdir('data/nested'),path.join(root,'data/nested'));
+  assert.throws(()=>paths.file('data/nested'),/regular unredirected file/);
+  const target=path.join(root,'data/original.json');fs.writeFileSync(target,'original');
+  // Directory junction rejection is exercised above on the real filesystem.
+  // File symlink creation requires privileges unavailable on some Windows hosts.
+  const originalLstat=fs.lstatSync;
+  t.mock.method(fs,'lstatSync',(file,...args)=>String(file)===target
+    ? {isFile:()=>true,isSymbolicLink:()=>true} : originalLstat(file,...args));
+  assert.throws(()=>paths.file('data/original.json'),/regular unredirected file/);
+});
+
 function closureFixture(){const profile='ml/ai-painter/scripts/painter_stage4_joint_object_priority_training_profile_v1.py';
   const source='from ai_painter.complete_world import parameter48_causal_observation_v1\n';
-  const code=new Map([[profile,source],[p.implementations.host,"import '@babel/parser';\n"],[p.metadataCanonicalProgram.path,fs.readFileSync(path.join(ROOT,p.metadataCanonicalProgram.path))]]);
+  const code=new Map([[profile,source],[p.implementations.host,"import '@babel/parser';\n"],[p.metadataCanonicalProgram.path,readQualificationCanonicalFixture(ROOT,p.metadataCanonicalProgram).bytes]]);
   const q=copy(p);q.sourceAlgorithmBindings=[];const original={profile:{path:profile,sha256:hash(source)}},reads=[];
   const reader={bound:()=>({context:{programBindings:original}}),bytes(name,sha){reads.push(name);const raw=Buffer.from(code.get(name)??'');if(sha!==undefined)assert.equal(hash(raw),sha);return raw;},verifyStable(){}};
   return {q,reader,code,reads};}

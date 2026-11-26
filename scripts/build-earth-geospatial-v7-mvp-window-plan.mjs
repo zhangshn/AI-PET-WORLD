@@ -1,7 +1,8 @@
+import { readVerifiedRasterSource, decodeRasterBytes } from "./lib/earth-raster-evidence.mjs";
+import { scoreCandidate, assertDisjointMeasurementWindows } from "./lib/earth-window-ranking.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import {
   appendAiPainterProgramEvent,
   formatShanghai,
@@ -9,8 +10,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs";
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs";
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs";
+import { indexArtifactFile as indexFile } from "./lib/ai-pet-world-storage-catalog.mjs";
 
 const ROOT = process.cwd();
 const WIDTH = 1024;
@@ -214,39 +214,17 @@ try {
     sha256: worldFactRun.combinedHumanRemovalMaskSha256,
   };
   const hydrologyRecord = soilHydrology.naturalHydrology;
-  for (const evidence of [
-    [elevationRecord.outputPath, elevationRecord.outputSha256],
-    [landCoverRecord.path, landCoverRecord.sha256],
-    [humanRemovalRecord.path, humanRemovalRecord.sha256],
-    [hydrologyRecord.slopePath, hydrologyRecord.slopeSha256],
-    [
-      hydrologyRecord.drainageLikelihoodPath,
-      hydrologyRecord.drainageLikelihoodSha256,
-    ],
-  ]) {
-    verifyHash(...evidence);
-  }
+  const elevationSource = readVerifiedRasterSource(ROOT, elevationRecord.outputPath, elevationRecord.outputSha256);
+  const landCoverSource = readVerifiedRasterSource(ROOT, landCoverRecord.path, landCoverRecord.sha256);
+  const humanRemovalSource = readVerifiedRasterSource(ROOT, humanRemovalRecord.path, humanRemovalRecord.sha256);
+  const slopeSource = readVerifiedRasterSource(ROOT, hydrologyRecord.slopePath, hydrologyRecord.slopeSha256);
+  const drainageSource = readVerifiedRasterSource(ROOT, hydrologyRecord.drainageLikelihoodPath, hydrologyRecord.drainageLikelihoodSha256);
 
-  const elevation = readFloat32Gzip(
-    elevationRecord.outputPath,
-    WIDTH * HEIGHT,
-  );
-  const landCover = readUint8Gzip(
-    landCoverRecord.path,
-    WIDTH * HEIGHT,
-  );
-  const humanRemoval = readUint8Gzip(
-    humanRemovalRecord.path,
-    WIDTH * HEIGHT,
-  );
-  const slope = readFloat32Gzip(
-    hydrologyRecord.slopePath,
-    HYDROLOGY_WIDTH * HYDROLOGY_HEIGHT,
-  );
-  const drainage = readUint8Gzip(
-    hydrologyRecord.drainageLikelihoodPath,
-    HYDROLOGY_WIDTH * HYDROLOGY_HEIGHT,
-  );
+  const elevation = decodeFloat32(elevationSource, elevationRecord.outputPath, WIDTH * HEIGHT);
+  const landCover = decodeUint8(landCoverSource, landCoverRecord.path, WIDTH * HEIGHT);
+  const humanRemoval = decodeUint8(humanRemovalSource, humanRemovalRecord.path, WIDTH * HEIGHT);
+  const slope = decodeFloat32(slopeSource, hydrologyRecord.slopePath, HYDROLOGY_WIDTH * HYDROLOGY_HEIGHT);
+  const drainage = decodeUint8(drainageSource, hydrologyRecord.drainageLikelihoodPath, HYDROLOGY_WIDTH * HYDROLOGY_HEIGHT);
 
   const bounds = measurement.observationExtent.bounds;
   const globalElevation = describeFloat(elevation);
@@ -352,7 +330,7 @@ try {
     assignments.map((entry) => entry.candidateId),
     "selected measurement window",
   );
-  assertNoOverlap(assignments);
+  assertDisjointMeasurementWindows(assignments, assert, "selected measurement windows");
 
   const candidatePath = path.join(runRoot, "candidate-windows.json");
   const candidateRecord = {
@@ -746,40 +724,7 @@ function sameMeasurementBounds(left, right) {
   );
 }
 
-function scoreCandidate(candidate, slot) {
-  const metrics = candidate.metrics;
-  const relief = metrics.relativeRelief;
-  const elevation = metrics.relativeElevation;
-  const slope = metrics.normalizedSlope.mean;
-  const drainage = metrics.drainageLikelihoodRatio;
-  const forest = metrics.reconstructedLandCoverRatio.treeCover;
-  const grass = metrics.reconstructedLandCoverRatio.grassland;
-  const flatness = 1 - Math.min(1, slope);
-  const type = slot.regionalLandscapeType;
-  let score = forest * 0.25 + relief * 0.2 + drainage * 0.1;
 
-  if (/mountain|foothill|rocky|low-hill/.test(type)) {
-    score += relief * 1.5 + slope * 1.1 + elevation * 0.5;
-  }
-  if (/valley|floodplain|drainage|riverbank|stream/.test(type)) {
-    score += drainage * 2 + flatness * 0.45 + (1 - elevation) * 0.25;
-  }
-  if (/swamp|marsh|pond|creek/.test(type)) {
-    score += drainage * 2.5 + flatness * 0.6 + (1 - elevation) * 0.35;
-  }
-  if (/grassland|glade|transition/.test(type)) {
-    score += grass * 5 + flatness * 0.45 + (1 - forest) * 0.2;
-  }
-  if (/forest|woodland|bamboo|teak/.test(type)) {
-    score += forest * 0.8 + relief * 0.25;
-  }
-  if (slot.monsoonSeason === "wet_season") score += drainage * 0.4;
-  if (slot.monsoonSeason === "dry_season") {
-    score += metrics.reconstructedLandCoverRatio.bareOrSparse * 2;
-  }
-  score -= metrics.humanRemovalRatio * 0.5;
-  return score;
-}
 
 function additionalEvidenceRequirements(type) {
   const requirements = [
@@ -881,23 +826,6 @@ function sourceBoundary() {
   };
 }
 
-function assertNoOverlap(assignments) {
-  for (let left = 0; left < assignments.length; left += 1) {
-    const a = assignments[left].sourcePixelWindow;
-    for (let right = left + 1; right < assignments.length; right += 1) {
-      const b = assignments[right].sourcePixelWindow;
-      const overlaps =
-        a.left < b.left + b.width &&
-        a.left + a.width > b.left &&
-        a.top < b.top + b.height &&
-        a.top + a.height > b.top;
-      assert(
-        !overlaps,
-        `selected measurement windows overlap: ${assignments[left].slotId} and ${assignments[right].slotId}`,
-      );
-    }
-  }
-}
 
 function extractWindow(values, width, left, top, right, bottom) {
   const output = [];
@@ -936,48 +864,13 @@ function ratioNonZero(values) {
   return count / values.length;
 }
 
-function readFloat32Gzip(relativePath, expectedCount) {
-  const buffer = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, relativePath)));
-  assert(
-    buffer.byteLength === expectedCount * Float32Array.BYTES_PER_ELEMENT,
-    `float32 evidence size mismatch: ${relativePath}`,
-  );
-  return new Float32Array(
-    buffer.buffer,
-    buffer.byteOffset,
-    buffer.byteLength / Float32Array.BYTES_PER_ELEMENT,
-  );
+function decodeFloat32(source, relativePath, expectedCount) {
+  const bytes = decodeRasterBytes(source, expectedCount * Float32Array.BYTES_PER_ELEMENT, `float32 evidence size mismatch: ${relativePath}`);
+  return new Float32Array(bytes.buffer, bytes.byteOffset, expectedCount);
 }
 
-function readUint8Gzip(relativePath, expectedCount) {
-  const buffer = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, relativePath)));
-  assert(
-    buffer.byteLength === expectedCount,
-    `uint8 evidence size mismatch: ${relativePath}`,
-  );
-  return new Uint8Array(buffer);
-}
-
-function verifyHash(relativePath, expectedHash) {
-  const absolutePath = path.join(ROOT, relativePath);
-  assert(fs.existsSync(absolutePath), `evidence missing: ${relativePath}`);
-  assert(
-    sha256File(absolutePath) === expectedHash,
-    `evidence hash mismatch: ${relativePath}`,
-  );
-}
-
-function indexFile(filePath, artifactRunId) {
-  const stats = fs.statSync(filePath);
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId: artifactRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  });
+function decodeUint8(source, relativePath, expectedCount) {
+  return new Uint8Array(decodeRasterBytes(source, expectedCount, `uint8 evidence size mismatch: ${relativePath}`));
 }
 
 function round(value) {

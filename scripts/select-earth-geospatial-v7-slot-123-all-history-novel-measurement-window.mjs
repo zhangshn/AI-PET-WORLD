@@ -8,8 +8,7 @@ import {
   projectPath,
   writeImmutableProgramRun,
 } from "./lib/ai-painter-program-event-store.mjs";
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs";
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs";
+import { indexArtifactFile as indexFile } from "./lib/ai-pet-world-storage-catalog.mjs";
 import {
   COARSE_HYDROLOGY_CENTERLINE_POINT_COUNT,
   buildMeasurementDerivedAnonymousMainChannel,
@@ -902,19 +901,6 @@ function verifyHash(relativePath, expectedHash) {
     sha256File(relativePath) === expectedHash,
     `artifact hash mismatch: ${relativePath}`,
   );
-}
-
-function indexFile(filePath, artifactRunId) {
-  const stats = fs.statSync(filePath);
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId: artifactRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  });
 }
 
 function readJson(relativePath) {

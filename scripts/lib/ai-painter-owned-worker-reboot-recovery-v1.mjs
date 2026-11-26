@@ -90,11 +90,24 @@ export async function registerTrainingKernelInterruption(root, bound) {
     kernelInterruptionProfile: { path: bound.profilePath, sha256: bound.profileSha256 } })
 }
 
+// Kept inside the source-bound recovery module. The claim caller owns the
+// exclusive-open branch; subsequent failures must never look like an old claim.
+function writeAndCloseRecoveryDescriptor(fd, bytes) {
+  const errors = []
+  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd) }
+  catch (error) { errors.push(error) }
+  finally { try { fs.closeSync(fd) } catch (error) { errors.push(error) } }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `Recovery write and close failed: ${errors.map(error => error instanceof Error ? error.message : String(error)).join('; ')}`, { cause: errors[0] })
+  }
+}
+
 function writeExclusive(file, value) {
   const bytes = jsonBytes(value)
   requireValue(bytes.length <= MAX_FILE, 'output_budget_exceeded')
   const fd = fs.openSync(file, 'wx')
-  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+  writeAndCloseRecoveryDescriptor(fd, bytes)
   return sha256(bytes)
 }
 
@@ -121,8 +134,13 @@ function admissibleAudit(audit, bound, missingGuardAllowed = false) {
 
 async function acquireRecoveryClaim(file, record, bound, verify, retirementRoot, missingGuardAllowed) {
   const bytes = jsonBytes(record)
-  try { const fd = fs.openSync(file, 'wx'); try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }; return bytes }
+  let fd
+  try { fd = fs.openSync(file, 'wx') }
   catch (error) { if (error.code !== 'EEXIST') throw error }
+  if (fd !== undefined) {
+    writeAndCloseRecoveryDescriptor(fd, bytes)
+    return bytes
+  }
   const oldBytes = readFile(file)
   let old
   try { old = JSON.parse(oldBytes) } catch { throw new Error('unknown_recovery_claim_retained') }

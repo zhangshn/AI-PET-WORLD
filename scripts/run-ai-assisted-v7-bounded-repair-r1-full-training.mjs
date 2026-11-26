@@ -1,3 +1,4 @@
+import { isColdStartDenoiserCapacityMap, countSelectedSplits } from "./lib/ai-assisted-v7-dataset-selection.mjs"
 import crypto from "node:crypto"
 import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -41,8 +42,8 @@ const datasetPointer = readJson("data/world-samples/ai-assisted-cold-start-datas
 const datasetManifest = readJson(datasetPointer?.manifestPath)
 const sourceIndex = readJson(datasetManifest?.sourceIndexPath)
 const autoencoder = readJson(".runtime/ai-painter/project-owned-complete-world-model-ai-assisted-v2/latest.json")
-const selectedRows = (sourceIndex?.samples ?? []).filter(isV7CapacityRow)
-const selectedSplits = countSplits(selectedRows)
+const selectedRows = (sourceIndex?.samples ?? []).filter(isColdStartDenoiserCapacityMap)
+const selectedSplits = countSelectedSplits(selectedRows, EXPECTED_SPLITS)
 const derivedConfig = deepMerge(deepMerge(baseConfig, overlay?.patch), {
   status: "owner_authorized_v7_repair_r1_full_training",
   training: {
@@ -524,8 +525,6 @@ function hardwareSnapshot() {
   return { recordedAtUtc: new Date().toISOString(), cpu: { model: os.cpus()[0]?.model ?? null, logicalProcessors: os.cpus().length }, memory: { totalBytes: os.totalmem(), freeBytes: os.freemem() }, gpu: { available: gpu.status === 0, name: values[0] ?? null, driverVersion: values[1] ?? null, memoryTotalMiB: Number(values[2] ?? 0), memoryUsedMiB: Number(values[3] ?? 0), utilizationPercent: Number(values[4] ?? 0), temperatureC: Number(values[5] ?? 0), pythonComputeProcessCount: rows.filter((row) => /python/i.test(row)).length, computeProcesses: rows } }
 }
 
-function isV7CapacityRow(row) { return row?.categoryId === "complete-maps" && row?.trainingRoles?.includes("conditional_denoiser") && row?.formalConditionalTrainingEligible === true && row?.conditionBound === true && row?.v7CapacityContributionRegistered === true && row?.ownerReviewStatus === "owner_approved" && row?.machineReviewStatus === "passed" && row?.aiAssistedColdStartEligible === true && row?.independentTrainingEligible === false }
-function countSplits(rows) { return Object.fromEntries(Object.keys(EXPECTED_SPLITS).map((split) => [split, rows.filter((row) => row.split === split).length])) }
 function deepMerge(base, patch) { if (Array.isArray(patch)) return structuredClone(patch); if (!patch || typeof patch !== "object") return patch === undefined ? structuredClone(base) : patch; const result = base && typeof base === "object" && !Array.isArray(base) ? structuredClone(base) : {}; for (const [key, value] of Object.entries(patch)) result[key] = deepMerge(result[key], value); return result }
 function readJson(value) { try { return JSON.parse(fs.readFileSync(resolvePath(value), "utf8")) } catch { return null } }
 function writeJson(value, body) { const absolute = resolvePath(value); fs.mkdirSync(path.dirname(absolute), { recursive: true }); fs.writeFileSync(absolute, `${JSON.stringify(body, null, 2)}\n`); indexFile(absolute, chainId) }

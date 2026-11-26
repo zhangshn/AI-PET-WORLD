@@ -9,6 +9,10 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+from ai_painter.complete_world.checkpoint_metadata import (
+    exact_binding, _json_bytes, _same_json, configuration_digest,
+    checkpoint_parameter_graph as _graph,
+)
 import re
 import zipfile
 
@@ -36,35 +40,9 @@ def components():
     return torch, strict, validate_model_identity, ARCHITECTURE, NUMERIC_RULE
 
 
-def exact_binding(value):
-    require(type(value) is dict and set(value) == {"path", "sha256"}
-            and type(value["path"]) is str and bool(value["path"])
-            and "\\" not in value["path"] and ":" not in value["path"]
-            and all(part not in ("", ".", "..") for part in value["path"].split("/"))
-            and type(value["sha256"]) is str and len(value["sha256"]) == 64
-            and all(c in "0123456789abcdef" for c in value["sha256"]),
-            "exact immutable checkpoint binding required")
-    return value
-
-
-def _json_bytes(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _same_json(actual, expected):
-    # Plain equality accepts True == 1 and 1152.0 == 1152; identities must not.
-    try:
-        return _json_bytes(actual) == _json_bytes(expected)
-    except (TypeError, ValueError):
-        return False
-
-
-def configuration_digest(configuration):
-    return hashlib.sha256(_json_bytes(configuration)).hexdigest()
-
-
 def expected_configuration(candidate_binding):
-    import painter_stage4_v24_dry_single_world_checkpoint_worker as original
+    from ai_painter.complete_world import stage4_v24_candidate_contract as original
+    import painter_stage4_v21_full_train_exposure_probe as training_source
     exact_binding(candidate_binding)
     require(candidate_binding == {"path": CANDIDATE_PATH,
         "sha256": "ec33965acc69ca6f2e2463a6552d6a560489a8e8d2d21c7de77a7153c7d04566"},
@@ -86,13 +64,13 @@ def expected_configuration(candidate_binding):
             "challengeAndRegressionContentRead": False, "sourceImageOrSplitMutation": False},
         "seed": 20260929, "gpuAdmissionSeconds": 600, "freshInitializationOnly": True,
         "historicalCheckpointMayInitialize": False, "automaticResumeAllowed": False,
-        "optimizer": deepcopy(original.v24.core.TRAINING["optimizer"]),
+        "optimizer": deepcopy(training_source.TRAINING["optimizer"]),
         "captureMiB": 64, "captureMetadataReserveBytes": 1048576, "terminalReserveBytes": 65536,
     }
 
 
 def derive_configuration(reader, candidate_binding, specification_binding):
-    import painter_stage4_v24_dry_single_world_checkpoint_worker as original
+    from ai_painter.complete_world import stage4_v24_candidate_contract as original
     expected = expected_configuration(candidate_binding)
     require(_same_json(specification_binding, expected["formalSpecification"]), "quality formal binding differs")
     raw = reader.read(specification_binding)
@@ -130,14 +108,6 @@ def validate_selection(configuration, run_id, epoch, selection, counts):
             and counts == {"generator": epoch * 48, "discriminator": epoch * 48}
             and type(run_id) is str and bool(run_id.strip()),
             "normative epoch/rank/actual counts/Run differs")
-
-
-def _graph(network):
-    named = tuple(network.named_parameters(remove_duplicate=False))
-    require(len(named) == len({id(p) for _, p in named})
-            == len({p.untyped_storage().data_ptr() for _, p in named}),
-            "checkpoint parameter aliases differ")
-    return [{"name": n, "shape": list(p.shape), "dtype": str(p.dtype)} for n, p in named]
 
 
 def _references(model, critic):

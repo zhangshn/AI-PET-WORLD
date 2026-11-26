@@ -1,6 +1,6 @@
 // Own diagnostic plan/package adapter; neutral IO shares the existing budget.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
-import crypto from 'node:crypto';
+
 import {projectRoot,physicalRuntimeRoot} from './ai-pet-world-storage.mjs';
 import * as io from './ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
 import {CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,OUTPUT_ROOT,SPECIFICATION,CANDIDATE,MODEL_REFERENCE,FROZEN_PLAN,
@@ -24,69 +24,20 @@ adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-ecology-failure-capture-pac
  loopTests:'ml/ai-painter/tests/test_ecology_regime_failure_capture_cpu.py',
  trainingProfile:'ml/ai-painter/scripts/painter_stage4_ecology_regime_training_profile.py'};
 const PHASES=['preflight','execute','validate','review','adjudicate','finalize'];
-const scopes=new Map(),environment=process.env.AI_PET_WORLD_DATA_ROOT;
+const stable=io.createRuntimeRootValidator(projectRoot,physicalRuntimeRoot);
+const inputReader=io.createRuntimeInputReader({binding,stable});
 const id=s=>[String(s.dev),String(s.ino)].join(':');
-const stamp=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String).join(':');
-function runtimePlain(filename){
- for(let current=filename;;current=path.dirname(current)){
-  assert.equal(fs.lstatSync(current,{bigint:true}).isSymbolicLink(),false,'runtime path redirection refused');
-  if(path.dirname(current)===current)break;
- }
-}
-function runtimeExecutableIdentity(filename){
- const original=path.resolve(filename);runtimePlain(original);
- const before=fs.lstatSync(original,{bigint:true});assert.ok(before.isFile(),'regular runtime executable required');
- const canonical=fs.realpathSync.native(original);runtimePlain(canonical);
- assert.equal(stamp(fs.lstatSync(canonical,{bigint:true})),stamp(before),'canonical runtime file identity differs');
- const fd=fs.openSync(canonical,'r'),hasher=crypto.createHash('sha256'),buffer=Buffer.alloc(1048576);
- const handleStamp=s=>[s.dev,s.ino,s.size,s.mtimeNs].map(String).join(':');let bytes=0;
- try{
-  const handleBefore=fs.fstatSync(fd,{bigint:true});
-  assert.equal(handleStamp(handleBefore),handleStamp(before),'runtime handle identity differs');
-  for(;;){const count=fs.readSync(fd,buffer,0,buffer.length,null);if(count===0)break;bytes+=count;
-   assert.ok(BigInt(bytes)<=before.size,'runtime executable grew during hash');hasher.update(buffer.subarray(0,count));}
-  assert.equal(BigInt(bytes),before.size,'runtime executable size changed');
-  assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(handleBefore),'runtime handle changed during hash');
- }finally{fs.closeSync(fd);}
- runtimePlain(original);runtimePlain(canonical);
- assert.equal(stamp(fs.lstatSync(original,{bigint:true})),stamp(before),'original runtime executable changed');
- assert.equal(stamp(fs.lstatSync(canonical,{bigint:true})),stamp(before),'canonical runtime executable changed');
- return {absolutePath:canonical,sha256:hasher.digest('hex')};
-}
+
+
+
 export function runtimeIdentity(root){
  stable(root);
- return {python:runtimeExecutableIdentity(path.resolve(root,'ml/ai-painter/.venv/Scripts/python.exe')),
-  node:runtimeExecutableIdentity(process.execPath)};
+ return {python:io.runtimeExecutableIdentity(path.resolve(root,'ml/ai-painter/.venv/Scripts/python.exe')),
+  node:io.runtimeExecutableIdentity(process.execPath)};
 }
-function stable(root){
- root=path.resolve(root);assert.equal(root,path.resolve(projectRoot),'configured project root required');
- assert.equal(process.env.AI_PET_WORLD_DATA_ROOT,environment,'storage configuration changed');
- const logical=path.join(root,'.runtime'),p=fs.lstatSync(root,{bigint:true}),link=fs.lstatSync(logical,{bigint:true});
- const target=fs.lstatSync(physicalRuntimeRoot,{bigint:true});
- assert.ok(p.isDirectory()&&!p.isSymbolicLink()&&target.isDirectory()&&!target.isSymbolicLink());
- assert.equal(fs.realpathSync(logical),fs.realpathSync(physicalRuntimeRoot),'formal runtime target differs');
- const current={project:id(p),projectPhysical:fs.realpathSync(root),link:id(link),redirected:link.isSymbolicLink(),
-  linkTarget:link.isSymbolicLink()?fs.readlinkSync(logical):null,target:id(target),physical:fs.realpathSync(physicalRuntimeRoot)};
- if(scopes.has(root))assert.deepEqual(current,scopes.get(root),'project/logical/physical root identity changed');else scopes.set(root,current);
- return current;
-}
-export function inside(root,logical){
- binding({path:logical,sha256:'0'.repeat(64)});const scope=stable(root),parts=logical.split('/');
- let physical=scope.projectPhysical;
- if(parts[0]==='.runtime'){physical=scope.physical;parts.shift();}
- for(const part of parts){physical=path.join(physical,part);if(fs.existsSync(physical))assert.equal(fs.lstatSync(physical).isSymbolicLink(),false,'descendant redirect refused');}
- stable(root);return physical;
-}
-export function read(root,b){
- binding(b);const file=inside(root,b.path),before=fs.lstatSync(file,{bigint:true});
- assert.ok(before.isFile()&&!before.isSymbolicLink()&&before.size<=67108864n,'bounded regular input required');
- const fd=fs.openSync(file,'r');let data;
- try{assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(before),'input identity changed');
-  data=Buffer.alloc(Number(before.size));let n=0;while(n<data.length){const got=fs.readSync(fd,data,n,data.length-n,null);assert.ok(got>0);n+=got;}
-  assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(before),'input changed during read');
- }finally{fs.closeSync(fd);}
- assert.equal(stamp(fs.lstatSync(inside(root,b.path),{bigint:true})),stamp(before),'input replaced');assert.equal(sha(data),b.sha256,'input SHA differs');return data;
-}
+
+export function inside(root,logical){return inputReader.inside(root,logical);}
+export function read(root,b){return inputReader.read(root,b);}
 export function json(root,b){const raw=read(root,b);assert.ok(raw.length<=2097152);return JSON.parse(raw.toString('utf8'));}
 export function bind(root,logical){const data=fs.readFileSync(inside(root,logical)),b={path:logical,sha256:sha(data)};read(root,b);return b;}
 export function write(root,logical,value){

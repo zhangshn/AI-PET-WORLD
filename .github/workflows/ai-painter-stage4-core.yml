@@ -12,6 +12,7 @@ on:
       - "tsconfig.json"
       - "next.config.ts"
       - "eslint.config.mjs"
+      - "docs/**"
       - "docs/ARCHITECTURE.md"
       - "docs/DIRECTORY_STRUCTURE.md"
       - "docs/ai-console/**"
@@ -68,6 +69,7 @@ on:
       - "tsconfig.json"
       - "next.config.ts"
       - "eslint.config.mjs"
+      - "docs/**"
       - "docs/ARCHITECTURE.md"
       - "docs/DIRECTORY_STRUCTURE.md"
       - "docs/ai-console/**"
@@ -284,20 +286,32 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint -- --quiet
+      - name: Training ledger and legacy progress regressions (CPU fixtures only)
+        run: node --test scripts/tests/training-process-ledger-integrity.test.mjs scripts/tests/training-progress-legacy.test.mjs
       - name: Shared catalog and compatibility boundaries
         run: node --test scripts/tests/project-shared-boundaries.test.mjs scripts/tests/ziwei-check-module-loader.test.mjs scripts/tests/ziwei-algorithm-delegation.test.mjs
       - name: Pure world geometry and producer binding regressions
-        run: node --test scripts/tests/natural-world-geometry.test.mjs
+        run: node --test scripts/tests/natural-world-geometry.test.mjs scripts/tests/space-movement-cost.test.mjs scripts/tests/earth-window-ranking.test.mjs
       - name: Project dependency scanner regressions
         run: node --test scripts/tests/project-dependencies.test.mjs scripts/tests/retired-training-dashboard-check.test.mjs
       - name: Project static dependency boundaries
         run: npm run check:dependencies
       - name: Native worker stream and stop transport regressions
-        run: node --test scripts/tests/ai-painter-owned-worker-stream.test.mjs scripts/tests/owned-native-proof-boundaries.test.mjs
+        run: node --test scripts/tests/ai-painter-owned-worker-stream.test.mjs scripts/tests/owned-native-proof-boundaries.test.mjs scripts/tests/cpu-negative-input-layout-sharing.test.mjs scripts/tests/ai-painter-review-runner.test.mjs scripts/tests/cpu-registry-contract-sharing.test.mjs scripts/tests/sqlite-ready-write-cleanup.test.mjs scripts/tests/cpu-evidence-write-cleanup.test.mjs scripts/tests/diagnostic-worker-terminal-sharing.test.mjs scripts/tests/owned-native-stop-disposal.test.mjs
+      - name: Qualification phase contract regressions (CPU fixtures only)
+        run: node --test scripts/tests/owned-diagnostic-accounting.test.mjs scripts/tests/ai-painter-qualification-phase-runtime-v1.test.mjs scripts/tests/ai-painter-qualification-phase-runtime-v2.test.mjs scripts/tests/ai-painter-qualification-phase-runtime-v3.test.mjs
+      - name: Qualification source and identity regressions (CPU fixtures only)
+        run: node --test scripts/tests/windows-process-identity.test.mjs scripts/tests/ai-painter-decode1-entry-gpu-v1.test.mjs scripts/tests/ai-painter-decode1-entry-gpu-v2.test.mjs scripts/tests/ai-painter-decode1-entry-gpu-v3.test.mjs scripts/tests/ai-painter-decode1-entry-gpu-v4.test.mjs
       - name: Weather lifecycle and training observation boundaries
         run: node --test scripts/tests/world-weather-policy-boundary.test.mjs scripts/tests/test-ai-console-current-training-telemetry-match.mjs
       - name: Private world initialization and test source isolation
         run: node --test scripts/tests/world-environment-initialization-store.test.mjs
+      - name: SQLite error chains and history snapshot regressions
+        run: node --test --test-concurrency=4 scripts/tests/sqlite-initialization-cleanup.test.mjs scripts/tests/sqlite-transaction-errors.test.mjs scripts/tests/test-ai-console-history-evidence-index-v23.mjs scripts/tests/test-ai-console-history-query-chain.mjs scripts/tests/test-ai-console-dry-recovery-history-detail.mjs
+      - name: Closed-loop package validation and publication regressions
+        run: node --test scripts/tests/closed-loop-package-validation.test.mjs
+      - name: Local platform document and work-ledger regressions
+        run: node --test --test-concurrency=4 scripts/tests/local-backup-architecture-catalog.test.mjs scripts/tests/local-backup-backup-api.test.mjs scripts/tests/local-backup-detailed-report-ui.test.mjs scripts/tests/local-backup-document-api.test.mjs scripts/tests/local-backup-document-rendering.test.mjs scripts/tests/local-backup-git-api.test.mjs scripts/tests/local-backup-project-module-details.test.mjs scripts/tests/local-backup.test.mjs scripts/tests/local-work-recording.test.mjs
       - name: Console source and observation boundaries
         run: node scripts/check-ai-console-structure.mjs
       - run: node --test --test-concurrency=1 scripts/tests/world-runtime-store-consistency.test.mjs scripts/tests/world-runtime-tick-continuity.test.mjs scripts/tests/world-runtime-gateway-read-failure.test.mjs scripts/tests/project-review-contract-regressions.test.mjs

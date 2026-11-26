@@ -8,6 +8,7 @@ import {POLICY,bindPolicy,byteBinding,validateGpuPolicy,validateWorkerTerminal,r
 import {requireRegistryDeadline} from "../../src/server/ai-painter-current-execution-registry.mjs";
 import {frozenInactiveFunctions} from "../diagnose-ai-painter-parameter90-causal-gpu-v1.mjs";
 import {validateCoordinateNarrative} from "../diagnose-ai-painter-parameter90-causal-gpu-v1.mjs";
+import {coldRunsRoot} from "../lib/ai-pet-world-storage.mjs";
 const policy={
   "schemaVersion": "ai-painter-parameter90-causal-gpu-policy-v1",
   "status": "registered_one_shot_zero_update_diagnostic_not_training",
@@ -311,12 +312,22 @@ test("current decode2 failure uses a distinct bound route, coordinate and weight
  }
 });
 
-test("the exact greater-than256 capture-only branch stays inactive in the bounded diagnostic",()=>{
+test("historical capture exclusion requires original bytes and rejects changed current source",()=>{
  const logical="ml/ai-painter/src/ai_painter/complete_world/object_support_structure_failure_capture_v1.py";
- const bytes=fs.readFileSync(logical),binding={path:logical,sha256:"6363c4065b9dbec4376594d56664d6c0ecfdb395df61879f9045b2e75cb9e153"};
+ const binding={path:logical,sha256:"6363c4065b9dbec4376594d56664d6c0ecfdb395df61879f9045b2e75cb9e153"};
+ const archive=fs.realpathSync.native(path.join(coldRunsRoot,"codebase-governance-capture-import-boundary-20261112-1311"));
+ const file=path.resolve(archive,logical),stat=fs.lstatSync(file);
+ assert(file.startsWith(archive+path.sep));assert.equal(fs.realpathSync.native(file),file);
+ assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size<=1048576);
+ const bytes=fs.readFileSync(file);
+ assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),binding.sha256,"historical fixture bytes differ");
  assert.deepEqual(frozenInactiveFunctions(logical,bytes,binding),["_joint_program_limit"]);
  assert.throws(()=>frozenInactiveFunctions(logical,Buffer.concat([bytes,Buffer.from("\n")]),binding),/changed/);
  assert.throws(()=>frozenInactiveFunctions(logical,bytes,{...binding,sha256:"0".repeat(64)}),/binding/);
+ const current=fs.readFileSync(logical);
+ if(crypto.createHash("sha256").update(current).digest("hex")!==binding.sha256)
+  assert.throws(()=>frozenInactiveFunctions(logical,current,binding),/changed/);
+ else assert.deepEqual(frozenInactiveFunctions(logical,current,binding),["_joint_program_limit"]);
 });
 
 test("single-row diagnosis does not activate the exact unused package loader",()=>{

@@ -37,6 +37,25 @@ test('module literals only: comments and embedded source strings do not become i
  assert.deepEqual(nodeImports('const pattern=/[\x27\x22]/;const nested=`x${"quoted"}`;import "./real.mjs";'),['./real.mjs']);
 });
 
+test('TypeScript execution sources match the modules Node actually loads', t => {
+  const {root, put} = fixture(t);
+  const source = [
+    'import type { A } from "./missing-import.mts";',
+    'export type { B } from "./missing-export.mts";',
+    'export type * from "./missing-star.mts";',
+    'import { type C } from "./inline-import.mts";',
+    'export { type D } from "./inline-export.mts";',
+    'import "./side-effect.mts";',
+  ].join('\n');
+  put('main.mts', source);
+  const loaded = ['./inline-import.mts', './inline-export.mts', './side-effect.mts'];
+  for (const file of loaded) put(file, `console.log(${JSON.stringify(file)}); export {};`);
+  const run = spawnSync(process.execPath, ['main.mts'], {cwd: root, encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split(/\r?\n/u), loaded);
+  assert.deepEqual(nodeImports(source, {sourcePath: 'main.mts'}), loaded);
+});
+
 test('unique actual transitive Node sources plus explicit dynamic sources; no evaluation',t=>{
  const f=fixture(t);f.put('main.mjs','import "./child.mjs";throw Error("must never execute");');
  f.put('child.mjs','export const value=1;');f.put('dynamic.mjs','export const value=2;');
@@ -51,6 +70,63 @@ test('Python AST includes package initializers and local from-import dependencie
  f.put('ml/ai-painter/src/ai_painter/demo/child.py','from . import sibling\n');f.put('ml/ai-painter/src/ai_painter/demo/sibling.py','x=1\n');
  const result=collectActualExecutionSources({...f,required:{entry:'ml/ai-painter/scripts/entry.py'},python});
  assert.equal(Object.keys(result).length,5);
+ const edges=sourceCollectionReport().sourceEdges;
+ assert.ok(!edges.some(edge=>edge.from===edge.to));
+ assert.ok(edges.some(edge=>edge.from.endsWith('/demo/__init__.py')&&edge.to.endsWith('/ai_painter/__init__.py')));
+});
+
+test('source collection binds the ESM and CommonJS files the caller actually selects',t=>{
+ const f=fixture(t);
+ f.put('node_modules/dual/package.json', JSON.stringify({
+   name:'dual', exports:{import:'./esm.mjs',require:'./common.cjs'},
+ }));
+ for(const file of ['esm.mjs','common.cjs']) f.put('node_modules/dual/'+file,'throw Error("source collection executed the package")');
+ for(const [source,expected] of [
+   ['import "dual";',['esm.mjs']],
+   ['export * from "dual";',['esm.mjs']],
+   ['await import("dual");',['esm.mjs']],
+   ['require("dual");',['common.cjs']],
+   ['import "dual";require("dual");',['common.cjs','esm.mjs']],
+ ]){
+   f.put('entry.mjs',source);
+   const bindings=collectActualExecutionSources({...f,required:{entry:'entry.mjs'},python});
+   assert.deepEqual(Object.values(bindings).map(b=>b.path).sort(),
+     ['entry.mjs','node_modules/dual/package.json',...expected.map(n=>'node_modules/dual/'+n)].sort());
+ }
+ f.put('file.js','export default 1;');
+ f.put('entry.mjs','import "./file";');
+ assert.throws(()=>collectActualExecutionSources({...f,required:{entry:'entry.mjs'},python}),/unresolved/);
+});
+
+test('importing a nested namespace registers the regular parent initializer and its imports',t=>{
+ const f=fixture(t);
+ f.put('entry.py','import habitat.river\n');
+ f.put('ml/ai-painter/src/habitat/__init__.py','from . import settings\n');
+ f.put('ml/ai-painter/src/habitat/settings.py','LEVEL=1\n');
+ f.put('ml/ai-painter/src/habitat/river/marker.txt','');
+ const result=collectActualExecutionSources({...f,required:{entry:'entry.py'},python});
+ assert.deepEqual(Object.values(result).map(row=>row.path).sort(),[
+  'entry.py','ml/ai-painter/src/habitat/__init__.py','ml/ai-painter/src/habitat/settings.py',
+ ]);
+});
+
+test('from-import of a package attribute cannot load a shadowed child from another root',t=>{
+ const f=fixture(t);
+ f.put('entry.py','from habitat import terrain\n');
+ f.put('ml/ai-painter/src/habitat/__init__.py','terrain=1\n');
+ f.put('ml/ai-painter/scripts/habitat/terrain.py','');
+ const result=collectActualExecutionSources({...f,required:{entry:'entry.py'},python});
+ assert.deepEqual(Object.values(result).map(row=>row.path).sort(),['entry.py','ml/ai-painter/src/habitat/__init__.py']);
+});
+
+test('Python selects a regular package before a sibling module of the same name',t=>{
+ const f=fixture(t);
+ f.put('entry.py','import example\n');
+ f.put('example.py','');
+ f.put('example/__init__.py','import example\n');
+ const result=collectActualExecutionSources({...f,required:{entry:'entry.py'},python});
+ assert.deepEqual(Object.values(result).map(row=>row.path).sort(),['entry.py','example/__init__.py']);
+ assert.ok(sourceCollectionReport().sourceEdges.some(edge=>edge.from==='example/__init__.py'&&edge.to===edge.from));
 });
 
 test('unresolved static import and duplicate required path fail closed',t=>{

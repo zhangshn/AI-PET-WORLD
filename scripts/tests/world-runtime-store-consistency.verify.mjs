@@ -19,6 +19,7 @@ const files = [
   "src/world/runtime/world-runtime-record-validation.ts",
   "scripts/tests/world-runtime-store-consistency.test.mjs",
   "scripts/tests/world-runtime-store-consistency.verify.mjs",
+  "src/world/runtime/world-runtime-file-io.ts",
 ]
 const bindings = files.map((file) => ({ file, sha256: createHash("sha256").update(fs.readFileSync(path.join(projectRoot, file))).digest("hex") }))
 const commands = [

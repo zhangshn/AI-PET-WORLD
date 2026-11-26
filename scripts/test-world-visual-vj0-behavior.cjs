@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { mkdtempSync, rmSync, readFileSync } = require("node:fs")
+const { mkdtempSync, rmSync, readFileSync, writeFileSync } = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
 const Module = require("node:module")
@@ -137,6 +137,24 @@ async function testStaleApprovedFrameBlocked(api) {
 
   assert(staleRead.status === "invalid", "stale approved frame must be invalid")
   assert(staleRead.warnings.includes("current_tick_mismatch"), "stale approved frame must report current tick mismatch")
+  assert(staleRead.record === null, "stale approved frame must never expose a record")
+  const indexPath = path.resolve(staleRead.path)
+  assert(indexPath.startsWith(tempDir + path.sep), "index mutation must remain in the private fixture")
+  const original = readFileSync(indexPath)
+  try {
+    for (const change of [{ tick: null }, { tick: "4" }, { tick: -1 }, { tick: 1.5 },
+      { ownerId: "foreign-owner" }, { recordSha256: "invalid" }]) {
+      writeFileSync(indexPath, JSON.stringify({ ...JSON.parse(original), ...change }))
+      const invalid = await api.readLatestWorldVisualApprovedFrameRecord({
+        ownerId: bundle.ownerId, worldId: bundle.worldId, currentTick: bundle.tick + 1,
+        currentSourceFactIds: bundle.sourceFactIds,
+      })
+      assert(invalid.status === "invalid" && invalid.record === null, "malformed index must remain rejected")
+      assert(!invalid.warnings.includes("current_tick_mismatch"), "malformed index must not be reported as merely stale")
+    }
+  } finally {
+    writeFileSync(indexPath, original)
+  }
 
   pass("旧 tick ApprovedFrame 被读取闸门阻断")
 }

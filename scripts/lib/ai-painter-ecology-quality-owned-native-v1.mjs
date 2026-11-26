@@ -1,4 +1,5 @@
-import { createCpuNegativeInputInspector } from './cpu-negative-input-inspector.mjs'
+import { calculateCpuEvidenceMaximum, createCpuEvidenceWriter, createCpuOutputByteCounter, cpuRegistryFixtureBudgetTotal, createCpuRegistryFixtureLeaseValidator, createOwnedStopEvidenceRoot, createNativeReceiptBudget, createNativeOrdinaryBudget, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
+import { createCpuNegativeInputInspector, cpuNegativeInputLayout, createCpuNegativeLinkValidator } from './cpu-negative-input-inspector.mjs'
 // Independent quality version; original transport/framing/resource reserves.
 // Versioned ecology binding of the existing private Windows Job transport.
 // The receipt schema identifies the Job protocol, never model qualification.
@@ -12,7 +13,7 @@ import path from "node:path"
 import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { DatabaseSync } from "node:sqlite"
+import { createCpuRegistryFixtureKeeper } from './cpu-registry-fixture-keeper.mjs'
 import { createOwnedStopNativeControl, initializeOwnedStopControlEvidence } from "./ai-painter-owned-stop-native-control-v1.mjs"
 import { processIdentity } from "./windows-process-identity.mjs"
 import { createNativeOwnerCommand, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
@@ -24,24 +25,7 @@ const CAPABILITY="stage4_mvp256_dry_factorized_ecology_quality_v1"
 const PROFILE="factorized_ecology_quality_execution_v1"
 const ownedStopLedgers=new Map()
 
-function stopEvidenceRoot(root,plan,packageBinding) {
-  const parent=fs.realpathSync(inside(root,plan.outputRoot))
-  const evidenceRoot=path.join(parent,"operator-stop-control")
-  const key=JSON.stringify([plan.runId,plan.packageId,packageBinding.path,packageBinding.sha256])
-  const pinned=ownedStopLedgers.get(evidenceRoot)
-  if(pinned){
-    const actual=fs.lstatSync(evidenceRoot,{bigint:true})
-    assert.equal(pinned.key,key,"owned stop ledger package changed")
-    assert.ok(actual.isDirectory()&&!actual.isSymbolicLink(),"owned stop ledger redirected")
-    assert.equal(fs.realpathSync(evidenceRoot),evidenceRoot)
-    assert.equal(actual.dev,pinned.dev);assert.equal(actual.ino,pinned.ino)
-  }else{
-    initializeOwnedStopControlEvidence(evidenceRoot)
-    const actual=fs.lstatSync(evidenceRoot,{bigint:true})
-    ownedStopLedgers.set(evidenceRoot,Object.freeze({key,dev:actual.dev,ino:actual.ino}))
-  }
-  return evidenceRoot
-}
+const stopEvidenceRoot=createOwnedStopEvidenceRoot({inside,initializeOwnedStopControlEvidence,ownedStopLedgers})
 
 export function operatorStopControlAvailability(environment=process.env) {
   return Buffer.byteLength(environment.AI_PET_WORLD_OPERATOR_SESSION_SECRET?.trim()??"")>=32
@@ -51,21 +35,10 @@ export function operatorStopControlAvailability(environment=process.env) {
 
 // Inspection is read-only. It never installs an IO permission or a budget scope.
 export const CPU_LINK_RESERVE_BYTES=3*16384
-export function cpuNegativeInputLayout(outputRoot){
-  const base=outputRoot+"/cpu-negative-inputs"
-  return Object.freeze({root:base,links:Object.freeze([
-    Object.freeze({name:"reader",path:base+"/reader-link",target:base+"/reader-target"}),
-    Object.freeze({name:"snapshot",path:base+"/snapshot-link",target:base+"/snapshot-target"}),
-    Object.freeze({name:"program",path:base+"/program-project/scripts/lib",target:base+"/program-target"})])})
-}
+export { cpuNegativeInputLayout }
 const nodeIdentity=s=>`${s.dev}:${s.ino}`
 function inputError(logical,message,cause){return Object.assign(new Error(`${message}: ${logical}`,{cause}),{logicalPath:logical})}
-export function validateCpuNegativeLink(logical,stat,target,expected,previousIdentity){
-  if(!stat.isSymbolicLink())throw inputError(logical,"registered input must be a directory link")
-  if(path.toNamespacedPath(path.resolve(target))!==path.toNamespacedPath(path.resolve(expected)))throw inputError(logical,"CPU input link target differs")
-  if(previousIdentity!==undefined&&nodeIdentity(stat)!==previousIdentity)throw inputError(logical,"CPU input link identity replaced")
-  return nodeIdentity(stat)
-}
+export const validateCpuNegativeLink=createCpuNegativeLinkValidator({nodeIdentity,inputError})
 export const CpuNegativeInputInspector = createCpuNegativeInputInspector({ inside, cpuNegativeInputLayout, nodeIdentity, inputError, validateCpuNegativeLink, CPU_LINK_RESERVE_BYTES })
 const cpuScopes=new WeakMap()
 function mintCpuInputs(root,outputRoot,executable,args,callIdentity){
@@ -92,33 +65,8 @@ function mintCpuInputs(root,outputRoot,executable,args,callIdentity){
     linkMetadataReserveBytes:CPU_LINK_RESERVE_BYTES,reserveIsMeasurement:false})
   return {root,outputRoot,requestBinding,declarationBinding,programBindings:request.programBindings,callIdentity,inspector,layout,acknowledged:new Set(),closed:false}
 }
-function cpuDiskBytes(scope,roots){
-  read(scope.root,scope.requestBinding);read(scope.root,scope.declarationBinding)
-  const observation=scope.inspector.scan();let total=observation.totalBytes
-  for(const logical of roots){
-    if(logical!==scope.outputRoot){total+=directoryBytes(inside(scope.root,logical));continue}
-    const base=inside(scope.root,logical)
-    for(const entry of fs.readdirSync(base,{withFileTypes:true})){
-      const child=logical+"/"+entry.name;if(child===scope.layout.root)continue
-      const physical=inside(scope.root,child),stat=fs.lstatSync(physical)
-      if(stat.isSymbolicLink())throw inputError(child,"ordinary output link refused")
-      if(stat.isDirectory())total+=directoryBytes(physical)
-      else if(stat.isFile())total+=stat.size
-      else throw inputError(child,"unsupported ordinary output type")
-    }
-  }
-  return total+(scope.registryKeeper?.closedSidecarDebitBytes()??0)
-}
-function cpuPersist(scope,roots,maximum,logical,value){
-  assert.ok(roots.some(r=>logical.startsWith(r+"/")),"CPU write outside accounting roots")
-  assert.ok(!logical.startsWith(scope.layout.root+"/"),"ordinary output cannot write negative inputs")
-  const physical=inside(scope.root,logical),raw=Buffer.from(JSON.stringify(value)+"\n")
-  assert.ok(raw.length<=2097152,"single JSON budget")
-  assertCpuNegativeInputBudget(cpuDiskBytes(scope,roots),raw.length,maximum)
-  fs.mkdirSync(path.dirname(physical),{recursive:true});const fd=fs.openSync(physical,"wx")
-  try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
-  const binding={path:logical,sha256:sha(raw)};read(scope.root,binding);return binding
-}
+const cpuDiskBytes=createCpuOutputByteCounter({read,inside,directoryBytes,inputError})
+const cpuPersist=createCpuEvidenceWriter({inside,sha,read,cpuDiskBytes,assertCpuNegativeInputBudget})
 export function assertCpuNegativeInputBudget(diskBytes,newBytes,maximum){
   for(const value of [diskBytes,newBytes,maximum])assert.ok(Number.isSafeInteger(value)&&value>=0)
   assert.ok(maximum<=8*1024**2,"CPU ceiling may not expand")
@@ -132,27 +80,11 @@ export function hasLiveCpuFixtureCleanup(receipt){
 
 // These ordinary CPU-fixture connections do not grant IO exceptions or native
 // authority. Retain failed/unknown calls strongly; never close through GC.
-const retainedRegistryKeepers=new Set()
+
 const registryFixtureNames=Object.freeze(["dispatch","finalization","failure"])
-export function cpuRegistryFixtureBudgetTotal({diskBytes,closedSidecarDebitBytes=0,streamBytes=0,guardBytes=0,linkReserveBytes=0,reserveBytes=0}){
-  const values=[diskBytes,closedSidecarDebitBytes,streamBytes,guardBytes,linkReserveBytes,reserveBytes]
-  for(const value of values)assert.ok(Number.isSafeInteger(value)&&value>=0,"CPU fixture accounting requires actual nonnegative byte charges")
-  const total=values.reduce((a,b)=>a+b,0);assert.ok(Number.isSafeInteger(total));return total
-}
-export function validateCpuRegistryFixtureLeaseRequest(context,value){
-  assert.deepEqual(Object.keys(value).sort(),["callIdentity","declaration","name","request","root","rootIdentity","schema"].sort(),"exact CPU registry request fields")
-  assert.equal(value.schema,"cpu-registry-fixture-keeper-request-v1")
-  assert.ok(registryFixtureNames.includes(value.name),"exact CPU registry fixture name")
-  assert.equal(value.callIdentity,context.callIdentity,"current CPU registry call required")
-  assert.deepEqual(value.request,context.request,"current CPU registry request required")
-  assert.deepEqual(value.declaration,context.declaration,"current CPU registry declaration required")
-  assert.equal(value.root,context.entryRoot+"/registry-fixtures/"+value.name,"exact CPU registry fixture root")
-  assert.match(value.rootIdentity,/^[1-9][0-9]*:[1-9][0-9]*$/u,"actual ordinary fixture root identity required")
-  return value
-}
-export class CpuRegistryFixtureKeeper {
-  #root;#context;#persist;#measure;#ceased;#monitorEnded;#slots=new Map();#receipt;#source
-  constructor({root,entryRoot,requestBinding,declarationBinding,callIdentity,persist,measure,ceased,monitorEnded}){
+export {cpuRegistryFixtureBudgetTotal}
+export const validateCpuRegistryFixtureLeaseRequest=createCpuRegistryFixtureLeaseValidator(registryFixtureNames,"registry-fixtures")
+function validateCpuRegistryKeeperRequest({root,entryRoot,requestBinding,declarationBinding,callIdentity,persist,measure,ceased,monitorEnded}){
     assert.equal(typeof persist,"function");assert.equal(typeof measure,"function")
     assert.equal(typeof ceased,"function");assert.equal(typeof monitorEnded,"function")
     const request=json(root,requestBinding),declaration=json(root,declarationBinding)
@@ -194,165 +126,13 @@ export class CpuRegistryFixtureKeeper {
       if(!sourcePaths.has(binding.path)){sourcePaths.add(binding.path);sourceBytes+=raw.length}
       assert.ok(sourceBytes<=16*1024**2,"CPU registry unique source byte ceiling")
     }
-    this.#root=root;this.#source=request.programBindings
-    this.#context={callIdentity,request:requestBinding,declaration:declarationBinding,entryRoot}
-    this.#persist=persist;this.#measure=measure;this.#ceased=ceased;this.#monitorEnded=monitorEnded
-    const entry=fs.lstatSync(inside(root,entryRoot),{bigint:true})
-    assert.ok(entry.isDirectory()&&!entry.isSymbolicLink(),"ordinary current CPU entry")
-    this.#receipt={schema:"cpu-registry-fixture-keeper-lifecycle-v1",...this.#context,entryIdentity:nodeIdentity(entry),
-      opened:[],scans:0,peakCountedBytes:0,peakObservedDiskBytes:0,lastLiveScanBytes:null,preCloseBytes:null,postCloseBytes:null,
-      closedSidecarDebitBytes:0,closedSidecarMeasurements:[],lastAccounting:null,preCloseAccounting:null,postCloseAccounting:null,
-      closeErrors:[],evidenceErrors:[],consumptionErrors:[],childConsumptions:[],releaseConfirmed:false,processCeased:false,activeMonitoringEnded:false,nativeAuthorityClaimed:false}
-  }
-  context(){return structuredClone(this.#context)}
-  closedSidecarDebitBytes(){return this.#receipt.closedSidecarDebitBytes}
-  receipt(){return {...structuredClone(this.#receipt),handleStates:[...this.#slots.values()].map(s=>({name:s.name,
-    activationComplete:s.activationComplete,closed:s.closed===true,activationError:s.activationError??null}))}}
-  recordEvidenceError(stage,error){this.#receipt.evidenceErrors.push({stage,error:String(error).slice(0,2048)});retainedRegistryKeepers.add(this)}
-  #origin(){
-    read(this.#root,this.#context.request);read(this.#root,this.#context.declaration)
-    const entry=fs.lstatSync(inside(this.#root,this.#context.entryRoot),{bigint:true})
-    assert.ok(entry.isDirectory()&&!entry.isSymbolicLink()&&nodeIdentity(entry)===this.#receipt.entryIdentity,"CPU registry entry replaced")
-  }
-  #check(slot){
-    for(const item of [...slot.identities,...slot.notifications]){
-      const s=fs.lstatSync(inside(this.#root,item.path),{bigint:true})
-      assert.ok(!s.isSymbolicLink()&&(item.directory?s.isDirectory():s.isFile())&&nodeIdentity(s)===item.identity,"CPU registry keeper file/root identity changed: "+item.path)
-    }
-    assert.equal(slot.database.isTransaction,false,"CPU registry keeper must not hold a read/write transaction")
-    for(const binding of slot.protocolBindings)read(this.#root,binding)
-  }
-  service(){
-    assert.equal(this.#receipt.releaseConfirmed,false,"released CPU registry keeper cannot be reused")
-    this.#origin()
-    const allowedNotifications=new Set(registryFixtureNames.flatMap(name=>["request-"+name+".json","request-"+name+".ready",
-      "ack-"+name+".json","ack-"+name+".ready","consumed-"+name+".json"]).map(n=>"sqlite-keeper-"+n))
-    for(const entry of fs.readdirSync(inside(this.#root,this.#context.entryRoot)))
-      if(entry.startsWith("sqlite-keeper-"))assert.ok(allowedNotifications.has(entry),"unknown CPU registry keeper notification")
-    for(const name of registryFixtureNames){
-      if(this.#slots.has(name)){this.#check(this.#slots.get(name));continue}
-      const ready=this.#context.entryRoot+"/sqlite-keeper-request-"+name+".ready",readyPath=inside(this.#root,ready)
-      if(!fs.existsSync(readyPath))continue // A not-yet-created fixed notification, never a vanished output.
-      const readyStat=fs.lstatSync(readyPath,{bigint:true});assert.ok(readyStat.isFile()&&!readyStat.isSymbolicLink()&&readyStat.size===0n,"ordinary keeper ready notification")
-      const logical=this.#context.entryRoot+"/sqlite-keeper-request-"+name+".json",binding=bind(this.#root,logical)
-      assert.ok(fs.lstatSync(inside(this.#root,logical)).size<=4096,"bounded keeper request")
-      const value=validateCpuRegistryFixtureLeaseRequest(this.#context,json(this.#root,binding))
-      assert.equal(value.name,name)
-      const fixture=inside(this.#root,value.root),before=fs.lstatSync(fixture,{bigint:true})
-      assert.ok(before.isDirectory()&&!before.isSymbolicLink()&&nodeIdentity(before)===value.rootIdentity,"fresh ordinary keeper fixture root")
-      assert.deepEqual(fs.readdirSync(fixture),[],"keeper fixture root must still be empty")
-      assert.deepEqual(finalProgramBindings(this.#root),this.#source,"source changed before keeper activation")
-      const registry=value.root+"/.runtime/ai-painter/current-execution-registry",physical=inside(this.#root,registry)
-      fs.mkdirSync(physical,{recursive:true});const databasePath=registry+"/registry.sqlite"
-      assert.equal(fs.existsSync(inside(this.#root,databasePath)),false,"old SQLite fixture refused")
-      const database=new DatabaseSync(inside(this.#root,databasePath))
-      const slot={database,identities:[],notifications:[{path:ready,directory:false,identity:nodeIdentity(readyStat)}],
-        protocolBindings:[binding],name,request:binding,activationComplete:false}
-      this.#slots.set(name,slot);retainedRegistryKeepers.add(this)
-      for(const [p,directory]of [[value.root,true],[value.root+"/.runtime",true],[value.root+"/.runtime/ai-painter",true],[registry,true],[databasePath,false]]){
-        const s=fs.lstatSync(inside(this.#root,p),{bigint:true});assert.ok(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile()),"ordinary keeper activation root/database")
-        slot.identities.push({path:p,directory,identity:nodeIdentity(s)})
-      }
-      // Establish a real WAL connection before acknowledging. No keeper SQL
-      // runs after activation until the confirmed synchronous final close.
-      try{database.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 0;")
-      assert.equal(database.prepare("PRAGMA journal_mode").get().journal_mode,"wal")
-      assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_schema").get().count,0,"empty real keeper schema required")
-      assert.equal(database.isTransaction,false,"keeper activation left a transaction")
-      for(const [p,directory]of [[databasePath+"-wal",false],[databasePath+"-shm",false]]){
-        const s=fs.lstatSync(inside(this.#root,p),{bigint:true});assert.ok(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile()),"ordinary SQLite keeper artifact")
-        slot.identities.push({path:p,directory,identity:nodeIdentity(s)})
-      }
-      assert.equal(slot.identities[0].identity,value.rootIdentity);slot.activationComplete=true
-      }catch(error){slot.activationError=String(error);throw error}
-      const ackLogical=this.#context.entryRoot+"/sqlite-keeper-ack-"+name+".json"
-      const ack={schema:"cpu-registry-fixture-keeper-ack-v1",...this.#context,name,root:value.root,rootIdentity:value.rootIdentity,
-        childRequest:binding,readyIdentity:nodeIdentity(readyStat),identities:slot.identities,walActivated:true,emptySchema:true,
-        activeTransaction:false,keeperWritesWhileChildActive:0,nativeAuthorityClaimed:false}
-      this.#persist(ackLogical,ack)
-      const notify=inside(this.#root,this.#context.entryRoot+"/sqlite-keeper-ack-"+name+".ready"),fd=fs.openSync(notify,"wx")
-      try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
-      const ackBinding=bind(this.#root,ackLogical);slot.protocolBindings.push(ackBinding)
-      slot.notifications.push({path:this.#context.entryRoot+"/sqlite-keeper-ack-"+name+".ready",directory:false,
-        identity:nodeIdentity(fs.lstatSync(notify,{bigint:true}))})
-      slot.ack=ack;slot.ackBinding=ackBinding
-      this.#receipt.opened.push({...ack,acknowledgement:ackBinding})
-      this.#check(slot)
-    }
-  }
-  recordScan(observation){
-    const charges={...observation,closedSidecarDebitBytes:this.closedSidecarDebitBytes()}
-    const bytes=cpuRegistryFixtureBudgetTotal(charges)
-    assertCpuNegativeInputBudget(bytes,0,8*1024**2)
-    this.#receipt.scans++;this.#receipt.lastLiveScanBytes=bytes;this.#receipt.peakCountedBytes=Math.max(this.#receipt.peakCountedBytes,bytes)
-    this.#receipt.peakObservedDiskBytes=Math.max(this.#receipt.peakObservedDiskBytes,charges.diskBytes)
-    this.#receipt.lastAccounting={...charges,accountedBytes:bytes,closedSidecarDebitIsCurrentDiskMeasurement:false}
-    return this.#receipt.lastAccounting
-  }
-  release(){
-    this.#receipt.processCeased=this.#ceased()===true;this.#receipt.activeMonitoringEnded=this.#monitorEnded()===true
-    assert.ok(this.#receipt.processCeased&&this.#receipt.activeMonitoringEnded,"CPU keeper release requires retained ceased child and ended monitoring")
-    assert.equal(this.#receipt.releaseConfirmed,false,"CPU keeper double release")
-    this.#origin();assert.deepEqual(finalProgramBindings(this.#root),this.#source,"CPU source changed at keeper release")
-    for(const slot of this.#slots.values())this.#check(slot)
-    this.#receipt.preCloseAccounting=this.recordScan(this.#measure());this.#receipt.preCloseBytes=this.#receipt.preCloseAccounting.accountedBytes
-    const sidecars=[]
-    for(const slot of this.#slots.values())for(const item of slot.identities.filter(x=>/registry\.sqlite-(wal|shm)$/u.test(x.path))){
-      const s=fs.lstatSync(inside(this.#root,item.path),{bigint:true})
-      assert.ok(s.isFile()&&!s.isSymbolicLink()&&nodeIdentity(s)===item.identity,"actual owned sidecar before close")
-      sidecars.push({slot,path:item.path,identity:item.identity,beforeBytes:Number(s.size)})
-    }
-    // Hold every measured sidecar before closing. Only a successfully observed
-    // same-inode post-close file may remove overlap with current physical disk.
-    this.#receipt.closedSidecarDebitBytes+=sidecars.reduce((n,s)=>n+s.beforeBytes,0)
-    for(const slot of this.#slots.values()){
-      const logical=this.#context.entryRoot+"/sqlite-keeper-consumed-"+slot.name+".json"
-      if(!fs.existsSync(inside(this.#root,logical)))continue // No child completion proof was published.
-      try{const binding=bind(this.#root,logical),consumed=json(this.#root,binding)
-        assert.equal(consumed.schema,"cpu-registry-fixture-keeper-consumed-v1")
-        for(const key of ["callIdentity","entryRoot","request","declaration"])assert.deepEqual(consumed[key],this.#context[key])
-        assert.equal(consumed.name,slot.name);assert.equal(consumed.root,slot.ack.root);assert.equal(consumed.rootIdentity,slot.ack.rootIdentity)
-        assert.deepEqual(consumed.childRequest,slot.request);assert.deepEqual(consumed.acknowledgement,slot.ackBinding)
-        assert.deepEqual(consumed.identities,slot.identities);assert.equal(consumed.nativeAuthorityClaimed,false)
-        this.#receipt.childConsumptions.push({name:slot.name,binding,acknowledgement:slot.ackBinding,rootIdentity:consumed.rootIdentity})
-      }catch(error){this.#receipt.consumptionErrors.push({name:slot.name,error:String(error)})}
-    }
-    for(const slot of this.#slots.values()){
-      try{slot.database.close();slot.closed=true}catch(error){this.#receipt.closeErrors.push({name:slot.name,error:String(error)})}
-    }
-    for(const item of sidecars){
-      try{
-        let afterBytes,absent=false
-        try{const s=fs.lstatSync(inside(this.#root,item.path),{bigint:true})
-          assert.ok(s.isFile()&&!s.isSymbolicLink()&&nodeIdentity(s)===item.identity,"owned sidecar replaced at close")
-          afterBytes=Number(s.size)
-        }catch(error){if(error.code!=="ENOENT"||item.slot.closed!==true)throw error;afterBytes=0;absent=true}
-        const overlap=Math.min(item.beforeBytes,afterBytes),retainedDebit=item.beforeBytes-overlap
-        this.#receipt.closedSidecarDebitBytes-=overlap
-        this.#receipt.closedSidecarMeasurements.push({name:item.slot.name,path:item.path,identity:item.identity,
-          beforeBytes:item.beforeBytes,afterBytes,absentAfterVerifiedClose:absent,retainedDebitBytes:retainedDebit,
-          retainedDebitIsCurrentDiskMeasurement:false})
-      }catch(error){this.#receipt.closeErrors.push({stage:"owned_sidecar_after_close",path:item.path,error:String(error)})}
-    }
-    try{this.#receipt.postCloseAccounting=this.recordScan(this.#measure());this.#receipt.postCloseBytes=this.#receipt.postCloseAccounting.accountedBytes
-      const current=this.#receipt.postCloseAccounting,reserveBytes=OUTER_TERMINAL_BYTES
-      const physicalOnly=cpuRegistryFixtureBudgetTotal({...current,closedSidecarDebitBytes:0,reserveBytes})
-      const proposedWriteBytes=8*1024**2-physicalOnly
-      if(this.closedSidecarDebitBytes()>0&&proposedWriteBytes>=0){
-        assert.throws(()=>assertCpuNegativeInputBudget(current.accountedBytes+reserveBytes,proposedWriteBytes,8*1024**2),/combined output/u)
-        this.#receipt.actualCloseBudgetBoundary={physicalDiskBytes:current.diskBytes,closedSidecarDebitBytes:this.closedSidecarDebitBytes(),
-          streamBytes:current.streamBytes,guardBytes:current.guardBytes,linkReserveBytes:current.linkReserveBytes,reserveBytes,
-          proposedWriteBytes,physicalOnlyFits:true,retainedLedgerRejected:true,bytesActuallyWritten:0,
-          basis:"current retained-call real sidecar close measurements; pre-write rejection only"}
-      }
-    }
-    catch(error){this.#receipt.closeErrors.push({stage:"post_close_scan",error:String(error)})}
-    this.#receipt.releaseConfirmed=this.#receipt.closeErrors.length===0&&[...this.#slots.values()].every(s=>s.closed===true)
-    if(this.#receipt.releaseConfirmed)retainedRegistryKeepers.delete(this)
-    assert.ok(this.#receipt.releaseConfirmed,"CPU SQLite keeper close/accounting failed")
-    return this.receipt()
-  }
+    return {request, currentPrograms: finalProgramBindings}
 }
+
+export const CpuRegistryFixtureKeeper = createCpuRegistryFixtureKeeper({
+  validateRequest: validateCpuRegistryKeeperRequest,
+  inside, nodeIdentity, json, read, bind, registryFixtureNames, validateCpuRegistryFixtureLeaseRequest, cpuRegistryFixtureBudgetTotal, assertCpuNegativeInputBudget, OUTER_TERMINAL_BYTES
+})
 
 // Identity checks here remain independent even if the shape validator changes.
 // A valid budget is not GPU, production, checkpoint or release admission.
@@ -393,75 +173,10 @@ const liveReceipts=new WeakSet();
 export function hasLiveOwnedProof(receipt){return receipt!==null && typeof receipt==="object" && liveReceipts.has(receipt)}
 export function cleanupForCurrentCall(error,lastReceipt){const receipt=Object.hasOwn(error,"ownedReceipt")?error.ownedReceipt:lastReceipt;return hasLiveOwnedProof(receipt)}
 
-function nativeEvidenceNamespace(root,outputRoot,currentScope){
-  const logical=outputRoot+"/native-evidence-root.json",file=inside(root,logical)
-  const key=sha(outputRoot).slice(0,32),namespace=[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
-  const expectedRoot=`.runtime/ai-painter/owned-worker-guards/${namespace}`
-  if(!fs.existsSync(file)){
-    const siblings=fs.readdirSync(inside(root,outputRoot)).filter(name=>name.startsWith("owned-")&&outputRoot+"/"+name!==currentScope)
-    assert.equal(siblings.length,0,"previous call exists but namespace pointer is missing")
-    const nativeEvidenceRoot=expectedRoot
-    assert.equal(fs.existsSync(inside(root,nativeEvidenceRoot)),false,"existing namespace cannot be silently replaced")
-    fs.mkdirSync(inside(root,nativeEvidenceRoot),{recursive:false})
-    const value={schema:"detail-weight-native-evidence-root-v1",outputRoot,nativeEvidenceRoot}
-    write(root,nativeEvidenceRoot+"/binding.json",value);write(root,logical,value)
-  }
-  const binding=bind(root,logical),value=json(root,binding)
-  assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
-  assert.equal(value.schema,"detail-weight-native-evidence-root-v1");assert.equal(value.outputRoot,outputRoot)
-  assert.equal(value.nativeEvidenceRoot,expectedRoot,"namespace identity must derive from this Run outputRoot")
-  assert.match(value.nativeEvidenceRoot,/^\.runtime\/ai-painter\/owned-worker-guards\/[a-f0-9-]{36}$/u)
-  assert.deepEqual(read(root,bind(root,value.nativeEvidenceRoot+"/binding.json")),read(root,binding))
-  return value.nativeEvidenceRoot
-}
-export function nativeAccountingRoots(root,outputRoot,nativeEvidenceRoot,cpuAccountingRoot=null,phase="cpu"){
-  const roots=cpuAccountingRoot?[cpuAccountingRoot]:phase==="review"?[outputRoot,outputRoot.replace(/-owned$/u,"")]:[outputRoot]
-  const namespaces=new Set(nativeEvidenceRoot?[nativeEvidenceRoot]:[])
-  if(cpuAccountingRoot){
-    assert.ok(outputRoot.startsWith(cpuAccountingRoot+"/"),"CPU output must belong to its accounting task")
-    // Only this explicitly bound CPU task is inspected, never historical GPU
-    // directories or alternative current execution registries.
-    const visit=logical=>{const entries=fs.readdirSync(inside(root,logical),{withFileTypes:true})
-      if(entries.some(entry=>entry.isDirectory()&&entry.name.startsWith("owned-cpu-")))assert.ok(entries.some(entry=>entry.isFile()&&entry.name==="native-evidence-root.json"),"prior CPU owned call is missing its namespace pointer")
-      for(const entry of entries){
-      const child=logical+"/"+entry.name;assert.equal(fs.lstatSync(inside(root,child)).isSymbolicLink(),false,"output junction prohibited")
-      if(entry.isDirectory())visit(child)
-      else if(entry.isFile()&&entry.name==="native-evidence-root.json"){
-        const value=json(root,bind(root,child)),runRoot=logical,key=sha(runRoot).slice(0,32)
-        const expected=".runtime/ai-painter/owned-worker-guards/"+[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
-        assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
-        assert.equal(value.schema,"detail-weight-native-evidence-root-v1");assert.equal(value.outputRoot,runRoot);assert.equal(value.nativeEvidenceRoot,expected,"CPU namespace must derive from its Run")
-        assert.deepEqual(read(root,bind(root,child)),read(root,bind(root,expected+"/binding.json")))
-        namespaces.add(expected);assert.ok(namespaces.size<=31,"CPU namespace bound exceeded")
-      }
-    }}
-    if(fs.existsSync(inside(root,cpuAccountingRoot)))visit(cpuAccountingRoot)
-  }
-  return [...new Set([...roots,...namespaces])]
-}
-export async function withNativeReceiptBudget(root,receipt,action,files=[]){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
-  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
-  const maximum=receipt.budget.outputBytes-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
-  assert.ok(Array.isArray(files)&&files.length<=2)
-  const fileBytes=files.reduce((n,r)=>{const f=inside(root,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit terminal file must be regular");return n+stat.size},0)
-  if(!Number.isInteger(receipt.budget.terminalReserveBytes))return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum,reserveBytes:65536},action)
-  const disk=receipt.outputAccountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)+fileBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum:Math.min(maximum,disk+OUTER_TERMINAL_BYTES),reserveBytes:0},action)
-}
-export async function withNativeOrdinaryBudget(root,receipt,action){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0}
-  assert.ok(Number.isSafeInteger(streams.stdout)&&streams.stdout>=0&&Number.isSafeInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
-  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
-  const maximum=Math.min(receipt.budget.outputBytes,receipt.budget.ordinaryOutputLimitBytes??receipt.budget.outputBytes)-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,maximum,reserveBytes:65536},action)
-}
+const nativeEvidenceNamespace=createNativeEvidenceNamespace({schema:"detail-weight-native-evidence-root-v1",inside,sha,write,bind,json,read})
+export const nativeAccountingRoots=createNativeAccountingRoots({schema:"detail-weight-native-evidence-root-v1",inside,json,bind,sha,read})
+export const withNativeReceiptBudget=createNativeReceiptBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,OUTER_TERMINAL_BYTES,inside,directoryBytes,withOutputBudget})
+export const withNativeOrdinaryBudget=createNativeOrdinaryBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,withOutputBudget})
 
 export async function runNative(options) {
   assert.ok(options && typeof options === "object")
@@ -586,18 +301,7 @@ export async function runNative(options) {
     } else if(operatorStopControl.available) operatorStopControl={available:false,status:"unavailable_no_active_training_call"}
     keeperMonitoringEnded=false
     const buffers={stdout:[],stderr:[]},counts={stdout:0,stderr:0}
-    const cpuEvidenceMaximum=()=>{
-      assert.ok(cpuInputs,"CPU-only retained-call evidence accounting")
-      let guardCharge=0
-      if(!retainedGuardReleased){const stat=fs.lstatSync(guardPath)
-        assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"retained CPU guard must remain ordinary")
-        assert.equal(fs.readFileSync(guardPath,"utf8"),guardBytes,"current CPU guard bytes changed")
-        guardCharge=stat.size
-      }
-      const maximum=budget.outputBytes-counts.stdout-counts.stderr-guardCharge-OUTER_TERMINAL_BYTES
-      assert.ok(Number.isSafeInteger(maximum)&&maximum>=0,"retained CPU streams/guard exhausted evidence budget")
-      return maximum // cpuPersist additionally charges links and exact closed sidecars.
-    }
+    const cpuEvidenceMaximum=()=>calculateCpuEvidenceMaximum({cpuInputs,retainedGuardReleased,guardPath,guardBytes,budget,counts,OUTER_TERMINAL_BYTES})
     const stop=reason=>{if(reason instanceof Error)primaryError??=reason;if(!stopReason){stopReason=String(reason).slice(0,2048);if(!child.stdin.destroyed){try{child.stdin.write(Buffer.from(stopReason).toString("base64")+"\n")}catch(error){protocolError??=String(error)}}}}
     const finish=()=>{
       if(settled)return;settled=true;
@@ -656,7 +360,7 @@ export async function runNative(options) {
     child.stdin.on("error",error=>{primaryError??=error;protocolError??=String(error).slice(0,2048)})
     child.on("error",error=>{primaryError??=error;protocolError=String(error).slice(0,2048);stop(error)})
     child.once("close",()=>{closed=true;clearInterval(stopFastTimer);clearInterval(stopSlowTimer);clearTimeout(stopPrepareDeadline);
-      try{stopControl?.dispose()}catch(error){operatorStopControl={...operatorStopControl,disposeError:String(error.message??error).slice(0,256)}}
+      try{stopControl?.dispose()}catch(error){operatorStopControl={...operatorStopControl,disposeError:String(error?.message??error).slice(0,256)}}
       if(pending.trim())protocolError??="incomplete_frame";
       if(settled&&cpuInputs){
         keeperCanClose=validateNativeReceipt({proof,ownerPid:child.pid,bindingBase64:command.bindingBase64,ownerClosed:closed,protocolError,stdoutBytes:counts.stdout,stderrBytes:counts.stderr})
@@ -688,12 +392,12 @@ export async function runNative(options) {
         if(stopPreparing||closed||settled)return
         stopPreparing=true
         stopPrepareDeadline=setTimeout(()=>{
-          try{stopControl.dispose()}catch{}
+          try{stopControl.dispose()}catch(error){operatorStopControl={...operatorStopControl,disposeError:String(error?.message??error).slice(0,256)}}
           operatorStopControl={...operatorStopControl,available:false,status:"unavailable_prepare_deadline"}
           clearInterval(stopFastTimer);clearInterval(stopSlowTimer)
         },2000)
         Promise.resolve().then(()=>stopControl.preparePending()).catch(error=>{
-          operatorStopControl={...operatorStopControl,lastPrepareError:String(error.message??error).slice(0,256)}
+          operatorStopControl={...operatorStopControl,lastPrepareError:String(error?.message??error).slice(0,256)}
         }).finally(()=>{clearTimeout(stopPrepareDeadline);stopPreparing=false})
       },500)
     }

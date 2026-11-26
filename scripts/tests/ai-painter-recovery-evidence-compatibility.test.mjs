@@ -129,7 +129,7 @@ test('existing configured runtime junction maps a physical artifact without expa
 // Real private files and rehashed bindings, with synthetic host facts only.
 // No Windows Job, production registry, recovery disposition or GPU is used.
 function missingObservationFixture() {
-  const parent = path.resolve('.runtime/ai-painter/controller-parallel-20261011/controller-27-next-20261013/recovery-missing-observation-20261013/tests')
+  const parent = path.resolve(process.env.AI_PAINTER_RECOVERY_COMPAT_TEST_OUTPUT ?? '.runtime/ai-painter/controller-parallel-20261011/controller-27-next-20261013/recovery-missing-observation-20261013/tests')
   fs.mkdirSync(parent, { recursive: true }); const root = fs.mkdtempSync(path.join(parent, 'isolated-'))
   const put = (logical, value) => {
     const file = path.join(root, logical); fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -169,11 +169,15 @@ function missingObservationFixture() {
   const receipt = put(output + '/owned-cpu-' + guard.identity + '/release-receipt.json', receiptValue)
   const registry = { ...put('.runtime/ai-painter/current-execution-registry/current.json', { registryRevision: 7, activeExecution: null }), revision: 7 }
   const required = ['docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md', 'scripts/lib/ai-painter-owned-worker-reboot-recovery-v1.mjs',
-    'scripts/run-ai-painter-owned-worker-reboot-recovery.mjs', 'src/server/ai-painter-current-execution-registry.mjs']
+    'scripts/lib/ai-painter-owned-worker-recovery-input.mjs', 'scripts/run-ai-painter-owned-worker-reboot-recovery.mjs', 'src/server/ai-painter-current-execution-registry.mjs']
+  // This is a synthetic legacy-format parser fixture, not a historical document
+  // or a recovery authorization. Current normative text is not version 1.19.
+  const syntheticLegacyNorm = Buffer.from('TEST FIXTURE ONLY: AI-PAINTER-REVIEW-STORAGE-1.19\nNo historical evidence or recovery authority.\n')
   const profile = { schema: 'ai-painter-owned-worker-reboot-recovery-profile-v2', caseId: 'fixture-timeout', failureCase: 'cpu_timeout_missing_native_observation_v1',
     guard: { path: '.runtime/ai-painter/owned-worker-guards/active.json', sha256: guardSnapshot.sha256 }, guardIdentity: guard.identity,
     guardSnapshot, started, build: buildBinding, helperSnapshot, observation: null, missingObservationPath: native + '/cleanup-observation.json',
-    request, consumed, failure, receipt, registry, programBindings: required.map(file => put(file, fs.readFileSync(file))) }
+    request, consumed, failure, receipt, registry, programBindings: required.map(file => put(file,
+      file === required[0] ? syntheticLegacyNorm : fs.readFileSync(file))) }
   const pre = { schema: 'ai-painter-missing-native-observation-preboot-v1', guardIdentity: guard.identity, nativeObservationMissing: true,
     missingObservationPath: profile.missingObservationPath, cleanupAuthority: false, recoveryExecuted: false,
     recordedAtUtc: '2026-10-01T02:00:01.000Z', inputs: {},
@@ -226,12 +230,27 @@ for (const [name, mutate] of [
   ['unknown versioned case', f => { f.profile.failureCase = 'arbitrary_failure' }],
   ['V1 does not inherit missing exception', f => { f.profile.schema = 'ai-painter-owned-worker-reboot-recovery-profile-v1' }],
 ]) test(`V2 missing-observation branch rejects ${name}`, () => {
-  const f = missingObservationFixture(); mutate(f); assert.throws(() => verifyHistoricalInputs(f.root, f.profile))
+  const f = missingObservationFixture(); verifyHistoricalInputs(f.root, f.profile)
+  mutate(f); assert.throws(() => verifyHistoricalInputs(f.root, f.profile))
 })
+for (const required of ['docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md', 'scripts/lib/ai-painter-owned-worker-reboot-recovery-v1.mjs',
+  'scripts/lib/ai-painter-owned-worker-recovery-input.mjs', 'scripts/run-ai-painter-owned-worker-reboot-recovery.mjs', 'src/server/ai-painter-current-execution-registry.mjs']) {
+  test(`V2 rejects missing required source binding: ${required}`, () => {
+    const f = missingObservationFixture(); verifyHistoricalInputs(f.root, f.profile)
+    f.profile.programBindings = f.profile.programBindings.filter(binding => binding.path !== required)
+    assert.throws(() => verifyHistoricalInputs(f.root, f.profile), /required_program_not_bound/)
+  })
+}
 for (const code of ['EACCES', 'EIO']) test(`V2 simulated observation ${code} is not absence`, () => {
   const f = missingObservationFixture(), original = fs.lstatSync
   fs.lstatSync = (file, options) => { if (path.resolve(file) === f.observationFile) throw Object.assign(Error('isolated I/O failure'), { code }); return original(file, options) }
   try { assert.throws(() => verifyHistoricalInputs(f.root, f.profile), error => error.code === code) } finally { fs.lstatSync = original }
+})
+test('V2 rejects a bound normative fixture without the required legacy version', () => {
+  const f = missingObservationFixture(); verifyHistoricalInputs(f.root, f.profile)
+  const index = f.profile.programBindings.findIndex(binding => binding.path === 'docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md')
+  f.profile.programBindings[index] = f.put(f.profile.programBindings[index].path, Buffer.from('TEST FIXTURE ONLY: wrong version'))
+  assert.throws(() => verifyHistoricalInputs(f.root, f.profile), /missing_observation_rule_not_bound/)
 })
 test('V2 real dangling file link is existing observation, not missing evidence', t => {
   const f = missingObservationFixture()
@@ -264,5 +283,6 @@ for (const [name, mutate] of [
   ['wrong original observation path', f => { f.profile.observation = f.put('fixture/other-observation.json', {}) }],
   ['current failure cannot impersonate missing branch', f => { f.profile.schema = 'ai-painter-owned-worker-reboot-recovery-profile-v2' }],
 ]) test(`V1 CPU-timeout adapter rejects ${name}`, () => {
-  const f = observedTimeoutFixture(); mutate(f); assert.throws(() => verifyHistoricalInputs(f.root, f.profile))
+  const f = observedTimeoutFixture(); verifyHistoricalInputs(f.root, f.profile)
+  mutate(f); assert.throws(() => verifyHistoricalInputs(f.root, f.profile))
 })

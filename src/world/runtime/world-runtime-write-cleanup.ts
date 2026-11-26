@@ -1,3 +1,4 @@
+import { readFile, rm } from "node:fs/promises"
 import type { NaturalWorldRuntimeWriteResult } from "./world-runtime-schema"
 
 // Report cleanup separately from publication: a committed save is not rolled back.
@@ -31,5 +32,15 @@ export async function finishWorldRuntimeWrite(
         ...(!result.tags.includes("failed") ? ["failed"] : []),
         ...(recordReplaced && !result.tags.includes("runtime_save_record_replaced") ? ["runtime_save_record_replaced"] : [])],
     }
+  }
+}
+
+export async function releaseOwnedLock(lockPath: string, lockToken: string): Promise<void> {
+  try {
+    const lock = JSON.parse(await readFile(lockPath, "utf8")) as { lockToken?: unknown }
+    if (lock.lockToken !== lockToken) throw new Error("runtime_write_lock_identity_changed")
+    await rm(lockPath, { force: true })
+  } catch (error) {
+    if (!((error instanceof Error && "code" in error) && error.code === "ENOENT")) throw error
   }
 }

@@ -7,6 +7,7 @@ import { readCurrentExecutionRegistry } from "../../src/server/ai-painter-curren
 import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
+  readBoundProjectJson,
   projectLogicalPath,
   readJsonObject,
   resolveProjectPath,
@@ -388,11 +389,8 @@ function recoverExactCommittedSmokeLaunch({ root, current, journal }) {
   if (!fs.existsSync(packageRoot)) return null;
   assert.equal(fs.statSync(packageRoot).isDirectory(), true,
     "Smoke package root is not a directory");
-  const manifestBinding = bindProjectFile(root,
+  const { value: manifest, binding: manifestBinding } = readBoundProjectJson(root,
     projectLogicalPath(root, path.join(packageRoot, "package-manifest.json")));
-  const manifest = readJsonObject(resolveProjectPath(root, manifestBinding.path, {
-    mustExist: true, kind: "file",
-  }));
   assert.equal(manifest.schemaVersion,
     "ai-painter-stage4-v2-controlled-smoke-package-manifest-v1");
   assert.equal(manifest.packageId, smokePackageId,
@@ -401,9 +399,8 @@ function recoverExactCommittedSmokeLaunch({ root, current, journal }) {
     "Smoke manifest run differs from planned Smoke run");
   const launchCommitPath = path.join(packageRoot, "background-launch-commit.json");
   if (!fs.existsSync(launchCommitPath)) return null;
-  const launchCommitBinding = bindProjectFile(root,
+  const { value: launchCommit, binding: launchCommitBinding } = readBoundProjectJson(root,
     projectLogicalPath(root, launchCommitPath));
-  const launchCommit = readJsonObject(launchCommitPath);
   assert.equal(launchCommit.schemaVersion,
     "ai-painter-stage4-v2-controlled-smoke-background-launch-commit-v1");
   assert.equal(launchCommit.status, "receipt_committed");
@@ -416,9 +413,7 @@ function recoverExactCommittedSmokeLaunch({ root, current, journal }) {
     `${SMOKE_BACKGROUND_RECEIPT_ROOT}/${launchIdentity}/launch-receipt.json`);
   assert.deepEqual(launchCommit.receipt, receiptBinding,
     "Smoke launch commit binds another launch receipt");
-  const receipt = readJsonObject(resolveProjectPath(root, receiptBinding.path, {
-    mustExist: true, kind: "file",
-  }));
+  const { value: receipt } = readBoundProjectJson(root, receiptBinding.path, receiptBinding.sha256);
   assert.equal(receipt.schemaVersion,
     "ai-painter-local-program-background-command-receipt-v1");
   assert.equal(receipt.status, "background_process_started");
@@ -426,9 +421,8 @@ function recoverExactCommittedSmokeLaunch({ root, current, journal }) {
     "Smoke receipt launch identity mismatch");
   assert.ok(receipt.spawnAttempt?.path && receipt.spawnAttempt?.sha256,
     "Smoke receipt has no immutable spawn attempt binding");
-  const spawnAttempt = readJsonObject(resolveProjectPath(root,
-    receipt.spawnAttempt.path, { mustExist: true, kind: "file" }));
-  bindProjectFile(root, receipt.spawnAttempt.path, receipt.spawnAttempt.sha256);
+  const { value: spawnAttempt } = readBoundProjectJson(root,
+    receipt.spawnAttempt.path, receipt.spawnAttempt.sha256);
   validateExactlyOnceBackgroundSpawnAttempt(spawnAttempt);
   assert.equal(spawnAttempt.launchIdentity, launchIdentity,
     "Smoke spawn attempt launch identity mismatch");
@@ -522,9 +516,8 @@ function validateSmokeRegistryDescendsFromLaunch({
   }
   assert.equal(fs.existsSync(executionTerminalPath), true,
     "Smoke successor registry exists without the immutable Smoke terminal");
-  const smokeTerminalBinding = bindProjectFile(root,
+  const { value: smokeTerminal, binding: smokeTerminalBinding } = readBoundProjectJson(root,
     projectLogicalPath(root, executionTerminalPath));
-  const smokeTerminal = readJsonObject(executionTerminalPath);
   assert.equal(smokeTerminal.schemaVersion,
     "ai-painter-stage4-v2-controlled-smoke-terminal-v1");
   assert.equal(smokeTerminal.packageId, smokePackageId);
@@ -670,8 +663,7 @@ function isInjectedCrash(error) {
 export function verifyRegisteredAction({ root, action }) {
   const definition = DEFAULT_ACTIONS[action];
   assert.ok(definition, `continuation action is not allowed: ${action}`);
-  const registryBinding = bindProjectFile(root, ENTRYPOINT_REGISTRY_PATH);
-  const registry = readJsonObject(resolveProjectPath(root, registryBinding.path, { mustExist: true, kind: "file" }));
+  const { value: registry, binding: registryBinding } = readBoundProjectJson(root, ENTRYPOINT_REGISTRY_PATH);
   assert.equal(registry.schemaVersion, "ai-painter-current-entrypoint-registry-v1");
   assert.equal(registry.status, "active");
   const matches = registry.currentEntrypoints.filter((entry) => entry.packageScript === action);
@@ -691,6 +683,8 @@ export async function invokeRegisteredLocalAction({ root, action, entrypoint }) 
   assert.ok(definition, `continuation action is not allowed: ${action}`);
   assert.equal(entrypoint.action, action);
   assert.equal(entrypoint.entryFile.path, definition.entryFile);
+  assert.equal(typeof entrypoint.entryFile.sha256, "string", "continuation entry SHA-256 is required");
+  assert.match(entrypoint.entryFile.sha256, /^[a-f0-9]{64}$/u, "continuation entry SHA-256 is invalid");
   bindProjectFile(root, entrypoint.entryFile.path, entrypoint.entryFile.sha256);
   const absolute = resolveProjectPath(root, entrypoint.entryFile.path, { mustExist: true, kind: "file" });
   const moduleUrl = pathToFileURL(absolute);

@@ -17,6 +17,19 @@ import {
 
 const results = [];
 
+await test("qualification and Smoke graph builders check the supplied entrypoint identity", () => {
+  const projectRoot = process.cwd();
+  const registry = bindProjectFile(projectRoot, "src/server/ai-painter-current-execution-registry.mjs");
+  for (const builder of [buildStage4V2QualificationProgramGraph, buildStage4V2SmokeProgramGraph]) {
+    for (const [entry, error] of [
+      [{ ...registry, sha256: "0".repeat(64) }, /SHA-256 mismatch/u],
+      [{ ...registry, byteSize: registry.byteSize + 1 }, /byte size mismatch/u],
+    ]) {
+      assert.throws(() => builder({ projectRoot, programLineage: { registry: entry } }), error);
+    }
+  }
+});
+
 await test("qualification and Smoke profiles include declared reboot recovery and its real import closure", () => {
   const root = process.cwd();
   const registryPath = "src/server/ai-painter-current-execution-registry.mjs";

@@ -1,13 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
-import ts from 'typescript'
+import { createLocalBackupComponentLoader } from './helpers/local-backup-component-loader.mjs'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-const require=createRequire(import.meta.url),cache=new Map()
-function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file);const out={};cache.set(file,out);new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText)(name=>{if(name.endsWith('.css'))return{__esModule:true,default:{}};if(name.startsWith('.')){const p=path.resolve(path.dirname(file),name);return load(p+(fs.existsSync(p+'.tsx')?'.tsx':'.ts'))}return require(name)},out);return out}
+const load = createLocalBackupComponentLoader(import.meta.url)
+test('component fixture can retry after a missing file or a failed evaluation', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'backup-component-'))
+  const file = join(directory, 'component.ts')
+  t.after(() => {
+    rmSync(file, { force: true })
+    rmdirSync(directory)
+  })
+  const read = createLocalBackupComponentLoader(import.meta.url)
+  assert.throws(() => read(file), { code: 'ENOENT' })
+  writeFileSync(file, 'export const value = 1; throw new Error("fixture failed")')
+  assert.throws(() => read(file), /fixture failed/)
+  assert.throws(() => read(file), /fixture failed/)
+  writeFileSync(file, 'export const value = 2')
+  assert.equal(read(file).value, 2)
+  assert.equal(read(file), read(file))
+})
 const links=load('src/app/local-backup/documents/document-links.ts'),{DocumentContent}=load('src/app/local-backup/documents/document-content.tsx'),{workListUrl,workDetailUrl}=load('src/app/local-backup/work/work-url.ts')
 const {checkedSvgCss,checkedSvgImage}=load('src/app/local-backup/diagrams/svg-output.ts')
 test('SVG CSS permits fixed keyframes/local markers but refuses imports, escaped URLs and resource functions',()=>{checkedSvgCss('@keyframes edge {from{stroke-dashoffset:0}to{stroke-dashoffset:1}} .node > text{fill:#333} path{marker-end:url(#safe-marker)}');for(const css of ['@import "x"','@font-face{src:url(x)}','x{fill:url(//evil)}','x{fill:u\\72l(//evil)}','x{fill:image-set("relative")}','x{fill:expression(alert(1))}','@namespace url(x)'])assert.throws(()=>checkedSvgCss(css))})

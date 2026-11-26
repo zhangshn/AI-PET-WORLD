@@ -92,6 +92,12 @@ test('actual baseline runtime imports its complete current module graph without 
       };
     }
     for (const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork']) cp[name]=deny;
+    globalThis.fetch = deny;
+    for (const [module,methods] of [['node:http',['request','get']],['node:https',['request','get']],
+      ['node:net',['connect','createConnection']],['node:tls',['connect']]]) {
+      const builtin=(await import(module)).default;
+      for(const method of methods)builtin[method]=deny;
+    }
     syncBuiltinESMExports();
     const {loadNaturalWorldBaselineRuntime:load}=await import(${JSON.stringify(loader)});
     const loaded=await load();
@@ -100,6 +106,13 @@ test('actual baseline runtime imports its complete current module graph without 
     assert.equal(typeof loaded.facade.writeNaturalWorldRuntimeSaveRecord,'function');
     assert.equal(typeof loaded.validation.sealNaturalWorldRuntimeRecord,'function');
     assert.strictEqual(await load(),loaded);
+    const initialized=await import(new URL('scripts/lib/world-initialized-evolution.mjs',${JSON.stringify(project.href)}));
+    const initializedRuntime=await initialized.runtime();
+    assert.equal(typeof initializedRuntime.store.createProductionWorldRuntimeStore,'function');
+    assert.equal(typeof initializedRuntime.policy.validateWorldEvolutionPolicy,'function');
+    assert.equal(typeof initializedRuntime.domain.validateWorldEnvironmentDelta,'function');
+    const reviewer=await import(new URL('scripts/lib/native-stage0-formal-review.mjs',${JSON.stringify(project.href)}));
+    assert.equal(typeof reviewer.readNativeStage0FormalReview,'function');
     assert.equal(forbiddenCalls,0);
     console.log('actual runtime import passed with zero write or dispatch attempts');
   `;

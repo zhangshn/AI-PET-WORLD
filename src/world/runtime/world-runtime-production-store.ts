@@ -1,4 +1,5 @@
-import { finishWorldRuntimeWrite } from "./world-runtime-write-cleanup"
+import { readExistingRuntimeRecord as readExisting, writeRuntimeJsonAtomic as writeAtomic } from "./world-runtime-file-io"
+import { finishWorldRuntimeWrite, releaseOwnedLock } from "./world-runtime-write-cleanup"
 import {resolveRuntimePath} from '../../../scripts/lib/runtime-working-directory.mjs'
 /**
  * Explicit production Runtime Store.
@@ -10,7 +11,7 @@ import {resolveRuntimePath} from '../../../scripts/lib/runtime-working-directory
  */
 import { createHash, randomUUID } from "node:crypto"
 import { hostname } from "node:os"
-import { mkdir, open, readFile, rename, rm, readdir } from "node:fs/promises"
+import { mkdir, open, readFile, rm, readdir } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import path from "node:path"
 
@@ -219,15 +220,7 @@ async function writeRecord(root: string, input: InternalWriteInput, natural = fa
   return finishWorldRuntimeWrite(await persist(), lock, () => releaseOwnedLock(lockPath, lockToken), recordReplaced)
 }
 
-async function releaseOwnedLock(lockPath: string, lockToken: string): Promise<void> {
-  try {
-    const lock = JSON.parse(await readFile(lockPath, "utf8")) as { lockToken?: unknown }
-    if (lock.lockToken !== lockToken) throw new Error("runtime_write_lock_identity_changed")
-    await rm(lockPath, { force: true })
-  } catch (error) {
-    if (!(isNodeFileError(error) && error.code === "ENOENT")) throw error
-  }
-}
+
 
 async function readTransactionJournal(filePath: string): Promise<{ state?: string } | null> {
   try {
@@ -260,36 +253,9 @@ async function readLatestPath(root: string): Promise<string | null> {
   }
 }
 
-async function readExisting(filePath: string): Promise<WorldRuntimeSaveRecord | null> {
-  try {
-    const parsed = JSON.parse(await readFile(filePath, "utf8")) as Partial<WorldRuntimeSaveRecord>
-    if (!isWorldRuntimeSaveRecord(parsed)) throw new Error("runtime record schema invalid")
-    return parsed
-  } catch (error) {
-    if (isNodeFileError(error) && error.code === "ENOENT") return null
-    throw error
-  }
-}
 
-async function writeAtomic(filePath: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true })
-  const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
-  const handle = await open(temp, "wx")
-  const errors: unknown[] = []
-  try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8")
-    await handle.sync()
-  } catch (error) {
-    errors.push(error)
-  } finally {
-    try { await handle.close() } catch (error) { errors.push(error) }
-  }
-  if (errors.length === 1) throw errors[0]
-  if (errors.length > 1) {
-    throw new AggregateError(errors, `Runtime temporary write and close failed: ${errors.map(error => error instanceof Error ? error.message : String(error)).join("; ")}`, { cause: errors[0] })
-  }
-  await rename(temp, filePath)
-}
+
+
 
 function recordPathFor(root: string, record: Pick<WorldRuntimeSaveRecord, "ownerId" | "worldId">): string {
   assertRuntimePathSegment(record.ownerId, "ownerId"); assertRuntimePathSegment(record.worldId, "worldId")

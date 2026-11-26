@@ -1,15 +1,12 @@
-import {pythonExecutionImportAst as pythonAst} from './python-execution-imports.mjs';
+import {pythonExecutionImportAst as pythonAst, nodeImports, pythonSourceResolver, createNodeSourceCollector} from './execution-source-imports.mjs';
 // Read-only dependency collection for the two registered local execution routes.
 // No imports/evaluation of collected project modules and no runner/process owner.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {createRequire,builtinModules} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {executionRoute,QUALIFICATION_CAPTURE_CAPABILITY,TRAINING_CAPTURE_V3_CAPABILITY,TRAINING_CAPTURE_V4_CAPABILITY,TRAINING_CAPTURE_V5_CAPABILITY,TRAINING_CAPTURE_V6_CAPABILITY,TRAINING_CAPTURE_CAPABILITIES} from './ai-painter-decode1-entry-weight-quality-registration-v1.mjs';
-import {parse} from '@babel/parser';
-const builtins = new Set([...builtinModules, ...builtinModules.map(v => 'node:' + v)]);
 const digest = raw => crypto.createHash('sha256').update(raw).digest('hex');
 // Only deferred bodies behind these frozen, reviewed legacy surfaces are
 // excluded. Every module-level import and all other function imports remain.
@@ -34,12 +31,15 @@ const finalRgbDeferredSurfaces=Object.freeze({
 let lastSourceCollectionReport=null;
 export function sourceCollectionReport(){return lastSourceCollectionReport===null?null:structuredClone(lastSourceCollectionReport);}
 
-function collectActualExecutionSources({root, required, dynamicPaths=[], python, bind,capabilityVersion='stage4_mvp256_dry_decode1_entry_weight_quality24_v1'}) {
+function collectActualExecutionSources(options) {
+  // Invalidate before argument, route or policy checks can fail.
+  lastSourceCollectionReport=null;
+  const {root, required, dynamicPaths=[], python, bind,capabilityVersion='stage4_mvp256_dry_decode1_entry_weight_quality24_v1'}=options;
   const execution=executionRoute(capabilityVersion,root);
   assert.ok(path.isAbsolute(root));
   assert.ok(required && typeof required === 'object' && !Array.isArray(required));
   assert.equal(typeof bind, 'function');
-  const pending=[], seen=new Map(), roles=new Map(), sourceEdges=[], pythonRoots=['ml/ai-painter/src','ml/ai-painter/scripts','ml/ai-painter/tests',''];
+  const pending=[], seen=new Map(), roles=new Map(), sourceEdges=[];
   const deadline=Date.now()+15000;let collectedBytes=0;
   const maximumEntries=256;
   const deferredSurfaces=execution.sameCallCapture?{
@@ -87,7 +87,7 @@ function collectActualExecutionSources({root, required, dynamicPaths=[], python,
           {scope:'capture_for_sample',module:'qualification_parameter0_capture_v1',level:0,names:['Parameter0ProbeCapture','target_selected']}],
         reason:'capture_for_sample returns None before imports for every capability except the exact qualification-capture route, including the new training-capture route. Its only production caller passes that result to invoke_original_probe, whose None branch directly calls the original probe. The route-selected CPU suite never calls the qualification-only fixture.'}
     }:{})};
-  const deferredImportEvidence=[],includedLateImports=[];lastSourceCollectionReport=null;
+  const deferredImportEvidence=[],includedLateImports=[];
   const logical = name => {
     assert.equal(typeof name, 'string');
     assert.ok(name && !/[\\:\x00-\x1f\x7f]/u.test(name) && !name.startsWith('/')
@@ -106,48 +106,8 @@ function collectActualExecutionSources({root, required, dynamicPaths=[], python,
   if([TRAINING_CAPTURE_V3_CAPABILITY,TRAINING_CAPTURE_V4_CAPABILITY,TRAINING_CAPTURE_V5_CAPABILITY,TRAINING_CAPTURE_V6_CAPABILITY].includes(capabilityVersion)){
     add('scripts/lib/real-earth-region-governance.mjs','canonicalRegionProgram','registered-dynamic:canonicalSha256');
   }
-  const exists = name => fs.existsSync(path.join(root,name));
-  const addPython = (module, from, level=0) => {
-    let prefixes=pythonRoots;
-    if(level){let directory=path.posix.dirname(from);for(let i=1;i<level;i++)directory=path.posix.dirname(directory);prefixes=[directory];}
-    const pieces=module.split('.').filter(Boolean);
-    for(const prefix of prefixes){
-      const stem=path.posix.join(prefix,...pieces),options=[stem+'.py',path.posix.join(stem,'__init__.py')];
-      const found=options.find(exists);if(!found)continue;
-      add(found,null,from);
-      let directory=path.posix.dirname(found);
-      while(directory && directory!=='.'){
-        const init=directory+'/__init__.py';if(exists(init))add(init,null,found);directory=path.posix.dirname(directory);
-      }
-      return;
-    }
-    // External Python providers are checked by the existing runtime/loaded-source
-    // verifier, never imported or substituted by this source parser.
-  };
-  const addNode = (specifier, from, optional=false) => {
-    if(builtins.has(specifier) || specifier.startsWith('node:'))return;
-    assert.ok(!specifier.includes('${'),'nonliteral module requires registered dynamic dependency');
-    let target;
-    try {target=createRequire(path.join(root,from)).resolve(specifier);} catch(error) {
-      if(optional && !specifier.startsWith('.') && error.code==='MODULE_NOT_FOUND')return;
-      throw new Error('unresolved static execution dependency '+specifier+' in '+from,{cause:error});
-    }
-    const relative=path.relative(root,target).split(path.sep).join('/');
-    assert.ok(relative && !relative.startsWith('../') && !path.isAbsolute(relative),'dependency outside registered project');
-    add(relative,null,from);
-    if(!specifier.startsWith('.')){
-      const parts=specifier.split('/'),pkg=specifier.startsWith('@')?parts.slice(0,2).join('/'):parts[0];
-      let directory=path.dirname(target),found=false;
-      while(directory.startsWith(root+path.sep)){
-        const meta=path.join(directory,'package.json');
-        if(fs.existsSync(meta)&&JSON.parse(fs.readFileSync(meta,'utf8')).name===pkg){
-          add(path.relative(root,meta).split(path.sep).join('/'),null,from);found=true;break;
-        }
-        directory=path.dirname(directory);
-      }
-      assert.ok(found,'actual provider package manifest missing: '+specifier);
-    }
-  };
+  const addPython=pythonSourceResolver(root,add);
+  const addNode = createNodeSourceCollector(root,deadline,add);
   while(pending.length){
     assert.ok(Date.now()<deadline,'read-only source collection deadline');
     const batch=pending.splice(0), pythonBatch=[];
@@ -162,7 +122,7 @@ function collectActualExecutionSources({root, required, dynamicPaths=[], python,
         pythonBatch.push({path:name,source:raw.toString('utf8'),deferredSurface});continue;
       }
       if(!/\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts)$/u.test(name))continue;
-      for(const edge of nodeImports(raw.toString('utf8'),{sourcePath:name,edges:true}))addNode(edge.value,name,edge.optional);
+      for(const edge of nodeImports(raw.toString('utf8'),{sourcePath:name,edges:true}))addNode(edge,name);
     }
     if(pythonBatch.length){
       assert.equal(typeof python,'string');assert.ok(path.isAbsolute(python),'bound Python required for AST parsing');
@@ -200,38 +160,7 @@ function collectActualExecutionSources({root, required, dynamicPaths=[], python,
   return result;
 }
 
-function nodeImports(source,{sourcePath=null,edges=false}={}){
-  // The installed parser handles regular expressions, nested templates and TS
-  // without evaluating any project source. Its own bytes join the closure.
-  const tree=parse(source,{sourceType:'unambiguous',
-    plugins:/\.(?:ts|tsx|mts|cts)$/u.test(sourcePath??'')?['typescript','jsx']:['jsx'],createImportExpressions:true});
-  const imports=[];
-  function visit(node,optional=false){
-    if(!node || typeof node!=='object')return;
-    // Sharp's installed loader has mutually exclusive native platform cases.
-    // Bind the current platform case; foreign OS binaries cannot execute here.
-    if(sourcePath==='node_modules/sharp/dist/sharp.cjs' && node.type==='SwitchStatement'
-      && node.discriminant.type==='Identifier' && node.discriminant.name==='runtimePlatform'){
-      assert.equal(process.platform,'win32','only the registered Windows runtime is supported');
-      const selected=node.cases.find(c=>c.test?.type==='StringLiteral'&&c.test.value===process.platform+'-'+process.arch);
-      assert.ok(selected,'installed native image provider has no exact platform case');
-      selected.consequent.forEach(child=>visit(child,optional));return;
-    }
-    if(node.type==='TryStatement' && node.handler){
-      visit(node.block,true);visit(node.handler,optional);visit(node.finalizer,optional);return;
-    }
-    if(['ImportDeclaration','ExportNamedDeclaration','ExportAllDeclaration','ImportExpression'].includes(node.type)
-      && node.source?.type==='StringLiteral')imports.push({start:node.start,value:node.source.value,optional:false});
-    if(node.type==='CallExpression' && node.callee?.type==='Identifier'
-      && ['require','requireSource'].includes(node.callee.name) && node.arguments.length===1
-      && node.arguments[0].type==='StringLiteral')imports.push({start:node.start,value:node.arguments[0].value,optional});
-    for(const [key,value]of Object.entries(node)){
-      if(['loc','start','end','extra','comments','tokens'].includes(key))continue;
-      if(Array.isArray(value))value.forEach(child=>visit(child,optional));else if(value&&typeof value==='object')visit(value,optional);
-    }
-  }
-  visit(tree.program);const sorted=imports.sort((a,b)=>a.start-b.start);return edges?sorted:sorted.map(v=>v.value);
-}
+
 
 function requiredProgramRoles({root,python,capabilityVersion,authPath}){
   assert.equal(authPath,'ml/ai-painter/scripts/decode1_entry_weight_quality_auth_v1.py','role query auth path differs from executed module');

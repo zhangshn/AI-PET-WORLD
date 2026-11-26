@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { createZiweiCheckRequire } from "../lib/ziwei-check-module-loader.mjs"
 import Module from "node:module"
 import path from "node:path"
-import ts from "typescript"
 
-const require = createRequire(import.meta.url)
+const require = createZiweiCheckRequire(import.meta.url, { reactJsx: true })
 const originalResolveFilename = Module._resolveFilename
 
 Module._resolveFilename = function resolveZiweiRouteAlias(
@@ -23,20 +21,6 @@ Module._resolveFilename = function resolveZiweiRouteAlias(
   }
 
   return originalResolveFilename(request, parent, isMain, options)
-}
-
-require.extensions[".ts"] = (module, filename) => {
-  const source = readFileSync(filename, "utf8")
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-      jsx: ts.JsxEmit.ReactJSX
-    }
-  }).outputText
-
-  module._compile(output, filename)
 }
 
 const { POST } = require("../../src/app/api/ziwei/full-chart/route.ts")

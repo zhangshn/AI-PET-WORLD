@@ -1,3 +1,4 @@
+import { readWritableStoreVersion } from "./sqlite-store-version.mjs"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
 import path from "node:path"
@@ -217,6 +218,8 @@ export function executeAiConsoleTrainingDesignCommand(input: AiConsoleTrainingDe
   const errors: unknown[] = []
   let transactionActive = false
   try {
+    database.exec("BEGIN IMMEDIATE")
+    transactionActive = true
     const existingRow = database.prepare(`${receiptSelectSql} WHERE command_id = ?`).get(commandId)
     if (existingRow) {
       const receipt = receiptFromRow(existingRow)
@@ -224,7 +227,10 @@ export function executeAiConsoleTrainingDesignCommand(input: AiConsoleTrainingDe
       const event = receipt.eventId ? readEventById(database, receipt.eventId) : null
       const modelStructure = receipt.commandType === "register_model_structure" && receipt.targetIdentity ? readModelById(database, receipt.targetIdentity) : null
       const trainingPlan = receipt.commandType === "register_training_plan" && receipt.targetIdentity ? readPlanById(database, receipt.targetIdentity) : null
-      return { receipt, modelStructure, trainingPlan, event, replayed: true, httpStatus: 200 }
+      const replay: AiConsoleTrainingDesignCommandResult = { receipt, modelStructure, trainingPlan, event, replayed: true, httpStatus: 200 }
+      database.exec("COMMIT")
+      transactionActive = false
+      return replay
     }
 
     const metadata = readAndVerifyMetadata(database)
@@ -352,8 +358,6 @@ export function executeAiConsoleTrainingDesignCommand(input: AiConsoleTrainingDe
     }
     const receipt = { ...unsignedReceipt, commandReceiptSha256: sha256Text(JSON.stringify(unsignedReceipt)) }
 
-    database.exec("BEGIN IMMEDIATE")
-    transactionActive = true
     if (event && modelStructure && input.commandType === "register_model_structure") insertModel(database, modelStructure, creationContentBlob as Uint8Array)
     if (event && trainingPlan && input.commandType === "register_training_plan") insertPlan(database, trainingPlan, creationContentBlob as Uint8Array)
     if (event) insertEvent(database, event)
@@ -508,7 +512,8 @@ function openWritableStore(): DatabaseSync {
   mkdirSync(path.dirname(storePath), { recursive: true })
   const database = new DatabaseSync(storePath)
   try {
-    database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")
+    const version = readWritableStoreVersion(database, "ai_console_training_design_sqlite_version_invalid")
+    database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL")
     database.exec(`
     CREATE TABLE IF NOT EXISTS metadata (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema_version TEXT NOT NULL, registry_identity TEXT NOT NULL,
@@ -552,7 +557,7 @@ function openWritableStore(): DatabaseSync {
     const count = Number((database.prepare("SELECT COUNT(*) AS count FROM metadata").get() as { count: number }).count)
     if (count === 0) insertInitialMetadata(database)
     if (count > 1) throw new Error("ai_console_training_design_metadata_cardinality_invalid")
-    database.exec("PRAGMA user_version = 1")
+    if (version === 0) database.exec("PRAGMA user_version = 1")
     return database
   } catch (error) {
     try { database.close() } catch (closeError) {
@@ -570,7 +575,7 @@ function insertInitialMetadata(database: DatabaseSync) {
     createdAtUtc, updatedAtUtc: createdAtUtc, headEventRecordSha256: null, headCommandReceiptSha256: null,
   }
   const metadata = { ...unsigned, metadataSha256: sha256Text(JSON.stringify(unsigned)) }
-  database.prepare("INSERT INTO metadata VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+  database.prepare("INSERT INTO metadata VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING").run(
     metadata.schemaVersion, metadata.registryIdentity, metadata.sourceBoundary, metadata.writerIdentity, metadata.storeRevision,
     metadata.registryRevision, metadata.modelStructureCount, metadata.trainingPlanCount, metadata.commandCount, metadata.eventCount,
     metadata.createdAtUtc, metadata.updatedAtUtc, metadata.headEventRecordSha256, metadata.headCommandReceiptSha256, metadata.metadataSha256,

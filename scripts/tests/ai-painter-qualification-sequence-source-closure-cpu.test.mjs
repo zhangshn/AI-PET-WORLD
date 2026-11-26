@@ -90,7 +90,7 @@ function previewClosureFixture(action,capability=TRAINING_CAPTURE_V3_CAPABILITY)
  try{
   const route=executionRoute(capability,root);
   const put=(logical,raw)=>{const target=path.join(fixture,logical);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,raw);};
-  for(const logical of [route.EXECUTION_POLICY.path,previewTests,legacyPreview,canonicalProgram,
+  for(const logical of [route.EXECUTION_POLICY.path,previewTests,legacyPreview,canonicalProgram,'scripts/lib/anonymous-route-naturalness.mjs',
    'ml/ai-painter/src/ai_painter/complete_world/training_preview_observer_v2.py',
    'ml/ai-painter/src/ai_painter/complete_world/__init__.py','ml/ai-painter/src/ai_painter/__init__.py'])put(logical,fs.readFileSync(path.join(root,logical)));
   put(INTERFACE_REGISTRY_PATH,JSON.stringify({schemaVersion:'ai-painter-current-entrypoint-registry-v1',status:'active',normalAuthority:'local_ai_pet_world_program',

@@ -1,12 +1,16 @@
+import { DIAGNOSTIC_EVIDENCE_SOURCE, projectFile, boundJson, bind, verifyBindings, persist, retryTransientIo, validateLaunchSnapshot, heartbeat } from "./diagnostic-shadow-evidence.mjs";
+export { projectFile, boundJson, retryTransientIo, validateLaunchSnapshot } from "./diagnostic-shadow-evidence.mjs";
+
+import { DIAGNOSTIC_BUDGET_SOURCE, createDiagnosticProcessRunner, remainingDiagnosticMilliseconds } from "./diagnostic-shadow-budget.mjs";
 // Paired periodic-layer diagnosis through the EXISTING six-phase runner.
 // Current-registry source only. No training dispatch or capability release.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { DatabaseSync } from "node:sqlite";
+import { DIAGNOSTIC_PHASES as PHASES, diagnosticPhasePath as phaseFile,
+  loadDiagnosticPhase as loadPhase } from "./diagnostic-phase-ledger.mjs";
+export { loadPhase };
 import { readCurrentExecutionRegistry, prepareCurrentExecutionRegistryAdvance, finalizePreparedCurrentExecutionRegistryAdvance } from "../../src/server/ai-painter-current-execution-registry.mjs";
 import { materializeAutonomousClosedLoopPackage } from "./ai-painter-autonomous-package-materializer-v1.mjs";
 import { adjudicateBoundedDecision } from "./ai-painter-autonomous-package-decision-core-v3.mjs";
@@ -15,46 +19,17 @@ export const ADAPTER = "scripts/lib/ai-painter-periodic-layer-shadow-v1.mjs";
 export const WORKER = "ml/ai-painter/scripts/diagnose_paired_periodic_layers.py";
 export const NODE_TEST = "scripts/tests/test-ai-painter-periodic-layer-shadow.mjs";
 export const PY_TEST = "ml/ai-painter/tests/test_paired_periodic_layers.py";
-const PHASES = ["preflight", "execute", "validate", "review", "adjudicate", "finalize"];
 const LIMITS = Object.freeze({ wallSeconds: 300, cpuThreads: 4, optimizerSteps: 0,
   fixedSeedRollouts: 12, automaticRetries: 0, maxOutputMiB: 4 });
-const exec = promisify(execFile);
+const processResult = createDiagnosticProcessRunner({ timeoutMs: 240000, maxOutputBytes: 1024 * 1024 });
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const bytes = value => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 
-export function projectFile(root, value) {
-  assert(typeof value === "string" && value.length > 0 && !path.isAbsolute(value)
-    && !/^[A-Za-z]:/.test(value) && !value.includes("\\") && !value.split("/").includes(".."), "unsafe project path");
-  const base = path.resolve(root), resolved = path.resolve(base, value);
-  assert(resolved.startsWith(base + path.sep), "path escapes project");
-  return resolved; // .runtime is the project's intentional data-volume junction.
-}
-export function boundJson(root, binding) {
-  assert(/^[a-f0-9]{64}$/.test(binding?.sha256 ?? ""), "invalid bound hash");
-  const data = fs.readFileSync(projectFile(root, binding.path));
-  assert.equal(sha(data), binding.sha256, `evidence hash mismatch: ${binding.path}`);
-  return JSON.parse(data);
-}
-function bind(root, name) { return { path: name, sha256: sha(fs.readFileSync(projectFile(root, name))) }; }
-function verifyBindings(root, bindings) {
-  const seen = new Map();
-  for (const b of bindings) {
-    assert(/^[a-f0-9]{64}$/.test(b.sha256), "invalid receipt hash");
-    assert(!seen.has(b.path) || seen.get(b.path) === b.sha256, "conflicting receipts");
-    assert.equal(bind(root, b.path).sha256, b.sha256, `input changed: ${b.path}`);
-    seen.set(b.path, b.sha256);
-  }
-}
-function persist(root, name, value) {
-  const file = projectFile(root, name), data = bytes(value);
-  if (fs.existsSync(file)) {
-    assert(fs.readFileSync(file).equals(data), `immutable output conflict: ${name}`);
-  } else {
-    const fd = fs.openSync(file, "wx");
-    try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  }
-  return bind(root, name);
-}
+
+
+
+
+
 export function requestOf(context) {
   const matches = context.inputEvidence.filter(b => b.path === `${context.outputRoot}/diagnostic-request.json`);
   assert.equal(matches.length, 1, "one diagnostic request required");
@@ -65,25 +40,6 @@ export function requestOf(context) {
   assert.equal(request.mode, "cpu_paired_periodic_layer_diagnosis_no_training_or_release");
   assert.deepEqual(request.limits, LIMITS, "shadow limits changed");
   return { request, requestBinding: matches[0] };
-}
-function phaseFile(context, phase) { return `${context.outputRoot}/${phase}.json`; }
-export function loadPhase(context, phase) {
-  // The runner's immutable phase evidence binds outputs; verify that link too.
-  assert(PHASES.includes(phase), "unknown phase");
-  const db = new DatabaseSync(path.join(context.executionRoot, "execution.sqlite"), { readOnly: true });
-  let record;
-  try {
-    const rows = db.prepare("SELECT logical_path, sha256 FROM artifacts WHERE package_identity=? AND phase=?").all(context.packageIdentity, phase);
-    assert.equal(rows.length, 1, `one ${phase} ledger artifact required`);
-    [record] = rows;
-  } finally { db.close(); }
-  assert.equal(record.logical_path, `phase-evidence/${phase}-attempt-0.json`);
-  const envelopeBytes = fs.readFileSync(path.join(context.executionRoot, record.logical_path));
-  assert.equal(sha(envelopeBytes), record.sha256, "phase evidence differs from SQLite ledger");
-  const envelope = JSON.parse(envelopeBytes);
-  const binding = envelope.result?.artifact;
-  assert.equal(binding?.path, phaseFile(context, phase));
-  return boundJson(context.projectRoot, binding);
 }
 
 export async function preparePeriodicLayerShadowPackage(root = process.cwd()) {
@@ -110,7 +66,7 @@ export async function preparePeriodicLayerShadowPackage(root = process.cwd()) {
   assert.equal(modelPackage.experimentIdentity, source.runId);
   assert.equal(modelPackage.schemaVersion, "ai-painter-timestep-ab-package-v1");
   assert(modelPackage.selectedRows.every(row => row.split === "train") && modelPackage.selectedRows.length === 2);
-  const files = [ADAPTER, WORKER, NODE_TEST, PY_TEST,
+  const files = [ADAPTER, WORKER, NODE_TEST, PY_TEST, DIAGNOSTIC_BUDGET_SOURCE, DIAGNOSTIC_EVIDENCE_SOURCE, "scripts/lib/exclusive-evidence-write.mjs", "scripts/lib/diagnostic-phase-ledger.mjs",
     "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
     "scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs", "scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs",
     "scripts/lib/ai-painter-local-autonomy-governance-v3.mjs", "scripts/run-ai-painter-autonomous-closed-loop-package.mjs",
@@ -137,24 +93,9 @@ export async function preparePeriodicLayerShadowPackage(root = process.cwd()) {
   }, { root });
 }
 
-async function processResult(root, executable, args, timeout = 240000) {
-  const { stdout, stderr } = await exec(executable, args, { cwd: root, timeout, windowsHide: true,
-    maxBuffer: 1024 * 1024, env: { ...process.env, CUDA_VISIBLE_DEVICES: "", PYTHONIOENCODING: "utf-8",
-      PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1",
-      PYTHONPATH: [path.join(root, "ml/ai-painter/src"), path.join(root, "ml/ai-painter/scripts")].join(path.delimiter) } });
-  return { stdout, stderr };
-}
 function python(root) { return projectFile(root, "ml/ai-painter/.venv/Scripts/python.exe"); }
 
-export async function retryTransientIo(operation, { sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), onRetry = () => {} } = {}) {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    try { return await operation(); } catch (error) {
-      if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || attempt === 5) throw error;
-      onRetry();
-      await sleep(50 * (attempt + 1));
-    }
-  }
-}
+
 
 async function register(context, request, evidence, begin) {
   const root = context.projectRoot, current = await readCurrentExecutionRegistry(root);
@@ -200,38 +141,12 @@ async function register(context, request, evidence, begin) {
   return receipt;
 }
 
-export function validateLaunchSnapshot(request, current) {
-  assert.equal(current.ok, true, "current registry unavailable");
-  assert.equal(current.registry.registryRevision, request.expectedPreviousRevision, "stale request revision");
-  assert.equal(current.registrySha256, request.expectedPreviousSha256, "stale request identity");
-  assert.equal(current.registry.activeExecution, null, "execution already active");
-  assert.equal(current.registry.latestTrainingTerminal.runId, request.latestTrainingRunId, "training identity changed");
-}
 
-async function heartbeat(context) {
-  await retryTransientIo(() => context.heartbeat());
-  const target = projectFile(context.projectRoot, `${context.outputRoot}/heartbeat.json`);
-  if (!fs.existsSync(target)) return;
-  const value = JSON.parse(fs.readFileSync(target));
-  assert.equal(value.processId, process.pid, "heartbeat ownership mismatch");
-  value.heartbeatAtUtc = new Date().toISOString();
-  const staged = target + ".staged";
-  fs.writeFileSync(staged, bytes(value));
-  await retryTransientIo(() => fs.renameSync(staged, target));
-}
+
+
 
 function remainingMilliseconds(context, request) {
-  const start = JSON.parse(fs.readFileSync(projectFile(context.projectRoot, `${context.outputRoot}/started.json`)));
-  assert.equal(start.runId, request.identity);
-  const elapsed = Date.now() - Date.parse(start.startedAtUtc);
-  assert(Number.isFinite(elapsed) && elapsed >= 0, "invalid run clock");
-  const remaining = request.limits.wallSeconds * 1000 - elapsed;
-  assert(remaining > 0, "diagnostic wall-time budget exceeded");
-  const directory = projectFile(context.projectRoot, context.outputRoot);
-  const total = fs.readdirSync(directory, { withFileTypes: true }).filter(e => e.isFile())
-    .reduce((sum, e) => sum + fs.statSync(path.join(directory, e.name)).size, 0);
-  assert(total <= request.limits.maxOutputMiB * 2 ** 20, "diagnostic output budget exceeded");
-  return Math.max(1, Math.floor(remaining));
+  return remainingDiagnosticMilliseconds(context, request, projectFile);
 }
 
 // A passed phase means this diagnostic operation completed, NOT visual approval.

@@ -8,8 +8,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs"
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { indexArtifactFile } from "./lib/ai-pet-world-storage-catalog.mjs"
 import { buildAnonymousWaterNaturalnessProfile } from "./lib/anonymous-water-naturalness.mjs"
 
 const ROOT = process.cwd()
@@ -361,18 +360,8 @@ function writeImmutableBytes(filePath, bytes) {
 }
 
 function indexFile(filePath, artifactRunId) {
-  const stats = fs.statSync(filePath)
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: filePath.includes(`${path.sep}.runtime${path.sep}`)
-      ? "hot"
-      : "project",
-    runId: artifactRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  })
+  const layer = filePath.includes(`${path.sep}.runtime${path.sep}`) ? "hot" : "project"
+  indexArtifactFile(filePath, artifactRunId, layer)
 }
 
 function readJson(relativePath) {

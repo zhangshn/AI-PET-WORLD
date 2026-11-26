@@ -66,6 +66,21 @@ test('actual Node closure retains transitive module-level files and native sourc
 test('unknown required Node import is refused rather than omitted',()=>{
   const p=privateRoot();try{fs.writeFileSync(path.join(p,'entry.mjs'),"import './missing.mjs';\n");assert.throws(()=>collectNodeClosure(p,{bytes:n=>fs.readFileSync(path.join(p,n))},['entry.mjs'],Date.now()+3000));}finally{removePrivate(p);}
 });
+
+test('diagnostic source graph follows the import branch and preserves its manifest edge',()=>{
+  const root=privateRoot();
+  try {
+    const pkg=path.join(root,'node_modules','dual');
+    fs.mkdirSync(pkg,{recursive:true});
+    fs.writeFileSync(path.join(pkg,'package.json'),JSON.stringify({name:'dual',exports:{import:'./esm.mjs',require:'./common.cjs'}}));
+    for(const name of ['esm.mjs','common.cjs'])fs.writeFileSync(path.join(pkg,name),'throw Error("unexpected module execution")');
+    fs.writeFileSync(path.join(root,'entry.mjs'),'import "dual";');
+    const reader={bytes:name=>fs.readFileSync(path.join(root,name))};
+    const result=collectNodeClosure(root,reader,['entry.mjs'],Date.now()+3000);
+    assert.deepEqual(result.bindings.map(row=>row.path).sort(),['entry.mjs','node_modules/dual/esm.mjs','node_modules/dual/package.json']);
+    assert(result.edges.some(edge=>edge.from==='entry.mjs'&&edge.to==='node_modules/dual/package.json'));
+  }finally{removePrivate(root);}
+});
 test('CPU phase accounting includes its own new claim and acceptance pointer',()=>{
   const p=privateRoot();try{const base=path.join(p,OUTPUT_ROOT),dir=path.join(base,'parameter0-training-cpu-current-fixture');fs.mkdirSync(dir,{recursive:true});
     fs.writeFileSync(path.join(base,'cpu-preparation-attempt-v1.json'),'claim');fs.writeFileSync(path.join(base,'current-cpu-acceptance.json'),'pointer');

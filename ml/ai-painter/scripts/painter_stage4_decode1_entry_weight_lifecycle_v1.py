@@ -12,7 +12,12 @@ import re
 from datetime import datetime, timezone
 import torch
 
-import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
+import painter_stage4_v21_full_train_exposure_probe as core
+from ai_painter.complete_world.state_restoration import preserve_torch_rng_and_mode
+from ai_painter.complete_world.stage4_v24_candidate_contract import validate_training_samples
+from ai_painter.complete_world.native_rgb_structured_object_objective_cpu_v17 import (
+    OBJECT_CHANNELS, original_object_class_spatial_loss,
+)
 import ecology_quality_ranking_v1 as ranking
 from painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1 import observation_scope
 from ai_painter.complete_world import decode1_entry_weight_quality_checkpoint_v1 as checkpoint
@@ -152,19 +157,19 @@ def validation_epoch(model, samples, order, *, epoch, capability_version=CAPABIL
         "support lifecycle requires all eight validation samples")
     profile = profile_components(capability_version)
     rows = []
-    before = shared.v24.core.cpu.state_hash(model)
-    with shared._preserve_rng_and_mode(model), torch.no_grad():
+    before = core.cpu.state_hash(model)
+    with preserve_torch_rng_and_mode(model), torch.no_grad():
         model.eval()
         for sample in samples:
             require(sample["split"] == "validation", "validation split required")
             predicted = profile.sample_forward(model, sample)
-            _, metrics = shared.original_object_class_spatial_loss(predicted, sample, order, split="validation")
+            _, metrics = original_object_class_spatial_loss(predicted, sample, order, split="validation")
             target = sample["image"].detach().to(device=predicted.device)
             rows.append({"sampleId": sample["sampleId"], "split": "validation", "epoch": epoch,
                 "fullRgbMae": float((predicted[0] - target).abs().mean()),
                 "objectCorrelations": {role: None if metrics.get(role) is None else float(metrics[role])
-                    for role in shared.OBJECT_CHANNELS}})
-    require(before == shared.v24.core.cpu.state_hash(model), "support validation changed model")
+                    for role in OBJECT_CHANNELS}})
+    require(before == core.cpu.state_hash(model), "support validation changed model")
     return ranking.rank_validation_epoch(rows, [s["sampleId"] for s in samples], epoch=epoch,
         eligible_epochs=(12, 24)), rows
 
@@ -192,7 +197,7 @@ def training_loop(*, model, critic, train, validation, order, configuration, pac
     for binding in (package_binding, plan_binding, plan["modelBinding"], plan["datasetManifest"]):
         codec.exact_binding(binding)
     require(tuple(order) == tuple(model.condition_channel_order), "support lifecycle channel order differs")
-    shared._validate_samples(train, validation)
+    validate_training_samples(train, validation)
     pair_runner = pair_runner or profile.perform_pair
     validation_runner = validation_runner or (lambda model,samples,order,*,epoch: validation_epoch(model,samples,order,epoch=epoch,capability_version=capability_version))
     checkpoint_encoder = checkpoint_encoder or codec.encode

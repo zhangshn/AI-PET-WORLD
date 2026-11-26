@@ -1,4 +1,8 @@
+import {createDiagnosticAccounting} from "../lib/owned-diagnostic-accounting.mjs";
 import {readQualificationCanonicalFixture} from './helpers/qualification-canonical-fixture.mjs';
+import {createQualificationProcessIdentity} from '../lib/windows-process-identity.mjs';
+import {createQualificationSourceReader} from '../lib/qualification-source-reader.mjs';
+import {resolveOwnedStopProjectDirectory} from '../lib/ai-painter-owned-stop-request-v1.mjs';
 // Synthetic source/ledger/ABI fixtures only; never calls a real owned worker.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -223,9 +227,13 @@ function hostControlFixture(fault={}){
       return JSON.parse(this.bytes(binding.path,binding.sha256));},verifyStable(){}};
   class Clock extends Date{constructor(...args){super(...(args.length?args:[1800000000000+elapsed]));}static now(){return 1800000000000+elapsed;}}
   const vmAssert=Object.assign((...args)=>assert(...args),assert,{deepEqual:(a,b,...rest)=>assert.deepEqual(copy(a),copy(b),...rest)});
-  const globals={assert:vmAssert,fs:memoryFs,path,crypto,Buffer,structuredClone,Error,process:{pid:process.pid,env:{}},Date:Clock};
+  const globals={assert:vmAssert,fs:memoryFs,path,crypto,Buffer,structuredClone,Error,process:{pid:process.pid,env:{}},Date:Clock,
+    createDiagnosticAccounting:options=>createDiagnosticAccounting({...options,fs:memoryFs})};
   const oldSource=fs.readFileSync(path.join(ROOT,'scripts/diagnose-ai-painter-parameter48-causal-gpu-v2.mjs'),'utf8');
-  const baseSource=oldSource.slice(oldSource.indexOf('export function directoryBytes('),oldSource.indexOf('async function publishRegistry('));
+  const accountingSource=fs.readFileSync(path.join(ROOT,'scripts/lib/owned-diagnostic-accounting.mjs'),'utf8');
+  const directorySource=accountingSource.slice(accountingSource.indexOf('export function directoryBytes('));
+  assert(directorySource.startsWith('export function directoryBytes('));
+  const baseSource=directorySource+'\n'+oldSource.slice(oldSource.indexOf('export function createOwnedAccounting('),oldSource.indexOf('async function publishRegistry('));
   assert(baseSource.startsWith('export function directoryBytes('));
   const base=runInNewContext('const RESERVE=65536;'+baseSource.replace(/export function /gu,'function ')+';({createOwnedAccounting,directoryBytes})',globals);
   async function native(executable,args,options){
@@ -272,7 +280,10 @@ function hostControlFixture(fault={}){
       events.push({kind:'closed-budget',mode,elapsed});expire((closedMeasures.get(mode)??0)>=2?'outer-check-budget':'check-budget');}return value;},
     measure(){const value=inner.measure();if(closed.has(mode)){const n=(closedMeasures.get(mode)??0)+1;closedMeasures.set(mode,n);
       events.push({kind:'closed-measure',mode,n,elapsed});expire(n===1?'measure':'outer-measure');}return value;}};};
-  const hostSource=fs.readFileSync(path.join(ROOT,'scripts/lib/qualification-worker-result.mjs'),'utf8')+'\n'+fs.readFileSync(path.join(ROOT,p.implementations.host),'utf8');
+  const publicationSource=fs.readFileSync(path.join(ROOT,'scripts/lib/owned-diagnostic-host.mjs'),'utf8');
+  const publicationBody=publicationSource.slice(publicationSource.indexOf('export async function publishQualificationRegistry('));
+  assert(publicationBody.startsWith('export async function publishQualificationRegistry('));
+  const hostSource=publicationBody+'\n'+fs.readFileSync(path.join(ROOT,'scripts/lib/qualification-worker-result.mjs'),'utf8')+'\n'+fs.readFileSync(path.join(ROOT,p.implementations.host),'utf8');
   const js=hostSource.slice(0,hostSource.indexOf('\nif(process.argv[1]')).replace(/^import .+;\r?$/gmu,'')
     .replace(/^export \{createAccounting\}.+;\r?$/gmu,'').replace(/export (async )?function /gu,'$1function ').replace(/export (const|let) /gu,'$1 ')
     .replace("const SELF=fileURLToPath(import.meta.url),ROOT=path.resolve(path.dirname(SELF),'..');","const SELF='private-host.mjs',ROOT='private-memory-root';")+
@@ -284,7 +295,7 @@ function hostControlFixture(fault={}){
       if(n===fixtureQueryErrorAt)throw new Error('nvidia-smi query failed');
       return {index:0,uuid:'private-GPU',freeMiB:4096,temperatureC:40,
       observedAtUtc:'2026-10-18T10:17:12.000Z',...(n>1?fixtureResourceFault:fixtureInitialResource)};};runQualification;`;
-  const run=runInNewContext(js,{...globals,performance:{now:()=>elapsed},builtinModules:[],fixtureReader:reader,fixtureRows:rows,fixturePython:python,fixturePolicy:p,
+  const run=runInNewContext(js,{...globals,createQualificationProcessIdentity,createQualificationSourceReader,resolveOwnedStopProjectDirectory,performance:{now:()=>elapsed},builtinModules:[],fixtureReader:reader,fixtureRows:rows,fixturePython:python,fixturePolicy:p,
     fixtureEvents:events,fixtureResourceFault:fault.resource??{},fixtureInitialResource:fault.initialResource??{},fixtureQueryErrorAt:fault.gpuQueryErrorAt??null,
     createAccounting:createLedger,runOwnedPhase:(_ledger,...args)=>runtime.runOwnedPhase(inner,...args),setInterval:()=>1,clearInterval(){},
     readCurrentExecutionRegistry:async()=>({ok:true,registrySha256:String(serial),registry:{activeExecution:active,latestTrainingTerminal:{original:'preserved'},runId:currentRun}}),
@@ -295,7 +306,7 @@ function hostControlFixture(fault={}){
     finalizePreparedCurrentExecutionRegistryAdvance:async options=>{const item=pending.get(options.transactionId);
       options.beforeAtomicWrite('private-registry.json',17);write(path.join(root,item.transactionRoot,'committed.json'),'private committed transaction');
       active=item.options.activeExecution;currentRun=item.options.runId;serial++;events.push({kind:'registry',state:item.options.executionState,
-        active:active!==null,mode:item.options.lifecycleStage,elapsed});return {ok:true};}});
+        active:active!==null,mode:item.options.lifecycleStage,elapsed});return {ok:!fault.registryReadback,errorCode:'unverified-registry-readback'};}});
   return {run:()=>run(root,bound),events,primary,files,get active(){return active;},get receipt(){return lastReceipt;},get supervisorSpawns(){return supervisorSpawns;}};
 }
 
@@ -350,3 +361,7 @@ for(const poll of [1,2])test('GPU query failure at poll '+poll+' stays a query e
   if(poll===2)assert(saved.cleanup.cleanupConfirmed);
 });
 
+
+test('failed registry readback prevents every native qualification phase',async()=>{
+  const f=hostControlFixture({registryReadback:true});await assert.rejects(f.run(),/unverified-registry-readback/);assert.equal(f.events.filter(e=>e.kind==='native').length,0);
+});

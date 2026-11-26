@@ -1,3 +1,4 @@
+import type { LocalProcessEvidence } from "@/server/ai-painter-training-activity-projection";
 import { execFile } from "node:child_process";
 import os from "node:os";
 import { promisify } from "node:util";
@@ -272,4 +273,62 @@ function fallbackHardware(): CurrentTrainingDashboardSnapshot["hardware"] {
       uptimeSeconds: Math.floor(os.uptime()),
     },
   };
+}
+
+export async function readRelevantLocalProcesses(): Promise<LocalProcessEvidence[] | null> {
+  if (process.platform !== "win32") return null;
+  const command = [
+    "$rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {",
+    "  $_.Name -in @('python.exe','pythonw.exe','node.exe','cmd.exe') -and",
+    "  $_.CommandLine -match '(train_ai_assisted|run-ai-assisted-v7|run-ai-painter-stage4|run:ai-assisted|post-training-validation|strict-revalidation|single-sample-overfit|ai-painter-training-controller)' -and",
+    "  $_.CommandLine -notmatch '(check-ai-painter|check:ai-painter)'",
+    "} | Select-Object @{Name='pid';Expression={$_.ProcessId}}, @{Name='parentPid';Expression={$_.ParentProcessId}}, @{Name='name';Expression={$_.Name}}, @{Name='startedAtUtc';Expression={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, @{Name='commandLine';Expression={$_.CommandLine}}",
+    "ConvertTo-Json -InputObject @($rows) -Compress",
+  ].join("\n");
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", command],
+      { timeout: 4_000, windowsHide: true, maxBuffer: 512 * 1024 },
+    );
+    const rows: unknown = JSON.parse(stdout);
+    if (!Array.isArray(rows)) return null;
+    const processes: LocalProcessEvidence[] = [];
+    for (const row of rows) {
+      const value = object(row);
+      const pid = number(value?.pid);
+      const commandLine = text(value?.commandLine);
+      const name = text(value?.name);
+      if (!value || pid === null || !Number.isSafeInteger(pid) || pid <= 0 || !commandLine || !name) return null;
+      const commandIdentity: LocalProcessEvidence["commandIdentity"] =
+        /train_ai_assisted|full-training|single-sample-overfit/i.test(
+          commandLine,
+        )
+          ? "model_training"
+          : /infer|generate/i.test(commandLine)
+            ? "model_inference"
+            : /validation|revalidation|review/i.test(commandLine)
+              ? "validation"
+              : /dataset|package/i.test(commandLine)
+                ? "dataset_build"
+                : "training_controller";
+      processes.push({
+        pid,
+        parentPid: number(value.parentPid),
+        name,
+        startedAtUtc: text(value.startedAtUtc),
+        commandIdentity,
+      });
+    }
+    return processes.sort((left, right) => {
+      const priority = (value: LocalProcessEvidence) =>
+        value.commandIdentity === "model_training" ||
+        value.commandIdentity === "model_inference"
+          ? 0
+          : 1;
+      return priority(left) - priority(right) || left.pid - right.pid;
+    });
+  } catch {
+    return null;
+  }
 }

@@ -113,3 +113,16 @@ test('finalization preserves first-error precedence and does not certify cleanup
   assert.equal(primaryErrorBeforeNativeFinalization({proof: {exitCode: 0}}), null);
   assert.equal(primaryErrorBeforeNativeFinalization({}), null);
 });
+
+import {consumeNativeOwnerChunk as ecologyDecode1Chunk} from '../lib/ai-painter-ecology-decode1-quality-owned-native-v1.mjs';
+import {consumeNativeOwnerChunk as terrainDetailChunk} from '../lib/ai-painter-ecology-terrain-detail-quality-owned-native-v1.mjs';
+import {consumeNativeOwnerChunk as objectSupportChunk} from '../lib/ai-painter-object-support-structure-quality-owned-native-v1.mjs';
+for(const [name,consume] of [['ecology-decode1',ecologyDecode1Chunk],['terrain-detail',terrainDetailChunk],['object-support',objectSupportChunk]])test(name+': public parser shares framing and error-order contract without starting a native worker',()=>{
+  assert.equal(consume,consumeNativeOwnerChunk);
+  const fault=new Error('frame rejected'),budget=new Error('budget rejected'),events=[];
+  const callbacks={onFrame:line=>{events.push(['frame',line]);if(line==='bad')throw fault;},onError:error=>events.push(['error',error]),onOverflow:()=>events.push(['overflow']),account:()=>{events.push(['account']);throw budget;}};
+  let pending=consume('',Buffer.from('ba'),callbacks);assert.equal(pending,'ba');assert.equal(events.length,0);
+  pending=consume(pending,Buffer.from('d\r\ngood\npartial'),callbacks);assert.equal(pending,'partial');assert.deepEqual(events,[['frame','bad'],['error',fault],['frame','good'],['account'],['error',budget]]);
+  events.length=0;assert.equal(consume('x'.repeat(65536),Buffer.from('y'),callbacks),'');assert.deepEqual(events,[['overflow']]);
+  const callbackError=new Error('error handler failed');assert.throws(()=>consume('',Buffer.from('bad\nlater\n'),{...callbacks,onError:()=>{throw callbackError;}}),error=>error===callbackError);
+});

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { sha256File, validateClosedLoopPackage } from "./ai-painter-autonomous-closed-loop-v1.mjs";
+import { resolveExistingProjectFile, resolveWritableProjectPath } from "./ai-painter-autonomous-package-validation-v1.mjs";
 import {
   claimExactlyOneBackgroundSpawnMatch,
   exactSpawnNodeArguments,
@@ -28,7 +29,8 @@ export function launchProjectCommandBackground({
   fs.mkdirSync(path.dirname(launchRoot), { recursive: true });
   const namespaceCreated = !fs.existsSync(launchRoot);
   if (namespaceCreated) fs.mkdirSync(launchRoot, { recursive: false });
-  const attemptPath = path.join(launchRoot, "spawn-attempt.json");
+  const namespaceIdentity = validateLaunchNamespace(root, launchRoot);
+  const attemptPath = resolveInside(root, path.relative(path.resolve(root), path.join(launchRoot, "spawn-attempt.json")));
   const attempt = prepareExactlyOnceBackgroundSpawn({
     projectRoot: root,
     attemptPath,
@@ -39,9 +41,10 @@ export function launchProjectCommandBackground({
     recordedAtUtc,
   });
   invokeHook(_testHooks, "afterSpawnAttemptPersisted", { attempt });
+  validateLaunchNamespace(root, launchRoot, namespaceIdentity);
   const receiptPath = path.join(launchRoot, "launch-receipt.json");
   if (fs.existsSync(receiptPath)) {
-    const persisted = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    const persisted = readProjectJson(root, receiptPath);
     validateCommandReceipt(persisted, {
       root, attempt, attemptPath, runnerPath, runnerArgs,
     });
@@ -68,6 +71,7 @@ export function launchProjectCommandBackground({
     });
     invokeHook(_testHooks, "afterProcessSpawnBeforeReceipt", { attempt, launch });
   }
+  validateLaunchNamespace(root, launchRoot, namespaceIdentity);
   validateBackgroundProcessIdentity(launch);
   const receipt = {
     schemaVersion: "ai-painter-local-program-background-command-receipt-v1",
@@ -104,13 +108,13 @@ export function validateProjectCommandBackgroundReceipt({
   receiptRoot = BACKGROUND_LAUNCH_ROOT,
 } = {}) {
   const launchRoot = resolveInside(root, `${receiptRoot}/${launchIdentity}`);
-  const attemptPath = path.join(launchRoot, "spawn-attempt.json");
+  const attemptPath = resolveInside(root, path.relative(path.resolve(root), path.join(launchRoot, "spawn-attempt.json")));
   const receiptPath = path.join(launchRoot, "launch-receipt.json");
   if (!fs.existsSync(attemptPath) || !fs.existsSync(receiptPath)) {
     throw new Error("background command receipt namespace is incomplete");
   }
-  const attempt = JSON.parse(fs.readFileSync(attemptPath, "utf8"));
-  const persisted = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+  const attempt = readProjectJson(root, attemptPath);
+  const persisted = readProjectJson(root, receiptPath);
   if (JSON.stringify(persisted) !== JSON.stringify(receipt)) {
     throw new Error("background command receipt differs from persisted bytes");
   }
@@ -147,10 +151,11 @@ export async function launchAutonomousClosedLoopBackground({
   fs.mkdirSync(path.dirname(launchRoot), { recursive: true });
   const namespaceCreated = !fs.existsSync(launchRoot);
   if (namespaceCreated) fs.mkdirSync(launchRoot, { recursive: false });
+  const namespaceIdentity = validateLaunchNamespace(root, launchRoot);
   const receiptPath = path.join(launchRoot, "launch-receipt.json");
-  const attemptPath = path.join(launchRoot, "spawn-attempt.json");
+  const attemptPath = resolveInside(root, path.relative(path.resolve(root), path.join(launchRoot, "spawn-attempt.json")));
   if (!namespaceCreated && fs.existsSync(receiptPath) && !fs.existsSync(attemptPath)) {
-    const legacy = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    const legacy = readProjectJson(root, receiptPath);
     validateLegacyAutonomousReceipt(legacy, { spec, packagePath, packageSha256, runnerPath });
     return Object.freeze({ ...legacy, legacyReceiptReadOnly: true });
   }
@@ -168,8 +173,9 @@ export async function launchAutonomousClosedLoopBackground({
     recordedAtUtc,
   });
   invokeHook(_testHooks, "afterSpawnAttemptPersisted", { attempt });
+  validateLaunchNamespace(root, launchRoot, namespaceIdentity);
   if (fs.existsSync(receiptPath)) {
-    const persisted = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    const persisted = readProjectJson(root, receiptPath);
     validateAutonomousReceipt(persisted, {
       root, attempt, spec, packagePath, packageSha256, runnerPath,
     });
@@ -192,6 +198,7 @@ export async function launchAutonomousClosedLoopBackground({
     });
     invokeHook(_testHooks, "afterProcessSpawnBeforeReceipt", { attempt, launch });
   }
+  validateLaunchNamespace(root, launchRoot, namespaceIdentity);
   validateBackgroundProcessIdentity(launch);
   const receipt = {
     schemaVersion: "ai-painter-autonomous-background-launch-receipt-v1",
@@ -249,11 +256,15 @@ function launchCommandWithWindowsWmi({
       cwd: projectRoot, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 15000, maxBuffer: 65536,
     }).trim();
   } catch (error) {
-    fs.writeFileSync(path.join(launchRoot, 'launch-observation-error.json'), JSON.stringify({
-      schemaVersion: 'ai-painter-background-launch-observation-error-v1', status: 'launch_observation_failed_process_state_unknown',
-      commandIdentitySha256: attempt.commandIdentitySha256, nonce: attempt.nonce, error: String(error.message).slice(0, 4096),
-      backgroundObservation: prepared.observation, repeatedSpawnAllowed: false, cleanupConfirmed: false, recordedAtUtc: new Date().toISOString(),
-    }) + '\n', {flag: 'wx'});
+    try {
+      fs.writeFileSync(path.join(launchRoot, 'launch-observation-error.json'), JSON.stringify({
+        schemaVersion: 'ai-painter-background-launch-observation-error-v1', status: 'launch_observation_failed_process_state_unknown',
+        commandIdentitySha256: attempt.commandIdentitySha256, nonce: attempt.nonce, error: String(error?.message ?? error).slice(0, 4096),
+        backgroundObservation: prepared.observation, repeatedSpawnAllowed: false, cleanupConfirmed: false, recordedAtUtc: new Date().toISOString(),
+      }) + '\n', {flag: 'wx'});
+    } catch (recordingError) {
+      throw new AggregateError([error, recordingError], "Background launch and failure recording failed", { cause: error });
+    }
     throw error;
   }
   const parsed = JSON.parse(output.replace(/^\uFEFF/u, ""));
@@ -282,14 +293,14 @@ export function prepareBoundedBackgroundObservation({ root, launchRoot, absolute
   root = path.resolve(root); launchRoot = path.resolve(launchRoot);
   const relativeRoot = path.relative(root, launchRoot).replaceAll('\\', '/');
   if (!relativeRoot || relativeRoot.startsWith('../') || path.isAbsolute(relativeRoot)) throw new Error('background observation namespace escapes project');
-  if (!fs.lstatSync(launchRoot).isDirectory() || fs.lstatSync(launchRoot).isSymbolicLink()) throw new Error('background observation namespace must be ordinary');
+  validateLaunchNamespace(root, launchRoot);
   if (path.resolve(absoluteRunner) !== resolveExisting(root, attempt.runnerPath) || sha256File(absoluteRunner) !== attempt.runnerSha256) throw new Error('background observation runner identity mismatch');
   const attemptPath = path.join(launchRoot, 'spawn-attempt.json');
-  const persisted = JSON.parse(fs.readFileSync(attemptPath, 'utf8'));
+  const persisted = readProjectJson(root, attemptPath);
   if (JSON.stringify(persisted) !== JSON.stringify(attempt)) throw new Error('background observation differs from immutable spawn attempt');
   const stat = fs.lstatSync(launchRoot);
   const configuration = { schemaVersion: 'ai-painter-background-observation-binding-v1',
-    projectRoot: root, launchRoot, launchRootIdentity: {dev: String(stat.dev), ino: String(stat.ino)},
+    projectRoot: root, launchRoot, launchRootRealPath: fs.realpathSync(launchRoot), launchRootIdentity: {dev: String(stat.dev), ino: String(stat.ino)},
     attempt, attemptSha256: sha256File(attemptPath), absoluteRunner: path.resolve(absoluteRunner), limits: BACKGROUND_LOG_LIMITS };
   const bootstrapPath = path.join(launchRoot, 'background-observation-preload.mjs');
   configuration.nodeArguments = ['--import', pathToFileURL(bootstrapPath).href, ...exactSpawnNodeArguments(attempt, absoluteRunner)];
@@ -333,21 +344,33 @@ const redactionFailure=()=>({message:'log redaction limit',code:'LOG_REDACTION_L
 function blockRedaction(){redactionBlocked=true;throw Object.assign(Error(redactionFailure().message),{code:redactionFailure().code});}
 function refreshSecrets(){if(redactionBlocked)blockRedaction();const value=process.env.AI_PET_WORLD_OPERATOR_SESSION_SECRET;if(typeof value==='string'&&Buffer.byteLength(value.trim(),'utf8')>=32){const additions=[...new Set([value,value.trim()])].filter(key=>!secrets.has(key));const bytes=additions.reduce((n,key)=>n+Buffer.byteLength(key,'utf8'),0);if(secrets.size+additions.length>16||trackedSecretBytes+bytes>c.limits.metadataBytes)blockRedaction();for(const key of additions)secrets.add(key);trackedSecretBytes+=bytes;}}
 function redact(value){if(redactionBlocked)return '[redaction unavailable]';try{refreshSecrets();}catch{return '[redaction unavailable]';}return [...secrets].sort((a,b)=>b.length-a.length).reduce((text,key)=>text.split(key).join('[redacted]'),String(value));}
-const safeErrorCode=error=>typeof error.code==='string'?redact(error.code).slice(0,256):typeof error.code==='number'&&Number.isFinite(error.code)?error.code:null;
+const safeErrorCode=error=>typeof error?.code==='string'?redact(error.code).slice(0,256):typeof error?.code==='number'&&Number.isFinite(error.code)?error.code:null;
 const decoders={stdout:new StringDecoder('utf8'),stderr:new StringDecoder('utf8')},pendingText={stdout:'',stderr:''};
 function partialTailLength(text,keys){let length=0;for(const key of keys){let start=Math.max(0,text.length-key.length+1);while(start<text.length-length){const at=text.indexOf(key[0],start);if(at<0||at>=text.length-length)break;if(key.startsWith(text.slice(at))){length=text.length-at;break;}start=at+1;}}return length;}
 function flushText(channel,final=false){refreshSecrets();const keys=[...secrets].sort((a,b)=>b.length-a.length),text=pendingText[channel]+(final?decoders[channel].end():'');let end=final?text.length:Math.max(0,text.length-Math.max(0,...keys.map(key=>key.length-1)));if(end>0&&/[\\uD800-\\uDBFF]/u.test(text[end-1])&&/[\\uDC00-\\uDFFF]/u.test(text[end]))end--;let cursor=0,output='';while(cursor<end){let at=end,matched=null;for(const key of keys){const found=text.indexOf(key,cursor);if(found>=0&&found<at){at=found;matched=key;}}if(!matched){output+=text.slice(cursor,end);cursor=end;break;}output+=text.slice(cursor,at)+'[redacted]';cursor=at+matched.length;}pendingText[channel]=text.slice(cursor);if(final){let partial=partialTailLength(output,keys);if(output.endsWith('\\uFFFD')){const beforeReplacement=partialTailLength(output.slice(0,-1),keys);if(beforeReplacement>0)partial=Math.max(partial,beforeReplacement+1);}if(partial>0)output=output.slice(0,-partial)+'[redacted]';}emit(channel,output);}
-function stable(){const s=fs.lstatSync(c.launchRoot);if(!s.isDirectory()||s.isSymbolicLink()||String(s.dev)!==c.launchRootIdentity.dev||String(s.ino)!==c.launchRootIdentity.ino)throw Error('background observation root changed');}
+function stable(){const s=fs.lstatSync(c.launchRoot);if(!s.isDirectory()||s.isSymbolicLink()||String(s.dev)!==c.launchRootIdentity.dev||String(s.ino)!==c.launchRootIdentity.ino||fs.realpathSync(c.launchRoot)!==c.launchRootRealPath)throw Error('background observation root changed');}
 function evidence(name,value){stable();const bytes=Buffer.from(JSON.stringify(value)+'\\n');if(bytes.length>c.limits.metadataBytes)throw Error('background observation metadata limit');fs.writeFileSync(path.join(c.launchRoot,name),bytes,{flag:'wx'});}
 const exact={nonce:c.attempt.nonce,launchIdentity:c.attempt.launchIdentity,commandIdentitySha256:c.attempt.commandIdentitySha256,physicalCommandIdentitySha256:c.physicalCommandIdentitySha256,runnerPath:c.attempt.runnerPath,runnerSha256:c.attempt.runnerSha256,executionPackage:c.executionPackage??null,spawnAttemptSha256:c.attemptSha256};
-function emit(channel,text){const current=fs.lstatSync(path.join(c.launchRoot,channel+'.log')),opened=fs.fstatSync(descriptors[channel]);if(current.isSymbolicLink()||current.dev!==opened.dev||current.ino!==opened.ino||opened.nlink!==1)throw Error('background log identity changed');const bytes=Buffer.from(text);const count=Math.min(bytes.length,c.limits[channel+'Bytes']-written[channel],c.limits.totalBytes-written.stdout-written.stderr);if(count>0){fs.writeSync(descriptors[channel],bytes,0,count);written[channel]+=count;}if(count<bytes.length)logsTruncated=true;}
+function verifyLogIdentity(channel){stable();const current=fs.lstatSync(path.join(c.launchRoot,channel+'.log'),{bigint:true}),opened=fs.fstatSync(descriptors[channel],{bigint:true});if(current.isSymbolicLink()||current.dev!==opened.dev||current.ino!==opened.ino||opened.nlink!==1n)throw Error('background log identity changed');}
+function emit(channel,text){verifyLogIdentity(channel);const bytes=Buffer.from(text);const count=Math.min(bytes.length,c.limits[channel+'Bytes']-written[channel],c.limits.totalBytes-written.stdout-written.stderr);let offset=0;while(offset<count){verifyLogIdentity(channel);const actual=fs.writeSync(descriptors[channel],bytes,offset,count-offset);if(!Number.isInteger(actual)||actual<=0||actual>count-offset)throw Object.assign(Error('background log write made no valid progress'),{code:'BACKGROUND_LOG_WRITE_NO_PROGRESS'});offset+=actual;written[channel]+=actual;}if(count<bytes.length)logsTruncated=true;}
 function capture(channel,chunk,encoding,callback){try{stable();refreshSecrets();const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk,typeof encoding==='string'?encoding:'utf8');counts[channel]=Math.min(Number.MAX_SAFE_INTEGER,counts[channel]+bytes.length);for(let offset=0;offset<bytes.length;offset+=16384){pendingText[channel]+=decoders[channel].write(bytes.subarray(offset,offset+16384));if(Buffer.byteLength(pendingText[channel],'utf8')>c.limits[channel+'Bytes']||Buffer.byteLength(pendingText.stdout,'utf8')+Buffer.byteLength(pendingText.stderr,'utf8')>c.limits.totalBytes)blockRedaction();flushText(channel);}const done=typeof encoding==='function'?encoding:callback;if(typeof done==='function')process.nextTick(done);return true;}catch(error){failure??=redactionBlocked?redactionFailure():{message:redact(error.message).slice(0,4096),code:safeErrorCode(error)};throw error;}}
 process.once('uncaughtExceptionMonitor',error=>{failure=redactionBlocked?redactionFailure():{message:redact(error.stack??error).slice(0,8192),code:safeErrorCode(error)};if(descriptors.stderr!==undefined&&!redactionBlocked){try{capture('stderr',failure.message+'\\n');}catch{}}});
 // The monitor saved bounded redacted failure evidence. Prevent Node's native
 // fatal printer from bypassing the patched stderr writer with an unredacted
 // exception; keep the existing fail-closed exit, never recover the runner.
 process.once('uncaughtException',()=>process.exit(1));
-process.once('exit',code=>{try{if(!redactionBlocked){try{for(const channel of ['stdout','stderr'])if(descriptors[channel]!==undefined)flushText(channel,true);}catch(error){failure??=redactionBlocked?redactionFailure():{message:redact(error.message).slice(0,4096),code:safeErrorCode(error)};}}if(redactionBlocked){pendingText.stdout='';pendingText.stderr='';failure=redactionFailure();}else if(failure)failure={message:redact(failure.message),code:typeof failure.code==='string'?redact(failure.code):failure.code};evidence('background-process-terminal.json',{schemaVersion:'ai-painter-background-process-terminal-v1',status:code===0&&!failure?'runner_process_exited':'background_runner_failed_closed',...exact,processId:process.pid,processStartIdentity:identity,exitCode:code,preloadReady:ready,error:failure,attemptedBytes:counts,writtenBytes:written,logsTruncated,lifecycleCompletionProved:false,cleanupConfirmed:false,checkpointSaved:false,recordedAtUtc:new Date().toISOString()});}catch{}for(const fd of Object.values(descriptors)){try{fs.closeSync(fd);}catch{}}});
+process.once('exit',code=>{
+ const logCloseErrors=[];
+ if(!redactionBlocked){try{for(const channel of ['stdout','stderr'])if(descriptors[channel]!==undefined)flushText(channel,true);}catch(error){failure??=redactionBlocked?redactionFailure():{message:redact(error?.message??error).slice(0,4096),code:safeErrorCode(error)};}}
+ if(redactionBlocked){pendingText.stdout='';pendingText.stderr='';failure=redactionFailure();}
+ for(const [channel,fd] of Object.entries(descriptors)){
+  try{fs.closeSync(fd);}catch(error){const closeError={channel,message:redact(error?.message??error).slice(0,4096),code:safeErrorCode(error)};logCloseErrors.push(closeError);failure??={message:closeError.message,code:closeError.code};}
+ }
+ if(failure){if(!redactionBlocked)failure={message:redact(failure.message),code:typeof failure.code==='string'?redact(failure.code):failure.code};process.exitCode=code||1;}
+ const finalExitCode=failure?(code||1):code;
+ try{evidence('background-process-terminal.json',{schemaVersion:'ai-painter-background-process-terminal-v1',status:finalExitCode===0&&!failure?'runner_process_exited':'background_runner_failed_closed',...exact,processId:process.pid,processStartIdentity:identity,exitCode:finalExitCode,preloadReady:ready,error:failure,logCloseErrors,attemptedBytes:counts,writtenBytes:written,logsTruncated,lifecycleCompletionProved:false,cleanupConfirmed:false,checkpointSaved:false,recordedAtUtc:new Date().toISOString()});}
+ catch{process.exitCode=1;try{fs.writeSync(2,'background observation terminal evidence unavailable\\n');}catch{}}
+});
 try{
  stable();for(const channel of ['stdout','stderr'])descriptors[channel]=fs.openSync(path.join(c.launchRoot,channel+'.log'),'wx');
  process.stdout.write=(chunk,encoding,callback)=>capture('stdout',chunk,encoding,callback);process.stderr.write=(chunk,encoding,callback)=>capture('stderr',chunk,encoding,callback);
@@ -507,6 +530,19 @@ function validateAutonomousReceipt(receipt, {
     || receipt.repeatedSpawnAllowed !== false) {
     throw new Error("autonomous background launch receipt exactly-once identity mismatch");
   }
+  validateBackgroundProcessIdentity(receipt);
+  if (receipt.detachedFromCodex !== true
+    || receipt.ownerAuthorizationRequired !== false
+    || receipt.ownerResponseRequired !== false
+    || typeof receipt.recoveredAfterInterruptedSpawn !== "boolean"
+    || receipt.recordedAtUtc !== attempt.recordedAtUtc) {
+    throw new Error("autonomous background launch receipt execution policy mismatch");
+  }
+  const expectedAttemptPath = BACKGROUND_LAUNCH_ROOT + "/" + spec.packageIdentity + "/spawn-attempt.json";
+  if (receipt.spawnAttempt?.path !== expectedAttemptPath
+    || receipt.spawnAttempt?.sha256 !== sha256File(resolveExisting(root, expectedAttemptPath))) {
+    throw new Error("autonomous background launch receipt spawn-attempt binding mismatch");
+  }
   if (receipt.backgroundObservation) validateBoundedBackgroundObservation({root, attempt, observation: receipt.backgroundObservation});
 }
 
@@ -517,6 +553,7 @@ export function validateBoundedBackgroundObservation({root, attempt, observation
   const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
   const launchRoot = path.dirname(file), stat = fs.lstatSync(launchRoot);
   if (stat.isSymbolicLink() || String(stat.dev) !== binding.launchRootIdentity.dev || String(stat.ino) !== binding.launchRootIdentity.ino || path.resolve(binding.launchRoot) !== launchRoot || path.resolve(binding.projectRoot) !== path.resolve(root)) throw new Error('background observation namespace identity changed');
+  if (binding.launchRootRealPath !== undefined && binding.launchRootRealPath !== fs.realpathSync(launchRoot)) throw new Error('background observation real namespace changed');
   if (JSON.stringify(binding.attempt) !== JSON.stringify(attempt) || binding.attemptSha256 !== sha256File(path.join(launchRoot, 'spawn-attempt.json'))) throw new Error('background observation attempt changed');
   if (binding.bootstrapSha256 !== observation.bootstrapSha256 || sha256File(path.join(launchRoot, 'background-observation-preload.mjs')) !== binding.bootstrapSha256) throw new Error('background observation bootstrap SHA changed');
   const exactArgs = ['--import', pathToFileURL(path.join(launchRoot, 'background-observation-preload.mjs')).href, ...exactSpawnNodeArguments(attempt, resolveExisting(root, attempt.runnerPath))];
@@ -531,7 +568,7 @@ export function validateBoundedBackgroundObservation({root, attempt, observation
 function attachExistingBackgroundObservation(root, launchRoot, attempt, launch, verifyLiveCommand) {
   const bindingPath = path.join(launchRoot, 'background-observation-binding.json');
   if (!fs.existsSync(bindingPath)) return launch; // Older launches keep original semantics.
-  const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8')), prefix = path.relative(path.resolve(root), launchRoot).replaceAll('\\','/');
+  const binding = readProjectJson(root, bindingPath), prefix = path.relative(path.resolve(root), launchRoot).replaceAll('\\','/');
   const observation = {schemaVersion:'ai-painter-bounded-background-observation-v1',bindingPath:`${prefix}/background-observation-binding.json`,bindingSha256:sha256File(bindingPath),bootstrapSha256:binding.bootstrapSha256,physicalCommandIdentitySha256:binding.physicalCommandIdentitySha256,stdoutPath:`${prefix}/stdout.log`,stderrPath:`${prefix}/stderr.log`,startupPath:`${prefix}/background-started.json`,terminalPath:`${prefix}/background-process-terminal.json`,limits:BACKGROUND_LOG_LIMITS,lifecycleCompletionProved:false,cleanupAuthority:false};
   validateBoundedBackgroundObservation({root, attempt, observation});
   if (verifyLiveCommand && process.platform === 'win32') {
@@ -557,6 +594,22 @@ function validateBackgroundProcessIdentity(launch) {
   }
 }
 
+
+function readProjectJson(root, absolutePath) {
+  return JSON.parse(fs.readFileSync(resolveExisting(root, path.relative(path.resolve(root), absolutePath)), "utf8"));
+}
+
+function validateLaunchNamespace(root, launchRoot, expected = null) {
+  resolveWritableProjectPath(root, path.relative(path.resolve(root), launchRoot));
+  const stat = fs.lstatSync(launchRoot, { bigint: true });
+  const identity = { dev: String(stat.dev), ino: String(stat.ino), realPath: fs.realpathSync(launchRoot) };
+  if (!stat.isDirectory() || stat.isSymbolicLink()
+    || (expected && Object.keys(identity).some(key => identity[key] !== expected[key]))) {
+    throw new Error("background launch namespace identity changed or is not an ordinary directory");
+  }
+  return identity;
+}
+
 function escapePowerShellSingleQuoted(value) { return String(value).replaceAll("'", "''"); }
 function quoteWindowsCommandLineArgument(value) {
   const text = String(value);
@@ -564,5 +617,5 @@ function quoteWindowsCommandLineArgument(value) {
   return `"${text.replace(/(\\*)"/gu, "$1$1\\\"").replace(/(\\*)$/u, "$1$1")}"`;
 }
 
-function resolveExisting(root, relativePath) { const absolute = resolveInside(root, relativePath); if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) throw new Error(`background file is missing: ${relativePath}`); return absolute; }
-function resolveInside(root, relativePath) { if (typeof relativePath !== "string" || !relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:[\\/]/.test(relativePath)) throw new Error("background path must be project-relative"); const projectRoot = path.resolve(root); const absolute = path.resolve(projectRoot, relativePath); if (!absolute.startsWith(`${projectRoot}${path.sep}`)) throw new Error("background path escapes project root"); return absolute; }
+function resolveExisting(root, relativePath) { const absolute = resolveInside(root, relativePath); if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) throw new Error(`background file is missing: ${relativePath}`); return resolveExistingProjectFile(root, relativePath); }
+function resolveInside(root, relativePath) { if (typeof relativePath !== "string" || !relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:[\\/]/.test(relativePath)) throw new Error("background path must be project-relative"); const projectRoot = path.resolve(root); const absolute = path.resolve(projectRoot, relativePath); if (!absolute.startsWith(`${projectRoot}${path.sep}`)) throw new Error("background path escapes project root"); return resolveWritableProjectPath(root, relativePath); }

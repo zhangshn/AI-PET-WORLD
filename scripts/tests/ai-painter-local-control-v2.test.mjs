@@ -141,8 +141,14 @@ test('terminal evidence and diagnostic stream failures preserve the exact origin
  const original=Object.assign(Error('original_pipeline_failure'),{code:'fixture_original'}),write=process.stderr.write;
  try{
   let diagnostic='';process.stderr.write=chunk=>{diagnostic+=chunk;return true;};
-  assert.throws(()=>preservePreparationFailure(original,()=>{throw Error('x'.repeat(9000));}),error=>error===original);
-  const record=JSON.parse(diagnostic);assert.equal(record.originalErrorPreserved,true);assert.equal(record.detail.length,2048);
+  const marker='PRIVATE_FIXTURE_CREDENTIAL_MUST_NOT_BE_LOGGED';
+  const hostile={get message(){throw Error('secondary message must not be inspected');}};
+  for(const secondary of [Error('x'.repeat(9000)),Error(marker),null,undefined,false,0,Symbol(marker),hostile]){
+   diagnostic='';
+   assert.throws(()=>preservePreparationFailure(original,()=>{throw secondary;}),error=>error===original);
+   assert.deepEqual(JSON.parse(diagnostic),{errorCode:'local_prepare_terminal_evidence_write_failed',stage:'persist_terminal',originalErrorPreserved:true,detailOmitted:true});
+   assert.equal(diagnostic.includes(marker),false);
+  }
   process.stderr.write=()=>{throw Error('diagnostic_stream_identity_failed');};
   assert.throws(()=>preservePreparationFailure(original,()=>{throw Error('terminal_budget_failed');}),error=>error===original);
   assert.throws(()=>preservePreparationFailure(original,()=>{}),error=>error===original);

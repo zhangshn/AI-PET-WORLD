@@ -7,7 +7,7 @@ spatial positions in one FP64 matmul on the original device.
 from types import MappingProxyType
 
 import torch
-from ai_painter.complete_world.bounded_finite_validation_v1 import bounded_all_finite
+from ai_painter.complete_world.bounded_finite_validation_v1 import bounded_all_finite, bounded_finite_compatible
 from torch import nn
 from torch.nn import functional as F
 
@@ -48,11 +48,7 @@ _OPTIONAL_CONFIG = ('transposed', 'output_padding', '_reversed_padding_repeated_
 
 
 def _bounded_finite_compatible(value):
-    if (type(value) in (torch.Tensor, torch.nn.Parameter)
-            and value.layout == torch.strided and value.device.type in ("cpu", "cuda")
-            and value.dtype in (torch.float32, torch.float64)):
-        return bounded_all_finite(value)
-    return bool(torch.isfinite(value).all())
+    return bounded_finite_compatible(value, bounded_all_finite)
 
 
 def _spec(target):

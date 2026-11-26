@@ -1,3 +1,4 @@
+import { assert, assertGrid } from "./lib/live-world-grid-check.mjs";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,14 +7,6 @@ const root = process.cwd();
 const sourceInputPath = path.join(root, "data/live-world/poc-inputs/poc-0-input.chunk.json");
 const chunkStatePath = path.join(root, "data/live-world/poc-inputs/poc-0-chunk-state.json");
 const visualInputPath = path.join(root, "data/live-world/poc-inputs/poc-0-visual-input.from-chunk-state.json");
-
-function fail(message) {
-  throw new Error(message);
-}
-
-function assert(condition, message) {
-  if (!condition) fail(message);
-}
 
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -31,15 +24,6 @@ function hashVisualInput(input) {
   return createHash("sha256")
     .update(JSON.stringify(canonicalize({ ...input, inputPayloadHash: "" })))
     .digest("hex");
-}
-
-function assertGrid(grid, width, height, label) {
-  assert(Array.isArray(grid), `${label} must be an array`);
-  assert(grid.length === height, `${label} height must be ${height}`);
-  for (const [y, row] of grid.entries()) {
-    assert(Array.isArray(row), `${label}[${y}] must be an array`);
-    assert(row.length === width, `${label}[${y}] width must be ${width}`);
-  }
 }
 
 const sourceInput = JSON.parse(await readFile(sourceInputPath, "utf8"));

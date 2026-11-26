@@ -3,7 +3,33 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import ts from 'typescript'
 import {runProductionBuild} from '../build-next-production.mjs'
+
+function productionConfig() {
+  const source = fs.readFileSync('next.config.ts', 'utf8')
+  const output = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText
+  const exports = {}
+  new Function('exports', output)(exports)
+  return exports.default
+}
+
+test('production compilation bypasses filesystem cache while retaining isolated build workers', () => {
+  const config = productionConfig(), compiler = {cache: {type: 'filesystem'}, plugins: []}
+  assert.equal(config.webpack(compiler, {dev: false}), compiler)
+  assert.equal(compiler.cache, false)
+  assert.equal(config.experimental.webpackBuildWorker, true)
+  assert.deepEqual(compiler.plugins, [])
+  assert(config.outputFileTracingExcludes['/*'].includes('.runtime/**/*'))
+})
+
+test('development compilation preserves its supplied cache and compiler settings', () => {
+  const config = productionConfig(), cache = {type: 'filesystem', maxMemoryGenerations: 0}
+  const compiler = {cache, plugins: ['existing plugin']}
+  assert.equal(config.webpack(compiler, {dev: true}), compiler)
+  assert.equal(compiler.cache, cache)
+  assert.deepEqual(compiler.plugins, ['existing plugin'])
+})
 
 function createFixture(t, prefix) {
   const parent=fs.realpathSync(os.tmpdir())

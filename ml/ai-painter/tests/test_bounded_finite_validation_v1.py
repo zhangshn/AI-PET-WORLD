@@ -7,13 +7,39 @@ import numpy as np
 import torch
 from torch import nn
 
-from ai_painter.complete_world.bounded_finite_validation_v1 import MAX_BLOCK_ELEMENTS, bounded_all_finite
+from ai_painter.complete_world.bounded_finite_validation_v1 import MAX_BLOCK_ELEMENTS, bounded_all_finite, bounded_finite_compatible
 
 ORIGINAL_ISFINITE = torch.isfinite
 TEST_EVIDENCE = []
 
 
 class BoundedFiniteValidationTests(unittest.TestCase):
+    def test_compatibility_preserves_exact_predicate_and_native_fallback_dispatch(self):
+        for dtype in (torch.float32, torch.float64):
+            for value in (torch.tensor([1, float('nan')], dtype=dtype), nn.Parameter(torch.ones(2, dtype=dtype))):
+                predicate = mock.Mock(wraps=bounded_all_finite)
+                self.assertEqual(bounded_finite_compatible(value, predicate), bool(ORIGINAL_ISFINITE(value).all()))
+                predicate.assert_called_once_with(value)
+        class Subclass(torch.Tensor):
+            pass
+        values = [torch.tensor([1, 2], dtype=dtype) for dtype in (torch.float16, torch.bfloat16, torch.int64, torch.bool)]
+        values.append(torch.tensor([1, float('inf')]).as_subclass(Subclass))
+        for value in values:
+            predicate = mock.Mock(side_effect=AssertionError('unsupported value reached exact predicate'))
+            self.assertEqual(bounded_finite_compatible(value, predicate), bool(ORIGINAL_ISFINITE(value).all()))
+            predicate.assert_not_called()
+
+    def test_compatibility_keeps_predicate_error_identity_and_native_type_error(self):
+        failure = RuntimeError('original bounded predicate error')
+        predicate = mock.Mock(side_effect=failure)
+        with self.assertRaises(RuntimeError) as raised:
+            bounded_finite_compatible(torch.ones(1), predicate)
+        self.assertIs(raised.exception, failure)
+        predicate.reset_mock()
+        with self.assertRaises(TypeError):
+            bounded_finite_compatible([], predicate)
+        predicate.assert_not_called()
+
     def check_predicate(self, value, label, *, full_coverage=False):
         expected = bool(ORIGINAL_ISFINITE(value).all())
         calls = []

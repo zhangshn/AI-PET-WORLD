@@ -24,8 +24,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./ai-painter-program-event-store.mjs";
-import { indexArtifact } from "./ai-pet-world-storage-catalog.mjs";
-import { logicalProjectPath } from "./ai-pet-world-storage.mjs";
+import { indexArtifactFile as indexFile } from "./ai-pet-world-storage-catalog.mjs";
 import { auditCompleteMapScope } from "./complete-map-scope-gate.mjs";
 import {
   buildAnonymousRouteNaturalnessProfile,
@@ -76,7 +75,7 @@ export const NATURAL_WORLD_PRODUCER_FILES = Object.freeze([
   "scripts/lib/measurement-driven-anonymous-topology.mjs", "scripts/lib/measurement-derived-coarse-hydrology.mjs",
   "scripts/lib/world-visual-dictionary-contract.mjs",
   "src/world/runtime/world-runtime-record-validation.ts", "src/world/runtime/world-runtime-store-adapter.ts",
-  "src/world/runtime/world-runtime-store.ts", "src/world/runtime/world-runtime-production-store.ts", "src/world/runtime/runtime-path-security.ts",
+  "src/world/runtime/world-runtime-store.ts", "src/world/runtime/world-runtime-production-store.ts", "src/world/runtime/world-runtime-file-io.ts", "src/world/runtime/runtime-path-security.ts",
 ]);
 export function naturalWorldFactsEnvelope(proposal) {
   assertNatural(proposal?.schemaVersion === "natural-world-generated-facts-v1" && proposal.scope === "natural_world_runtime_v1", "natural facts scope unsupported");
@@ -3780,19 +3779,6 @@ function indexRunFiles(directory, sourceRunId) {
       indexFile(absolutePath, sourceRunId);
     }
   }
-}
-
-function indexFile(filePath, sourceRunId) {
-  const stats = fs.statSync(filePath);
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId: sourceRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  });
 }
 
 function canonicalSha256(value) {

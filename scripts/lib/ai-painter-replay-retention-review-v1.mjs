@@ -28,6 +28,45 @@ export function encodeReviewJson(value){
  return bytes
 }
 
+export function createReviewOutput({ absolute, bind, replaceHeartbeatFile, outputRoot, started }) {
+ function put(logical, value, replace = false) {
+  const file = absolute(logical)
+  const bytes = Buffer.isBuffer(value) ? value : encodeReviewJson(value)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  if (replace) {
+   const staged = file + '.' + process.pid + '.next'
+   fs.writeFileSync(staged, bytes, { flag: 'wx' })
+   replaceHeartbeatFile(staged, file)
+  } else {
+   fs.writeFileSync(file, bytes, { flag: 'wx' })
+  }
+  return bind(logical)
+ }
+
+ function directoryBytes(directory) {
+  let size = 0
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+   const file = path.join(directory, entry.name)
+   const stat = fs.lstatSync(file)
+   assert(!stat.isSymbolicLink())
+   if (stat.isDirectory()) {
+    size += directoryBytes(file)
+   } else {
+    assert(stat.isFile() && stat.nlink === 1)
+    size += stat.size
+   }
+  }
+  return size
+ }
+
+ function budget() {
+  assert(Date.now() - started < 900000, 'total review deadline')
+  assert(directoryBytes(absolute(outputRoot)) + 65536 < 128 * 1024 ** 2, 'review output limit')
+ }
+
+ return { put, budget }
+}
+
 export function expandInferenceManifest(inference,{pkg,packageBinding,read}){
  assert.equal(inference.schemaVersion,'ai-painter-replay-retention-review-inference-v1');assert.equal(inference.reviewId,pkg.reviewId);assert.deepEqual(inference.executionPackage,packageBinding)
  assert.equal(inference.observationsStorage,'sha256_per_sample_json_v1');assert.equal(inference.inputsStorage,'sha256_binding_chunks_v1')
@@ -219,7 +258,7 @@ async function runReview({projectRoot=process.cwd(),sourceTerminal:explicitSourc
  const programPaths=[SELF,REPLAY_REVIEW_WORKER,REPLAY_REVIEW_DYNAMIC_HELPER,'scripts/tests/test-ai-painter-replay-retention-review.mjs','ml/ai-painter/tests/test_replay_retention_review_v1.py',...policy.absolutePrograms.map(b=>b.path),'src/server/ai-painter-current-execution-registry.mjs','ml/ai-painter/scripts/current_checkpoint_fit_metrics_v1.py']
  const payload={schemaVersion:'ai-painter-replay-retention-review-package-v1',policy:policyBinding,historicalSourceBaseline:HISTORICAL_SOURCE_BASELINE,sourceTerminal,sourcePackage:terminal.executionPackage,sourceCheckpoint:checkpoint,sourceModelCapability:source.modelCapability,trainSampleIds:train,validationSampleIds:validation,programs:[...new Set(programPaths)].map(bind),specification:bind('docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md'),resources:policy.resources,...flags}
  const reviewId='replay-retention-review-v1-'+sha(JSON.stringify(payload)).slice(0,20),outputRoot='.runtime/ai-painter/learning-capacity-experiments/'+reviewId
- const put=(p,v,replace=false)=>{const file=absolute(p),bytes=Buffer.isBuffer(v)?v:encodeReviewJson(v);fs.mkdirSync(path.dirname(file),{recursive:true});if(replace){const tmp=file+'.'+process.pid+'.next';fs.writeFileSync(tmp,bytes,{flag:'wx'});replaceHeartbeatFile(tmp,file)}else fs.writeFileSync(file,bytes,{flag:'wx'});return bind(p)}
+ const {put,budget}=createReviewOutput({absolute,bind,replaceHeartbeatFile,outputRoot,started})
  assert(!fs.existsSync(absolute(outputRoot)),'consumed review output; no retry')
  const packageBinding=put(outputRoot+'/package.json',{...payload,reviewId,outputRoot,deadlineUnixMs:started+policy.resources.maxWallSeconds*1000})
  const proc=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${process.pid}';$p.CreationDate.ToUniversalTime().ToString('o')`],{windowsHide:true,encoding:'utf8',timeout:10000});assert.equal(proc.status,0);assert(Number.isFinite(Date.parse(proc.stdout.trim())))
@@ -228,7 +267,6 @@ async function runReview({projectRoot=process.cwd(),sourceTerminal:explicitSourc
  let registered=false,child=null,childClosed=false,timer=null,heartbeatError=null,heartbeatBusy=false,cleanupPromise=null
  const requestStop=error=>{heartbeatError??=error;if(child&&!childClosed&&!cleanupPromise)cleanupPromise=stopReviewWorker(child,{closed:childClosed}).catch(e=>{heartbeatError.cleanupError=String(e.stack??e)})}
  const heartbeat=()=>put(outputRoot+'/heartbeat.json',{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'reviewing',heartbeatAtUtc:new Date().toISOString(),ttlSeconds:120},fs.existsSync(absolute(outputRoot+'/heartbeat.json')))
- const budget=()=>{assert(Date.now()-started<900000,'total review deadline');let size=0;const walk=dir=>{for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name),s=fs.lstatSync(p);assert(!s.isSymbolicLink());if(s.isDirectory())walk(p);else{assert(s.isFile()&&s.nlink===1);size+=s.size}}};walk(absolute(outputRoot));assert(size+65536<128*1024**2,'review output limit')}
  const commit=async(evidence,state,activity,active=null)=>{const current=await readCurrentExecutionRegistry(root);assert(current.ok);assert(registered?current.registry.runId===reviewId:current.registrySha256===previous.registrySha256,'registry changed');const capsule=put(outputRoot+(active?'/active-capsule.json':'/terminal-capsule-'+evidence.sha256.slice(0,12)+'.json'),{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:reviewId,integrity:{status:'verified'},evidence:[packageBinding,evidence].map(b=>({...b,kind:'replay_retention_review',sha256Verified:true}))});const changed=await advanceCurrentExecutionRegistry({projectRoot:root,...identity,taskId:reviewId,taskKind:'readonly_post_training_visual_review',taskGoal:'56-image relative retention and unchanged absolute audits; no training or qualification',queueStatus:active?'running':state==='failed_closed'?'failed_closed':'completed',nextMachineAction:null,lifecycleStage:'isolated_implementation',executionState:state,activity,taskCapsulePath:capsule.path,terminalEvidencePath:evidence.path,activeExecution:active,expectedPreviousRegistryRevision:current.registry.registryRevision,expectedPreviousRegistrySha256:current.registrySha256});assert(changed.ok,changed.errorCode);return changed}
  try{
   heartbeat();budget()

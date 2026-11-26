@@ -11,9 +11,10 @@ const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
 test('v4 preserves the exact shared native transport implementation',()=>{
   const previous=fs.readFileSync(new URL('../lib/ai-painter-parameter60-owned-worker-v1.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
   const current=fs.readFileSync(new URL('../lib/ai-painter-decode1-entry-qualification-owned-worker-v4.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
-  const marker='function runOwnedWorker(executable, args, {';
-  assert(previous.includes(marker)&&current.includes(marker));
-  assert.equal(current.slice(current.indexOf(marker)).trimEnd(),previous.slice(previous.indexOf(marker)).trimEnd());
+  assert(previous.includes('export function createParameter60OwnedWorker('));
+  assert(current.includes("import { createParameter60OwnedWorker } from './ai-painter-parameter60-owned-worker-v1.mjs';"));
+  assert(current.includes('const runOwnedWorker = createParameter60OwnedWorker({ SELF, createNativeOwnerCommand, nativeOwnerSourceIdentity, validateParameter60NativeProof });'));
+  assert.equal(current.includes('function runOwnedWorker(executable'),false);
 });
 test('frozen v3 transport body and runtime algorithm remain byte-identical after only selector replacements',()=>{
   const previous=fs.readFileSync(new URL('../lib/ai-painter-decode1-entry-qualification-owned-worker-v3.mjs',import.meta.url),'utf8');

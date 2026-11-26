@@ -67,3 +67,22 @@ export function createCpuNegativeInputInspector({ inside, cpuNegativeInputLayout
   }
 }
 }
+
+
+export function cpuNegativeInputLayout(outputRoot){
+  const base=outputRoot+"/cpu-negative-inputs"
+  return Object.freeze({root:base,links:Object.freeze([
+    Object.freeze({name:"reader",path:base+"/reader-link",target:base+"/reader-target"}),
+    Object.freeze({name:"snapshot",path:base+"/snapshot-link",target:base+"/snapshot-target"}),
+    Object.freeze({name:"program",path:base+"/program-project/scripts/lib",target:base+"/program-target"})])})
+}
+
+// Each adapter retains its own identity and error constructors.
+export function createCpuNegativeLinkValidator({ nodeIdentity, inputError }) {
+  return function validateCpuNegativeLink(logical,stat,target,expected,previousIdentity){
+  if(!stat.isSymbolicLink())throw inputError(logical,"registered input must be a directory link")
+  if(path.toNamespacedPath(path.resolve(target))!==path.toNamespacedPath(path.resolve(expected)))throw inputError(logical,"CPU input link target differs")
+  if(previousIdentity!==undefined&&nodeIdentity(stat)!==previousIdentity)throw inputError(logical,"CPU input link identity replaced")
+  return nodeIdentity(stat)
+}
+}

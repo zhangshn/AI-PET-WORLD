@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { formatShanghaiTimestamp } from "./lib/world-timestamps.mjs"
 
 const ROOT = process.cwd()
 const requiredDirective = "use-real-earth-conditions"
@@ -41,7 +42,7 @@ const sources = {
   sourceId: "mainland-southeast-asia-connectivity-earth-reference-v1",
   status: "versioned_facts_only",
   createdAt,
-  createdAtAsiaShanghai: formatShanghai(createdAt),
+  createdAtAsiaShanghai: formatShanghaiTimestamp(createdAt),
   worldProfileId: profile.worldProfileId,
   localProjectSources: [
     {
@@ -116,7 +117,7 @@ const blueprint = {
   blueprintId,
   status: "owner_directed_earth_reference_ready_for_runtime_migration",
   createdAt,
-  createdAtAsiaShanghai: formatShanghai(createdAt),
+  createdAtAsiaShanghai: formatShanghaiTimestamp(createdAt),
   contractId: contract.contractId,
   worldProfileId: profile.worldProfileId,
   ownerDirective: {
@@ -320,19 +321,6 @@ function stablePayload(value, hashField) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex")
-}
-
-function formatShanghai(value) {
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(value)).replace(" ", "T") + "+08:00"
 }
 
 function projectPath(value) {

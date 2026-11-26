@@ -16,7 +16,7 @@ import ts from "typescript"
 const require = createRequire(import.meta.url)
 const sourceRoot = fileURLToPath(new URL("../../src/world/runtime/", import.meta.url))
 const compiled = new Map()
-for (const name of ["world-runtime-store", "world-runtime-production-store", "world-runtime-record-validation", "world-runtime-write-cleanup", "world-evolution-transaction", "runtime-path-security"]) {
+for (const name of ["world-runtime-store", "world-runtime-production-store", "world-runtime-record-validation", "world-runtime-write-cleanup", "world-runtime-file-io", "world-evolution-transaction", "runtime-path-security"]) {
   const result = ts.transpileModule(fs.readFileSync(path.join(sourceRoot, `${name}.ts`), "utf8"), {
     fileName: `${name}.ts`, reportDiagnostics: true,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -456,11 +456,13 @@ for (const kind of ["development", "production"]) {
 
 // Exercise the actual private writer bodies without reaching production files.
 for (const [adapter, functionName] of [["world-runtime-store", "writeJsonAtomic"], ["world-runtime-production-store", "writeAtomic"]]) {
-  const source = fs.readFileSync(path.join(sourceRoot, `${adapter}.ts`), "utf8")
-  const ast = ts.createSourceFile(`${adapter}.ts`, source, ts.ScriptTarget.Latest, true)
-  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === functionName)
+  const adapterSource = fs.readFileSync(path.join(sourceRoot, `${adapter}.ts`), "utf8")
+  assert.ok(adapterSource.includes(`writeRuntimeJsonAtomic as ${functionName}`))
+  const source = fs.readFileSync(path.join(sourceRoot, "world-runtime-file-io.ts"), "utf8")
+  const ast = ts.createSourceFile("world-runtime-file-io.ts", source, ts.ScriptTarget.Latest, true)
+  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "writeRuntimeJsonAtomic")
   assert.ok(declaration)
-  const writerSource = ts.transpileModule(declaration.getText(ast), {
+  const writerSource = ts.transpileModule(declaration.getText(ast).replace("export async function", "async function"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
   for (const failedStages of [[], ["mkdir"], ["open"], ["write"], ["sync"], ["close"], ["write", "close"], ["sync", "close"], ["rename"]]) {
@@ -472,7 +474,7 @@ for (const [adapter, functionName] of [["world-runtime-store", "writeJsonAtomic"
         sync: async (...args) => invoke("sync", args),
         close: async (...args) => invoke("close", args),
       }
-      const writer = new Function("mkdir", "open", "rename", "path", "process", "randomUUID", `${writerSource};return ${functionName}`)(
+      const writer = new Function("mkdir", "open", "rename", "path", "process", "randomUUID", `${writerSource};return writeRuntimeJsonAtomic`)(
         async (...args) => invoke("mkdir", args),
         async (...args) => { invoke("open", args); return handle },
         async (...args) => invoke("rename", args), path, {pid: 123}, () => "fixture-uuid",

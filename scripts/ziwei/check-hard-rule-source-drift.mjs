@@ -18,7 +18,12 @@ const HARD_RULE_SOURCES = [
     sourceId: "project.pattern-catalog",
     sourceKey: "projectPatternCatalog",
     expectedLocation: "src/app/ziwei/_lib/ziwei-pattern-catalog.ts",
-    requiredFiles: ["src/app/ziwei/_lib/ziwei-pattern-catalog.ts"],
+    requiredFiles: [
+      "src/app/ziwei/_lib/ziwei-pattern-catalog.ts",
+      "src/app/ziwei/_lib/ziwei-pattern-types.ts",
+      "src/app/ziwei/_lib/ziwei-pattern-definitions.ts",
+      "src/app/ziwei/_lib/ziwei-pattern-matcher.ts"
+    ],
     markers: ["ZIWEI_PATTERN_DEFINITIONS", "conditionText"]
   },
   {

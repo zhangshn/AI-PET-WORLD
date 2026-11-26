@@ -11,6 +11,7 @@ import {
   ensureStage4V2SmokeTicketIssuer,
   initializeStage4V2SmokeTicketLedger,
   registerStage4V2SmokeTicket,
+  validateStage4V2SmokeTicket,
 } from "../lib/ai-painter-stage4-v2-controlled-smoke-ticket-v1.mjs";
 import { sha256File } from "../lib/ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
 
@@ -108,6 +109,17 @@ function binding(root, absolute) {
   };
 }
 
+test("ticket validation reads the issuer public key once", (t) => {
+  const fixture = createFixture("public-key-read");
+  t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+  const issuerPath = path.resolve(fixture.root, fixture.ticket.issuerRecord.path);
+  const issuer = JSON.parse(fs.readFileSync(issuerPath, "utf8"));
+  const publicKeyPath = path.resolve(fixture.root, issuer.publicKey.path);
+  const read = t.mock.method(fs, "readFileSync");
+  validateStage4V2SmokeTicket(fixture.consumeArgs);
+  const keyReads = read.mock.calls.filter(({ arguments: [file] }) => file === publicKeyPath);
+  assert.equal(keyReads.length, 1);
+});
 
 for (const stage of ['initialize','register','prepare-read','prepare-write','finalize']) {
   for (const mode of ['error-and-close','undefined-and-close','null-and-close','false-and-close','operation-only','close-only']) {

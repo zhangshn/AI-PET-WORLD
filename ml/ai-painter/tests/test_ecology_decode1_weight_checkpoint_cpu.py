@@ -17,6 +17,7 @@ import torch
 ROOT = Path(__file__).absolute().parents[3]
 sys.path.insert(0, str(ROOT / "ml/ai-painter/scripts"))
 import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
+from ai_painter.complete_world import stage4_v24_candidate_contract
 from ai_painter.complete_world import ecology_decode1_weight_checkpoint_v1 as codec
 from ai_painter.complete_world import object_ecology_decode1_weight_precision_v1 as training
 from ai_painter.complete_world.native_rgb_conditional_texture_cpu import build_conditional_texture_discriminator
@@ -73,7 +74,8 @@ def serialize(payload):
 class ConfigurationTests(unittest.TestCase):
     def test_current_authority_bytes_and_original_candidate_validator(self):
         reader = ByteReader()
-        with patch.object(shared, "validate_candidate_contract", wraps=shared.validate_candidate_contract) as validator:
+        with patch.object(stage4_v24_candidate_contract, "validate_candidate_contract",
+                          wraps=stage4_v24_candidate_contract.validate_candidate_contract) as validator:
             value = codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
         validator.assert_called_once()
         self.assertEqual(reader.unchanged_calls, 1)

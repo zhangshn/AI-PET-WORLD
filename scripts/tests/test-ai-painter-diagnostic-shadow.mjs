@@ -202,3 +202,15 @@ test("actual six-phase runner consumes zero-based evidence and does not replay a
     fs.rmSync(root, { recursive: true, force: false });
   }
 });
+
+import {retryTransientIo as endpointRetry} from '../lib/ai-painter-endpoint-gradient-shadow-v1.mjs';
+import {retryTransientIo as pairedRetry} from '../lib/ai-painter-paired-sampling-shadow-v1.mjs';
+import {retryTransientIo as periodicRetry} from '../lib/ai-painter-periodic-layer-shadow-v1.mjs';
+import {retryTransientIo as rgbRetry} from '../lib/ai-painter-rgb-composition-shadow-v1.mjs';
+import {retryTransientIo as resultRetry} from '../lib/ai-painter-training-result-shadow-v1.mjs';
+for(const [name,retry] of [['diagnostic',retryTransientIo],['endpoint',endpointRetry],['paired',pairedRetry],['periodic',periodicRetry],['rgb',rgbRetry],['result',resultRetry]])test(name+': IO retry preserves primitive rejection values without retry or secondary errors',async()=>{
+  for(const failure of [null,undefined,'failed',0,false]){let calls=0,retries=0;const never=Symbol('not rejected');let caught=never;
+    try{await retry(()=>{calls++;throw failure;},{sleep:async()=>{assert.fail('non-IO failure retried');},onRetry:()=>retries++});}catch(error){caught=error;}
+    assert.equal(caught,failure);assert.equal(calls,1);assert.equal(retries,0);
+  }
+});

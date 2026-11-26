@@ -106,12 +106,11 @@ export function buildMeasurementDerivedCoarseHydrologyProfile({
     root,
     naturalizedRun.lineagePath,
   );
-  assert(
-    sha256File(naturalizedLineagePath) ===
-      naturalizedRun.lineageSha256,
+  const naturalizedLineage = JSON.parse(readVerifiedBytes(
+    naturalizedLineagePath,
+    naturalizedRun.lineageSha256,
     "naturalized WorldFacts lineage hash mismatch",
-  );
-  const naturalizedLineage = readJson(naturalizedLineagePath);
+  ));
   const hydrologySource = naturalizedLineage.sourceArtifacts?.find(
     (entry) => entry.role === "soil_and_natural_hydrology",
   );
@@ -132,16 +131,11 @@ export function buildMeasurementDerivedCoarseHydrologyProfile({
     root,
     engineeredRemovalSource.path,
   );
-  assert(
-    sha256File(hydrologyManifestPath) === hydrologySource.sha256 &&
-      sha256File(engineeredRemovalManifestPath) ===
-        engineeredRemovalSource.sha256,
-    "naturalized WorldFacts source artifact hash mismatch",
-  );
-  const hydrologyManifest = readJson(hydrologyManifestPath);
-  const engineeredRemovalManifest = readJson(
-    engineeredRemovalManifestPath,
-  );
+  const manifestMismatch = "naturalized WorldFacts source artifact hash mismatch";
+  const hydrologyBytes = readVerifiedBytes(hydrologyManifestPath, hydrologySource.sha256, manifestMismatch);
+  const removalBytes = readVerifiedBytes(engineeredRemovalManifestPath, engineeredRemovalSource.sha256, manifestMismatch);
+  const hydrologyManifest = JSON.parse(hydrologyBytes);
+  const engineeredRemovalManifest = JSON.parse(removalBytes);
   assert(
     engineeredRemovalManifest.status ===
       "engineered_feature_removal_evidence_compiled" &&
@@ -1769,11 +1763,17 @@ function readVerifiedGzip(
   expectedByteLength,
 ) {
   const absolutePath = resolveProjectPath(root, logicalPath);
-  assert(
-    sha256File(absolutePath) === expectedSha256,
+  const compressed = readVerifiedBytes(
+    absolutePath, expectedSha256,
     `source raster hash mismatch: ${logicalPath}`,
   );
-  const buffer = gunzipSync(fs.readFileSync(absolutePath));
+  let buffer;
+  try {
+    buffer = gunzipSync(compressed, { maxOutputLength: expectedByteLength });
+  } catch (error) {
+    if (error.code !== "ERR_BUFFER_TOO_LARGE") throw error;
+    throw new Error(`source raster byte length mismatch: ${logicalPath}`, { cause: error });
+  }
   assert(
     buffer.length === expectedByteLength,
     `source raster byte length mismatch: ${logicalPath}`,
@@ -1791,11 +1791,10 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-function sha256File(filePath) {
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(filePath))
-    .digest("hex");
+function readVerifiedBytes(filePath, expectedSha256, mismatchMessage) {
+  const bytes = fs.readFileSync(filePath);
+  assert(crypto.createHash("sha256").update(bytes).digest("hex") === expectedSha256, mismatchMessage);
+  return bytes;
 }
 
 function sha256Json(value) {

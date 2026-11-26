@@ -658,7 +658,8 @@ for (const target of consoleRecordTargets) {
           const f = consoleEvidenceRegion(target, phase, primary, cleanupFails)
           let thrown = false, caught, result
           try { result = await f.invoke() } catch (error) { thrown = true; caught = error }
-          const needsRollback = kind === 'write' && ['insert', 'update', 'commit'].includes(phase)
+          const needsRollback = kind === 'write' && (['insert', 'update', 'commit'].includes(phase)
+            || (commandStore && ['query', 'lookup'].includes(phase)))
           if (kind === 'read' && !cleanupFails) {
             assert.equal(thrown, false)
             assert.equal(result.status, 'unknown_or_stale')
@@ -706,7 +707,7 @@ for (const target of consoleRecordTargets.filter(t => !['task-capsule-store', 'p
         assert.equal(result.httpStatus, 200)
       }
       assert.equal(f.closed(), 1)
-      assert.equal(f.operations.length, 0)
+      assert.deepEqual(f.operations, ['BEGIN IMMEDIATE', 'COMMIT'])
     })
     test(consoleStorageTestLabel(target) + target[1] + ': idempotency conflict, close failure ' + cleanupFails, async () => {
       const f = consoleEvidenceRegion(target, 'identity-conflict', undefined, cleanupFails)
@@ -715,12 +716,12 @@ for (const target of consoleRecordTargets.filter(t => !['task-capsule-store', 'p
         assert.match(primary.message, /idempotency_conflict$/u)
         if (cleanupFails) {
           assert.equal(error.name, 'AggregateError')
-          assert.deepEqual([...error.errors], [primary, f.close])
+          assert.deepEqual([...error.errors], [primary, f.rollback, f.close])
         }
         return true
       })
       assert.equal(f.closed(), 1)
-      assert.equal(f.operations.length, 0)
+      assert.deepEqual(f.operations, ['BEGIN IMMEDIATE', 'ROLLBACK'])
     })
   }
 }

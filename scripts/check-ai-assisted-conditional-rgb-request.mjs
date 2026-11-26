@@ -1,7 +1,7 @@
+import { measureRouteConditionOverlap } from "./lib/condition-route-overlap.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import sharp from "sharp"
 import { auditCompleteMapScope } from "./lib/complete-map-scope-gate.mjs"
 import { validateFoundationalCompleteMapVisualStandard } from "./lib/foundational-complete-map-visual-standard.mjs"
 import { validateGenerationInputHistoryBoundary } from "./lib/generation-input-history-boundary.mjs"
@@ -374,32 +374,14 @@ function boundsSummary(label, bounds) {
   return `${label}Bounds=x:${bounds.x},y:${bounds.y},width:${bounds.width},height:${bounds.height}`
 }
 async function auditRouteCondition(conditionPack) {
-  const water = await readConditionChannel(conditionPack, "terrain_water")
-  const route = await readConditionChannel(conditionPack, "terrain_path_ground")
-  const collision = await readConditionChannel(conditionPack, "collision")
-  check(water.info.width === route.info.width && water.info.height === route.info.height, "path_water_condition_size_mismatch")
-  check(collision.info.width === route.info.width && collision.info.height === route.info.height, "path_collision_condition_size_mismatch")
-  let pathPixels = 0
-  let pathWaterOverlapPixels = 0
-  let pathCollisionOverlapPixels = 0
-  for (let index = 0; index < route.data.length; index += 1) {
-    if (route.data[index] === 0) continue
-    pathPixels += 1
-    if (water.data[index] > 0) pathWaterOverlapPixels += 1
-    if (collision.data[index] > 0) pathCollisionOverlapPixels += 1
-  }
+  const { counts, waterSizeMatches, collisionSizeMatches } = await measureRouteConditionOverlap(conditionPack, resolveProjectPath)
+  check(waterSizeMatches, "path_water_condition_size_mismatch")
+  check(collisionSizeMatches, "path_collision_condition_size_mismatch")
   return {
-    pathPixels,
-    pathWaterOverlapPixels,
-    pathCollisionOverlapPixels,
-    pathWaterOverlapRatio: ratio(pathWaterOverlapPixels, pathPixels),
-    pathCollisionOverlapRatio: ratio(pathCollisionOverlapPixels, pathPixels),
+    ...counts,
+    pathWaterOverlapRatio: ratio(counts.pathWaterOverlapPixels, counts.pathPixels),
+    pathCollisionOverlapRatio: ratio(counts.pathCollisionOverlapPixels, counts.pathPixels),
   }
-}
-async function readConditionChannel(conditionPack, channelId) {
-  const channel = conditionPack.channels?.find((entry) => entry.id === channelId)
-  if (!channel) throw new Error(`condition channel missing: ${channelId}`)
-  return sharp(resolveProjectPath(channel.path), { failOn: "error" }).greyscale().raw().toBuffer({ resolveWithObject: true })
 }
 function ratio(value, total) { return total === 0 ? 0 : Number((value / total).toFixed(6)) }
 function sha256(value) { return crypto.createHash("sha256").update(value).digest("hex") }

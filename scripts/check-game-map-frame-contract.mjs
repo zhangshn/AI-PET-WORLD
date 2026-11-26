@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs"
+﻿import { readFileSync, readdirSync } from "node:fs"
 
 import { isActiveUniqueModulePlan } from "./lib/unique-module-plan-contract.mjs"
 
@@ -51,6 +51,12 @@ const materialRequestWriter = read("scripts/write-current-game-map-material-gene
 const materialInputPackWriter = read("scripts/write-current-game-map-material-input-pack.mjs")
 const materialSlotInferenceRunner = read("scripts/run-current-game-map-material-slot-inference.mjs")
 const materialSlotLocalInference = read("ml/ai-painter/scripts/infer_game_map_material_slots.py")
+const materialSlotDirectory = "ml/ai-painter/src/ai_painter/material_slots"
+const materialReferences = read(`${materialSlotDirectory}/references.py`)
+const materialProcessingSources = readdirSync(materialSlotDirectory)
+  .filter(name => name.endsWith(".py"))
+  .map(name => read(`${materialSlotDirectory}/${name}`))
+
 const localDetailTraining = read("ml/ai-painter/scripts/train_natural_home_local_detail_models.py")
 const objectAlphaConfig = read("ml/ai-painter/configs/training_natural_home_local_details_v42_object_alpha.json")
 const materialSlotRepairDataset = read("ml/ai-painter/scripts/prepare_game_map_material_slot_repair_dataset.py")
@@ -530,18 +536,19 @@ check(
 )
 check(
   "P7-8 Grass terrain patches share one reference source to avoid stitched map seams",
-  materialSlotLocalInference.includes("terrainPatchReferenceGroup") &&
-    materialSlotLocalInference.includes("parseTerrainPatchSlotId") &&
-    materialSlotLocalInference.includes("referenceGroup")
+  materialSlotLocalInference.includes("from ai_painter.material_slots.references import") &&
+  materialReferences.includes("terrainPatchReferenceGroup") &&
+    materialReferences.includes("parseTerrainPatchSlotId") &&
+    materialReferences.includes("referenceGroup")
 )
 check(
   "P7-8 Grass terrain patches avoid object-heavy reference samples",
-  materialSlotLocalInference.includes("filter_reference_sample_ids") &&
-    materialSlotLocalInference.includes("noisy_tokens") &&
-    materialSlotLocalInference.includes("score_grass_reference_image") &&
-    materialSlotLocalInference.includes("green_ratio") &&
-    materialSlotLocalInference.includes("dark_ratio") &&
-    materialSlotLocalInference.includes('slot.get("unitKind") != "grass_texture"')
+  materialReferences.includes("filter_reference_sample_ids") &&
+    materialReferences.includes("noisy_tokens") &&
+    materialReferences.includes("score_grass_reference_image") &&
+    materialReferences.includes("green_ratio") &&
+    materialReferences.includes("dark_ratio") &&
+    materialReferences.includes('slot.get("unitKind") != "grass_texture"')
 )
 check(
   "P7-8 Material Input Pack uses real slot geometry instead of white rectangles",
@@ -587,7 +594,8 @@ check(
   materialSlotLocalInference.includes("UNIT_TO_MODEL_CATEGORY") &&
     materialSlotLocalInference.includes("UNIT_TO_ACTIVE_CHANNELS") &&
     materialSlotLocalInference.includes("V1_CONDITION_CHANNELS") &&
-    !materialSlotLocalInference.includes("ImageDraw")
+    !materialSlotLocalInference.includes("ImageDraw") &&
+    materialProcessingSources.every(source => !source.includes("ImageDraw"))
 )
 check(
   "P7-8 Local material slot inference gives large grass structural variation",

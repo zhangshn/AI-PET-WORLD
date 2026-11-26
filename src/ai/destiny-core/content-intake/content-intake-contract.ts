@@ -754,10 +754,10 @@ export const DESTINY_CONTENT_INTAKE_DIRECTORY_RULES: DestinyContentIntakeDirecto
     path: "src/ai/destiny-core/ziwei-core/interpretation/content-details/content-data-intake.ts",
     ownerDomain: "ziwei",
     purpose: "紫微斗数 P35 资料采集、来源边界、去重、实体抽取、冲突信号和复核队列 profile。",
-    allowedFiles: ["content-data-intake.ts"],
+    allowedFiles: ["content-data-intake.ts", "content-data-intake-types.ts", "content-data-intake-catalog.ts", "content-data-intake-pipeline.ts"],
     forbiddenPatterns: ["bazi-*", "behavior-*", "personality-*"],
     dependsOn: ["src/ai/destiny-core/content-intake/content-intake-contract.ts"],
-    extensionRule: "紫微资料只在该文件挂接 profile，不向通用层写入紫微专用算法。"
+    extensionRule: "紫微资料通过 content-data-intake.ts 公共入口挂接；内部类型、固定资料与候选流程分开，不向通用层写入紫微专用算法。"
   },
   {
     ruleId: "destiny.directory.bazi-existing-core",

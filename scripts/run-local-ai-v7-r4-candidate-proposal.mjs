@@ -10,6 +10,7 @@ import {
   R4_TAIL_EPOCHS,
 } from "./lib/ai-assisted-v7-r4-candidate.mjs"
 import {
+  writeImmutableProjectJson as writeImmutableJson,
   appendAiPainterProgramEvent,
   formatShanghai,
   writeImmutableProgramRun,
@@ -348,11 +349,4 @@ function projectPath(value) { return path.relative(ROOT, path.resolve(value)).re
 function readJson(value) { return JSON.parse(fs.readFileSync(resolve(value), "utf8")) }
 function sha256File(value) { return crypto.createHash("sha256").update(fs.readFileSync(resolve(value))).digest("hex") }
 function fileHashMatches(value, expected) { return Boolean(value && expected && fs.existsSync(resolve(value)) && sha256File(value) === expected) }
-function writeImmutableJson(target, value) {
-  const absolute = resolve(target)
-  assert(!fs.existsSync(absolute), `immutable_output_already_exists:${projectPath(absolute)}`)
-  fs.mkdirSync(path.dirname(absolute), { recursive: true })
-  const handle = fs.openSync(absolute, "wx")
-  try { fs.writeFileSync(handle, `${JSON.stringify(value, null, 2)}\n`, "utf8"); fs.fsyncSync(handle) } finally { fs.closeSync(handle) }
-}
 function assert(condition, message) { if (!condition) throw new Error(message) }

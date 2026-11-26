@@ -1,5 +1,6 @@
 """Attempt every independent state restoration without hiding a primary error."""
 from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 
 
 def restore_state_callbacks(
@@ -49,3 +50,24 @@ def state_restoration_evidence(error: BaseException) -> dict[str, list[dict[str,
     if not all(isinstance(row, dict) and all(isinstance(row.get(key), str) for key in keys) for row in details):
         return {}
     return {"stateRestorationErrors": [{key: row[key] for key in keys} for row in details]}
+
+
+@contextmanager
+def preserve_torch_rng_and_mode(model):
+    import torch
+    torch_state = torch.get_rng_state().clone()
+    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
+    flags = tuple((module, bool(module.training)) for module in model.modules())
+    primary = None
+    try:
+        yield
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        callbacks = [("torch_rng", lambda: torch.set_rng_state(torch_state))]
+        if cuda_states is not None:
+            callbacks.append(("cuda_rng", lambda: torch.cuda.set_rng_state_all(cuda_states)))
+        callbacks.extend((f"mode_{index}", lambda module=module, training=training: setattr(module, "training", training))
+                         for index, (module, training) in enumerate(flags))
+        restore_state_callbacks(callbacks, primary=primary)

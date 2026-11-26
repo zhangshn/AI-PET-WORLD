@@ -28,14 +28,20 @@ function readFile(file, expected) {
 function verifyExecutable(file, expected) {
   const stat = fs.lstatSync(file)
   requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 256 * 1024 * 1024 && digest(expected), 'invalid_executable_binding')
-  const fd = fs.openSync(file, 'r')
   const hash = createHash('sha256')
   const chunk = Buffer.alloc(65536)
+  const fd = fs.openSync(file, 'r')
+  const errors = []
   try {
     let count
     while ((count = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, count))
-  } finally { fs.closeSync(fd) }
-  requireValue(hash.digest('hex') === expected, 'executable_sha256_mismatch')
+    requireValue(hash.digest('hex') === expected, 'executable_sha256_mismatch')
+  } catch (error) { errors.push(error) }
+  finally { try { fs.closeSync(fd) } catch (error) { errors.push(error) } }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `Recovery executable read and close failed: ${errors.map(error => error instanceof Error ? error.message : String(error)).join('; ')}`, { cause: errors[0] })
+  }
 }
 
 // Logical paths may traverse the project's configured runtime junction, never arbitrary links.

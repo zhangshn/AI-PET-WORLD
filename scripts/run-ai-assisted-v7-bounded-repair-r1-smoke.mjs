@@ -1,3 +1,4 @@
+import { isColdStartDenoiserCapacityMap, countSelectedSplits } from "./lib/ai-assisted-v7-dataset-selection.mjs"
 import crypto from "node:crypto"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -42,8 +43,8 @@ const diagnostic = readJson(overlay?.diagnosticReportPath)
 const contractPath = authorization?.taskIdentity?.repairContractPath
 const contract = readJson(contractPath)
 const derivedConfig = deepMerge(baseConfig, overlay?.patch)
-const selectedRows = (sourceIndex?.samples ?? []).filter(isV7CapacityRow)
-const selectedSplits = countSplits(selectedRows)
+const selectedRows = (sourceIndex?.samples ?? []).filter(isColdStartDenoiserCapacityMap)
+const selectedSplits = countSelectedSplits(selectedRows, EXPECTED_SPLITS)
 let child = null
 let manifest = null
 let hardwareBefore = null
@@ -399,21 +400,7 @@ function parseGpu(line) {
   return { available: true, name, driverVersion, memoryTotalMiB: Number(memoryTotalMiB), memoryUsedMiB: Number(memoryUsedMiB), utilizationPercent: Number(utilizationPercent), temperatureC: Number(temperatureC) }
 }
 
-function isV7CapacityRow(row) {
-  return row?.categoryId === "complete-maps"
-    && row?.trainingRoles?.includes("conditional_denoiser")
-    && row?.formalConditionalTrainingEligible === true
-    && row?.conditionBound === true
-    && row?.v7CapacityContributionRegistered === true
-    && row?.ownerReviewStatus === "owner_approved"
-    && row?.machineReviewStatus === "passed"
-    && row?.aiAssistedColdStartEligible === true
-    && row?.independentTrainingEligible === false
-}
 
-function countSplits(rows) {
-  return Object.fromEntries(Object.keys(EXPECTED_SPLITS).map((split) => [split, rows.filter((row) => row.split === split).length]))
-}
 
 function deepMerge(base, patch) {
   if (Array.isArray(patch)) return structuredClone(patch)

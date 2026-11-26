@@ -3,14 +3,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
-import {test} from 'node:test'
+import {test,before,after} from 'node:test'
 import {verifyScheduledWeatherReleaseDomain} from '../lib/world-weather-scheduled-qualification.mjs'
 import {recomputeScopedWeatherReleaseDomain,loadAndValidateReleasedCapabilityBinding,TRUSTED_RELEASE_REGISTRY_PATH,
   FIRST_WEATHER_SCOPED_PATH,ROLLING_WEATHER_RELEASE_PATH,SCHEDULED_WEATHER_RELEASE_PATH,SCHEDULED_WEATHER_VERSION} from '../lib/ai-painter-autonomous-package-decision-core-v3.mjs'
 import {publishMachineAdjudicatedCapability} from '../lib/ai-painter-machine-capability-release-orchestrator-v1.mjs'
+import {createHistoricalWeatherFixture} from './helpers/weather-historical-fixture.mjs'
 
-const root=fs.realpathSync(process.cwd()),trial='.runtime/ai-painter/controller-repair-reviews/world-service-scheduled-runtime-210-20261103'
-test('existing released v3 and v4 remain readable; v5 recomputes the standard five roles and only immutable publisher fields',()=>{
+let history,root
+before(()=>{history=createHistoricalWeatherFixture();root=history.root})
+after(()=>{history?.dispose()})
+const trial='.runtime/ai-painter/controller-repair-reviews/world-service-scheduled-runtime-210-20261103'
+test('historical released v3 and v4 remain readable; v5 recomputes the standard five roles and only immutable publisher fields',()=>{
   for(const capabilityReleasePath of [FIRST_WEATHER_SCOPED_PATH,ROLLING_WEATHER_RELEASE_PATH]){
     const r=loadAndValidateReleasedCapabilityBinding({projectRoot:root,capabilityReleasePath,trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH,requiredCapabilityScope:'world_evolution'})
     assert.equal(r.verificationStatus,'verified_from_machine_adjudication_and_trusted_registry')

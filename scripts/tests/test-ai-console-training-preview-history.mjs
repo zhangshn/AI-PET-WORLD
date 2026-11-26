@@ -4,26 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { deflateSync } from 'node:zlib'
+import { previewPng, createPreviewFrames, createPreviewCommit } from './helpers/training-preview-fixture.mjs'
 import { readTrainingPreviewHistory, readTrustedTrainingPreviewProgress, previewIdentityHash } from '../../src/server/ai-console/training-preview-history-v1.mjs'
 import { adaptLegacyTrainingDetail } from '../../src/server/ai-console/training-history-detail-adapters.mjs'
 import { bytes, requireFact } from '../../src/server/ai-console/training-history-safe-bytes.mjs'
 
 const digest = raw => createHash('sha256').update(raw).digest('hex')
-// Synthetic PNG fixture only; no model, real RGB, optimizer or GPU is loaded.
-function png() {
-  const chunk = (kind, value) => {
-    const name = Buffer.from(kind), raw = Buffer.concat([name, value])
-    let crc = 0xffffffff
-    for (const octet of raw) { crc ^= octet; for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ crc >>> 1 : crc >>> 1 }
-    const size = Buffer.alloc(4), tail = Buffer.alloc(4)
-    size.writeUInt32BE(value.length); tail.writeUInt32BE((crc ^ 0xffffffff) >>> 0)
-    return Buffer.concat([size, raw, tail])
-  }
-  const header = Buffer.alloc(13); header.writeUInt32BE(256); header.writeUInt32BE(192, 4); header[8] = 8; header[9] = 2
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.alloc(192 * (1 + 256 * 3)))), chunk('IEND', Buffer.alloc(0))])
-}
 function fixture(t, frameCount = 1, policyVersion = 2) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'console-preview-fixture-'))
   t.after(() => { assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()));
@@ -60,7 +46,7 @@ function fixture(t, frameCount = 1, policyVersion = 2) {
   const task = put('data/fixture/task.json', { worldId: 'training-world:fixture', tick: 0,
     sourceBindings: { naturalizedWorldFactsPath: facts.path, naturalizedWorldFactsSha256: facts.sha256 } })
   const condition = put('data/fixture/condition.json', { worldId: 'training-world:fixture', tick: 0, sourceBindings: { taskPackagePath: task.path } })
-  const rgb = put('data/fixture/rgb.png', png())
+  const rgb = put('data/fixture/rgb.png', previewPng())
   const contribution = put('data/fixture/contribution.json', { taskPackagePath: task.path, taskPackageSha256: task.sha256 })
   const sourceIndex = put('data/fixture/index.json', { samples: [{ sampleId: 'train-0', split: 'train', image: rgb, conditionPack: condition, contribution }] })
   const manifest = put('data/fixture/dataset.json', { sourceIndex })
@@ -79,27 +65,19 @@ function fixture(t, frameCount = 1, policyVersion = 2) {
     capabilityVersion: identity.capabilityVersion, outputRoot, programLineage: { storage: program.sha256 },
     inputEvidence: [planBinding, policyBinding, model, manifest, train] }
   const executionPackage = put(`.runtime/ai-painter/autonomous-closed-loop-packages/${identity.packageId}/package.json`, envelope)
-  const frames = Array.from({ length: frameCount }, (_, index) => {
-    const image = { ...put(`${outputRoot}/training-previews/${index}.png`, png()), bytes: png().length }
-    return structuredClone({ schemaVersion: 'training-preview-diagnostic-record-v1', purpose: 'not_reviewed_diagnostic_only',
-      formalOutput: false, checkpointSelectionEligible: false, qualificationEvidence: false, runtimePublicationEligible: false,
-      ...identity, modelCapabilityVersion: config.modelCapabilityVersion, policy: policyBinding, plan: planBinding,
-      executionPackage, modelBinding: model, datasetManifest: manifest, sourceRgb: rgb, conditionPack: condition, worldFacts: facts,
-      configurationSha256: previewIdentityHash(config), programBindingsSha256: previewIdentityHash(plan.programBindings),
-      worldId: 'training-world:fixture', tick: 0, split: 'train', sampleId: 'train-0', epoch: index + 1, trainOrdinal: 0, trainIndex: 0,
-      optimizerSteps: { generator: index * 48, discriminator: index * 48 + 1 },
-      phase: 'after_discriminator_update_before_generator_update', forwardSequence: index + 1, image })
+  const frames = createPreviewFrames({
+    frameCount, put, outputRoot, identity, config, plan,
+    bindings: {
+      policy: policyBinding, plan: planBinding, executionPackage, modelBinding: model,
+      datasetManifest: manifest, sourceRgb: rgb, conditionPack: condition, worldFacts: facts,
+    },
   })
   const collection = { schemaVersion: 'training-preview-diagnostic-manifest-v1', runId: identity.runId,
     packageId: identity.packageId, policy: policyBinding, plan: planBinding, entries: [] }
   const parent = { schema: 'object-support-structure-quality-worker-terminal-v1', ...identity, executionPackage,
     executionState: 'failed_closed', status: 'failed_closed', completedEpochs: 11, checkpoints: [],
     optimizerSteps: { generator: 539, discriminator: 540 }, optimizerStepsGenerator: 539, optimizerStepsDiscriminator: 540 }
-  const commit = () => {
-    collection.entries = frames.map((frame, index) => ({ record: put(`${outputRoot}/training-previews/${index}.json`, frame),
-      image: { path: frame.image.path, sha256: frame.image.sha256 } }))
-    parent.trainingPreviewManifest = put(`${outputRoot}/training-previews/manifest.json`, collection)
-  }
+  const commit = createPreviewCommit({ collection, frames, put, outputRoot, parent })
   commit()
   const options = { parent, manifestBinding: parent.trainingPreviewManifest,
     planSchemas: [plan.schema], configurationSchemas: [config.schema],
@@ -456,7 +434,7 @@ test('forged passed metadata never supplies review authority', async t => {
 
 test('freshly rebound corrupt PNG and excessive manifests are not accepted as diagnostic images', async t => {
   const f = fixture(t)
-  const raw = png(); raw[raw.length - 1] ^= 1
+  const raw = previewPng(); raw[raw.length - 1] ^= 1
   f.frames[0].image = { ...f.put(f.frames[0].image.path, raw), bytes: raw.length }; f.commit()
   assert.equal((await f.read()).images.length, 0)
   f.collection.entries = Array(25).fill(f.collection.entries[0])

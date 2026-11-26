@@ -1,3 +1,4 @@
+import { assertDisjointMeasurementWindows } from "./lib/earth-window-ranking.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -154,7 +155,7 @@ try {
     ),
     "selected transform fingerprints",
   );
-  assertNoOverlap(assignments);
+  assertDisjointMeasurementWindows(assignments, assert);
   const changedSlots = assignments
     .filter(
       (assignment, index) =>
@@ -376,27 +377,6 @@ function buildReplacementAssignment({
   };
 }
 
-function assertNoOverlap(assignments) {
-  for (let left = 0; left < assignments.length; left += 1) {
-    const a = assignments[left].sourcePixelWindow;
-    for (
-      let right = left + 1;
-      right < assignments.length;
-      right += 1
-    ) {
-      const b = assignments[right].sourcePixelWindow;
-      const overlaps =
-        a.left < b.left + b.width &&
-        a.left + a.width > b.left &&
-        a.top < b.top + b.height &&
-        a.top + a.height > b.top;
-      assert(
-        !overlaps,
-        `selected windows overlap: ${assignments[left].slotId} and ${assignments[right].slotId}`,
-      );
-    }
-  }
-}
 
 function noComputeBoundary() {
   return {

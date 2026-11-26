@@ -75,3 +75,92 @@ for (const [name, query, moduleName] of [
     }
   });
 }
+
+import {collectActualExecutionSources as collectSupport, sourceCollectionReport as supportReport}
+  from '../lib/ai-painter-execution-source-closure-v1.mjs';
+
+for (const [name, collect, report] of [
+  ['support', collectSupport, supportReport], ['decode', collectActualExecutionSources, sourceCollectionReport],
+]) {
+  const failures = [
+    ['undefined options', () => undefined],
+    ['null options', () => null],
+    ['relative root', input => ({...input, root: '.'})],
+    ['missing required roles', input => ({...input, required: null})],
+    ['array required roles', input => ({...input, required: []})],
+    ['missing binder', input => ({...input, bind: null})],
+    ['missing source', input => ({...input, required: {entry: 'missing.mjs'}})],
+    ['parse failure', input => ({...input, required: {entry: 'invalid.mjs'}})],
+    ...(name === 'decode' ? [['unregistered route', input => ({...input, capabilityVersion: 'unknown_route'})]] : [
+      ['missing registered policy', input => ({...input, required: {
+        finalRgbTrainingProfile: 'ml/ai-painter/scripts/painter_stage4_final_rgb_base_weight_training_profile_v1.py',
+        executionPolicy: 'data/ai-painter/system-governance/ai-painter-final-rgb-base-weight-quality-execution-policy-v3.json',
+      }})],
+    ]),
+  ];
+  for (const [failure, invalid] of failures) {
+    test(name + ' source report is cleared after ' + failure + ' and recovers on success', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'source-report-reset-'));
+      try {
+        fs.writeFileSync(path.join(root, 'entry.mjs'), 'throw Error("must never evaluate collected source");');
+        fs.writeFileSync(path.join(root, 'invalid.mjs'), 'export {');
+        const input = {root, required: {entry: 'entry.mjs'}, bind: name => ({path: name,
+          sha256: digest(fs.readFileSync(path.join(root, name)))})};
+        const expected = collect(input), success = report();
+        assert.equal(success.sourceCount, 1);
+        const detached = report(); detached.sourceCount = 900; detached.sourceEdges.length = 0;
+        assert.deepEqual(report(), success, 'report callers cannot mutate stored evidence');
+        assert.throws(() => collect(invalid(input)), 'invalid input must still fail');
+        assert.equal(report(), null, 'failed attempt must not expose preceding success');
+        assert.deepEqual(collect(input), expected);
+        assert.deepEqual(report(), success, 'next successful attempt publishes its actual report');
+      } finally {
+        assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()));
+        assert.match(path.basename(root), /^source-report-reset-/u);
+        fs.rmSync(root, {recursive: true});
+      }
+    });
+  }
+}
+
+for (const [name, query, moduleName] of [
+  ['support', supportRoles, 'object_support_structure_quality_auth_v1'],
+  ['decode', decodeRoles, 'decode1_entry_weight_quality_auth_v1'],
+]) {
+  for (const change of ['imported module', 'policy data', 'missing dependency']) {
+    test(name + ' role query refreshes unchanged auth after ' + change, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'source-role-refresh-'));
+      const authPath = 'ml/ai-painter/scripts/' + moduleName + '.py';
+      try {
+        const directory = path.dirname(path.join(root, authPath));
+        fs.mkdirSync(directory, {recursive: true});
+        const auth = 'from role_provider import roles\ndef required_program_roles(capability):\n return roles()\n';
+        const provider = path.join(directory, 'role_provider.py'), policy = path.join(directory, 'roles.json');
+        const before = {entry: 'before.mjs'}, after = {entry: 'after.mjs'};
+        const providerSource = change === 'policy data'
+          ? 'import json\nfrom pathlib import Path\ndef roles():\n return json.loads(Path(__file__).with_name("roles.json").read_text())\n'
+          : 'def roles():\n return {"entry": "before.mjs"}\n';
+        fs.writeFileSync(path.join(root, authPath), auth);
+        fs.writeFileSync(provider, providerSource);
+        fs.writeFileSync(policy, JSON.stringify(before));
+        const input = {root, python, capabilityVersion: 'isolated_fixture', authPath};
+        assert.deepEqual(query(input), before);
+        if (change === 'policy data') fs.writeFileSync(policy, JSON.stringify(after));
+        else if (change === 'imported module') fs.writeFileSync(provider, 'def roles():\n return {"entry": "after.mjs"}\n');
+        else {
+          // Remove only this private dependency, then prove a stale result cannot hide failure.
+          fs.unlinkSync(provider);
+          assert.throws(() => query(input), /registered read-only role query failed/u);
+          fs.writeFileSync(provider, 'def roles():\n return {"entry": "after.mjs"}\n');
+        }
+        assert.deepEqual(query(input), after);
+        assert.equal(fs.readFileSync(path.join(root, authPath), 'utf8'), auth);
+        assert.deepEqual(query(input), after, 'repeated queries remain valid');
+      } finally {
+        assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()));
+        assert.match(path.basename(root), /^source-role-refresh-/u);
+        fs.rmSync(root, {recursive: true});
+      }
+    });
+  }
+}

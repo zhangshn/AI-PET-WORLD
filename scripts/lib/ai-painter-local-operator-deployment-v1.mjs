@@ -122,7 +122,7 @@ function deploy(root,isolated,hooks={}){
  const names={target:'.env.local',lock:'.env.local.operator.lock',stage:'.env.local.operator.stage-'+transactionId,backup:'.env.local.operator.backup-'+transactionId};
  ignored(root,Object.values(names));const paths=Object.fromEntries(Object.entries(names).map(([key,name])=>[key,path.join(root,name)]));
  let evidence={protocol:OPERATOR_DEPLOYMENT_PROTOCOL,operation:'configure',transactionId,targetPath:paths.target,applied:false,serviceReloaded:false,sessionIssued:false,trainingStarted:false,secretFingerprintRecorded:false};
- let lockIdentity=null,recoveryReady=false,originalTarget=null,publishAttempted=false;
+ let lockIdentity=null,recoveryReady=false,originalTarget=null,publishAttempted=false,failure=null;
  try{
   const configuration=readConfiguration(root,isolated);originalTarget=configuration.target;guard();
   const context=windows({action:'context',root,isolated,inspectGlobals:!isolated,candidate:configuration.existingValue});
@@ -153,13 +153,20 @@ function deploy(root,isolated,hooks={}){
   need(snapshot(paths.stage).bytes.equals(next)&&snapshot(paths.backup).bytes.equals(before),'operator_deployment_stage_changed');
   publishAttempted=true;windows({action:'publish',root,paths:[paths.target,paths.stage,paths.backup],...paths,existed:configuration.target.exists,accountSid:context.accountSid});
   guard();need(snapshot(paths.target).bytes.equals(next)&&snapshot(paths.backup).bytes.equals(before),'operator_deployment_publish_unverified');
-  return {...evidence,status:'stable_configuration_materialized',applied:true,configured:true,minimum32Utf8Bytes:true,initialized:configuration.existingValue===null,rotated:false,otherBytesPreserved:next.subarray(0,before.length).equals(before),backupBytesEqualOriginal:true,authenticationAdopted:false};
+  evidence={...evidence,status:'stable_configuration_materialized',applied:true,configured:true,minimum32Utf8Bytes:true,initialized:configuration.existingValue===null,rotated:false,otherBytesPreserved:next.subarray(0,before.length).equals(before),backupBytesEqualOriginal:true,authenticationAdopted:false};return evidence;
  }catch(error){
-  let originalTargetPreserved=null;
-  try{guard();if(originalTarget){const actual=snapshot(paths.target);originalTargetPreserved=actual.exists===originalTarget.exists&&(!actual.exists||actual.bytes.equals(originalTarget.bytes));}if(recoveryReady)recoveryReady=snapshot(paths.backup).exists&&snapshot(paths.backup).bytes.equals(originalTarget.bytes);}catch{recoveryReady=false;}
-  const code=safeCode(error);throw Object.assign(errorFor(code),{publicEvidence:{...evidence,applied:publishAttempted&&originalTargetPreserved!==true?null:false,status:'failed_closed',errorCode:code,originalTargetPreserved,recoveryAvailable:recoveryReady,windowsDiagnostic:windowsDiagnostics.get(error)??null}});
+  let originalTargetPreserved=null,recoveryInspectionErrorCode=null;
+  try{guard();if(originalTarget){const actual=snapshot(paths.target);originalTargetPreserved=actual.exists===originalTarget.exists&&(!actual.exists||actual.bytes.equals(originalTarget.bytes));}if(recoveryReady)recoveryReady=snapshot(paths.backup).exists&&snapshot(paths.backup).bytes.equals(originalTarget.bytes);}catch(secondary){recoveryReady=false;recoveryInspectionErrorCode=safeCode(secondary);}
+  const code=safeCode(error);failure=Object.assign(errorFor(code),{publicEvidence:{...evidence,applied:publishAttempted&&originalTargetPreserved!==true?null:false,status:'failed_closed',errorCode:code,originalTargetPreserved,recoveryAvailable:recoveryReady,recoveryInspectionErrorCode,windowsDiagnostic:windowsDiagnostics.get(error)??null}});throw failure;
  }finally{
-  if(lockIdentity!==null){guard();const stat=fs.lstatSync(paths.lock,{bigint:true});need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.size===0n&&identity(stat)===lockIdentity,'operator_deployment_lock_changed');fs.unlinkSync(paths.lock);}
+  if(lockIdentity!==null){
+   try{guard();const stat=fs.lstatSync(paths.lock,{bigint:true});need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.size===0n&&identity(stat)===lockIdentity,'operator_deployment_lock_changed');fs.unlinkSync(paths.lock);}
+   catch(secondary){
+    const cleanupErrorCode=safeCode(secondary);
+    if(failure)failure.publicEvidence.cleanupErrorCode=cleanupErrorCode;
+    else throw Object.assign(errorFor(cleanupErrorCode),{publicEvidence:{...evidence,status:'failed_closed',errorCode:cleanupErrorCode,cleanupErrorCode}});
+   }
+  }
  }
 }
 export function configureLocalOperatorDeployment(options){

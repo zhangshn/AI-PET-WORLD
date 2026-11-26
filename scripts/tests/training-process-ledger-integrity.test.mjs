@@ -1,14 +1,16 @@
-import {isDeepStrictEqual} from 'node:util'
+// Journal, SQLite, lock and atomic persistence regressions.
+import { isDeepStrictEqual } from 'node:util'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { writeImmutableProjectJson } from '../lib/ai-painter-program-event-store.mjs'
 import ts from 'typescript'
+import { emptySummary, load, stateFixture } from './helpers/training-process-fixture.mjs'
 
 const event={id:'private-event',timestamp:'2026-11-11T00:00:00Z',action:'private-check',runId:'private-run',kind:'run_completed',status:'success',title:'private event'}
-const emptySummary={total:0,running:0,success:0,failed:0,error:0,blocked:0,info:0,lastEvent:null}
 
 for(const [callbackFails,releaseFails,primary] of [
   [false,false,new Error('unused')], [false,true,new Error('unused')],
@@ -46,12 +48,70 @@ test('program ledger never releases or invokes callback after failed acquisition
   assert.deepEqual(calls,['mkdir','acquire'])
 })
 
-function loadLedgerPrivate(name,bindings) {
-  const file='scripts/lib/ai-painter-program-event-store.mjs'
+function ledgerFunctionSource(name) {
+  const file=['publishFileAtomic','fsyncDirectoryBestEffort'].includes(name)
+    ? 'scripts/lib/atomic-file-publication.mjs' : 'scripts/lib/ai-painter-program-event-store.mjs'
   const source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true)
   const fn=source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)
   assert(fn)
-  return new Function(...Object.keys(bindings),`return (${fn.getText(source)});`)(...Object.values(bindings))
+  return fn.getText(source).replace(/^export\s+/u,'')
+}
+
+test('immutable project JSON exposes complete bytes and can retry after a serialization failure', t => {
+  const parent = fs.realpathSync(os.tmpdir())
+  const root = fs.mkdtempSync(path.join(parent, 'immutable-project-json-'))
+  const target = path.join(root, 'result.json')
+  t.after(() => {
+    assert.equal(fs.realpathSync(root), root)
+    assert.equal(path.dirname(root), parent)
+    fs.rmSync(root, {recursive: true})
+  })
+  const circular = {}
+  circular.self = circular
+  assert.throws(() => writeImmutableProjectJson(target, circular), TypeError)
+  assert.equal(fs.existsSync(target), false)
+  writeImmutableProjectJson(target, {value: '已记录'})
+  const expected = '{\n  "value": "已记录"\n}\n'
+  assert.equal(fs.readFileSync(target, 'utf8'), expected)
+  assert.throws(() => writeImmutableProjectJson(target, circular), /immutable_output_already_exists:/)
+  assert.equal(fs.readFileSync(target, 'utf8'), expected)
+})
+
+function loadLedgerPrivate(name,bindings) {
+  return new Function(...Object.keys(bindings),`return (${ledgerFunctionSource(name)});`)(...Object.values(bindings))
+}
+
+for (const scenario of ['name already in use', 'another file at cleanup', 'another file before publish']) {
+  test(`ledger temporary ownership: ${scenario}`, t => {
+    const parent = fs.realpathSync(os.tmpdir())
+    const root = fs.mkdtempSync(path.join(parent, 'ledger-ownership-'))
+    t.after(() => {
+      assert.equal(path.dirname(fs.realpathSync(root)), parent)
+      assert(path.basename(root).startsWith('ledger-ownership-'))
+      fs.rmSync(root, { recursive: true })
+    })
+    const target = path.join(root, 'events.json'), temp = `${target}.${process.pid}.known.tmp`
+    const preserved = path.join(root, 'first-writer.tmp')
+    fs.writeFileSync(target, 'committed')
+    const replace = () => {
+      fs.renameSync(temp, preserved)
+      fs.writeFileSync(temp, 'other writer', { flag: 'wx' })
+    }
+    if (scenario === 'name already in use') fs.writeFileSync(temp, 'other writer')
+    const run = loadLedgerPrivate('publishFileAtomic', {
+      fs, path, process, randomUUID: () => 'known', fsyncDirectoryBestEffort: () => {},
+    })
+    const beforePublish = () => {
+      replace()
+      if (scenario === 'another file at cleanup') throw new Error('interrupted')
+    }
+    assert.throws(() => run(target, 'replacement', { beforePublish }),
+      scenario === 'name already in use' ? { code: 'EEXIST' } :
+        scenario === 'another file at cleanup' ? /interrupted/ : /temporary file identity changed/)
+    assert.equal(fs.readFileSync(target, 'utf8'), 'committed')
+    assert.equal(fs.readFileSync(temp, 'utf8'), 'other writer')
+    if (scenario !== 'name already in use') assert.equal(fs.readFileSync(preserved, 'utf8'), 'replacement')
+  })
 }
 
 for(const kind of ['atomic','lock']) for(const scenario of [
@@ -85,14 +145,14 @@ for(const kind of ['atomic','lock']) for(const scenario of [
   }
   const directorySync=()=>{calls.push('directory');if(scenario==='directory')throw primary}
   const hook=()=>{calls.push('hook');if(scenario==='hook')throw primary}
-  const run=loadLedgerPrivate(kind==='atomic'?'writeTextAtomic':'acquireLedgerCommitLock',{
+  const run=loadLedgerPrivate(kind==='atomic'?'publishFileAtomic':'acquireLedgerCommitLock',{
     fs:io,path,process,randomUUID:()=> 'private',fsyncDirectoryBestEffort:directorySync,invokeProgramEventStoreTestHook:hook,
     LEDGER_DIR:root,LEDGER_LOCK_PATH:target,LOCK_TIMEOUT_MS:0,LOCK_RETRY_MS:0,LOCK_WAIT_ARRAY:new Int32Array(new SharedArrayBuffer(4)),projectPath:v=>v,
     probeLedgerCommitLock:()=>{probes++;return {state:'indeterminate',reason:'private-existing-owner'}},
     archiveDeadLedgerCommitLock:()=>{throw new Error('unexpected takeover')},
   })
   let threw=false,actual
-  try{if(kind==='atomic')run(target,'replacement','private-hook');else run('private-token',Date.now(),identity)}catch(error){threw=true;actual=error}
+  try{if(kind==='atomic')run(target,'replacement',{beforePublish:hook});else run('private-token',Date.now(),identity)}catch(error){threw=true;actual=error}
   assert.equal(threw,scenario!=='success')
   if(scenario==='existing-lock'){
     assert.match(actual.message,/identity is indeterminate/);assert.equal(probes,1)
@@ -151,9 +211,7 @@ test(`immutable program run preserves original: ${scenario}`,t=>{
     return fs[operation](from,to)
   }
   const io={...fs,renameSync:(from,to)=>publish('renameSync',from,to),linkSync:(from,to)=>publish('linkSync',from,to)}
-  const file='scripts/lib/ai-painter-program-event-store.mjs',source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true)
-  const names=['writeImmutableProgramRun','writeJsonAtomic','writeTextAtomic','fsyncDirectoryBestEffort']
-  const functions=names.map(name=>{const fn=source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn);return fn.getText(source).replace(/^export\s+/u,'')})
+  const functions=['writeImmutableProgramRun','writeJsonAtomic','publishFileAtomic','fsyncDirectoryBestEffort'].map(ledgerFunctionSource)
   const run=new Function('fs','path','ROOT','process','randomUUID','projectPath','indexWrittenArtifact',`${functions.join('\n')}\nreturn writeImmutableProgramRun;`)(
     io,path,root,process,()=> 'private',v=>path.relative(root,v).replaceAll('\\','/'),(file,id)=>indexed.push({file,id}),
   )
@@ -193,15 +251,6 @@ test(`ledger summary ignores unknown status counters: ${JSON.stringify(status)}`
   assert.equal(unknown.status,status)
   assert.equal(Object.getPrototypeOf(summary),Object.prototype)
 })
-
-function load(file,resolve,clock=Date) {
-  const source=fs.readFileSync(file,'utf8')
-    .replace('createRequire(import.meta.url)','createRequire("file:///private-catalog-fixture.mjs")')
-    .replace('const require = createRequire','const catalogRequire = createRequire')
-    .replace('const sqlite = require("node:sqlite")','const sqlite = catalogRequire("node:sqlite")')
-  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText
-  const exports={};new Function('require','exports','Date',output)(resolve,exports,clock);return exports
-}
 
 function loadCatalog(Database,filename='private-catalog') {
   return load('src/server/ai-pet-world-storage-catalog.ts',id=>{
@@ -264,227 +313,6 @@ test('catalog closes the readonly connection and preserves a query error',()=>{
   const failure=Error('private query failure');let closes=0
   const catalog=loadCatalog(class {exec(){};prepare(){throw failure};close(){closes++}})
   assert.throws(()=>catalog.readIndexedTrainingProcessLedger(),error=>error===failure);assert.equal(closes,1)
-})
-function stateFixture({journal,marker,indexed=null,indexedReader,fsOperations={},uuid,recordEvent,clock=Date}={}) {
-  const reads=[]
-  const state=load('src/server/ai-painter-training-state.ts',id=>{
-    if(id==='node:path')return path
-    if(id==='node:crypto')return {randomUUID:uuid??(()=>{throw Error('read must not allocate event identity')})}
-    if(id==='@/server/ai-pet-world-storage')return {aiPainterRuntimeRoot:path.resolve('private-ledger-fixture')}
-    if(id==='@/server/ai-pet-world-storage-catalog')return {readIndexedTrainingProcessLedger:indexedReader??(()=>indexed),indexTrainingProcessEvent:recordEvent??(()=>{throw Error('read must not write index')})}
-    if(id==='node:fs/promises')return {readFile:async file=>{
-      reads.push(file)
-      const value=file.endsWith('degraded.json')?marker:file.endsWith('events.jsonl')?journal:undefined
-      if(value instanceof Error)throw value
-      if(value===undefined)throw Object.assign(Error('private absent'),{code:'ENOENT'})
-      return value
-    },...fsOperations}
-    throw Error('unexpected dependency '+id)
-  },clock)
-  return {state,reads}
-}
-
-test('future runtime heartbeat is unavailable instead of a fresh zero-age observation',async()=>{
-  const now=Date.parse('2026-11-11T00:00:00Z')
-  class Clock extends Date { static now(){return now} }
-  const heartbeat={schemaVersion:'ai-painter-runtime-heartbeat-v1',heartbeatId:'private',timestampUtc:new Date(now+1).toISOString(),timestampLocal:'private-original',timezone:'Asia/Shanghai',status:'training',activeTaskId:null,activeAction:null,activeModelRole:null,activeStep:null,activeScript:null,pid:1,controllerPid:1,childPid:null,lastOutputRef:null,source:'training_controller'}
-  const {state}=stateFixture({clock:Clock,fsOperations:{readFile:async()=>JSON.stringify(heartbeat)}})
-  const future=await state.readTrainingRuntimeStatus()
-  assert.equal(future.statusSource,'future_runtime_heartbeat');assert.equal(future.status,'blocked')
-  assert.equal(future.stale,true);assert.equal(future.ageMs,null);assert.deepEqual(future.heartbeat,heartbeat)
-  for(const age of [0,1,120000,120001]){
-    heartbeat.timestampUtc=new Date(now-age).toISOString()
-    const result=await state.readTrainingRuntimeStatus()
-    assert.equal(result.ageMs,age);assert.equal(result.stale,age>120000)
-    assert.equal(result.statusSource,age>120000?'stale_runtime_heartbeat':'runtime_heartbeat')
-  }
-  const {route}=progressFixture({control:{status:'running',action:'private'},runtimeStatus:future})
-  const result=await route.GET(progressRequest('summary'))
-  assert.equal(result.control.status,'blocked');assert.equal(result.control.statusSource,'future_runtime_heartbeat')
-})
-
-test('training log zero and invalid line limits do not read or expose the full file',async()=>{
-  let reads=0
-  const {state}=stateFixture({fsOperations:{readFile:async()=>{reads++;return 'first\nsecond\n'}}})
-  assert.deepEqual(await state.readTrainingLogTail(0),[])
-  assert.equal(reads,0)
-  for(const limit of [-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,'2',null]){
-    await assert.rejects(state.readTrainingLogTail(limit),RangeError)
-  }
-  assert.equal(reads,0)
-})
-
-test('training log empty files have no rows and positive/default limits preserve tail order',async()=>{
-  for(const text of ['', '\n', '\r\n', '  \n']){
-    const {state}=stateFixture({fsOperations:{readFile:async()=>text}})
-    assert.deepEqual(await state.readTrainingLogTail(),[])
-  }
-  const lines=Array.from({length:100},(_,i)=>'line-'+i)
-  const {state}=stateFixture({fsOperations:{readFile:async()=>lines.join('\r\n')+'\r\n'}})
-  assert.deepEqual(await state.readTrainingLogTail(),lines.slice(20))
-  assert.deepEqual(await state.readTrainingLogTail(2),lines.slice(98))
-  assert.deepEqual(await state.readTrainingLogTail(Number.MAX_SAFE_INTEGER),lines)
-})
-
-test('training log observations distinguish readable empty, missing, failed and unrequested logs',async()=>{
-  const missing=stateFixture()
-  assert.deepEqual(await missing.state.readTrainingLogObservation(),{lines:[],status:'not_recorded',errorCode:null})
-  for(const text of ['', 'one\ntwo\n']){
-    const {state}=stateFixture({fsOperations:{readFile:async()=>text}})
-    const result=await state.readTrainingLogObservation(1)
-    assert.deepEqual(result,{lines:text?['two']:[],status:'available',errorCode:null})
-  }
-  for(const code of ['EACCES','EIO','EISDIR',undefined]){
-    const {state}=stateFixture({fsOperations:{readFile:async()=>{throw Object.assign(Error('private path and secret'),{code})}}})
-    const result=await state.readTrainingLogObservation()
-    assert.deepEqual(result,{lines:[],status:'unreadable',errorCode:'training_log_read_failed'})
-    assert.equal(JSON.stringify(result).includes('secret'),false)
-    assert.deepEqual(await state.readTrainingLogTail(),[])
-  }
-  const zero=stateFixture({fsOperations:{readFile:async()=>{throw Error('must not read')}}})
-  assert.deepEqual(await zero.state.readTrainingLogObservation(0),{lines:[],status:'not_requested',errorCode:null})
-  for(const limit of [-1,NaN,1.1,'2'])await assert.rejects(zero.state.readTrainingLogObservation(limit),RangeError)
-})
-
-function progressFixture({
-  observation={lines:[],status:'unreadable',errorCode:'training_log_read_failed'},
-  control={status:'idle',action:null},
-  runtimeStatus={heartbeat:null,status:'idle',statusSource:'missing_heartbeat'},
-  gpuResponses=[],
-}={}) {
-  let logReads=0
-  const missing=async()=>{throw Object.assign(Error('private absent'),{code:'ENOENT'})}
-  const resolve=id=>{
-    if(id==='node:path')return path
-    if(id==='node:os')return os
-    if(id==='@/server/ai-painter-training-progress-projection')return {}
-    if(id==='@/server/ai-painter-training-hardware')return load('src/server/ai-painter-training-hardware.ts',resolve)
-    if(id==='node:fs/promises')return {readFile:missing,readdir:missing,stat:missing}
-    if(id==='node:util')return {promisify:()=>async()=>gpuResponses.length?{stdout:gpuResponses.shift()}:missing()}
-    if(id==='node:child_process')return {execFile:()=>{throw Error('native process forbidden')}}
-    if(id.endsWith('runtime-working-directory.mjs'))return {runtimeWorkingDirectory:()=>path.resolve('private-progress-fixture')}
-    if(id==='next/server')return {NextResponse:{json:value=>value}}
-    if(id==='@/server/ai-painter-resource-usage')return {readResourceUsageLedger:async()=>({privateMarker:'resource-preserved'})}
-    if(id==='@/server/ai-painter-training-quality-gate')return {buildTrainingQualityGateReport:()=>{throw Error('no quality source')}}
-    if(id==='@/world/world-visual-painter')return {buildVisualUnitV0Status:()=>({privateMarker:'visual-preserved'})}
-    if(id==='@/server/ai-painter-training-state')return {
-      readTrainingControlState:async()=>control,
-      readTrainingLogObservation:async()=>{logReads++;return observation},
-      readTrainingLogTail:async()=>[],
-      readTrainingProcessLedger:async()=>({summary:emptySummary,events:[],updatedAt:null}),
-      readTrainingRuntimeStatus:async()=>runtimeStatus,
-    }
-    throw Error('unexpected dependency '+id)
-  }
-  const route=load('src/app/api/ai-painter/training-progress/route.ts',resolve)
-  return {route,get logReads(){return logReads}}
-}
-
-test('full training progress preserves other observations when logs are unreadable',async()=>{
-  const fixture=progressFixture(),{route}=fixture
-  const result=await route.GET({nextUrl:new URL('http://private/api/ai-painter/training-progress')})
-  assert.equal(fixture.logReads,1)
-  assert.deepEqual(result.logs,[])
-  assert.deepEqual(result.logObservation,{status:'unreadable',errorCode:'training_log_read_failed'})
-  assert.equal(result.resourceUsage.privateMarker,'resource-preserved')
-  assert.equal(result.visualUnitV0.privateMarker,'visual-preserved')
-  const summary=await route.GET({nextUrl:new URL('http://private/api/ai-painter/training-progress?view=summary')})
-  assert.equal(fixture.logReads,1)
-  assert.equal('logs' in summary,false)
-  assert.equal('logObservation' in summary,false)
-})
-
-const progressRequest=view=>({nextUrl:new URL('http://private/api/ai-painter/training-progress'+(view==='summary'?'?view=summary':''))})
-const busyGpu=()=>['Private GPU, 24000, 22000, 98, 80, 1.2','888, other-python.exe, 22000']
-
-test('legacy GPU observation distinguishes unreadable from zero and reuses detailed observer',async()=>{
-  const missing=await progressFixture().route.GET(progressRequest('summary'))
-  for(const field of ['memoryTotalMiB','memoryUsedMiB','utilizationPercent','temperatureCelsius','activeComputeProcessCount','computeProcesses','gpuBusy'])assert.equal(missing.system[field],null,field)
-  assert.deepEqual(missing.system.observationIssues,['gpu_query_failed'])
-  const zero=await progressFixture({gpuResponses:['Private GPU, 24000, 0, 0, 0, 1.2','']}).route.GET(progressRequest('summary'))
-  for(const field of ['memoryUsedMiB','utilizationPercent','temperatureCelsius','activeComputeProcessCount'])assert.equal(zero.system[field],0,field)
-  assert.deepEqual(zero.system.computeProcesses,[]);assert.equal(zero.system.gpuBusy,false)
-  const busy=await progressFixture({gpuResponses:busyGpu()}).route.GET(progressRequest('summary'))
-  assert.equal(busy.system.activeComputeProcessCount,1)
-  assert.deepEqual(busy.system.computeProcesses,[{pid:888,processName:'other-python.exe',usedMemoryMiB:22000}])
-  const partial=await progressFixture({gpuResponses:['Private GPU, 24000, 0, N/A, 0, 1.2','']}).route.GET(progressRequest('summary'))
-  assert.equal(partial.system.gpuBusy,null)
-})
-
-test('legacy training progress does not turn unrelated GPU activity into training',async()=>{
-  for(const view of ['summary','full']){
-    const {route}=progressFixture({gpuResponses:busyGpu()})
-    const result=await route.GET(progressRequest(view))
-    assert.equal(result.system.gpuBusy,true)
-    assert.equal(result.control.status,'idle')
-    assert.equal(result.control.liveDetected,false)
-  }
-})
-
-test('legacy running records without matched fresh heartbeat remain explicitly unverified',async()=>{
-  for(const view of ['summary','full'])for(const gpuResponses of [[],busyGpu()]){
-    const {route}=progressFixture({control:{status:'running',action:'private',currentStep:'prior stage'},gpuResponses})
-    const result=await route.GET(progressRequest(view))
-    assert.equal(result.control.status,'unknown')
-    assert.equal(result.control.controlFileStatus,'running')
-    assert.equal(result.control.liveDetected,false)
-    assert.equal(result.control.statusSource,'unverified_training_control')
-    if(view==='full')assert.equal(result.training.status,'unknown')
-  }
-})
-
-test('legacy training projection preserves corruption, recovery and terminal observations',async()=>{
-  const runtimeStatus={heartbeat:{activeStep:'old training'},status:'training',statusSource:'runtime_heartbeat',stale:false}
-  for(const status of ['corrupted_state','recovery_required','completed','failed']){
-    const {route}=progressFixture({control:{status,action:'private'},runtimeStatus,gpuResponses:busyGpu()})
-    const result=await route.GET(progressRequest('full'))
-    assert.equal(result.control.status,['completed','failed'].includes(status)?status:'blocked')
-    assert.equal(result.control.controlFileStatus,status)
-    assert.equal(result.control.liveDetected,false)
-    assert.equal(result.training.status,result.control.status)
-  }
-})
-
-test('legacy active heartbeat must match control identity and start time',async()=>{
-  const control={status:'running',action:'private',controllerPid:1234,childPid:5678,startedAt:'2026-11-11T00:00:00Z'}
-  const heartbeat={activeAction:'private',controllerPid:1234,childPid:5678,timestampUtc:'2026-11-11T00:00:01Z',activeStep:'current stage'}
-  const runtimeStatus={heartbeat,status:'training',statusSource:'runtime_heartbeat',stale:false}
-  const good=progressFixture({control,runtimeStatus})
-  const result=await good.route.GET(progressRequest('summary'))
-  assert.equal(result.control.status,'running');assert.equal(result.control.liveDetected,true)
-  for(const changed of [{activeAction:'other'},{controllerPid:9876},{childPid:9999},{timestampUtc:'2026-11-10T23:59:59Z'}]){
-    const {route}=progressFixture({control,runtimeStatus:{...runtimeStatus,heartbeat:{...heartbeat,...changed}}})
-    assert.equal((await route.GET(progressRequest('summary'))).control.status,'unknown')
-  }
-  for(const altered of [{...runtimeStatus,stale:true},{...runtimeStatus,status:'completed_round'}]){
-    const {route}=progressFixture({control,runtimeStatus:altered})
-    assert.equal((await route.GET(progressRequest('summary'))).control.status,'unknown')
-  }
-})
-
-test('training control state validates supplied process identities while keeping absent/null compatibility',async()=>{
-  const valid={status:'running',action:'private',currentStep:'private',startedAt:null,finishedAt:null,error:null}
-  for(const field of ['controllerPid','childPid']){
-    for(const pid of [undefined,null,1,2147483647]){
-      const value={...valid,[field]:pid},{state}=stateFixture({fsOperations:{readFile:async()=>JSON.stringify(value)}})
-      assert.equal((await state.readTrainingControlState()).status,'running')
-    }
-    for(const pid of [0,-1,1.5,'1234',2147483648]){
-      const {state}=stateFixture({fsOperations:{readFile:async()=>JSON.stringify({...valid,[field]:pid})}})
-      assert.equal((await state.readTrainingControlState()).status,'corrupted_state')
-    }
-  }
-})
-
-test('training heartbeat rejects invalid process identities instead of presenting them as valid observations',async()=>{
-  const valid={schemaVersion:'ai-painter-runtime-heartbeat-v1',heartbeatId:'private-heartbeat',timestampUtc:'2026-11-11T00:00:00Z',timestampLocal:'2026-11-11T08:00:00+08:00',timezone:'Asia/Shanghai',status:'training',activeTaskId:null,activeAction:null,activeModelRole:null,activeStep:null,activeScript:null,pid:1234,controllerPid:1234,childPid:null,lastOutputRef:null,source:'training_controller'}
-  const good=stateFixture({fsOperations:{readFile:async()=>JSON.stringify(valid)}})
-  assert.deepEqual(await good.state.readTrainingRuntimeHeartbeat(),valid)
-  for(const field of ['pid','controllerPid','childPid'])for(const pid of [0,-1,1.5,'1234',2147483648]){
-    const {state}=stateFixture({fsOperations:{readFile:async()=>JSON.stringify({...valid,[field]:pid})}})
-    const result=await state.readTrainingRuntimeStatus()
-    assert.equal(result.statusSource,'corrupted_runtime_heartbeat');assert.equal(result.heartbeat,null)
-  }
 })
 
 test('training ledger retains genuine empty/missing and valid journal observations',async()=>{
@@ -779,6 +607,7 @@ for (const phase of ['write', 'sync', 'close', 'directory']) for (const replacem
     }
   })
 }
+
 for (const scenario of ['identity-unavailable', 'lstat-unavailable', 'symbolic-link', 'different-device']) {
   test(`ledger cleanup requires verified plain file identity: ${scenario}`, () => {
     const primary = new Error('private write failure'), cleanup = new Error('private identity failure')
@@ -857,7 +686,6 @@ for (const scenario of ['unchanged', 'replacement', 'changed-record', 'missing',
   })
 }
 
-
 for (const kind of ['atomic', 'journal']) for (const phase of ['success', 'open', 'write', 'sync', 'close', 'write+close', 'sync+close', 'null+close', 'frozen+close'])
 test(`training persistence ${kind} handles ${phase} before publishing`, async () => {
   const primary = phase === 'null+close' ? null : Object.freeze(new Error(`primary ${phase}`))
@@ -925,6 +753,7 @@ for(const replacement of [false,true])test(`ledger cleanup distinguishes exact f
   const run=loadLedgerPrivate('acquireLedgerCommitLock',{fs:{openSync:()=>0,fstatSync:(_fd,options)=>stat(originalId,options),writeFileSync(){throw primary},closeSync(){closed++},existsSync:()=>true,lstatSync:(_file,options)=>stat(currentId,options),unlinkSync(){deleted++}},process,LEDGER_LOCK_PATH:'private.lock'})
   assert.throws(()=>run('private',Date.now(),{}),e=>e===primary);assert.equal(closed,1);assert.equal(deleted,replacement?0:1)
 })
+
 for(const replacement of [false,true])test(`ledger dead-owner archive retains exact file IDs: replacement=${replacement}`,()=>{
   const originalId=9007199254740992n,currentId=originalId+(replacement?1n:0n),record={token:'same-token',createdAtUtc:'2020-01-01T00:00:00Z'}
   assert.equal(Number(originalId),Number(currentId))
@@ -934,6 +763,7 @@ for(const replacement of [false,true])test(`ledger dead-owner archive retains ex
   const run=loadLedgerPrivate('archiveDeadLedgerCommitLock',{fs:{lstatSync:(_file,options)=>stat(currentId,options),readFileSync:()=>JSON.stringify(record),mkdirSync(){},renameSync(){renamed++}},path,LEDGER_LOCK_PATH:'private.lock',LEDGER_LOCK_ARCHIVE_DIR:'private-archive',LEDGER_DIR:'private',randomUUID:()=> 'private',fsyncDirectoryBestEffort(){},isDeepStrictEqual})
   assert.equal(run(probe),!replacement);assert.equal(renamed,replacement?0:1);assert.equal(typeof probe.stat.ino,'bigint')
 })
+
 test('exact ledger stat preserves recent malformed-lock grace without BigInt arithmetic errors',()=>{
   let requested
   const run=loadLedgerPrivate('probeLedgerCommitLock',{fs:{statSync(_file,options){requested=options;return{mtimeMs:options?.bigint?BigInt(Date.now()):Date.now()}},readFileSync(){throw new SyntaxError('partial fixture')}},LEDGER_LOCK_PATH:'private.lock',MALFORMED_LOCK_GRACE_MS:10000})

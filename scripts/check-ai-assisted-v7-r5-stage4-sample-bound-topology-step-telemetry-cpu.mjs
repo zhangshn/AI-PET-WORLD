@@ -326,6 +326,9 @@ try {
   invalidStep.events = [{ sequence: 1, step: "invented_step", status: "started" }]
   invalidStep.state = {}
   const trainerSource = fs.readFileSync(resolve(TRAINER_PATH), "utf8")
+  const provenanceGateIndex = trainerSource.indexOf("sample_bound_boundary_provenance = validate_stage4_sample_bound_boundary_provenance(")
+  const preflightIndex = trainerSource.indexOf("if args.preflight_only:")
+  const modelPlacementIndex = trainerSource.indexOf("model = build_complete_world_system(config).to(device)")
   const runnerSource = fs.readFileSync(resolve(RUNNER_PATH), "utf8")
 
   const positive = {
@@ -345,7 +348,7 @@ try {
     failedForwardWeightsUnchanged: failedForwardBoundaries.modelWeightsModified === false,
     completedTelemetryValid: completedValidation.valid,
     completedTelemetryDerivesMutationAndCheckpoint: completedBoundaries.backwardExecuted === true && completedBoundaries.modelWeightsModified === true && completedBoundaries.smokeCheckpointWritten === true,
-    trainerGateRunsBeforePreflightAndModelPlacement: trainerSource.indexOf("sample_bound_boundary_provenance = validate_stage4_sample_bound_boundary_provenance(") < trainerSource.indexOf("if args.preflight_only:") && trainerSource.indexOf("if args.preflight_only:") < trainerSource.indexOf("model = build_complete_world_system(config).to(device)"),
+    trainerGateRunsBeforePreflightAndModelPlacement: provenanceGateIndex >= 0 && provenanceGateIndex < preflightIndex && preflightIndex < modelPlacementIndex,
     runnerUsesStepTelemetryForFinalBoundaries: runnerSource.includes("deriveStage4ExecutionBoundaries") && runnerSource.includes("validateStage4StepTelemetry") && runnerSource.includes("stage4-step-telemetry.json"),
   }
   const negative = {

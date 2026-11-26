@@ -5,7 +5,7 @@ the requested bias reduction accumulates in FP64. First-order FP32 only.
 """
 from __future__ import annotations
 import torch
-from ai_painter.complete_world.bounded_finite_validation_v1 import bounded_all_finite
+from ai_painter.complete_world.bounded_finite_validation_v1 import bounded_all_finite, bounded_finite_compatible
 from torch.nn import functional as F
 from ai_painter.complete_world.rgb_bias_reduction_precision_cpu import rgb_bias_reduction_precision_cpu
 from ai_painter.complete_world.object_appearance_regime_input_cpu import require
@@ -14,11 +14,7 @@ NUMERIC_RULE = "fp32_native_biased_conv_native_input_weight_vjp_fp64_bias_reduce
 
 
 def _bounded_finite_compatible(value):
-    if (type(value) in (torch.Tensor, torch.nn.Parameter)
-            and value.layout == torch.strided and value.device.type in ("cpu", "cuda")
-            and value.dtype in (torch.float32, torch.float64)):
-        return bounded_all_finite(value)
-    return bool(torch.isfinite(value).all())
+    return bounded_finite_compatible(value, bounded_all_finite)
 
 
 def _validate(features, weight, bias):

@@ -1,3 +1,5 @@
+import { validateParameter60NativeProof } from './parameter60-native-proof.mjs';
+export { validateParameter60NativeProof };
 import { writeExclusiveEvidence } from './exclusive-evidence-write.mjs';
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -17,36 +19,19 @@ function put(file, bytes) { return writeExclusiveEvidence(file, bytes); }
 
 // Pure shape/consistency check, never authority to release a guard. The caller
 // below supplies observations from this invocation's retained child and pipes.
-export function validateParameter60NativeProof(proof, observed = {}) {
-  const errors = [];
-  const require = (ok, field) => { if (!ok) errors.push(field); };
-  require(proof !== null && typeof proof === "object" && !Array.isArray(proof), "live_R_required");
-  if (errors.length) return { valid: false, emptyJob: false, errors };
-  require(observed.ownerClosed === true && observed.ownerExitCode === 0 && observed.ownerSignal === null, "owner_close");
-  require(observed.stdoutClosed === true && observed.stderrClosed === true, "owner_pipe_EOF");
-  require(observed.protocolError === null && observed.ownerError === "" && observed.forced === false, "owner_transport");
-  require(Number.isSafeInteger(observed.ownerPid) && observed.ownerPid > 0 && proof.ownerPid === observed.ownerPid, "ownerPid");
-  require(typeof observed.bindingBase64 === "string" && observed.bindingBase64.length > 0
-    && proof.bindingBase64 === observed.bindingBase64, "bindingBase64");
-  require(proof.streamClosureVersion === "bounded-stream-capture-v2", "streamClosureVersion");
-  for (const key of ["stdoutClosed", "stderrClosed", "transportCompleted", "assignedBeforeResume", "killOnJobClose"])
-    require(proof[key] === true, key);
-  for (const key of ["cleanupError", "observationError", "streamCaptureError", "streamTransportError"])
-    require(proof[key] === null, key);
-  require(Number.isSafeInteger(proof.rootPid) && proof.rootPid > 0, "rootPid");
-  require(typeof proof.rootCreationDateUtc === "string" && Number.isFinite(Date.parse(proof.rootCreationDateUtc)), "rootCreationDateUtc");
-  require(Number.isSafeInteger(proof.totalProcesses) && proof.totalProcesses >= 1, "totalProcesses");
-  require(Number.isSafeInteger(proof.exitCode) && proof.exitCode >= 0 && proof.exitCode <= 0xffffffff, "exitCode");
-  require(proof.stopReason === null || (typeof proof.stopReason === "string" && proof.stopReason.length > 0), "stopReason");
-  const emptyJob = proof.activeProcessesAfterCleanup === 0;
-  require(emptyJob && (!Object.hasOwn(proof, "emptyJob") || proof.emptyJob === true), "emptyJob");
-  for (const name of ["stdout", "stderr"]) {
-    const bytes = observed[name + "Bytes"];
-    require(Number.isSafeInteger(bytes) && bytes >= 0 && proof[name + "Bytes"] === bytes, name + "Bytes");
-  }
-  require((observed.maxBuffer ?? STREAM_LIMIT) === STREAM_LIMIT
-    && observed.stdoutBytes + observed.stderrBytes < STREAM_LIMIT, "total_stream_limit");
-  return { valid: errors.length === 0, emptyJob: errors.length === 0 && emptyJob, errors };
+
+
+// Shared diagnostic receipt check; this does not grant execution qualification.
+export function proofPassed(receipt){
+  assert.equal(receipt?.cleanupConfirmed,true,"live managed cleanup required");
+  assert.equal(receipt.guardReleaseConfirmed,true,"guard release must follow confirmed cleanup");
+  assert.equal(receipt.ownerClosed,true,"owner closure required");
+  assert.equal(receipt.emptyJob,true,"empty Job must derive from live process count");
+  const observation={ownerClosed:receipt.ownerClosed,ownerExitCode:receipt.ownerExitCode,ownerSignal:receipt.ownerSignal,
+    stdoutClosed:receipt.ownerPipeEOF?.stdout,stderrClosed:receipt.ownerPipeEOF?.stderr,protocolError:receipt.protocolError,ownerError:receipt.ownerError,
+    forced:receipt.termination!==null,ownerPid:receipt.ownerIdentity.pid,bindingBase64:receipt.proof?.bindingBase64,
+    stdoutBytes:receipt.streamBytes.stdout,stderrBytes:receipt.streamBytes.stderr,maxBuffer:8388608};
+  assert.equal(validateParameter60NativeProof(receipt.proof,observation).valid,true,"complete native identity and closure proof required");
 }
 
 // CP60 invocation adapter only: private Job, existing unique active.json, no
@@ -94,7 +79,11 @@ export function runQualificationOwnedWorker(executable, args, {
   return runOwnedWorker(executable,args,options,phase==="cpu"?240000:720000);
 }
 
-function runOwnedWorker(executable, args, {
+const runOwnedWorker = createParameter60OwnedWorker({ SELF, createNativeOwnerCommand, nativeOwnerSourceIdentity, validateParameter60NativeProof });
+
+// Keep each adapter identity explicit; every invocation owns its own process state.
+export function createParameter60OwnedWorker({ SELF, createNativeOwnerCommand, nativeOwnerSourceIdentity, validateParameter60NativeProof }) {
+  return function runOwnedWorker(executable, args, {
   cwd, env, timeout, maxBuffer = STREAM_LIMIT, abortReason = () => null, onSpawn = null,
 } = {}, maximumTimeoutMs=180000) {
   const started = Date.now(), monotonicStarted = performance.now();
@@ -206,7 +195,20 @@ function runOwnedWorker(executable, args, {
       if (!firstStop && Number.isInteger(proof?.exitCode) && proof.exitCode !== 0) fail(proof.exitCode, "worker_exit_" + proof.exitCode);
       settled = true;
       clearInterval(poll); clearTimeout(forceTimer); clearTimeout(finalTimer);
-      child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.unref();
+      const parentCleanupErrors = [];
+      for (const [operation, cleanup] of [
+        ["stdin.destroy", () => child.stdin.destroy()],
+        ["stdout.destroy", () => child.stdout.destroy()],
+        ["stderr.destroy", () => child.stderr.destroy()],
+        ["child.unref", () => child.unref()],
+      ]) {
+        try { cleanup(); }
+        catch (error) {
+          parentCleanupErrors.push({ operation, code: error?.code ?? null, message: message(error) });
+          primaryError ??= error instanceof Error ? error : new Error(message(error));
+          primaryError.code ??= "OWNED_PARENT_CLEANUP_ERROR";
+        }
+      }
       const validation = validateParameter60NativeProof(proof, { ownerPid: child.pid, bindingBase64: command.bindingBase64,
         ownerClosed, ownerExitCode, ownerSignal, stdoutClosed, stderrClosed, protocolError, ownerError,
         forced: termination !== null, stdoutBytes: counts.stdout, stderrBytes: counts.stderr, maxBuffer });
@@ -215,7 +217,7 @@ function runOwnedWorker(executable, args, {
         ownerPipeEOF: { stdout: stdoutClosed, stderr: stderrClosed },
         cleanupConfirmed: false, cleanupState: "unknown", guardReleaseConfirmed: false,
         evidenceRole: "current_live_R_before_guard_release_not_historical_cleanup_authority",
-        firstStop, termination, proof, validation, protocolError, ownerError, streamBytes: counts,
+        firstStop, termination, proof, validation, protocolError, ownerError, parentCleanupErrors, streamBytes: counts,
         elapsedMs: elapsed(), nativeBuild: command.nativeBuild, observationPath: command.observationPath,
         guard: { ...guard }, persistenceError, terminalEvidenceWritten: false,
         primaryError: primaryError ? { code: primaryError.code ?? null, message: message(primaryError) } : null };
@@ -228,7 +230,7 @@ function runOwnedWorker(executable, args, {
         put(terminalEvidence, JSON.stringify(receipt));
         receipt.terminalEvidenceWritten = true;
         requireTime(0);
-        if (validation.valid && !persistenceError) {
+        if (validation.valid && !persistenceError && parentCleanupErrors.length === 0) {
           const stat = fs.lstatSync(guardPath);
           assert.ok(stat.isFile() && !stat.isSymbolicLink(), "guard must remain an ordinary file");
           assert.equal(fs.readFileSync(guardPath, "utf8"), guardBytes, "guard identity changed");
@@ -329,4 +331,37 @@ function runOwnedWorker(executable, args, {
       }
     } catch (error) { fail("OWNED_START_ERROR", error); }
   });
+}
+}
+
+
+// Five-gradient diagnostic result checks; passing does not qualify training.
+export function validateWorkerTerminal(value,cpu){
+  assert(value&&typeof value==="object","worker result required");
+  assert.equal(value.trainingAllowed,false);assert.equal(value.stage4Qualified,false);
+  assert.equal(value.historicalReplayAllowed,false);
+  assert.equal(value.counts.optimizerConstruction,0);
+  assert.equal(value.counts.optimizerUpdates,0);
+  assert.equal(value.counts.discriminatorAutograd,0);
+  for(const key of ["generatorForwards","generatorAutogradAttempts","generatorAutogradCompleted"])
+    assert(Number.isSafeInteger(value.counts[key])&&value.counts[key]>=0,"invalid observed count: "+key);
+  assert(value.counts.generatorAutogradCompleted<=value.counts.generatorAutogradAttempts);
+  if(cpu){assert.equal(value.status,"cpu_preflight_passed_not_gpu_or_root_cause");
+    assert.equal(value.counts.generatorForwards,0);assert.equal(value.counts.generatorAutogradAttempts,0);assert.equal(value.counts.cudaCalls,0);}
+  else {
+    assert(["diagnostic_target_evidence_complete","diagnostic_not_reproduced","diagnostic_failed_closed"].includes(value.status));
+    assert(value.counts.generatorForwards<=1&&value.counts.generatorAutogradAttempts<=5&&value.counts.generatorAutogradCompleted<=5);
+    assert((value.counts.localFp64WeightVjp??0)<=5);
+    assert(Number.isSafeInteger(value.counts.localFp64WeightVjp??0)&&(value.counts.localFp64WeightVjp??0)>=0);
+    if(value.status==="diagnostic_not_reproduced")assert.equal(value.counts.localFp64WeightVjp??0,0);
+    if(value.status!=="diagnostic_failed_closed"){
+      assert.equal(value.counts.generatorForwards,1);assert.equal(value.counts.generatorAutogradCompleted,5);
+      assert.equal(value.counts.generatorAutogradAttempts,5);
+    }
+    if(value.status==="diagnostic_target_evidence_complete")assert.equal(value.counts.localFp64WeightVjp,5);
+    if(Object.hasOwn(value.counts,"localFp64WeightVjpAttempts")){
+      assert(Number.isSafeInteger(value.counts.localFp64WeightVjpAttempts)&&value.counts.localFp64WeightVjpAttempts<=5
+        &&value.counts.localFp64WeightVjpAttempts>=(value.counts.localFp64WeightVjp??0));
+    }
+  }
 }

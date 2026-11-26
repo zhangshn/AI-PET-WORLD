@@ -1,9 +1,9 @@
+import { writeGzipAtomic } from "./lib/earth-raster-evidence.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import zlib from "node:zlib"
 import sharp from "sharp"
 import {
   appendAiPainterProgramEvent,
@@ -12,8 +12,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs"
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { indexArtifactFile as indexFile } from "./lib/ai-pet-world-storage-catalog.mjs"
 
 const ROOT = process.cwd()
 const CONTRACT_ID = "sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1"
@@ -710,25 +709,6 @@ function updateRegionContract(observationExtent, remainingBlockers) {
   indexFile(REGION_CONTRACT_PATH, runId)
 }
 
-function writeGzipAtomic(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(temp, zlib.gzipSync(value, { level: 9 }))
-  fs.renameSync(temp, filePath)
-}
-
-function indexFile(filePath, artifactRunId) {
-  const stats = fs.statSync(filePath)
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId: artifactRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  })
-}
 
 function requireSource(registry, role) {
   const source = registry.sources.find((item) => item.role === role)

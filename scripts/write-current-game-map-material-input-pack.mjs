@@ -1,12 +1,10 @@
 import fs from "node:fs"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 
 const requestRoot = path.resolve(process.argv[2] ?? ".runtime/game-map-material-generation-requests")
 const outputRoot = path.resolve(process.argv[3] ?? ".runtime/game-map-material-input-packs")
-const compileOutputDir = path.resolve(".runtime/check-game-map-frame-material-input-pack")
-const sourceDir = "src/world/game-map-frame"
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"))
@@ -16,41 +14,6 @@ function writeReport(report) {
   console.log(JSON.stringify(report, null, 2))
 }
 
-function compileGameMapFrameModules() {
-  fs.rmSync(compileOutputDir, { recursive: true, force: true })
-  fs.mkdirSync(compileOutputDir, { recursive: true })
-
-  const sourceFiles = fs
-    .readdirSync(sourceDir)
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => `${sourceDir}/${file}`)
-
-  const compile = spawnSync(
-    process.execPath,
-    [
-      "node_modules/typescript/bin/tsc",
-      ...sourceFiles,
-      "--outDir",
-      compileOutputDir,
-      "--module",
-      "commonjs",
-      "--target",
-      "es2020",
-      "--moduleResolution",
-      "node",
-      "--skipLibCheck",
-      "--esModuleInterop",
-      "--strict",
-      "--noEmit",
-      "false",
-    ],
-    { stdio: "inherit" },
-  )
-
-  if (compile.status !== 0) {
-    throw new Error("game_map_frame_compile_failed")
-  }
-}
 
 function findLatestRequestIndex(root) {
   if (!fs.existsSync(root)) return null
@@ -100,16 +63,16 @@ async function main() {
     return
   }
 
-  compileGameMapFrameModules()
-  const require = createRequire(import.meta.url)
-  const materialInputPackModule = require(
-    path.join(compileOutputDir, "game-map-material-input-pack.js"),
-  )
-  const request = readJson(requestPath)
-  const result = await materialInputPackModule.buildGameMapMaterialInputPack({
-    request,
-    outputRoot,
-    createdAt: new Date().toISOString(),
+  return withCompiledGameMapModules(async (compileOutputDir) => {
+    const require = createRequire(import.meta.url)
+    const materialInputPackModule = require(
+      path.join(compileOutputDir, "game-map-material-input-pack.js"),
+    )
+    const request = readJson(requestPath)
+    const result = await materialInputPackModule.buildGameMapMaterialInputPack({
+      request,
+      outputRoot,
+      createdAt: new Date().toISOString(),
   })
 
   writeReport({
@@ -128,6 +91,7 @@ async function main() {
     tags: result.passed
       ? ["material_input_pack_write", "written", "ready_for_local_model_slot_inference"]
       : ["material_input_pack_write", "blocked"],
+  })
   })
 }
 

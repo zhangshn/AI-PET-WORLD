@@ -1,16 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import {createRequire} from 'node:module'
-import ts from 'typescript'
+import { createLocalBackupComponentLoader } from './helpers/local-backup-component-loader.mjs'
 import React from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {createDocumentReader} from '../../src/server/local-backup/document-reader.mjs'
 import {extractDiagrams,safeDiagramSource,diagramSources} from '../../src/server/local-backup/diagram-extract.mjs'
 import {uiHarness,response} from './helpers/local-backup-ui.mjs'
-const require=createRequire(import.meta.url),cache=new Map()
-function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file);const out={};cache.set(file,out);new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText)(name=>{if(name.endsWith('.css'))return {__esModule:true,default:{}};if(name.startsWith('.')){const p=path.resolve(path.dirname(file),name);return load(p+(fs.existsSync(p+'.tsx')?'.tsx':'.ts'))}return require(name)},out);return out}
+const load = createLocalBackupComponentLoader(import.meta.url)
 const helpers=load('src/app/local-backup/project-module-details.ts'),{DocumentContent}=load('src/app/local-backup/documents/document-content.tsx'),doc=createDocumentReader().body('docs-architecture'),diagrams=extractDiagrams(doc),counts=[9,10,10,8,8,10,11,10,12]
 for(let id=1;id<=9;id++)test('module '+id+' shows exact formal contracts and links its true original diagram fence',()=>{
  const view=helpers.documentSelection(doc,'module-'+id),prefix='ARCH-DETAIL-'+String(id).padStart(2,'0')+'-'

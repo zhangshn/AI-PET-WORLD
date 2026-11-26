@@ -1,3 +1,4 @@
+import {createBoundReviewRunner} from "./lib/ai-painter-review-runner.mjs"
 // A child of the existing native Job, not an independently owned background.
 // Python inference and unchanged JS machine audits share one review deadline.
 import assert from 'node:assert/strict'
@@ -53,24 +54,7 @@ export async function auditReviewCore(ready,reportBinding){
   validationImprovedWithoutMeanRgbRegression:report.validationImprovedWithoutMeanRgbRegression,detail,aesthetic,alignment})
 }
 
-export async function runReview(packageBinding,terminalBinding,{root=process.cwd()}={}){
- const started=Date.now(),spec=json(root,packageBinding)
- const ready=loadContext({projectRoot:root,packageIdentity:spec.packageIdentity,capabilityVersion:spec.capabilityVersion,
-  outputRoot:spec.outputRoot,inputEvidence:spec.inputEvidence})
- assert.deepEqual(ready.packageBinding,packageBinding)
- assert.equal(terminalBinding.path,ready.plan.outputRoot+'/worker-terminal.json');read(root,terminalBinding)
- const remaining=120000-(Date.now()-started)-1000
- assert.ok(remaining>0,'review setup deadline exhausted')
- const result=spawnSync(inside(root,'ml/ai-painter/.venv/Scripts/python.exe'),['-B',inside(root,ready.plan.programBindings.reviewWorker.path),
-  '--package',packageBinding.path,'--sha256',packageBinding.sha256,'--terminal',terminalBinding.path,'--terminal-sha256',terminalBinding.sha256],
-  {cwd:root,env:{...process.env,CUDA_VISIBLE_DEVICES:'-1'},windowsHide:true,timeout:remaining,maxBuffer:8*1024**2,encoding:'utf8'})
- if(result.error)throw result.error
- assert.equal(result.status,0,result.stderr?.slice(-4096))
- const report=JSON.parse(result.stdout)
- assert.equal(report.path,ready.plan.outputRoot+'/dry-review/cpu-review.json')
- assert.ok(Date.now()-started<120000,'review inference deadline exhausted')
- return auditReviewCore(ready,report)
-}
+export const runReview = createBoundReviewRunner({ json, loadContext, inside, read, auditReviewCore, spawnSync })
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const args=process.argv.slice(2),names=['--package','--sha256','--terminal','--terminal-sha256']

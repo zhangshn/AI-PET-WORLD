@@ -129,8 +129,8 @@ if (process.argv[2] === "--natural-bootstrap-child") {
     assert.equal(typeof compiler.compileCurrentWorldVisualConditions, "function")
     assert.equal(typeof generator.buildEarthGeospatialCompleteMapConditions, "function")
   })
-  test("real measured source A generates facts/tasks/original23/store; exited process A is restored by process B", async () => {
-    const identity = input(), outputRoot = privateDir("actual-world-A"), storeRoot = path.join(outputRoot, "runtime-store")
+  test("real measured source A generates facts/tasks/original23/store at long paths; exited process A is restored by process B", async () => {
+    const identity = input(), outputRoot = privateDir("actual-world-A-" + "long-path-".repeat(12)), storeRoot = path.join(outputRoot, "runtime-store")
     const a = await child("create", { input: identity, outputRoot }, storeRoot)
     const result = a.result; assert.equal(result.status, "unpublished_natural_world_candidate_saved")
     const b = await child("read", { ownerId: identity.ownerId, worldId: identity.worldId, expectedPlayerId: identity.playerId,
@@ -160,6 +160,7 @@ if (process.argv[2] === "--natural-bootstrap-child") {
     const channelProof = []
     for (const c of pack.channels) {
       const p = path.resolve(root, c.path), bytes = fs.readFileSync(p), metadata = await sharp(bytes).metadata()
+      assert(p.length > 260, "exercise the native image writer's Windows path limit")
       assert.equal(hash(bytes), c.sha256); assert.equal(metadata.width, 1024); assert.equal(metadata.height, 768)
       assert.equal(c.dtype, "uint8"); assert.deepEqual(c.shape, [1, 768, 1024]); assert.deepEqual(c.valueRange, [0, 255])
       const raw = await sharp(bytes).greyscale().raw().toBuffer(); assert.equal(raw.length, 1024 * 768)

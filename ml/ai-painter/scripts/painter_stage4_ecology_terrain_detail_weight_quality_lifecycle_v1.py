@@ -10,11 +10,17 @@ import hashlib
 import random
 import torch
 import painter_stage4_ecology_terrain_detail_weight_training_profile_v1 as profile
-import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
+import painter_stage4_v21_full_train_exposure_probe as core
+from ai_painter.complete_world.state_restoration import preserve_torch_rng_and_mode
+from ai_painter.complete_world.stage4_v24_candidate_contract import validate_training_samples
+from ai_painter.complete_world.native_rgb_structured_object_objective_cpu_v17 import (
+    OBJECT_CHANNELS, original_object_class_spatial_loss,
+)
 import ecology_quality_ranking_v1 as ranking
 from ai_painter.complete_world.object_ecology_terrain_detail_weight_precision_v1 import validate_model_identity
 from ai_painter.complete_world.ecology_terrain_detail_weight_checkpoint_v1 import CAPABILITY
 from ai_painter.complete_world.object_ecology_regime_input_cpu import require
+from ai_painter.complete_world.state_restoration import restore_state_callbacks
 
 TERMINAL_SCHEMA = "ecology-terrain-detail-weight-quality-lifecycle-terminal-v1"
 
@@ -30,20 +36,20 @@ def validation_epoch(model, samples, order, *, epoch):
     require(len(samples) == 8 and len({s["sampleId"] for s in samples}) == 8,
             "complete eight validation samples required")
     rows = []
-    before = shared.v24.core.cpu.state_hash(model)
-    with shared._preserve_rng_and_mode(model), torch.no_grad():
+    before = core.cpu.state_hash(model)
+    with preserve_torch_rng_and_mode(model), torch.no_grad():
         model.eval()
         for sample in samples:
             require(sample["split"] == "validation", "selection requires validation")
             device = next(model.parameters()).device
             bound = {**sample, "conditions": sample["conditions"].to(device), "image": sample["image"].to(device)}
             predicted = profile.sample_forward(model, bound)
-            _, values = shared.original_object_class_spatial_loss(predicted, bound, order, split="validation")
+            _, values = original_object_class_spatial_loss(predicted, bound, order, split="validation")
             rows.append({"sampleId": sample["sampleId"], "split": "validation", "epoch": epoch,
                 "fullRgbMae": float((predicted[0] - bound["image"]).abs().mean()),
                 "objectCorrelations": {role: None if values.get(role) is None else float(values[role])
-                                       for role in shared.OBJECT_CHANNELS}})
-    require(before == shared.v24.core.cpu.state_hash(model), "validation mutated model")
+                                       for role in OBJECT_CHANNELS}})
+    require(before == core.cpu.state_hash(model), "validation mutated model")
     return ranking.rank_validation_epoch(rows, [s["sampleId"] for s in samples], epoch=epoch, eligible_epochs=(12, 24)), rows
 
 
@@ -52,14 +58,14 @@ def observation_scope(model, critic):
     """Observations cannot advance optimization RNG, modes, state or gradients."""
     python_rng, numpy_rng = random.getstate(), profile.np.random.get_state()
     networks = (model, critic)
-    state = tuple(shared.v24.core.cpu.state_hash(network) for network in networks)
+    state = tuple(core.cpu.state_hash(network) for network in networks)
     gradients = [(parameter, parameter.grad, None if parameter.grad is None else parameter.grad._version,
         parameter.requires_grad) for network in networks for parameter in network.parameters()]
     primary = None
     try:
-        with shared._preserve_rng_and_mode(model), shared._preserve_rng_and_mode(critic), torch.no_grad():
+        with preserve_torch_rng_and_mode(model), preserve_torch_rng_and_mode(critic), torch.no_grad():
             yield
-        require(state == tuple(shared.v24.core.cpu.state_hash(network) for network in networks), "observation mutated G/D state")
+        require(state == tuple(core.cpu.state_hash(network) for network in networks), "observation mutated G/D state")
         require(all(parameter.grad is gradient and parameter.requires_grad == needed and
             (gradient is None or gradient._version == version) for parameter, gradient, version, needed in gradients),
             "observation mutated G/D gradients")
@@ -67,12 +73,10 @@ def observation_scope(model, critic):
         primary = error
         raise
     finally:
-        try:
-            random.setstate(python_rng)
-            profile.np.random.set_state(numpy_rng)
-        except BaseException as error:
-            if primary is None: raise
-            primary.secondary_observation_restore_error = str(error)[:2048]
+        restore_state_callbacks([
+            ("python_rng", lambda: random.setstate(python_rng)),
+            ("numpy_rng", lambda: profile.np.random.set_state(numpy_rng)),
+        ], primary=primary)
 
 
 def training_loop(*, model, critic, train, validation, order, configuration, package_binding,
@@ -98,7 +102,7 @@ def training_loop(*, model, critic, train, validation, order, configuration, pac
     checkpoint.exact_binding(plan["modelBinding"])
     checkpoint.exact_binding(plan["datasetManifest"])
     require(tuple(order) == tuple(model.condition_channel_order), "lifecycle condition order differs")
-    shared._validate_samples(train, validation)
+    validate_training_samples(train, validation)
     pair_runner = pair_runner or profile.perform_pair
     validation_runner = validation_runner or validation_epoch
     checkpoint_encoder = checkpoint_encoder or checkpoint.encode
@@ -107,7 +111,7 @@ def training_loop(*, model, critic, train, validation, order, configuration, pac
     counts = {"generator": 0, "discriminator": 0}
     records = []; epoch_observations = []; selected = None; completed_epochs = 0
     optimizer = configuration["optimizer"]
-    require(optimizer == shared.v24.core.TRAINING["optimizer"], "optimizer formula differs")
+    require(optimizer == core.TRAINING["optimizer"], "optimizer formula differs")
     args = dict(lr=.0001, betas=(.9, .999), eps=1e-8, weight_decay=.01, foreach=False, fused=False)
     optimizer_factory = optimizer_factory or torch.optim.AdamW
     current = position = None

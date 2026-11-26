@@ -31,7 +31,6 @@ const files = {
   ),
   pageStructure: path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md"),
   directoryStructure: path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md"),
-  executionTable: path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt"),
 }
 
 const expansionBatches = [
@@ -190,6 +189,10 @@ const texts = Object.fromEntries(
     return [key, fs.readFileSync(file, "utf8")]
   }),
 )
+texts.patternCatalog += ["ziwei-pattern-types.ts", "ziwei-pattern-definitions.ts", "ziwei-pattern-matcher.ts"]
+  .map((name) => fs.readFileSync(path.join(path.dirname(files.patternCatalog), name), "utf8"))
+  .join("\n")
+
 
 for (const marker of forbiddenCatalogMarkers) {
   if (texts.patternCatalog.includes(marker)) {
@@ -209,8 +212,6 @@ if (duplicateIds.length > 0) {
 }
 
 for (const batch of expansionBatches) {
-  requireIncludes(texts.executionTable, `| ${batch.row} | P14 | ${batch.title}`, "EXECUTION_TABLE.md")
-
   for (const id of batch.requiredIds) {
     requireIncludes(texts.patternCatalog, `id: "${id}"`, "ziwei-pattern-catalog.ts")
     requireIncludes(texts.patternOverviewCheck, id, "check-pattern-overview-panel.mjs")
@@ -222,25 +223,10 @@ for (const batch of expansionBatches) {
   }
 }
 
-const pageMarkers = [
-  "扩库批次一",
-  "扩库批次二",
-  "扩库批次三",
-  "扩库批次四",
-  "扩库批次五",
-  "不能用“至少 N 项”冒充必含化忌条件",
-  "check-pattern-expansion-consistency.mjs",
-]
-
-for (const marker of pageMarkers) {
+for (const marker of ["页面只读取正式结构化数据与命中结果", "不重新计算规则", "格局面板只显示盘中命中的结果"]) {
   requireIncludes(texts.pageStructure, marker, "PAGE_ACCEPTANCE.md")
 }
-
-const directoryMarkers = ["check-pattern-expansion-consistency.mjs"]
-
-for (const marker of directoryMarkers) {
-  requireIncludes(texts.directoryStructure, marker, "DIRECTORY_STRUCTURE.md")
-}
+requireIncludes(texts.directoryStructure, "黄金样本、校准和机器数据", "DIRECTORY_STRUCTURE.md")
 
 const consistencyMarkers = [
   "catalog-match-count",
@@ -253,11 +239,5 @@ const consistencyMarkers = [
 for (const marker of consistencyMarkers) {
   requireIncludes(texts.patternConsistency, marker, "ziwei-pattern-consistency.ts")
 }
-
-requireIncludes(
-  texts.executionTable,
-  "| 92 | P14 | 格局扩库一致性二次校准",
-  "EXECUTION_TABLE.md",
-)
 
 console.log("[check-pattern-expansion-consistency] ok")

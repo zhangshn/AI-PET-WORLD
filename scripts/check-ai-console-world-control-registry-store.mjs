@@ -1,6 +1,7 @@
+import { stageAiConsoleControlModules } from "./lib/stage-ai-console-control-modules.mjs"
 import { readAiConsoleControlSource } from "./lib/ai-console-control-source-reader.mjs"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -9,6 +10,7 @@ import { DatabaseSync } from "node:sqlite"
 const projectRoot = process.cwd()
 const sourceRoot = path.join(projectRoot, "src", "server", "ai-console-control")
 const storeSourcePath = path.join(sourceRoot, "world-control-registry-store.ts")
+const contractSourcePath = path.join(sourceRoot, "world-control-contract.ts")
 const serviceSourcePath = path.join(sourceRoot, "world-control-command-service.ts")
 const projectionSourcePath = path.join(projectRoot, "src", "server", "ai-console", "runtime-projection.ts")
 const routeSourcePath = path.join(projectRoot, "src", "app", "api", "ai-console", "control", "world", "route.ts")
@@ -17,11 +19,11 @@ const schemaPath = path.join(projectRoot, "data", "ai-console", "schemas", "ai-c
 const storePath = path.join(projectRoot, ".runtime", "ai-console", "runtime", "world-control-registry-v1.sqlite")
 const failures = []
 
-for (const sourcePath of [storeSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, controlSurfacePath, schemaPath]) {
+for (const sourcePath of [storeSourcePath, contractSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, controlSurfacePath, schemaPath]) {
   if (!existsSync(sourcePath)) failures.push(`missing_file:${path.relative(projectRoot, sourcePath)}`)
 }
 if (failures.length === 0) {
-  const productSource = [storeSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, controlSurfacePath].map((sourcePath) => sourcePath === controlSurfacePath ? readAiConsoleControlSource(sourcePath) : readFileSync(sourcePath, "utf8")).join("\n")
+  const productSource = [storeSourcePath, contractSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, controlSurfacePath].map((sourcePath) => sourcePath === controlSurfacePath ? readAiConsoleControlSource(sourcePath) : readFileSync(sourcePath, "utf8")).join("\n")
   if (/ai-painter-progress|\/api\/ai-painter|world-runtime-store-adapter|data[\\/]world-runtime/u.test(productSource)) failures.push("legacy_source_coupling")
   for (const marker of [
     "new_ai_console_only", "ai_console_world_control_registry_writer_v1", "ai_console_world_control_executor_v1",
@@ -40,14 +42,14 @@ let reviewModule
 let runtimeModule
 let worldModule
 try {
-  for (const file of ["capability-lifecycle-store.ts", "review-adjudication-store.ts"]) {
-    writeFileSync(path.join(moduleRoot, file), readFileSync(path.join(sourceRoot, file), "utf8"), "utf8")
-  }
-  writeFileSync(path.join(moduleRoot, "runtime-release-registry-store.ts"), readFileSync(path.join(sourceRoot, "runtime-release-registry-store.ts"), "utf8")
-    .replace('from "./capability-lifecycle-store"', 'from "./capability-lifecycle-store.ts"')
-    .replace('from "./review-adjudication-store"', 'from "./review-adjudication-store.ts"'), "utf8")
-  writeFileSync(path.join(moduleRoot, "world-control-registry-store.ts"), readFileSync(storeSourcePath, "utf8")
-    .replace('from "./runtime-release-registry-store"', 'from "./runtime-release-registry-store.ts"'), "utf8")
+  stageAiConsoleControlModules(sourceRoot, moduleRoot, [
+    "capability-lifecycle-contract",
+    "capability-lifecycle-store",
+    "review-adjudication-store",
+    "runtime-release-registry-store",
+    "world-control-contract",
+    "world-control-registry-store",
+  ])
   capabilityModule = await import(pathToFileURL(path.join(moduleRoot, "capability-lifecycle-store.ts")).href)
   reviewModule = await import(pathToFileURL(path.join(moduleRoot, "review-adjudication-store.ts")).href)
   runtimeModule = await import(pathToFileURL(path.join(moduleRoot, "runtime-release-registry-store.ts")).href)

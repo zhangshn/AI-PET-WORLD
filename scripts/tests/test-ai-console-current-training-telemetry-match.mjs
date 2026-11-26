@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -35,6 +36,80 @@ function loadProjectionModule(name, resolve = require, environment = {}) {
   return loadedModule.exports
 }
 const realProjection = loadProjectionModule('ai-painter-training-progress-projection')
+const trainingSources = loadProjectionModule('ai-painter-training-sources', id => {
+  if (id === '@/server/ai-painter-training-progress-projection') return realProjection
+  if (id === 'node:crypto') return {createHash}
+  if (id === 'node:path') return path
+  throw new Error('unexpected training source dependency: ' + id)
+})
+
+test('each snapshot binds JSON and digest to the same read across replacements and concurrent callers', async () => {
+  const name='request.json', first=Buffer.from('{"version":1}'), second=Buffer.from('{"version":2}')
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
+  let current=first,reads=0
+  const reader=()=>trainingSources.createDashboardEvidenceReader(async()=>{reads++;return current})
+  const before=reader()
+  assert.deepEqual(await before.readJson(name),{version:1})
+  current=second
+  assert.equal(await before.sha256(name),digest(first))
+  const after=reader()
+  assert.deepEqual(await Promise.all([after.sha256(name),after.readJson(name)]),[digest(second),{version:2}])
+  assert.equal(reads,2)
+  current=Buffer.from('{')
+  const malformed=reader()
+  assert.equal(await malformed.readJson(name),null)
+  assert.equal(await malformed.sha256(name),digest(current))
+  assert.equal(await malformed.sha256('preview.png'),digest(current))
+  const unavailable=trainingSources.createDashboardEvidenceReader(async()=>{throw Error('fixture read failed')})
+  assert.deepEqual(await Promise.all([unavailable.readJson(name),unavailable.sha256(name),unavailable.sha256('p.png')]),[null,null,null])
+})
+
+test('formal Stage 0 reads only the registered active Run and leaves terminal decisions to verified bindings', async () => {
+  const capabilityVersion = 'stage4-direct-condition-clean-latent-generator-change-candidate-v1'
+  const runId = 'stage4-direct-clean-latent-stage0-private'
+  const root = '.runtime/ai-painter/stage4-direct-clean-latent-formal-stage0/' + runId
+  const registry = {capabilityVersion, taskId:'compile_direct_condition_clean_latent_stage0', activeExecution:null}
+  const reads = []
+  const state = {schemaVersion:'stage4-direct-clean-latent-stage0-execution-state-v1', status:'running', phase:'training', capabilityVersion, runId}
+  const progress = {schemaVersion:'stage4-direct-clean-latent-stage0-progress-v1', runId, optimizerStep:0}
+  const records = new Map([[root+'/execution-state.json',state],[root+'/training-output/progress.json',progress],
+    [root+'/phase-terminal.json',{runId,status:'direct_clean_latent_stage0_completed'}]])
+  const sources = trainingSources.createDashboardTrainingSources({
+    readJson: async name => {reads.push(name);return records.get(name)??null},
+    hasTrainingOutput: async () => assert.fail('unexpected directory search'), resolveInsideRoot:path.resolve,
+  })
+  const read = () => sources.readActiveDirectCleanLatentStage0Execution({ok:true, registry})
+  assert.equal(await read(),null)
+  registry.activeExecution = {capabilityVersion,runId,packageId:'private-package',lock:{path:root+'/other/execution-lock.json'}}
+  assert.equal(await read(),null)
+  assert.deepEqual(reads,[])
+  registry.activeExecution.lock.path=root+'/execution-lock.json'
+  const current = await read()
+  assert.equal(current.progress.optimizerStep,0)
+  assert.equal(current.terminal,null)
+  assert.equal(reads.includes(root+'/phase-terminal.json'),false)
+  progress.runId='different'
+  assert.equal((await read()).progress,null)
+  state.runId='different'
+  assert.equal(await read(),null)
+})
+
+test('training history locates only the registered terminal run and probes its output directory once',async()=>{
+  const reads=[]
+  const sources=trainingSources.createDashboardTrainingSources({
+    readJson:async()=>assert.fail('unexpected active lookup'),resolveInsideRoot:p=>path.resolve(p),
+    hasTrainingOutput:async p=>{reads.push(p);return true},
+  })
+  const latest={runId:'registered',path:'.runtime/training/previous/terminal.json',evidence:{
+    state:{path:'.runtime/training/registered/state.json'},progress:{path:'.runtime/training/registered/training-output/progress.json'},
+    outside:{path:'../registered/terminal.json'},
+  }}
+  const registry={latestTrainingTerminal:latest}
+  assert.deepEqual(await sources.discoverCurrentTrainingSources({ok:false,registry}),[])
+  const rows=await sources.discoverCurrentTrainingSources({ok:true,registry})
+  assert.deepEqual(rows.map(s=>[s.runId,s.role,s.relativeRoot]),[['registered','latest','.runtime/training']])
+  assert.deepEqual(reads,['.runtime/training/registered/training-output'])
+})
 const {createTrainingStageHistoryReader} = loadProjectionModule('ai-painter-training-stage-history', id => {
   if(id==='node:path')return path
   if(id==='@/server/ai-painter-training-progress-projection')return realProjection
@@ -121,11 +196,56 @@ const activityProjection = loadProjectionModule('ai-painter-training-activity-pr
   if (id === '@/server/ai-painter-training-progress-projection') return realProjection
   if (id === '@/server/ai-painter-live-activity-projection.mjs') return { selectLiveActivityState }
   throw Error(`unexpected projection dependency: ${id}`)
-}, { Date: FixedDate, process: { kill(pid, signal) { assert.equal(signal, 0); if (pid !== 7) throw Error('process absent') } } })
+}, { Date: FixedDate, process: { kill(pid, signal) {
+  assert.equal(signal, 0)
+  if (pid === 7) return true
+  const code = pid === 8 ? 'EPERM' : pid === 9 ? 'EIO' : 'ESRCH'
+  throw Object.assign(new Error(code), { code })
+} } })
 
 function activityInput() {
   return { activeRunId: null, control: { status: 'idle', finishedAt: null }, runtimeStatus: { heartbeat: null, stale: false, staleAfterMs: 60000 }, stages: [], epochTarget: null, localProcesses: [], projectRelativePath: value => value }
 }
+
+test('failed PID queries and unrelated processes cannot establish heartbeat liveness', () => {
+  const input = activityInput()
+  const project = () => activityProjection.projectCurrentExecutionActivity(input)
+  const processRow = pid => ({ pid, parentPid: 7, commandIdentity: 'model_training' })
+  for (const pid of [8, 9]) {
+    input.runtimeStatus.heartbeat = { status: 'training', controllerPid: 7, childPid: pid }
+    for (const observed of [null, [], [processRow(20)]]) {
+      input.localProcesses = observed
+      const result = project()
+      assert.equal(result.lifecycle, 'unknown_or_stale')
+      assert.equal(result.process.childAlive, null)
+      assert.equal(result.localAiProcessActive, null)
+      assert.equal(result.stalled, false)
+    }
+    input.localProcesses = [processRow(20), processRow(pid)]
+    assert.equal(project().lifecycle, 'running')
+    assert.equal(project().process.childAlive, true)
+  }
+  input.localProcesses = []
+  input.runtimeStatus.heartbeat = { status: 'training', controllerPid: 8, childPid: 7 }
+  assert.equal(project().process.controllerAlive, null)
+  assert.equal(project().lifecycle, 'unknown_or_stale')
+  input.runtimeStatus.heartbeat.childPid = 21
+  assert.equal(project().lifecycle, 'stalled')
+  assert.equal(project().process.childAlive, false)
+})
+
+test('a missing process observation cannot establish idle or stall a formal run', () => {
+  const input = { ...activityInput(), localProcesses: null }
+  const unknown = activityProjection.projectCurrentExecutionActivity(input)
+  assert.equal(unknown.lifecycle, 'unknown_or_stale')
+  assert.equal(unknown.localAiProcessActive, null)
+  assert.equal(unknown.progress.runId, null)
+  assert.equal(formalActivity(null, 'training', null, unknown).lifecycle, 'unknown_or_stale')
+  assert.equal(formalActivity(null, 'terminal', { status: 'direct_clean_latent_stage0_completed' }, unknown).lifecycle, 'completed')
+  assert.equal(activityProjection.projectCurrentExecutionActivity(activityInput()).lifecycle, 'idle')
+  input.runtimeStatus.heartbeat = { status: 'training', childPid: 7, controllerPid: 7 }
+  assert.equal(activityProjection.projectCurrentExecutionActivity(input).localAiProcessActive, true)
+})
 
 test('observation ages preserve zero and past values without presenting future time as fresh',()=>{
   for(const [timestamp,expected] of [[null,null],['bad',null],[new Date(fixedNow+1).toISOString(),null],[new Date(fixedNow).toISOString(),0],[new Date(fixedNow-1234).toISOString(),1234]]){
@@ -357,6 +477,7 @@ const currentTrainingCompiled = ts.transpileModule(currentTrainingSource, {
 const currentTrainingModule = { exports: {} }
 const currentTrainingRequire = id => {
   if (id === '@/server/ai-painter-training-progress-projection') return realProjection
+  if (id === '@/server/ai-painter-training-sources') return trainingSources
   if (id.startsWith('@/server/')) return new Proxy({}, { get: () => () => null })
   return require(id)
 }
@@ -386,7 +507,7 @@ test('dashboard public progress exports are the actual pure projection implement
   visit(ast)
 })
 
-function hardwareWithResponses(responses, osStub = null) {
+function hardwareWithResponses(responses, osStub = null, platform = process.platform) {
   const calls = []
   const loaded = loadProjectionModule('ai-painter-training-hardware', id => {
     if (id === '@/server/ai-painter-training-progress-projection') return realProjection
@@ -398,9 +519,26 @@ function hardwareWithResponses(responses, osStub = null) {
       queueMicrotask(() => response instanceof Error ? callback(response) : callback(null, { stdout: response }))
     } }
     return require(id)
-  })
+  }, { process: { platform } })
   return { ...loaded, calls }
 }
+
+test('host process observation distinguishes successful empty enumeration from errors', async () => {
+  const row = { pid: 12, parentPid: 1, name: 'node.exe', commandLine: 'ai-painter-training-controller' }
+  const training = { ...row, pid: 14, name: 'python.exe', commandLine: 'train_ai_assisted' }
+  const reader = hardwareWithResponses(['[]', JSON.stringify([row, training])], null, 'win32')
+  assert.deepEqual(await reader.readRelevantLocalProcesses(), [])
+  assert.deepEqual((await reader.readRelevantLocalProcesses()).map(p => [p.pid, p.commandIdentity]),
+    [[14, 'model_training'], [12, 'training_controller']])
+  assert.match(reader.calls[0].args.at(-1), /Get-CimInstance Win32_Process -ErrorAction Stop/)
+  assert.match(reader.calls[0].args.at(-1), /ConvertTo-Json -InputObject @\(\$rows\)/)
+  for (const response of ['', '{}', '[null]', 'malformed', JSON.stringify([row, { ...row, pid: 1.5 }]), new Error('CIM access denied')]) {
+    assert.equal(await hardwareWithResponses([response], null, 'win32').readRelevantLocalProcesses(), null)
+  }
+  const unsupported = hardwareWithResponses([], null, 'linux')
+  assert.equal(await unsupported.readRelevantLocalProcesses(), null)
+  assert.equal(unsupported.calls.length, 0)
+})
 
 test('hardware observer reads GPU values through bounded hidden commands', async () => {
   const reader = hardwareWithResponses(['Test GPU, 24000, 3200, 20, 42, 1.2\n', '111\n222\n'])

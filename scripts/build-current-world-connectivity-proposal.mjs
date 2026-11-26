@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { formatShanghaiTimestamp } from "./lib/world-timestamps.mjs"
 
 const ROOT = process.cwd()
 const CONTRACT_PATH = path.join(ROOT, "data", "world-samples", "world-connectivity", "world-connectivity-contract-v1.json")
@@ -42,7 +43,7 @@ const proposal = {
   titleZh: "第一版自然家园大世界连接蓝图候选",
   titleEn: "First natural-home large-world connectivity blueprint proposal",
   createdAt,
-  createdAtAsiaShanghai: formatShanghai(createdAt),
+  createdAtAsiaShanghai: formatShanghaiTimestamp(createdAt),
   contractId: contract.contractId,
   contractPath: projectPath(CONTRACT_PATH),
   source: {
@@ -206,19 +207,6 @@ function stablePayload(value) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex")
-}
-
-function formatShanghai(value) {
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(value)).replace(" ", "T") + "+08:00"
 }
 
 function projectPath(value) {

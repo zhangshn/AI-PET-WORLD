@@ -165,7 +165,7 @@ class NativeStage1TrainSource:
         if scripts not in sys.path:
             sys.path.insert(0,scripts)
         from check_stage4_mvp_structured_object_v18_cpu_acceptance import BoundReader
-        from painter_stage4_appearance_regime_probe import derive_regime_record
+        from ai_painter.complete_world.object_appearance_regime_input_cpu import derive_regime_record
         from painter_stage4_decode1_entry_weight_training_profile_v1 import bind_sample_ecology, validate_sample_ecology
         sample=self[index]
         reader=BoundReader(self.root)

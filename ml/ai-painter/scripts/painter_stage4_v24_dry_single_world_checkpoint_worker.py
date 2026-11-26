@@ -35,21 +35,27 @@ for entry in (str(SRC), str(SCRIPTS)):
         sys.path.insert(0, entry)
 
 import painter_stage4_v24_object_head_core_priority_probe as v24  # noqa: E402
-from ai_painter.complete_world.state_restoration import restore_state_callbacks, state_restoration_evidence
+from ai_painter.complete_world.state_restoration import (
+    restore_state_callbacks, state_restoration_evidence,
+    preserve_torch_rng_and_mode as _preserve_rng_and_mode,
+)
 import train_stage4_mvp_structured_object_v18_dry_stage0 as managed_worker  # noqa: E402
 from ai_painter.complete_world.native_rgb_structured_object_objective_cpu_v17 import (  # noqa: E402
     OBJECT_CHANNELS,
     original_object_class_spatial_loss,
 )
 from ai_painter.complete_world.split_training import state_hash as nested_state_hash  # noqa: E402
-
-
-CAPABILITY = "stage4_mvp256_dry_v24_closed_loop_candidate_v1"
-CANDIDATE_SCHEMA = "stage4-mvp256-dry-v24-closed-loop-candidate-v1"
-CANDIDATE_PATH = (
-    "data/ai-painter/system-governance/"
-    "stage4-mvp256-dry-v24-closed-loop-candidate-v1.json"
+from ecology_quality_ranking_v1 import (  # noqa: E402
+    require, _finite_number, ELIGIBLE_EPOCHS, VALIDATION_ROWS,
 )
+
+
+from ai_painter.complete_world.stage4_v24_candidate_contract import (  # noqa: E402
+    CAPABILITY, CANDIDATE_SCHEMA, CANDIDATE_PATH, SUBJECT_ID,
+    RESOURCE_CEILING, SELECTION_CONTRACT, validate_candidate_contract,
+    TRAIN_ROWS, validate_training_samples as _validate_samples,
+)
+
 WORKER_PATH = (
     "ml/ai-painter/scripts/"
     "painter_stage4_v24_dry_single_world_checkpoint_worker.py"
@@ -86,106 +92,9 @@ V24_IDENTITY = {
     "terminalSchema": TERMINAL_SCHEMA,
     "progressSchema": "ai-painter-stage4-mvp256-dry-v24-progress-v1",
 }
-ELIGIBLE_EPOCHS = (24, 36, 48)
-TRAIN_ROWS = 48
-VALIDATION_ROWS = 8
 MAX_EPOCHS = 48
 MAX_STEPS = 2304
 MODEL_SEED = 20260929
-SUBJECT_ID = "ai-cold-start-v7-v7-capacity-slot-189-bamboo-grove-v2"
-RESOURCE_CEILING = {
-    "trainingAttempts": 1,
-    "automaticRetries": 0,
-    "epochs": 48,
-    "generatorOptimizerSteps": 2304,
-    "discriminatorOptimizerSteps": 2304,
-    "maxWallSeconds": 2700,
-    "maxGpuMemoryFraction": 0.7,
-    "maximumTemperatureC": 85,
-    "minimumFreeVramMiB": 2048,
-    "minimumFreeDiskMiB": 2048,
-    "maxOutputMiB": 128,
-    "cpuThreads": 2,
-}
-SELECTION_CONTRACT = {
-    "eligibleEpochs": [24, 36, 48],
-    "validationRowsPerEligibleEpoch": 8,
-    "firstCriterion":
-        "maximum_worst_applicable_object_class_masked_luminance_correlation",
-    "secondCriterion": "minimum_mean_validation_rgb_mae",
-    "thirdCriterion": "earliest_epoch",
-    "allFourNaturalObjectClassesMustHaveValidationCoverage": True,
-    "validationMayUpdateWeights": False,
-    "selectedCheckpointMustReloadExactly": True,
-    "historicalV24CheckpointMayInitializeTraining": False,
-}
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-def _finite_number(value):
-    return type(value) in (int, float) and math.isfinite(value)
-
-
-def validate_candidate_contract(candidate):
-    """Validate the frozen CPU candidate without granting execution."""
-    require(isinstance(candidate, Mapping), "candidate contract missing")
-    require(candidate.get("schemaVersion") == CANDIDATE_SCHEMA
-            and candidate.get("capabilityVersion") == CAPABILITY
-            and candidate.get("status") == "cpu_candidate_not_execution_qualified",
-            "candidate identity or inactive status differs")
-    scope = candidate.get("scope", {})
-    require(scope.get("resolution") == [256, 192]
-            and scope.get("worldCount") == 1
-            and scope.get("subjectSampleId") == SUBJECT_ID
-            and scope.get("subjectSplit") == "validation"
-            and scope.get("waterFactPresent") is False
-            and scope.get("formalStage4Qualification") is False
-            and scope.get("runtimePublication") is False,
-            "single dry-world scope differs")
-    data_use = candidate.get("dataUse", {})
-    require(data_use == {
-        "train": 48, "validation": 8, "challenge": 4, "regression": 4,
-        "weightUpdatesFrom": ["train"],
-        "checkpointSelectionFrom": ["validation"],
-        "challengeAndRegressionContentRead": False,
-        "sourceImageOrSplitMutation": False,
-    }, "candidate split boundary differs")
-    require(candidate.get("executionCeiling") == RESOURCE_CEILING,
-            "candidate resource ceiling differs")
-    require(candidate.get("checkpointSelection") == SELECTION_CONTRACT,
-            "candidate checkpoint-selection rule differs")
-    activation = candidate.get("activation", {})
-    require(activation == {
-        "cpuPreflightAllowed": True,
-        "gpuQualificationAllowed": False,
-        "trainingAllowed": False,
-        "reviewExecutionAllowed": False,
-        "checkpointPromotionAllowed": False,
-        "formalStageAdvancementAllowed": False,
-        "runtimePublicationAllowed": False,
-    }, "inactive candidate activation boundary differs")
-    require(candidate.get("historicalV24")
-            == "diagnostic_predecessor_only_not_parent_checkpoint_or_qualification",
-            "historical V24 boundary differs")
-    bindings = candidate.get("frozenBindings")
-    require(isinstance(bindings, Mapping)
-            and set(bindings) == {"dryScope", "sourcePolicy", "datasetManifest",
-                                  "trainSplit", "validationSplit", "numericReview",
-                                  "detailReview"},
-            "candidate frozen bindings differ")
-    for name, binding in bindings.items():
-        require(isinstance(binding, Mapping) and set(binding) == {"path", "sha256"}
-                and isinstance(binding["path"], str) and binding["path"]
-                and isinstance(binding["sha256"], str)
-                and len(binding["sha256"]) == 64
-                and all(character in "0123456789abcdef"
-                        for character in binding["sha256"]),
-                "invalid frozen binding: " + name)
-    return candidate
 
 
 def load_candidate_contract(path=ROOT / CANDIDATE_PATH):
@@ -449,26 +358,6 @@ def _validate_order(order):
     return tuple(order)
 
 
-@contextmanager
-def _preserve_rng_and_mode(model):
-    torch_state = torch.get_rng_state().clone()
-    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
-    flags = tuple((module, bool(module.training)) for module in model.modules())
-    primary = None
-    try:
-        yield
-    except BaseException as error:
-        primary = error
-        raise
-    finally:
-        callbacks = [("torch_rng", lambda: torch.set_rng_state(torch_state))]
-        if cuda_states is not None:
-            callbacks.append(("cuda_rng", lambda: torch.cuda.set_rng_state_all(cuda_states)))
-        callbacks.extend((f"mode_{index}", lambda module=module, training=training: setattr(module, "training", training))
-                         for index, (module, training) in enumerate(flags))
-        restore_state_callbacks(callbacks, primary=primary)
-
-
 def validation_observation(model, sample, channel_order, *, epoch):
     """Measure one bound validation image without gradients or state changes."""
     require(epoch in ELIGIBLE_EPOCHS, "ineligible validation checkpoint epoch")
@@ -693,22 +582,6 @@ def _preserve_global_rng():
         torch.set_rng_state(state)
         if cuda_states is not None:
             torch.cuda.set_rng_state_all(cuda_states)
-
-
-def _validate_samples(train_samples, validation_samples):
-    require(isinstance(train_samples, Sequence) and len(train_samples) == TRAIN_ROWS
-            and isinstance(validation_samples, Sequence)
-            and len(validation_samples) == VALIDATION_ROWS,
-            "frozen 48 train and 8 validation samples required")
-    for split, samples in (("train", train_samples),
-                           ("validation", validation_samples)):
-        ids = []
-        for sample in samples:
-            require(isinstance(sample, Mapping) and sample.get("split") == split
-                    and isinstance(sample.get("sampleId"), str)
-                    and sample["sampleId"], "cross-split or unidentified sample")
-            ids.append(sample["sampleId"])
-        require(len(set(ids)) == len(ids), "duplicate sample identity: " + split)
 
 
 def _progress_value(consumed, *, actual_epoch, completed_epochs, counts,

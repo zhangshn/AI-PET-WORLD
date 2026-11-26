@@ -1,24 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { createZiweiCheckRequire } from "../lib/ziwei-check-module-loader.mjs"
 import path from "node:path"
-import ts from "typescript"
 
-const require = createRequire(import.meta.url)
+const require = createZiweiCheckRequire(import.meta.url, { reactJsx: true })
 const root = process.cwd()
-
-require.extensions[".ts"] = (module, filename) => {
-  const source = readFileSync(filename, "utf8")
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-      jsx: ts.JsxEmit.ReactJSX
-    }
-  }).outputText
-
-  module._compile(output, filename)
-}
 
 const contractPath = path.join(
   root,
@@ -73,7 +58,7 @@ const starCatalogTablePath = path.join(
   "star-catalog-table.tsx",
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const executionTablePath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
+const algorithmContractPath = path.join(root, "docs", "ziwei", "ALGORITHM_CONTRACTS.md")
 
 function fail(message) {
   console.error(`Ziwei star brightness check failed: ${message}`)
@@ -88,7 +73,7 @@ const requiredFiles = [
   starGroupListPath,
   starCatalogTablePath,
   pageDocPath,
-  executionTablePath,
+  algorithmContractPath,
 ]
 
 requiredFiles.forEach((filePath) => {
@@ -104,7 +89,7 @@ const fullChartEngineText = readFileSync(fullChartEnginePath, "utf8")
 const starGroupListText = readFileSync(starGroupListPath, "utf8")
 const starCatalogTableText = readFileSync(starCatalogTablePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const executionTableText = readFileSync(executionTablePath, "utf8")
+const algorithmContractText = readFileSync(algorithmContractPath, "utf8")
 
 const staticMarkers = [
   [contractText, "ZiweiStarBrightnessLevel"],
@@ -130,8 +115,8 @@ const staticMarkers = [
   [starCatalogTableText, "庙旺"],
   [starCatalogTableText, "不参与"],
   [pageDocText, "庙旺落陷"],
-  [executionTableText, "星曜庙旺落陷字段与主星亮度表"],
-  [executionTableText, "辅曜煞曜庙旺落陷分表"],
+  [algorithmContractText, "project.brightness-table"],
+  [algorithmContractText, "四化自身不分庙旺，庙旺落陷看目标星和目标宫"],
 ]
 
 staticMarkers.forEach(([text, marker]) => {

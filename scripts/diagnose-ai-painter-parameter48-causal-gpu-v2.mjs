@@ -1,3 +1,6 @@
+import {environment,emptyRegistry,gpuObservation,processIdentity,publishDiagnosticRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {createDiagnosticEvidenceOutput} from "./lib/owned-diagnostic-output.mjs";
+import {createDiagnosticAccounting,directoryBytes} from "./lib/owned-diagnostic-accounting.mjs";
 // One authenticated zero-update diagnostic; no training, repair or retry.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -6,8 +9,8 @@ import path from "node:path";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {createReader} from "./lib/ai-painter-stage4-dataset-audit.mjs";
-import {runParameter60OwnedWorker,validateParameter60NativeProof} from "./lib/ai-painter-parameter60-owned-worker-v1.mjs";
-import {readCurrentExecutionRegistry, prepareCurrentExecutionRegistryAdvance, finalizePreparedCurrentExecutionRegistryAdvance} from "../src/server/ai-painter-current-execution-registry.mjs";
+import {runParameter60OwnedWorker,proofPassed,validateWorkerTerminal} from "./lib/ai-painter-parameter60-owned-worker-v1.mjs";
+import {readCurrentExecutionRegistry} from "../src/server/ai-painter-current-execution-registry.mjs";
 
 const SELF=fileURLToPath(import.meta.url);
 const ROOT=path.resolve(path.dirname(SELF),"..");
@@ -85,81 +88,15 @@ export function byteBinding(binding){
   assert(binding&&typeof binding.path==="string"&&/^[a-f0-9]{64}$/.test(binding.sha256),"byte binding required");
   return {path:binding.path,sha256:binding.sha256};
 }
-export function directoryBytes(absolute){
-  let bytes=0;
-  for(const row of fs.readdirSync(absolute,{withFileTypes:true})){
-    const file=path.join(absolute,row.name),st=fs.lstatSync(file);
-    assert(!st.isSymbolicLink(),"private diagnostic output link refused");
-    if(st.isDirectory())bytes+=directoryBytes(file);
-    else{assert(st.isFile(),"unknown diagnostic output kind");bytes+=st.size;}
-  }
-  return bytes;
-}
+
 export function createOwnedAccounting(root,absolute,policy){
-  let scope=null;
-  const registryTransactions=new Set();
-  const registryRoot=path.resolve(root,".runtime/ai-painter/current-execution-registry");
-  const registryShared=["registry.sqlite","registry.sqlite-journal","registry.sqlite-wal","events.jsonl","writer.claim.json"];
-  const fileBytes=file=>{if(!fs.existsSync(file))return 0;const st=fs.lstatSync(file);assert(st.isFile()&&!st.isSymbolicLink());return st.size;};
-  const registryBaseline=new Map(registryShared.map(name=>[name,fileBytes(path.join(registryRoot,name))]));
-  const guardRoot=path.resolve(root,".runtime/ai-painter/owned-worker-guards");
-  const observe=value=>{
-    const id=value.guardRecord?.identity;
-    assert(/^[a-f0-9-]{36}$/.test(id),"actual invocation guard identity required");
-    assert.equal(path.resolve(value.nativeBuildDirectory),path.join(guardRoot,id+"-native"));
-    for(const [key,suffix] of [["startedEvidence","-started.json"],["terminalEvidence","-terminal.json"],["terminalPath","-guard-terminal.json"]])
-      assert.equal(path.resolve(value.guard[key]),path.join(guardRoot,id+suffix));
-    scope=value;
-  };
-  const measure=(streamBytes=null)=>{
-    let nativeBytes=0;
-    if(scope){
-      nativeBytes+=directoryBytes(scope.nativeBuildDirectory);
-      for(const file of [scope.guard.startedEvidence,scope.guard.terminalEvidence,scope.guard.terminalPath]){
-        if(fs.existsSync(file)){const st=fs.lstatSync(file);assert(st.isFile()&&!st.isSymbolicLink());nativeBytes+=st.size;}
-      }
-    }
-    if(streamBytes===null){const live=scope?.getStreamBytes?.()??{stdout:0,stderr:0};streamBytes=live.stdout+live.stderr;}
-    assert(Number.isSafeInteger(streamBytes)&&streamBytes>=0&&streamBytes<=policy.resources.maxStreamBytes);
-    const diagnosticBytes=directoryBytes(absolute);
-    const sharedNames=path.basename(absolute).startsWith("parameter48-cpu-current-")
-      ?["cpu-preparation-attempt-v1.json","current-cpu-acceptance.json"]:["attempt-v1.json"];
-    const phaseSharedBytes=sharedNames.reduce((n,name)=>n+fileBytes(path.join(root,policy.outputRoot,name)),0);
-    let registryBytes=0;for(const logical of registryTransactions)registryBytes+=directoryBytes(path.join(root,logical));
-    for(const name of registryShared)registryBytes+=Math.max(0,fileBytes(path.join(registryRoot,name))-registryBaseline.get(name));
-    return {diagnosticBytes,nativeBytes,registryBytes,phaseSharedBytes,streamBytes,totalBytes:diagnosticBytes+nativeBytes+registryBytes+phaseSharedBytes+streamBytes};
-  };
-  let closingFailure=false,atomicCopyBytes=0;
-  const requireBudget=(streamBytes=null)=>{
-    const value=measure(streamBytes);
-    value.atomicCopyBytes=atomicCopyBytes;value.totalBytes+=atomicCopyBytes;
-    assert(value.totalBytes<=policy.resources.maxOutputBytes-(closingFailure?0:RESERVE),"diagnostic complete output quota exceeded");
-    return value;
-  };
-  const observeRegistryTransaction=logical=>{
-    assert(/^\.runtime\/ai-painter\/current-execution-registry\/transactions\/current-execution-registry-advance-[a-zA-Z0-9-]+$/.test(logical),"actual prepared registry transaction required");
-    registryTransactions.add(logical);
-  };
-  return {observe,measure:()=>{const value=measure();return {...value,atomicCopyBytes,totalBytes:value.totalBytes+atomicCopyBytes};},
-    requireBudget,observeRegistryTransaction,maximum:policy.resources.maxOutputBytes,
-    beginFailureClosure(){closingFailure=true;},
-    beforeAtomicWrite(_logical,bytes){assert(Number.isSafeInteger(bytes)&&bytes>=0);const current=requireBudget();
-      assert(current.totalBytes+bytes<=policy.resources.maxOutputBytes-(closingFailure?0:RESERVE),"registry atomic copy exceeds total quota");atomicCopyBytes+=bytes;}};
+  return createDiagnosticAccounting({directoryBytes,phaseSharedNames:absolute=>path.basename(absolute).startsWith("parameter48-cpu-current-")
+    ?["cpu-preparation-attempt-v1.json","current-cpu-acceptance.json"]:["attempt-v1.json"]})(root,absolute,policy);
 }
 async function publishRegistry(options,accounting){
-  requireDeadline(options.deadlineUnixMs);
-  const prepared=await prepareCurrentExecutionRegistryAdvance(options);
-  accounting.observeRegistryTransaction(prepared.transactionRoot);accounting.requireBudget();
-  requireDeadline(options.deadlineUnixMs);
-  const result=await finalizePreparedCurrentExecutionRegistryAdvance({projectRoot:options.projectRoot,
-    transactionId:prepared.transactionId,deadlineUnixMs:options.deadlineUnixMs,beforeAtomicWrite:accounting.beforeAtomicWrite});
-  requireDeadline(options.deadlineUnixMs);return result;
+  return publishDiagnosticRegistry(options,accounting,requireDeadline);
 }
-function environment(root,cpu){
-  return {...process.env,CUDA_VISIBLE_DEVICES:cpu?"":"0",PYTHONDONTWRITEBYTECODE:"1",PYTHONNOUSERSITE:"1",
-    PYTHONPATH:[path.join(root,"ml/ai-painter/src"),path.join(root,"ml/ai-painter/scripts")].join(path.delimiter),
-    OMP_NUM_THREADS:"2",MKL_NUM_THREADS:"2",OPENBLAS_NUM_THREADS:"2"};
-}
+
 export function frozenInactiveFunctions(logical,bytes,expected){
   const source="ml/ai-painter/src/ai_painter/complete_world/object_appearance_regime_detail_weight_precision.py";
   const sha="1a5468eb982e786c819861740fdd2921ef4873cebe2145c9d6e27507f70dafa9";
@@ -291,60 +228,11 @@ export function makeOutput(root,prefix,policy){
   const runId=prefix+"-"+crypto.randomUUID(),logical=policy.outputRoot+"/"+runId,absolute=path.join(root,logical);
   fs.mkdirSync(path.dirname(absolute),{recursive:true});fs.mkdirSync(absolute);
   assert.equal(fs.realpathSync(absolute),path.join(fs.realpathSync(path.join(root,".runtime")),"ai-painter","parameter48-causal-gpu-diagnostics-v2",runId));
-  let completeAccounting=null;
-  const put=(name,value,{failure=false,replace=false}={})=>{
-    assert(/^[a-z-]+\.json$/.test(name),"private evidence name");
-    const bytes=Buffer.from(JSON.stringify(value,null,2)+"\n");
-    const previousBytes=completeAccounting?completeAccounting.measure().totalBytes:directoryBytes(absolute);
-    const maximum=completeAccounting?.maximum??policy.resources.maxOutputBytes;
-    assert(previousBytes+bytes.length<=maximum-(failure?0:RESERVE),"diagnostic complete evidence limit");
-    const file=path.join(absolute,name);
-    if(replace){const tmp=file+"."+crypto.randomUUID()+".tmp";fs.writeFileSync(tmp,bytes,{flag:"wx"});fs.renameSync(tmp,file);}
-    else fs.writeFileSync(file,bytes,{flag:"wx"});
-    return {path:logical+"/"+name,sha256:digest(bytes),bytes:bytes.length};
-  };
-  return {runId,logical,absolute,put,setAccounting(value){completeAccounting=value;}};
+  const {put,setAccounting}=createDiagnosticEvidenceOutput({absolute,logical,policy,directoryBytes,digest,RESERVE});
+  return {runId,logical,absolute,put,setAccounting};
 }
-export function proofPassed(receipt){
-  assert.equal(receipt?.cleanupConfirmed,true,"live managed cleanup required");
-  assert.equal(receipt.guardReleaseConfirmed,true,"guard release must follow confirmed cleanup");
-  assert.equal(receipt.ownerClosed,true,"owner closure required");
-  assert.equal(receipt.emptyJob,true,"empty Job must derive from live process count");
-  const observation={ownerClosed:receipt.ownerClosed,ownerExitCode:receipt.ownerExitCode,ownerSignal:receipt.ownerSignal,
-    stdoutClosed:receipt.ownerPipeEOF?.stdout,stderrClosed:receipt.ownerPipeEOF?.stderr,protocolError:receipt.protocolError,ownerError:receipt.ownerError,
-    forced:receipt.termination!==null,ownerPid:receipt.ownerIdentity.pid,bindingBase64:receipt.proof?.bindingBase64,
-    stdoutBytes:receipt.streamBytes.stdout,stderrBytes:receipt.streamBytes.stderr,maxBuffer:8388608};
-  assert.equal(validateParameter60NativeProof(receipt.proof,observation).valid,true,"complete native identity and closure proof required");
-}
-export function validateWorkerTerminal(value,cpu){
-  assert(value&&typeof value==="object","worker result required");
-  assert.equal(value.trainingAllowed,false);assert.equal(value.stage4Qualified,false);
-  assert.equal(value.historicalReplayAllowed,false);
-  assert.equal(value.counts.optimizerConstruction,0);
-  assert.equal(value.counts.optimizerUpdates,0);
-  assert.equal(value.counts.discriminatorAutograd,0);
-  for(const key of ["generatorForwards","generatorAutogradAttempts","generatorAutogradCompleted"])
-    assert(Number.isSafeInteger(value.counts[key])&&value.counts[key]>=0,"invalid observed count: "+key);
-  assert(value.counts.generatorAutogradCompleted<=value.counts.generatorAutogradAttempts);
-  if(cpu){assert.equal(value.status,"cpu_preflight_passed_not_gpu_or_root_cause");
-    assert.equal(value.counts.generatorForwards,0);assert.equal(value.counts.generatorAutogradAttempts,0);assert.equal(value.counts.cudaCalls,0);}
-  else {
-    assert(["diagnostic_target_evidence_complete","diagnostic_not_reproduced","diagnostic_failed_closed"].includes(value.status));
-    assert(value.counts.generatorForwards<=1&&value.counts.generatorAutogradAttempts<=5&&value.counts.generatorAutogradCompleted<=5);
-    assert((value.counts.localFp64WeightVjp??0)<=5);
-    assert(Number.isSafeInteger(value.counts.localFp64WeightVjp??0)&&(value.counts.localFp64WeightVjp??0)>=0);
-    if(value.status==="diagnostic_not_reproduced")assert.equal(value.counts.localFp64WeightVjp??0,0);
-    if(value.status!=="diagnostic_failed_closed"){
-      assert.equal(value.counts.generatorForwards,1);assert.equal(value.counts.generatorAutogradCompleted,5);
-      assert.equal(value.counts.generatorAutogradAttempts,5);
-    }
-    if(value.status==="diagnostic_target_evidence_complete")assert.equal(value.counts.localFp64WeightVjp,5);
-    if(Object.hasOwn(value.counts,"localFp64WeightVjpAttempts")){
-      assert(Number.isSafeInteger(value.counts.localFp64WeightVjpAttempts)&&value.counts.localFp64WeightVjpAttempts<=5
-        &&value.counts.localFp64WeightVjpAttempts>=(value.counts.localFp64WeightVjp??0));
-    }
-  }
-}
+export {proofPassed};
+export {validateWorkerTerminal};
 function failureRecord(error,context,result){
   const {put,runId}=context;
   try{return put("failure.json",{schemaVersion:"parameter48-causal-diagnostic-terminal-v2",runId,
@@ -359,12 +247,7 @@ function boundedFailureStream(raw){
   if(raw==null)return null;const bytes=Buffer.from(String(raw));
   return {text:bytes.subarray(0,16384).toString("utf8"),originalBytes:bytes.length,truncated:bytes.length>16384};
 }
-async function emptyRegistry(root,deadlineUnixMs){
-  const value=await readCurrentExecutionRegistry(root,{deadlineUnixMs});
-  assert(value.ok,"verified registry required: "+value.errorCode);assert.equal(value.registry.activeExecution,null,"active execution refused");
-  assert(!fs.existsSync(path.join(root,".runtime/ai-painter/owned-worker-guards/active.json")),"existing guard refused; no cleanup inferred");
-  return value;
-}
+
 export async function runCpuPreflight(root=ROOT,policyBinding=POLICY){
   bindPolicy(policyBinding);
   const cpuClaim=path.join(root,".runtime/ai-painter/parameter48-causal-gpu-diagnostics-v2/cpu-preparation-attempt-v1.json");
@@ -438,19 +321,8 @@ export function currentCpuAcceptance(root,bound){
   assert.deepEqual(liveRecord.proof,proof);assert.equal(liveRecord.liveOwnerCleanupConfirmed,true);
   validateWorkerTerminal(value.worker,true);proofPassed(value.ownedReceipt);return pointer;
 }
-function gpuObservation(){
-  const value=execFileSync("nvidia-smi",["--query-gpu=index,uuid,memory.total,memory.free,temperature.gpu","--format=csv,noheader,nounits"],
-    {encoding:"utf8",windowsHide:true,timeout:2500,maxBuffer:16384}).trim().split(/\r?\n/).find(v=>v.trim().startsWith("0,"));
-  assert(value,"GPU0 observation unavailable");
-  const [index,uuid,total,free,temp]=value.split(",").map(v=>v.trim());
-  assert([+index,+total,+free,+temp].every(Number.isFinite),"invalid GPU observation");
-  return {index:+index,uuid,totalMiB:+total,freeMiB:+free,temperatureC:+temp,observedAtUtc:new Date().toISOString()};
-}
-function processIdentity(){
-  const command="$p=Get-CimInstance Win32_Process -Filter 'ProcessId = "+process.pid+"'; $p.CreationDate.ToUniversalTime().ToString('o')";
-  const creation=execFileSync("powershell.exe",["-NoProfile","-Command",command],{encoding:"utf8",windowsHide:true,timeout:3000,maxBuffer:4096}).trim();
-  assert(creation,"supervisor process creation identity missing");return process.pid+":"+creation;
-}
+
+
 export async function runGpuDiagnostic(root=ROOT,policyBinding=POLICY){
   bindPolicy(policyBinding);
   const start=Date.now(),bound=resolvePolicy(root,start+180000),{policy,reader,lineage,python,interpreter}=bound;
@@ -544,3 +416,5 @@ if(process.argv[1]&&path.resolve(process.argv[1])===SELF){
     console.error(JSON.stringify({status:"failed_closed",error:String(e.message),evidence:e.evidence??null,secondaryEvidenceError:e.secondaryEvidenceError??null}));process.exitCode=1;
   });
 }
+
+export {directoryBytes};

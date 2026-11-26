@@ -342,6 +342,46 @@ const exclusiveEvidenceTargets = [
   'scripts/lib/ai-painter-decode1-entry-completion-native-owner-v1.mjs',
 ]
 
+function exclusiveEvidenceSource(file, text = fs.readFileSync(file, 'utf8')) {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  assert.equal(sf.parseDiagnostics.length, 0, `invalid evidence adapter: ${file}`)
+  if (sf.statements.some(node => ts.isFunctionDeclaration(node) && node.name?.text === 'put')) return file
+  const imported = sf.statements.filter(ts.isImportDeclaration).flatMap(node => {
+    const bindings = node.importClause?.namedBindings
+    return bindings && ts.isNamedImports(bindings)
+      ? bindings.elements.filter(item => (item.propertyName?.text ?? item.name.text) === 'createParameter60OwnedWorker')
+        .map(item => ({local: item.name.text, source: node.moduleSpecifier.text})) : []
+  })
+  assert.equal(imported.length, 1, `${file}: explicit shared evidence owner required`)
+  assert.equal(imported[0].source, './ai-painter-parameter60-owned-worker-v1.mjs', `${file}: unexpected evidence owner`)
+  const declaration = sf.statements.filter(ts.isVariableStatement)
+    .flatMap(node => [...node.declarationList.declarations])
+    .find(node => ts.isIdentifier(node.name) && node.name.text === 'runOwnedWorker')
+  assert(declaration && ts.isCallExpression(declaration.initializer), `${file}: worker factory binding required`)
+  assert.equal(declaration.initializer.expression.getText(sf), imported[0].local, `${file}: shared worker factory must be used`)
+  const owner = path.posix.join(path.posix.dirname(file), imported[0].source)
+  const ownerSource = ts.createSourceFile(owner, fs.readFileSync(owner, 'utf8'), ts.ScriptTarget.Latest, true)
+  const factory = ownerSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createParameter60OwnedWorker')
+  assert(factory, `${owner}: worker factory missing`)
+  let usesPut = false
+  const visit = node => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'put') usesPut = true
+    ts.forEachChild(node, visit)
+  }
+  visit(factory)
+  assert(usesPut, `${owner}: worker no longer uses the evidence writer`)
+  return owner
+}
+
+test('shared evidence extraction follows the adapter binding and refuses missing or substituted owners', () => {
+  const file = 'scripts/lib/ai-painter-decode1-entry-qualification-owned-worker-v2.mjs'
+  const text = fs.readFileSync(file, 'utf8')
+  assert.equal(exclusiveEvidenceSource(file, text), 'scripts/lib/ai-painter-parameter60-owned-worker-v1.mjs')
+  assert.throws(() => exclusiveEvidenceSource(file, text.replace('./ai-painter-parameter60-owned-worker-v1.mjs', './unrelated.mjs')), /unexpected evidence owner/)
+  assert.throws(() => exclusiveEvidenceSource(file, text.replace('const runOwnedWorker = createParameter60OwnedWorker(', 'const runOwnedWorker = anotherFactory(')), /shared worker factory must be used/)
+  assert.throws(() => exclusiveEvidenceSource(file, text.replace("import { createParameter60OwnedWorker } from './ai-painter-parameter60-owned-worker-v1.mjs';", '')), /explicit shared evidence owner required/)
+})
+
 function exclusiveEvidenceFixture(file, mode) {
   const calls = [], primary = new Error('original evidence write failure'), cleanup = new Error('evidence close failure')
   const memoryFs = {
@@ -356,7 +396,7 @@ function exclusiveEvidenceFixture(file, mode) {
     assert(fn, `${sourcePath}: ${name}`)
     return fn.getText(sf).replace(/^export\s+/u, '')
   }
-  const source = extract(file, 'put')
+  const source = extract(exclusiveEvidenceSource(file), 'put')
   let shared
   if (source.includes('writeExclusiveEvidence')) {
     shared = new Function('fs', `return (${extract('scripts/lib/exclusive-evidence-write.mjs', 'writeExclusiveEvidence')})`)(memoryFs)

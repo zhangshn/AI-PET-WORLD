@@ -18,7 +18,7 @@ const requiredHeadings = [
   "## 当前盘正统分析流程",
   "## 专题分析输出标准",
   "## 来源与复核标准",
-  "## 本轮收口标准"
+  "## 验收标准"
 ]
 
 const requiredTerms = [

@@ -1,3 +1,4 @@
+import { assert, assertGrid } from "./lib/live-world-grid-check.mjs";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -5,29 +6,12 @@ import path from "node:path";
 const root = process.cwd();
 const worldPath = path.join(root, "data/live-world/world-states/p2-fixed-seed-5x5-world.json");
 
-function fail(message) {
-  throw new Error(message);
-}
-
-function assert(condition, message) {
-  if (!condition) fail(message);
-}
-
 function hashJson(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function chunkKey(chunkX, chunkY) {
   return `${chunkX},${chunkY}`;
-}
-
-function assertGrid(grid, width, height, label) {
-  assert(Array.isArray(grid), `${label} must be an array`);
-  assert(grid.length === height, `${label} height must be ${height}`);
-  for (const [y, row] of grid.entries()) {
-    assert(Array.isArray(row), `${label}[${y}] must be an array`);
-    assert(row.length === width, `${label}[${y}] width must be ${width}`);
-  }
 }
 
 function withoutHash(worldState) {

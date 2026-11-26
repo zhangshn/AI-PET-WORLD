@@ -74,13 +74,13 @@ test('qualification proof versions preserve legacy identity, closure and byte-li
 import fs from 'node:fs'
 import path from 'node:path'
 
-const inspectorVersions=[['ecology-decode1',ecologyDecode1],['failure-capture',failureCapture],['ecology',ecology],['terrain-detail',terrainDetail],['support',support]]
+const inspectorVersions=[['decode1',decode1],['ecology-decode1',ecologyDecode1],['failure-capture',failureCapture],['ecology',ecology],['terrain-detail',terrainDetail],['support',support]]
 test('CPU input inspectors retain independent class identities across versions',()=>{
-  assert.equal(new Set(inspectorVersions.map(([,mod])=>mod.CpuNegativeInputInspector)).size,5)
+  assert.equal(new Set(inspectorVersions.map(([,mod])=>mod.CpuNegativeInputInspector)).size,6)
   for(const chain of [ecologyDecode1Package,failureCapturePackage,ecologyPackage,terrainDetailPackage,supportPackage])
     assert.equal(chain.ROLES.cpuNegativeInputInspector,'scripts/lib/cpu-negative-input-inspector.mjs')
 })
-for(const [version,mod] of inspectorVersions) for(const mode of ['ordinary','links','reappeared','unknown-link','wrong-target','file-removed','file-replaced','independent-instances'])
+for(const [version,mod] of inspectorVersions) for(const mode of ['ordinary','links','reappeared','unknown-link','wrong-target','file-removed','file-replaced','independent-instances','directory-replaced','target-replaced'])
 test(`CPU inspector ${version} retains observation boundaries: ${mode}`,t=>{
   const root=process.cwd(),parent=fs.realpathSync(path.resolve('.runtime')),fixture=fs.mkdtempSync(path.join(parent,'apw-inspector-sharing-'))
   t.after(()=>{
@@ -114,6 +114,13 @@ test(`CPU inspector ${version} retains observation boundaries: ${mode}`,t=>{
   }else if(mode==='wrong-target'){
     const slot=layout.links[0];fs.symlinkSync(physical(layout.links[1].target),physical(slot.path),'junction')
     assert.throws(()=>inspector.scan(),/target differs/)
+  }else if(mode==='directory-replaced'||mode==='target-replaced'){
+    const logical=mode==='target-replaced'?layout.links[0].target:layout.root+'/program-data/hot/runtime'
+    const directory=physical(logical),retired=physical(layout.root+'/retired-directory')
+    assert(directory.startsWith(fixture+path.sep));assert(retired.startsWith(fixture+path.sep))
+    fs.renameSync(directory,retired);fs.mkdirSync(directory)
+    if(mode==='target-replaced')for(const slot of layout.links)fs.symlinkSync(physical(slot.target),physical(slot.path),'junction')
+    assert.throws(()=>inspector.scan(),/identity replaced/)
   }else if(mode==='file-removed'){
     fs.unlinkSync(file);assert.throws(()=>inspector.scan(),/file disappeared/)
   }else{
@@ -125,4 +132,45 @@ test(`CPU inspector ${version} retains observation boundaries: ${mode}`,t=>{
       assert.throws(()=>inspector.scan(),/file identity replaced/)
     }
   }
+})
+
+import {proofPassed as sharedDiagnosticProof} from '../lib/ai-painter-parameter60-owned-worker-v1.mjs'
+import {proofPassed as diagnostic0} from '../diagnose-ai-painter-parameter0-training-causal-gpu-v1.mjs'
+import {proofPassed as diagnostic48v1} from '../diagnose-ai-painter-parameter48-causal-gpu-v1.mjs'
+import {proofPassed as diagnostic48v2} from '../diagnose-ai-painter-parameter48-causal-gpu-v2.mjs'
+import {proofPassed as diagnostic60} from '../diagnose-ai-painter-parameter60-causal-gpu.mjs'
+import {proofPassed as diagnostic88} from '../diagnose-ai-painter-parameter88-causal-gpu-v1.mjs'
+import {proofPassed as diagnostic90} from '../diagnose-ai-painter-parameter90-causal-gpu-v1.mjs'
+
+test('six diagnostic entries retain the same native receipt validation function', () => {
+  for (const check of [diagnostic0, diagnostic48v1, diagnostic48v2, diagnostic60, diagnostic88, diagnostic90]) {
+    assert.equal(check, sharedDiagnosticProof)
+    assert.throws(() => check({cleanupConfirmed: true, guardReleaseConfirmed: true, emptyJob: true, ownerClosed: true}))
+  }
+})
+
+test('diagnostic receipt validation preserves closure checks and exact stream accounting', () => {
+  // A synthetic protocol fixture, never a retained live call or qualification.
+  const proof = {ownerPid: 4321, rootPid: 6789, rootCreationDateUtc: '2026-10-14T08:00:00.000Z', bindingBase64: 'cHJpdmF0ZQ==',
+    assignedBeforeResume: true, killOnJobClose: true, activeProcessesAfterCleanup: 0, totalProcesses: 1, exitCode: 0,
+    stopReason: null, streamClosureVersion: 'bounded-stream-capture-v2', stdoutClosed: true, stderrClosed: true,
+    transportCompleted: true, cleanupError: null, observationError: null, streamCaptureError: null, streamTransportError: null,
+    stdoutBytes: 3, stderrBytes: 2}
+  const receipt = {cleanupConfirmed: true, guardReleaseConfirmed: true, ownerClosed: true, emptyJob: true,
+    ownerExitCode: 0, ownerSignal: null, ownerPipeEOF: {stdout: true, stderr: true}, protocolError: null, ownerError: '',
+    termination: null, ownerIdentity: {pid: 4321}, streamBytes: {stdout: 3, stderr: 2}, proof}
+  const before = structuredClone(receipt)
+  assert.equal(sharedDiagnosticProof(receipt), undefined)
+  assert.deepEqual(receipt, before)
+  for (const field of ['cleanupConfirmed', 'guardReleaseConfirmed', 'ownerClosed', 'emptyJob']) {
+    for (const value of [false, undefined, 1, 'true']) assert.throws(() => sharedDiagnosticProof({...receipt, [field]: value}))
+  }
+  for (const change of [r => {r.ownerPipeEOF.stdout = false}, r => {r.ownerExitCode = 1}, r => {r.ownerIdentity.pid++},
+    r => {r.streamBytes.stderr++}, r => {r.proof.activeProcessesAfterCleanup = 1}, r => {r.proof.cleanupError = 'close failed'},
+    r => {r.protocolError = 'broken frame'}, r => {r.termination = 'forced'},
+    r => {r.streamBytes.stdout = 8388606; r.proof.stdoutBytes = 8388606}]) {
+    const invalid = structuredClone(receipt); change(invalid)
+    assert.throws(() => sharedDiagnosticProof(invalid))
+  }
+  assert.deepEqual(receipt, before)
 })

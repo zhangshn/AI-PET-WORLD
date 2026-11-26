@@ -3,18 +3,14 @@ from __future__ import annotations
 from argparse import ArgumentParser
 import hashlib
 import json
-import math
 from pathlib import Path
 import shutil
 from typing import Any
 
-from PIL import Image, ImageDraw
-
-from ai_painter.runtime_retention import preserve_runtime_dir_before_clear
-
-
-CANVAS_WIDTH = 256
-CANVAS_HEIGHT = 192
+from natural_home_candidate_pack import (
+    average, build_pair_sheet, candidate_pack_output, finalize_candidate_paths,
+    read_json, render_candidate_sheet, round_float, safe_name, write_json,
+)
 
 
 def main() -> int:
@@ -30,58 +26,74 @@ def main() -> int:
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    if args.output_root.exists() and args.force:
-        preserve_runtime_dir_before_clear(args.output_root, "build-natural-home-consensus-candidate-pack")
-        shutil.rmtree(args.output_root)
-    args.output_root.mkdir(parents=True, exist_ok=True)
-
-    reports = [read_json(path) for path in args.quality_report]
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    rejected_sample_ids: set[str] = set()
-    for report_path, report in zip(args.quality_report, reports):
-        for row in [row for row in report.get("rows", []) if isinstance(row, dict)]:
-            sample_id = str(row.get("sampleId", ""))
-            if not sample_id:
-                continue
-            row = {**row, "sourceQualityReport": str(report_path.resolve()), "sourceStageId": report.get("sourceStageId")}
-            if row.get("status") == args.accepted_status and float(row.get("score", 0.0)) >= args.min_score:
-                grouped.setdefault(sample_id, []).append(row)
+    with candidate_pack_output(args.output_root, force=args.force, marker="consensus-candidate-pack.json",
+                               reason="build-natural-home-consensus-candidate-pack") as output_root:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        rejected_sample_ids: set[str] = set()
+        seen_reports = set()
+        for report_path in args.quality_report:
+            report = read_json(report_path)
+            source = report.get("sourceManifest")
+            # The selector publishes both latest.json and selection-report.json
+            # for one source. Historical reports can lack the manifest field.
+            if source:
+                identity = ("manifest", Path(source).resolve())
             else:
-                rejected_sample_ids.add(sample_id)
+                content = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+                identity = ("content", hashlib.sha256(content.encode("ascii")).digest())
+            if identity in seen_reports:
+                raise ValueError(f"duplicate quality report source: {report_path}")
+            seen_reports.add(identity)
+            report_samples = set()
+            for row in [row for row in report.get("rows", []) if isinstance(row, dict)]:
+                sample_id = str(row.get("sampleId", ""))
+                if not sample_id:
+                    continue
+                if sample_id in report_samples:
+                    raise ValueError(f"duplicate sample {sample_id!r} in quality report: {report_path}")
+                report_samples.add(sample_id)
+                row = {**row, "sourceQualityReport": str(report_path.resolve()), "sourceStageId": report.get("sourceStageId")}
+                if row.get("status") == args.accepted_status and float(row.get("score", 0.0)) >= args.min_score:
+                    grouped.setdefault(sample_id, []).append(row)
+                else:
+                    rejected_sample_ids.add(sample_id)
 
-    consensus_rows = [
-        choose_best_row(sample_id, rows)
-        for sample_id, rows in grouped.items()
-        if len(rows) >= args.min_report_count and sample_id not in rejected_sample_ids
-    ]
-    consensus_rows.sort(key=lambda row: (-float(row.get("score", 0.0)), str(row.get("sampleId", ""))))
+        consensus_rows = [
+            choose_best_row(sample_id, rows)
+            for sample_id, rows in grouped.items()
+            if len(rows) >= args.min_report_count and sample_id not in rejected_sample_ids
+        ]
+        consensus_rows.sort(key=lambda row: (-float(row.get("score", 0.0)), str(row.get("sampleId", ""))))
 
-    packed_rows = [copy_consensus_row(row, args.output_root) for row in consensus_rows]
-    contact_sheet = build_contact_sheet(packed_rows, args.output_root / "contact-sheet.png")
-    status = "passed_for_next_stage" if len(packed_rows) >= args.min_safe_rows else "blocked_keep_for_history"
-    manifest = {
-        "schemaVersion": args.schema_version,
-        "status": status,
-        "displayAllowed": False,
-        "canPromoteToWorld": False,
-        "reviewScope": "consensus_hidden_training_candidate_pack_only",
-        "stageId": args.stage_id,
-        "sourceQualityReports": [str(path.resolve()) for path in args.quality_report],
-        "summary": {
-            "safeRowCount": len(packed_rows),
-            "requiredSafeRows": args.min_safe_rows,
-            "minReportCount": args.min_report_count,
-            "minScore": args.min_score,
-            "averageScore": round_float(average([float(row.get("score", 0)) for row in packed_rows])),
-            "bestScore": round_float(max([float(row.get("score", 0)) for row in packed_rows], default=0)),
-            "worstScore": round_float(min([float(row.get("score", 0)) for row in packed_rows], default=0)),
-        },
-        "contactSheet": str(contact_sheet.resolve()),
-        "rows": packed_rows,
-        "note": "V76 consensus candidate pack only. A sample must pass the configured hidden quality reports and score gates before it can become a distillation target. This is not VisualJudge approval and cannot enter /world.",
-    }
-    write_json(args.output_root / "latest.json", manifest)
-    write_json(args.output_root / "consensus-candidate-pack.json", manifest)
+        packed_rows = [copy_consensus_row(row, output_root) for row in consensus_rows]
+        contact_sheet = build_contact_sheet(packed_rows, output_root / "contact-sheet.png")
+        if args.force:
+            finalize_candidate_paths(packed_rows, output_root, args.output_root, write_json)
+            contact_sheet = args.output_root / contact_sheet.name
+        status = "passed_for_next_stage" if len(packed_rows) >= args.min_safe_rows else "blocked_keep_for_history"
+        manifest = {
+            "schemaVersion": args.schema_version,
+            "status": status,
+            "displayAllowed": False,
+            "canPromoteToWorld": False,
+            "reviewScope": "consensus_hidden_training_candidate_pack_only",
+            "stageId": args.stage_id,
+            "sourceQualityReports": [str(path.resolve()) for path in args.quality_report],
+            "summary": {
+                "safeRowCount": len(packed_rows),
+                "requiredSafeRows": args.min_safe_rows,
+                "minReportCount": args.min_report_count,
+                "minScore": args.min_score,
+                "averageScore": round_float(average([float(row.get("score", 0)) for row in packed_rows])),
+                "bestScore": round_float(max([float(row.get("score", 0)) for row in packed_rows], default=0)),
+                "worstScore": round_float(min([float(row.get("score", 0)) for row in packed_rows], default=0)),
+            },
+            "contactSheet": str(contact_sheet.resolve()),
+            "rows": packed_rows,
+            "note": "V76 consensus candidate pack only. A sample must pass the configured hidden quality reports and score gates before it can become a distillation target. This is not VisualJudge approval and cannot enter /world.",
+        }
+        write_json(output_root / "latest.json", manifest)
+        write_json(output_root / "consensus-candidate-pack.json", manifest)
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0
 
@@ -132,56 +144,8 @@ def copy_consensus_row(row: dict[str, Any], output_root: Path) -> dict[str, Any]
     return packed
 
 
-def build_pair_sheet(target_path: Path, generated_path: Path, sample_id: str, output_path: Path) -> None:
-    sheet = Image.new("RGB", (CANVAS_WIDTH * 2 + 24, CANVAS_HEIGHT + 34), "#071510")
-    draw = ImageDraw.Draw(sheet)
-    draw.text((8, 6), sample_id[:62], fill="#dff8e6")
-    with Image.open(target_path) as target, Image.open(generated_path) as generated:
-        sheet.paste(target.convert("RGB"), (8, 34))
-        sheet.paste(generated.convert("RGB"), (CANVAS_WIDTH + 16, 34))
-    sheet.save(output_path)
-
-
 def build_contact_sheet(rows: list[dict[str, Any]], output_path: Path) -> Path:
-    gap = 12
-    label_height = 34
-    columns = 4
-    cell_w = CANVAS_WIDTH
-    cell_h = CANVAS_HEIGHT + label_height
-    rows_count = max(1, math.ceil(len(rows) / columns))
-    sheet = Image.new("RGB", (columns * cell_w + (columns + 1) * gap, rows_count * cell_h + (rows_count + 1) * gap), "#071510")
-    draw = ImageDraw.Draw(sheet)
-    for index, row in enumerate(rows):
-        col = index % columns
-        line = index // columns
-        x = gap + col * (cell_w + gap)
-        y = gap + line * (cell_h + gap)
-        draw.text((x, y), f"{index + 1:02d} {float(row.get('score', 0)):05.1f} consensus", fill="#79f2a6")
-        draw.text((x, y + 15), str(row.get("sampleId", ""))[:36], fill="#dff8e6")
-        with Image.open(str(row["generated"])) as image:
-            sheet.paste(image.convert("RGB"), (x, y + label_height))
-    sheet.save(output_path)
-    return output_path
-
-
-def safe_name(value: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in value)[:160]
-
-
-def average(values: list[float]) -> float:
-    return sum(values) / len(values) if values else 0.0
-
-
-def round_float(value: float) -> float:
-    return round(float(value), 6)
-
-
-def read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_json(path: Path, value: dict[str, Any]) -> None:
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return render_candidate_sheet(rows, output_path, label="consensus")
 
 
 if __name__ == "__main__":

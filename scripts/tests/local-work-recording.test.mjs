@@ -1,3 +1,4 @@
+import { withWorkFileIdentity } from './helpers/work-evidence-file-identity.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -326,10 +327,8 @@ test('bounded mixed package ingestion preserves full evidence while rejecting wr
 })
 
 for(const scenario of ['stable','file-replaced','device-replaced'])test(`work producer exact source identity ${scenario}`,async t=>{
- const f=fixture(),ctx=f.make(),value=input(f,ctx),file=path.join(f.root,value.evidenceReferences[0].logicalPath),original=fs.readFileSync(file),base=9007199254740992n
- const originals={lstatSync:fs.lstatSync,readFileSync:fs.readFileSync};let read=false,result
- const mocks=[t.mock.method(fs,'lstatSync',(p,options)=>{const s=originals.lstatSync(p,options);if(p===file){const ino=base+(read&&scenario==='file-replaced'?1n:0n),dev=7n+(read&&scenario==='device-replaced'?1n:0n);s.ino=options?.bigint?ino:Number(ino);s.dev=options?.bigint?dev:Number(dev)}return s}),t.mock.method(fs,'readFileSync',(p,...args)=>{const bytes=originals.readFileSync(p,...args);if(p===file)read=true;return bytes})]
- try{result=await ctx.recordCodex(value,'codex-controller')}finally{for(const mock of mocks.reverse())mock.mock.restore()}
+ const f=fixture(),ctx=f.make(),value=input(f,ctx),file=path.join(f.root,value.evidenceReferences[0].logicalPath),original=fs.readFileSync(file)
+ const result = await withWorkFileIdentity(t, file, scenario, () => ctx.recordCodex(value,'codex-controller'))
  assert.equal(result.recorded,scenario==='stable',JSON.stringify(result))
  if(scenario==='stable')assert.equal(rows(ctx).length,1)
  else{assert.equal(result.reasonCode,'work_evidence_changed');assert.equal(rows(ctx).length,0)}

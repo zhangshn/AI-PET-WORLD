@@ -33,9 +33,9 @@ class QualityLifecycleTests(unittest.TestCase):
         def validate(model, samples, order, *, epoch):
             selected_epochs.append(epoch)
             metrics = selection(epoch)
-            metrics["applicableImageCounts"] = {role: 8 for role in lifecycle.shared.OBJECT_CHANNELS}
+            metrics["applicableImageCounts"] = {role: 8 for role in lifecycle.OBJECT_CHANNELS}
             return metrics, [{"sampleId": s["sampleId"], "split": "validation", "epoch": epoch,
-                "fullRgbMae": .2, "objectCorrelations": {role: .1 for role in lifecycle.shared.OBJECT_CHANNELS}} for s in samples]
+                "fullRgbMae": .2, "objectCorrelations": {role: .1 for role in lifecycle.OBJECT_CHANNELS}} for s in samples]
         def encode(model, critic, **kwargs):
             return json.dumps({"synthetic": True, "epoch": kwargs["epoch"]}).encode()
         def sink(epoch, value):

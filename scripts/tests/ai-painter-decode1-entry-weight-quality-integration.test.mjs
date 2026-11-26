@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import {DatabaseSync} from 'node:sqlite';
+import {createCpuRegistryFixtureActions, createCpuRegistryFixtureClient} from '../lib/cpu-registry-fixture-keeper.mjs';
 import {spawnSync,spawn} from 'node:child_process';
 import * as registration from '../lib/ai-painter-decode1-entry-weight-quality-registration-v1.mjs';
 import * as candidateChain from '../lib/ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs';
@@ -209,9 +209,8 @@ test('completion control and preparation constants exactly match current machine
 });
 import {validateCpuRegistryFixtureLeaseRequest,primaryErrorBeforeNativeFinalization,boundedNativeFailureMetadata}
   from '../lib/ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs';
-import {CURRENT_EXECUTION_REGISTRY_PATH,initializeCurrentExecutionRegistry,
-  prepareCurrentExecutionRegistryAdvance,finalizePreparedCurrentExecutionRegistryAdvance,readCurrentExecutionRegistry}
-  from '../../src/server/ai-painter-current-execution-registry.mjs';
+import * as registry from '../../src/server/ai-painter-current-execution-registry.mjs';
+const {CURRENT_EXECUTION_REGISTRY_PATH, prepareCurrentExecutionRegistryAdvance, readCurrentExecutionRegistry} = registry;
 
 const digest = raw => crypto.createHash('sha256').update(raw).digest('hex');
 const binding = logical => ({path:logical,sha256:'1'.repeat(64)});
@@ -850,15 +849,10 @@ test('mock invalid stored gate cannot consume execution or dispatch a worker',as
 // process, with the identical request/ready/ack/consumed protocol. Neither mode
 // starts a process or grants native cleanup/production authority.
 let registryContext,managedKeeper=false;
-const componentKeepers=new Map(),actionSequences=new Map();
-function cpuKeeperWrite(logical,value){
-  const entry=fixtureOutputRoot();assert.ok(logical.startsWith(entry+'/'),'keeper output outside CPU budget root');
-  const raw=Buffer.from(JSON.stringify(value)+'\n');assert.ok(raw.length<=8192,'bounded keeper message');
-  checkFixtureBudget(raw.length);const target=inside(process.cwd(),logical);
-  fs.mkdirSync(path.dirname(target),{recursive:true});const fd=fs.openSync(target,'wx');
-  try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  return {path:logical,sha256:digest(raw)};
-}
+const {cpuKeeperWrite, isolatedRegistryRoot, acquireRegistryKeeper, closeComponentKeepers} = createCpuRegistryFixtureClient({
+  inside, fixtureOutputRoot, checkFixtureBudget, fileBinding, readBound, digest, validateCpuRegistryFixtureLeaseRequest,
+  cpuRegistryContext, isManaged: () => managedKeeper,
+});
 function managedCpuRegistryContext(entryRoot,request,declaration,body,current){
   const route=cpuFixtureRoute(entryRoot);
   assert.equal(body.schema,'cpu-negative-input-declaration-v1');
@@ -894,180 +888,21 @@ function cpuRegistryContext(){
   }
   return registryContext;
 }
-function isolatedRegistryRoot(name){
-  assert.ok(['dispatch','finalization','failure'].includes(name));const context=cpuRegistryContext();
-  const logical=context.entryRoot+'/r/'+name,physical=inside(process.cwd(),logical);
-  assert.equal(fs.existsSync(physical),false,'old registry fixture refused');fs.mkdirSync(physical,{recursive:true});
-  // Preserve the established short logical Windows path for SQLite sidecars.
-  return path.resolve(process.cwd(),logical);
-}
-function serveComponentKeeper(root,context,request,requestBinding,readyStat){
-  assert.equal(managedKeeper,false);assert.equal(componentKeepers.has(request.name),false);
-  assert.deepEqual(fs.readdirSync(root),[],'fresh component keeper fixture required');
-  const logical=request.root,registry=logical+'/.runtime/ai-painter/current-execution-registry';
-  const database=registry+'/registry.sqlite',databasePath=path.resolve(root,'.runtime/ai-painter/current-execution-registry/registry.sqlite');
-  if(process.platform==='win32')assert.ok(databasePath.length+12<260,'SQLite sidecar path ceiling');
-  fs.mkdirSync(path.dirname(databasePath),{recursive:true});
-  const connection=new DatabaseSync(databasePath);
-  const slot={connection,root,logical,database,closed:false};componentKeepers.set(request.name,slot);
-  connection.exec('PRAGMA journal_mode = WAL; PRAGMA user_version = 0;');
-  assert.equal(connection.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-  assert.equal(connection.prepare('SELECT COUNT(*) AS count FROM sqlite_schema').get().count,0);
-  assert.equal(connection.isTransaction,false);
-  const expected=[[logical,true],[logical+'/.runtime',true],[logical+'/.runtime/ai-painter',true],[registry,true],
-    [database,false],[database+'-wal',false],[database+'-shm',false]];
-  const identities=expected.map(([p,directory])=>{
-    const stat=fs.lstatSync(inside(process.cwd(),p),{bigint:true});
-    assert.ok(!stat.isSymbolicLink()&&(directory?stat.isDirectory():stat.isFile()));
-    return {path:p,directory,identity:`${stat.dev}:${stat.ino}`};
-  });
-  assert.equal(identities[0].identity,request.rootIdentity);checkFixtureBudget();
-  const acknowledgement=cpuKeeperWrite(context.entryRoot+'/sqlite-keeper-ack-'+request.name+'.json',{
-    schema:'cpu-registry-fixture-keeper-ack-v1',...context,name:request.name,root:logical,rootIdentity:request.rootIdentity,
-    childRequest:requestBinding,readyIdentity:`${readyStat.dev}:${readyStat.ino}`,identities,
-    walActivated:true,emptySchema:true,activeTransaction:false,keeperWritesWhileChildActive:0,nativeAuthorityClaimed:false});
-  const fd=fs.openSync(inside(process.cwd(),context.entryRoot+'/sqlite-keeper-ack-'+request.name+'.ready'),'wx');
-  try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  slot.acknowledgement=acknowledgement;slot.identities=identities;
-}
-async function acquireRegistryKeeper(root){
-  const context=cpuRegistryContext(),logical=path.relative(process.cwd(),root).replaceAll('\\','/'),name=path.basename(root);
-  const stat=fs.lstatSync(root,{bigint:true});assert.ok(stat.isDirectory()&&!stat.isSymbolicLink());
-  const request={schema:'cpu-registry-fixture-keeper-request-v1',...context,name,root:logical,rootIdentity:`${stat.dev}:${stat.ino}`};
-  delete request.entryRoot;validateCpuRegistryFixtureLeaseRequest(context,request);
-  const requestBinding=cpuKeeperWrite(context.entryRoot+'/sqlite-keeper-request-'+name+'.json',request);
-  const readyPath=inside(process.cwd(),context.entryRoot+'/sqlite-keeper-request-'+name+'.ready'),fd=fs.openSync(readyPath,'wx');
-  try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  const readyStat=fs.lstatSync(readyPath,{bigint:true});
-  if(!managedKeeper)serveComponentKeeper(root,context,request,requestBinding,readyStat);
-  const ackReady=inside(process.cwd(),context.entryRoot+'/sqlite-keeper-ack-'+name+'.ready'),deadline=Date.now()+5000;
-  while(!fs.existsSync(ackReady)){
-    assert.ok(Date.now()<deadline,'same-call SQLite keeper acknowledgement deadline');
-    await new Promise(resolve=>setTimeout(resolve,50));
-  }
-  const notify=fs.lstatSync(ackReady,{bigint:true});assert.ok(notify.isFile()&&!notify.isSymbolicLink()&&notify.size===0n);
-  const acknowledgement=fileBinding(process.cwd(),context.entryRoot+'/sqlite-keeper-ack-'+name+'.json');
-  const ack=JSON.parse(readBound(process.cwd(),acknowledgement));assert.equal(ack.schema,'cpu-registry-fixture-keeper-ack-v1');
-  for(const key of ['callIdentity','entryRoot','request','declaration'])assert.deepEqual(ack[key],context[key]);
-  assert.deepEqual(ack.childRequest,requestBinding);assert.equal(ack.name,name);assert.equal(ack.root,logical);
-  assert.equal(ack.rootIdentity,request.rootIdentity);assert.equal(ack.readyIdentity,`${readyStat.dev}:${readyStat.ino}`);
-  assert.equal(ack.walActivated,true);assert.equal(ack.emptySchema,true);assert.equal(ack.activeTransaction,false);
-  assert.equal(ack.keeperWritesWhileChildActive,0);assert.equal(ack.nativeAuthorityClaimed,false);
-  const registry=logical+'/.runtime/ai-painter/current-execution-registry',database=registry+'/registry.sqlite';
-  const expected=[[logical,true],[logical+'/.runtime',true],[logical+'/.runtime/ai-painter',true],[registry,true],
-    [database,false],[database+'-wal',false],[database+'-shm',false]];
-  assert.equal(ack.identities.length,expected.length);
-  for(const [i,[p,directory]]of expected.entries()){
-    const s=fs.lstatSync(inside(process.cwd(),p),{bigint:true}),actual=ack.identities[i];
-    assert.equal(actual.path,p);assert.equal(actual.directory,directory);
-    assert.ok(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile()));assert.equal(actual.identity,`${s.dev}:${s.ino}`);
-  }
-  cpuKeeperWrite(context.entryRoot+'/sqlite-keeper-consumed-'+name+'.json',{
-    schema:'cpu-registry-fixture-keeper-consumed-v1',...context,name,root:logical,rootIdentity:request.rootIdentity,
-    childRequest:requestBinding,acknowledgement,identities:ack.identities,nativeAuthorityClaimed:false});
-}
-function fixtureWrite(root,logical,value){
-  const allowed=fs.realpathSync(inside(process.cwd(),fixtureOutputRoot())),resolved=fs.realpathSync(root);
-  const scope=path.relative(allowed,resolved);assert.ok(scope&&!scope.startsWith('..')&&!path.isAbsolute(scope),'private registry root outside CPU budget');
-  const target=path.resolve(root,logical),relative=path.relative(root,target);
-  assert.ok(relative&&!relative.startsWith('..')&&!path.isAbsolute(relative));fs.mkdirSync(path.dirname(target),{recursive:true});
-  const raw=Buffer.from(JSON.stringify(value)+'\n');checkFixtureBudget(raw.length);
-  if(fs.existsSync(target))assert.deepEqual(fs.readFileSync(target),raw,'fixture evidence cannot be overwritten');
-  else fs.writeFileSync(target,raw,{flag:'wx'});
-  return {path:logical,sha256:digest(raw)};
-}
-async function initializeIsolatedRegistry(root){
-  await acquireRegistryKeeper(root);
-  const candidate=fixtureWrite(root,'fixture/candidate.json',{schemaVersion:'stage4-post-decode-bounded-candidate-v1',status:'cpu_inactive_candidate_planned_not_implemented'});
-  const terminal=fixtureWrite(root,'fixture/planning-terminal.json',{schemaVersion:'stage4-post-decode-failure-bounded-planning-terminal-v1',executionState:'completed',
-    status:'bounded_candidate_planning_completed',planningRunId:'isolated-cpu-plan',nextAction:'cpu-fixture-only',candidate});
-  const capsule=fixtureWrite(root,'fixture/planning-capsule.json',{schemaVersion:'ai-painter-local-task-capsule-v2',latestTerminal:terminal});
-  const latest=fixtureWrite(root,'fixture/formal/phase-terminal.json',{schemaVersion:'stage4-post-decode-object-rgb-stage0-terminal-v1',executionState:'completed',
-    status:'post_decode_object_rgb_stage0_real_visual_failure',runId:'isolated-historical-fixture'});
-  fixtureWrite(root,'fixture/formal/execution-state.json',{status:'fixture_only'});
-  fixtureWrite(root,'fixture/formal/machine-review.json',{status:'fixture_only'});
-  fixtureWrite(root,'fixture/formal/training-output/progress.json',{status:'fixture_only'});
-  const initial=await initializeCurrentExecutionRegistry({projectRoot:root,currentTaskCapsulePath:capsule.path,currentTaskTerminalPath:terminal.path,
-    currentCandidatePath:candidate.path,latestTrainingTerminalPath:latest.path,archivedEvidenceNamespaces:[]});
-  assert.equal(initial.ok,true);checkFixtureBudget();return initial;
-}
+const {fixtureWrite, initializeIsolatedRegistry, registryOptions, publishPrepared, recordRegistryProof,
+  assertDispatchTransition, assertFinalizationTransition} = createCpuRegistryFixtureActions({
+  registry, capabilityVersion: registration.CAPABILITY, acquireRegistryKeeper, fixtureOutputRoot,
+  checkFixtureBudget, inside, digest, isManaged: () => managedKeeper,
+});
 function registryFixtureIdentity(name){
   return {plan:{runId:'sql-'+name+'-run',packageId:'sql-'+name+'-pkg'},
     packageBinding:binding('.runtime/ai-painter/autonomous-closed-loop-packages/sql-'+name+'-pkg/package.json')};
 }
-function registryOptions(root,f,initial,evidence,{state='completed',activeExecution=null}={}){
-  const sequence=(actionSequences.get(root)??0)+1;actionSequences.set(root,sequence);
-  const packageBinding=fixtureWrite(root,f.packageBinding.path,{fixtureKind:'isolated-package-not-production',runId:f.plan.runId});
-  const terminal=fixtureWrite(root,'fixture/action-terminal-'+sequence+'.json',{...evidence,executionPackage:packageBinding});
-  const capsule=fixtureWrite(root,'fixture/action-capsule-'+sequence+'.json',{schemaVersion:'ai-painter-local-task-capsule-v1',integrity:{status:'verified'},
-    evidence:[{...terminal,kind:'actual_action_terminal',sha256Verified:true},{...packageBinding,kind:'isolated_execution_package',sha256Verified:true}]});
-  return {projectRoot:root,capabilityVersion:registration.CAPABILITY,packageId:f.plan.packageId,runId:f.plan.runId,taskId:f.plan.runId,
-    taskKind:'object_support_structure_quality_cpu_fixture',taskGoal:'CPU-only isolated registry contract verification; no production execution.',
-    lifecycleStage:'dry_single_world_256x192',executionState:state,activity:'diagnostic_fixture_terminal',
-    queueStatus:state==='executing'?'running':state==='package_materialized'?'ready':state,
-    nextMachineAction:state==='package_materialized'?f.plan.runId:null,taskCapsulePath:capsule.path,terminalEvidencePath:terminal.path,activeExecution,
-    expectedPreviousRegistryRevision:initial.registry.registryRevision,expectedPreviousRegistrySha256:initial.registrySha256,
-    _testHooks:{currentProcessIdentity:'explicit-isolated-cpu-writer'}};
-}
-async function publishPrepared(options){
-  const prepared=await prepareCurrentExecutionRegistryAdvance(options);assert.equal(prepared.status,'prepared_not_published');
-  const result=await finalizePreparedCurrentExecutionRegistryAdvance({projectRoot:options.projectRoot,transactionId:prepared.transactionId,_testHooks:options._testHooks});
-  assert.equal(result.ok,true);checkFixtureBudget();return result;
-}
-function recordRegistryProof(root,proof,read){
-  const databasePath=path.resolve(root,'.runtime/ai-painter/current-execution-registry/registry.sqlite');
-  const database=new DatabaseSync(databasePath,{readOnly:true});let revision,transaction;
-  try{
-    revision=database.prepare('SELECT * FROM registry_revisions WHERE registry_revision = ?').get(read.registry.registryRevision);
-    assert.equal(revision.current_sha256,read.registrySha256);assert.equal(revision.transaction_id,read.registry.transactionId);
-    transaction=database.prepare('SELECT * FROM registry_transactions WHERE transaction_id = ?').get(read.registry.transactionId);
-    assert.equal(transaction.status,'committed');assert.equal(transaction.current_sha256,read.registrySha256);
-  }finally{database.close();}
-  fixtureWrite(root,'fixture-proof.json',{...proof,fixtureKind:'actual-isolated-registry-IO-and-SHA-not-production',projectRoot:root,
-    publicRegistryCodeMocked:false,readerMocked:false,nativeCalls:0,gpuCalls:0,productionRegistryWrites:0,
-    writerIdentityTestHookUsed:true,realActiveProcessLivenessVerified:false,sqliteRevision:{...revision},sqliteTransaction:{...transaction},
-    externalManagedKeeper:managedKeeper});
-}
 
-test('real CPU registry dispatch keeps completed dispatch evidence and rejects missing active identity',async()=>{
-  const f=registryFixtureIdentity('dispatch'),root=isolatedRegistryRoot('dispatch'),initial=await initializeIsolatedRegistry(root);
-  const dispatch={schema:'object-support-structure-quality-dispatch-completed-v1',status:'diagnostic_dispatched',executionState:'completed',
-    capabilityVersion:registration.CAPABILITY,runId:f.plan.runId,packageId:f.plan.packageId,trainingStarted:false,gpuStarted:false};
-  const before=fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),rejections=[];
-  for(const state of [undefined,'qualification_pending','executing']){
-    const body={...dispatch};if(state===undefined)delete body.executionState;else body.executionState=state;
-    await assert.rejects(prepareCurrentExecutionRegistryAdvance(registryOptions(root,f,initial,body,{state:'package_materialized'})),/advanced_terminal_not_completed/u);
-    rejections.push(state??'missing');assert.deepEqual(fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),before);
-  }
-  await assert.rejects(prepareCurrentExecutionRegistryAdvance(registryOptions(root,f,initial,dispatch,{state:'executing'})),/registry_active_execution_missing/u);
-  assert.deepEqual(fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),before);
-  const accepted=await publishPrepared(registryOptions(root,f,initial,dispatch,{state:'package_materialized'}));
-  const read=await readCurrentExecutionRegistry(root);assert.equal(read.ok,true);assert.equal(read.registry.activeExecution,null);
-  assert.equal(read.registry.executionState,'package_materialized');assert.equal(read.currentTaskTerminal.executionState,'completed');
-  assert.equal(read.currentTaskTerminal.trainingStarted,false);assert.equal(read.currentTaskTerminal.gpuStarted,false);
-  recordRegistryProof(root,{rejections,executingWithoutActiveIdentityRejected:true,acceptedRevision:accepted.registry.registryRevision,
-    readerVerified:read.ok,terminal:read.currentTaskTerminal},read);
-});
+test('real CPU registry dispatch keeps completed dispatch evidence and rejects missing active identity', () =>
+  assertDispatchTransition(isolatedRegistryRoot('dispatch'), registryFixtureIdentity('dispatch')));
 
-test('real CPU registry finalization rejects incomplete state and changed actual terminal bytes',async()=>{
-  const f=registryFixtureIdentity('finalization'),root=isolatedRegistryRoot('finalization'),initial=await initializeIsolatedRegistry(root);
-  const final={schema:'object-support-structure-quality-review-terminal-v1',status:'dry_single_world_review_passed',executionState:'completed',
-    capabilityVersion:registration.CAPABILITY,runId:f.plan.runId,packageId:f.plan.packageId,formalStage4QualificationGranted:false,runtimePublicationGranted:false};
-  const before=fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH));
-  for(const state of [undefined,'executing']){
-    const body={...final};if(state===undefined)delete body.executionState;else body.executionState=state;
-    await assert.rejects(prepareCurrentExecutionRegistryAdvance(registryOptions(root,f,initial,body)),/advanced_terminal_not_completed/u);
-    assert.deepEqual(fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),before);
-  }
-  const tampered=registryOptions(root,f,initial,final);fs.appendFileSync(path.resolve(root,tampered.terminalEvidencePath),' ');
-  await assert.rejects(prepareCurrentExecutionRegistryAdvance(tampered),/current_task_evidence_actual_action_terminal_hash_mismatch/u);
-  assert.deepEqual(fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),before);
-  const accepted=await publishPrepared(registryOptions(root,f,initial,final)),read=await readCurrentExecutionRegistry(root);
-  assert.equal(read.ok,true);assert.equal(read.registry.activeExecution,null);assert.equal(read.currentTaskTerminal.executionState,'completed');
-  for(const flag of ['formalStage4QualificationGranted','runtimePublicationGranted'])assert.equal(read.currentTaskTerminal[flag],false);
-  recordRegistryProof(root,{tamperedActualBytesRejected:true,tamperedTerminalPath:tampered.terminalEvidencePath,
-    acceptedRevision:accepted.registry.registryRevision,readerVerified:read.ok,terminal:read.currentTaskTerminal},read);
-});
+test('real CPU registry finalization rejects incomplete state and changed actual terminal bytes', () =>
+  assertFinalizationTransition(isolatedRegistryRoot('finalization'), registryFixtureIdentity('finalization')));
 
 test('real CPU registry failure preserves the first error and separate partial update counts',async()=>{
   const f=registryFixtureIdentity('failure'),root=isolatedRegistryRoot('failure'),initial=await initializeIsolatedRegistry(root);
@@ -1107,20 +942,7 @@ test('real CPU registry failure preserves the first error and separate partial u
   recordRegistryProof(root,{acceptedRevision:accepted.registry.registryRevision,readerVerified:read.ok,terminal:read.currentTaskTerminal},read);
 });
 
-after(()=>{
-  if(componentKeepers.size===0)return;const observations=[];
-  for(const [name,slot]of componentKeepers){
-    const sidecars=slot.identities.filter(item=>/registry\.sqlite-(wal|shm)$/u.test(item.path)).map(item=>({path:item.path,
-      beforeBytes:fs.statSync(inside(process.cwd(),item.path)).size}));
-    slot.connection.close();slot.closed=true;
-    for(const item of sidecars)item.afterBytes=fs.existsSync(inside(process.cwd(),item.path))?fs.statSync(inside(process.cwd(),item.path)).size:0;
-    observations.push({name,closed:true,sidecars});
-  }
-  cpuKeeperWrite(fixtureOutputRoot()+'/component-keeper-lifecycle.json',{
-    schema:'object-support-structure-quality-isolated-sqlite-keeper-lifecycle-v1',outputRoot:fixtureOutputRoot(),
-    nativeAuthorityClaimed:false,processCleanupQualificationGranted:false,observations});
-  checkFixtureBudget();process.stdout.write('# retained CPU fixture evidence: '+fixtureOutputRoot()+'\n');
-});
+after(closeComponentKeepers);
 
 
 test('worker nonzero exit remains primary when subsequent keeper completeness checks fail',()=>{
@@ -1377,8 +1199,13 @@ test(accountingLabel+' progress and heartbeat keep their existing atomic rescan 
  }
 });
 
-test(accountingLabel+' accounting preserves historical shared IO bytes and regular writer parity',t=>{
+test(accountingLabel+' accounting historical shared IO qualification retains its frozen source identity',()=>{
  assert.equal(digest(fs.readFileSync('scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs')),'a2d71e05d98800d389bd4ed2c8b8c57a6a929f0584b7cacf8340d6819b86969c');
+});
+
+// Historical qualification and current behavior are separate results: a stale
+// source pin must not prevent the ordinary writer regression from running.
+test(accountingLabel+' accounting current regular writer preserves bytes, parity, scope and exclusive creation',t=>{
  const f=entryTimingFixture(t,{capabilityVersion});const value={schema:'private-accounting-fixture',count:12};
  const result=withCandidateOutputBudget({projectRoot:f.projectRoot,roots:[f.logical],maximum:1024,reserveBytes:64},()=>writeCandidateBudgeted(f.projectRoot,f.logical+'/ordinary.json',value));
  assert.deepEqual(fs.readFileSync(inside(f.projectRoot,result.path)),Buffer.from(JSON.stringify(value)+'\n'));

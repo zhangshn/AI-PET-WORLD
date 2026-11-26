@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { normalizeLiveProgress } from "../src/server/ai-painter-training-progress-projection.ts";
 
 const root = process.cwd();
 const trainerPath = path.join(
@@ -20,23 +21,7 @@ const modulePath = path.join(
   "complete_world",
   "live_progress.py",
 );
-const serverPath = path.join(root, "src", "server", "ai-painter-current-training.ts");
-const typesPath = path.join(
-  root,
-  "src",
-  "app",
-  "ai-painter-progress",
-  "_lib",
-  "current-training-dashboard-types.ts",
-);
-const pagePath = path.join(
-  root,
-  "src",
-  "app",
-  "ai-painter-progress",
-  "current-training",
-  "current-training-dashboard.tsx",
-);
+const typesPath = path.join(root, "src", "server", "ai-painter-current-training-types.ts");
 const dictionaryPath = path.join(
   root,
   "data",
@@ -48,14 +33,13 @@ const pythonPath = path.join(root, "ml", "ai-painter", ".venv", "Scripts", "pyth
 
 const trainer = fs.readFileSync(trainerPath, "utf8");
 const liveModule = fs.readFileSync(modulePath, "utf8");
-const server = fs.readFileSync(serverPath, "utf8");
 const types = fs.readFileSync(typesPath, "utf8");
-const page = fs.readFileSync(pagePath, "utf8");
 const dictionary = JSON.parse(fs.readFileSync(dictionaryPath, "utf8"));
 
 assert.ok(fs.existsSync(pythonPath), "project Python runtime is missing");
+const optimizerStepIndex = trainer.indexOf("optimizer.step()");
 assert.ok(
-  trainer.indexOf("optimizer.step()") < trainer.indexOf("on_batch_progress({"),
+  optimizerStepIndex >= 0 && optimizerStepIndex < trainer.indexOf("on_batch_progress({"),
   "Batch progress must be recorded only after the optimizer step succeeds",
 );
 assert.ok(
@@ -86,24 +70,17 @@ assert.ok(
   "progress.json must not be deleted or overwritten in place before replacement",
 );
 
-for (const field of [
+const projectedFields = [
   "batchTarget",
   "optimizerStepTarget",
   "optimizerStepsPerSecond",
   "rollingEpochLoss",
   "etaSeconds",
   "localTrainingTokenCount",
-]) {
+];
+for (const field of projectedFields) {
   assert.ok(types.includes(field), `typed live progress field is missing: ${field}`);
-  assert.ok(server.includes(field), `server live progress projection is missing: ${field}`);
 }
-assert.ok(
-  page.includes("实时Batch") &&
-    page.includes("优化步") &&
-    page.includes("实时速度") &&
-    page.includes("本地计算Token"),
-  "dashboard does not expose the Batch-level live fields",
-);
 for (const code of [
   "liveProgress.phase",
   "liveProgress.epoch",
@@ -163,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="ai-painter-live-progress-check-") as di
     assert stored["progress"]["batch"] == 5
     assert not list(target.parent.glob(".progress.json.*.tmp"))
 
-print(json.dumps({"status": "batch_live_progress_non_training_simulation_passed", "trainingStarted": False}))
+print(json.dumps({"status": "batch_live_progress_non_training_simulation_passed", "trainingStarted": False, "progress": stored["progress"]}))
 `;
 
 const result = spawnSync(pythonPath, ["-B", "-c", pythonCheck], {
@@ -179,6 +156,11 @@ const result = spawnSync(pythonPath, ["-B", "-c", pythonCheck], {
 assert.equal(result.status, 0, result.stderr || result.stdout);
 const simulation = JSON.parse(result.stdout.trim());
 assert.equal(simulation.trainingStarted, false);
+const projected = normalizeLiveProgress(simulation.progress);
+for (const field of projectedFields) {
+  assert.ok(Number.isFinite(simulation.progress[field]), `writer produced no numeric ${field}`);
+  assert.equal(projected[field], simulation.progress[field], `projection changed ${field}`);
+}
 
 const retryCheck = String.raw`
 import json
@@ -450,7 +432,9 @@ console.log(
         temporaryFilesRemaining: 0,
       },
       atomicProgressWrite: true,
-      dashboardProjection: true,
+      serverProgressProjection: { verifiedFields: projectedFields },
+      dashboardProjection: false,
+      dashboardStatus: "not_applicable_retired_interface",
     },
     null,
     2,

@@ -1,10 +1,48 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import test from 'node:test'
 import ts from 'typescript'
+import * as trainingActions from '../../src/server/ai-painter-training-actions.ts'
 
-function fixture({pid=null,probeCode=null,failPhase=null,livePids=[],persistedStates=[]}={}) {
+test('old training output survives missing metadata, an archive collision and a failed move', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'training-archive-test-'))
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()))
+    assert(path.basename(root).startsWith('training-archive-test-'))
+    fs.rmSync(root, { recursive: true })
+  })
+  const output = path.join(root, 'dataset')
+  const bytes = Buffer.from([0, 255, 10, 90])
+  fs.mkdirSync(output)
+  fs.writeFileSync(path.join(output, 'sample'), bytes)
+  const archive = (stamp, overrides = {}, name = 'dataset') =>
+    fixture({ runtimeRoot: root, archiveIo: { ...fs.promises, ...overrides } }).archive(name, stamp)
+  for (const code of ['EIO', 'EACCES']) {
+    const failure = Object.assign(Error(code), { code })
+    await assert.rejects(archive('denied', { lstat: async () => { throw failure } }), err => err === failure)
+    assert.deepEqual(fs.readFileSync(path.join(output, 'sample')), bytes)
+  }
+  const crossDevice = Object.assign(Error('unable to move'), { code: 'EXDEV' })
+  await assert.rejects(archive('retry', { rename: async () => { throw crossDevice } }), err => err === crossDevice)
+  assert.deepEqual(fs.readFileSync(path.join(output, 'sample')), bytes)
+  await archive('retry')
+  const saved = path.join(root, 'training-run-history', 'pre-clear', 'retry-dataset', 'dataset', 'sample')
+  assert.deepEqual(fs.readFileSync(saved), bytes)
+  assert.equal(fs.existsSync(output), false)
+  await archive('missing')
+  fs.mkdirSync(output)
+  fs.writeFileSync(path.join(output, 'sample'), 'second')
+  await assert.rejects(archive('retry'), { code: 'EEXIST' })
+  assert.deepEqual(fs.readFileSync(saved), bytes)
+  assert.equal(fs.readFileSync(path.join(output, 'sample'), 'utf8'), 'second')
+  fs.writeFileSync(path.join(root, 'unexpected'), 'single file')
+  await assert.rejects(archive('invalid', {}, 'unexpected'), /Expected a training output directory/)
+  assert.equal(fs.readFileSync(path.join(root, 'unexpected'), 'utf8'), 'single file')
+})
+
+function fixture({pid=null,probeCode=null,failPhase=null,livePids=[],persistedStates=[],archiveIo={},runtimeRoot='private-runtime'}={}) {
   const trace=[],failure=Object.assign(Error('private '+(probeCode??failPhase)),{code:probeCode??'EIO'})
   let current=pid===null?null:{ino:1,dev:1,pid},nextIno=2,closed=false
   const stat=value=>({...value,isFile:()=>true,isSymbolicLink:()=>false})
@@ -17,12 +55,12 @@ function fixture({pid=null,probeCode=null,failPhase=null,livePids=[],persistedSt
     closeSync:()=>{closed=true;trace.push('close')},
     unlinkSync:()=>{trace.push('unlink');current=null},
   }
-  const fakeProcess={pid:999,kill:(value,signal)=>{assert.equal(signal,0);trace.push(['probe',value]);if(livePids.includes(value))return;if(probeCode)throw failure}}
-  const source=fs.readFileSync('src/server/ai-painter-training-controller.ts','utf8')+'\nexport { acquireTrainingProcessLock as fixtureAcquire, isProcessAlive as fixtureAlive };\n'
+  const fakeProcess={pid:999,cwd:()=>runtimeRoot,kill:(value,signal)=>{assert.equal(signal,0);trace.push(['probe',value]);if(livePids.includes(value))return;if(probeCode)throw failure}}
+  const source=fs.readFileSync('src/server/ai-painter-training-controller.ts','utf8')+'\nexport { acquireTrainingProcessLock as fixtureAcquire, isProcessAlive as fixtureAlive, archivePreviousOutput as fixtureArchive };\n'
   const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,exports={}
-  const resolve=id=>{if(id==='node:path')return path;if(id==='node:fs')return io;if(id==='node:fs/promises')return {};if(id==='node:child_process')return {spawn:()=>{throw Error('must not spawn')}};if(id==='./ai-painter-training-state')return {aiPainterRuntimeRoot:'private-runtime',trainingControlDir:'private-control',readTrainingControlState:async()=>{trace.push('read-state');const state=persistedStates.shift();if(state instanceof Error)throw state;assert(state,'unexpected state read');return state}};if(['./ai-painter-resource-usage','./ai-painter-training-result-archive','./ai-painter-training-world-promotion'].includes(id))return {};throw Error('unexpected dependency '+id)}
+  const resolve=id=>{if(id==='./ai-painter-training-actions')return trainingActions;if(id==='node:path')return path;if(id==='node:fs')return io;if(id==='node:fs/promises')return archiveIo;if(id==='node:child_process')return {spawn:()=>{throw Error('must not spawn')}};if(id==='./ai-painter-training-state')return {aiPainterRuntimeRoot:runtimeRoot,trainingControlLogPath:path.join(runtimeRoot,'control.log'),trainingControlDir:'private-control',readTrainingControlState:async()=>{trace.push('read-state');const state=persistedStates.shift();if(state instanceof Error)throw state;assert(state,'unexpected state read');return state}};if(['./ai-painter-resource-usage','./ai-painter-training-result-archive','./ai-painter-training-world-promotion'].includes(id))return {};throw Error('unexpected dependency '+id)}
   new Function('require','exports','process',output)(resolve,exports,fakeProcess)
-  return {trace,failure,acquire:()=>exports.fixtureAcquire('train'),start:()=>exports.startTrainingAction('train'),get current(){return current},get closed(){return closed},replace(){current={ino:99,dev:1,pid:1234}},alive:exports.fixtureAlive}
+  return {trace,failure,archive:exports.fixtureArchive,acquire:()=>exports.fixtureAcquire('train'),start:()=>exports.startTrainingAction('train'),get current(){return current},get closed(){return closed},replace(){current={ino:99,dev:1,pid:1234}},alive:exports.fixtureAlive}
 }
 
 test('training lock does not mistake permission or unknown probe failures for a dead process',()=>{

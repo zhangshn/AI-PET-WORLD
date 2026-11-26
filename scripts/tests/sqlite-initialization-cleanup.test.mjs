@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
 import vm from 'node:vm'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { DatabaseSync as NativeDatabase } from 'node:sqlite'
+import { readWritableStoreVersion } from '../../src/server/ai-console-control/sqlite-store-version.mjs'
 
 const targets = [
   ['src/server/ai-console/training-history-evidence-index.mjs', 'openIndex'],
@@ -29,10 +32,13 @@ function initializer([file, name], options = {}) {
   class DatabaseSync {
     constructor() { this.closeCalls = 0; instances.push(this) }
     exec(sql) { statements.push(sql); if (fail) throw failure }
-    prepare() { return { get: () => ({ count: 1 }), all: () => [{ name: 'priority' }], run: () => ({ changes: 1 }) } }
+    prepare(sql) {
+      if (sql === 'PRAGMA user_version') return { get: () => ({ user_version: 0 }) }
+      return { get: () => ({ count: 1 }), all: () => [{ name: 'priority' }], run: () => ({ changes: 1 }) }
+    }
     close() { this.closeCalls++; if (options.closeFails) throw cleanup }
   }
-  const context = vm.createContext({ DatabaseSync, path, database: null, catalogPath: 'fixture.sqlite',
+  const context = vm.createContext({ readWritableStoreVersion, DatabaseSync, path, database: null, catalogPath: 'fixture.sqlite',
     HISTORY_INDEX_PATH: 'fixture.sqlite', getStorePath: () => 'fixture.sqlite', getIndexPath: () => 'fixture.sqlite',
     mkdirSync() {}, existsSync: () => true, ensureStorageRoots() {}, upsertStorageMeta() {},
     verifyDatabaseSchema() {}, verifyDatabase() {}, verifyStore() {}, insertInitialMetadata() {} })
@@ -123,3 +129,22 @@ test('catalog close failure evicts the incomplete cached connection before an ex
   assert.equal(f.instances.length, 2)
   assert.equal(f.instances[1].closeCalls, 0)
 })
+
+for (const target of targets.filter(([file]) => file.startsWith('src/server/ai-console-control/'))) {
+  test(path.basename(target[0]) + ': an unsupported schema is refused before writing', t => {
+    const fixture = initializer(target)
+    const directory = fs.mkdtempSync(path.join(tmpdir(), 'console-store-version-'))
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+    const filename = path.join(directory, 'future.sqlite')
+    const database = new NativeDatabase(filename)
+    try {
+      database.exec('PRAGMA journal_mode=WAL; CREATE TABLE future_data(id INTEGER); INSERT INTO future_data VALUES (42); PRAGMA user_version=2')
+    } finally {
+      database.close()
+    }
+    const before = fs.readFileSync(filename)
+    Object.assign(fixture.context, { DatabaseSync: NativeDatabase, getStorePath: () => filename, getIndexPath: () => filename })
+    assert.throws(fixture.invoke, /version_invalid/u)
+    assert.deepEqual(fs.readFileSync(filename), before)
+  })
+}

@@ -68,6 +68,45 @@ test('without frozen exclusions all deferred imports are retained conservatively
   assert.deepEqual(r.excludedLateImports, [])
 })
 
+test('builtin literal imports include keyword and positional child-module dependencies', () => {
+  const r = parse("__import__('package', fromlist=['child'])\n__import__(name='other', fromlist=('sibling',))\n__import__('third', globals(), locals(), ['nested'], 0)\n")
+  assert.deepEqual(r.imports.map(({module, names, level, builtinImport}) => ({module, names, level, builtinImport})), [
+    {module: 'package', names: ['child'], level: 0, builtinImport: true},
+    {module: 'other', names: ['sibling'], level: 0, builtinImport: true},
+    {module: 'third', names: ['nested'], level: 0, builtinImport: true},
+  ])
+})
+
+test('builtin defaults and decorators retain eager scope while frozen bodies remain excluded', () => {
+  const r = parse("@__import__('decorator').wrap\ndef closed(arg=__import__('default')):\n return __import__('body', fromlist=['child'])\n", {excludeScopes: ['closed']})
+  assert.deepEqual(modules(r.imports), ['decorator', 'default'])
+  assert(r.imports.every(row => row.scope === ''))
+  assert.deepEqual(r.excludedLateImports.map(({module, names, scope}) => ({module, names, scope})), [
+    {module: 'body', names: ['child'], scope: 'closed'},
+  ])
+})
+
+test('builtin relative imports preserve level and current-module context', () => {
+  const r = parse("__import__('child', globals(), {}, ['nested'], 1)\n__import__(name='sibling', globals=globals(), level=2)\n")
+  assert.deepEqual(r.imports.map(({module, names, level}) => ({module, names, level})), [
+    {module: 'child', names: ['nested'], level: 1}, {module: 'sibling', names: [], level: 2},
+  ])
+})
+
+test('literal builtin imports with unresolved child or relative arguments fail closed', () => {
+  for (const source of [
+    "__import__('package', fromlist=names)", "__import__('package', fromlist=['*'])",
+    "__import__('package', fromlist=[call()])", "__import__('package', fromlist='child')",
+    "__import__('package', level=depth)", "__import__('package', level=-1)",
+    "__import__('package', level=True)", "__import__('package', **options)",
+    "__import__('package', *options)", "__import__('package', globals=context, level=1)",
+  ]) assert.throws(() => parse(source), /unsupported builtin import arguments/, source)
+})
+
+test('nonliteral builtin targets remain unresolved instead of inventing a dependency', () => {
+  assert.deepEqual(parse('__import__(selected_name)').imports, [])
+})
+
 for (const [name, collect] of [['general', collectGeneral], ['decode', collectDecode]]) {
   test(`${name} collector includes eager and deferred sources without evaluating them`, t => {
     const parent = fs.realpathSync(os.tmpdir()), root = fs.mkdtempSync(path.join(parent, 'eager-import-closure-'))
@@ -79,13 +118,18 @@ for (const [name, collect] of [['general', collectGeneral], ['decode', collectDe
       fs.rmSync(root, {recursive: true})
     })
     const prefix = 'ml/ai-painter/scripts/'
-    for (const [file, source] of Object.entries({'entry.py': "def fn(x=importlib.import_module('eager')):\n import later\n", 'eager.py': '', 'later.py': ''})) {
+    for (const [file, source] of Object.entries({
+      'entry.py': "def fn(x=importlib.import_module('eager')):\n import later\n__import__('packet', fromlist=['child'])\n",
+      'eager.py': '', 'later.py': '',
+      'packet/__init__.py': "__import__('peer', globals(), {}, (), 1)\n",
+      'packet/child.py': '', 'packet/peer.py': '',
+    })) {
       const target = path.join(root, prefix + file)
       fs.mkdirSync(path.dirname(target), {recursive: true})
       fs.writeFileSync(target, source + "\nraise RuntimeError('target must not execute')\n")
     }
     const bind = file => ({path: file, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')})
     const result = collect({root, python, required: {entry: prefix + 'entry.py'}, bind})
-    assert.deepEqual(Object.values(result).map(row => row.path).sort(), ['eager.py', 'entry.py', 'later.py'].map(file => prefix + file))
+    assert.deepEqual(Object.values(result).map(row => row.path).sort(), ['eager.py', 'entry.py', 'later.py', 'packet/__init__.py', 'packet/child.py', 'packet/peer.py'].map(file => prefix + file))
   })
 }

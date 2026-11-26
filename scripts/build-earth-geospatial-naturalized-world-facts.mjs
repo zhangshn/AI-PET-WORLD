@@ -1,7 +1,7 @@
+import { readVerifiedRasterSource, decodeRasterBytes, writeGzipAtomic } from "./lib/earth-raster-evidence.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import {
   appendAiPainterProgramEvent,
   formatShanghai,
@@ -9,8 +9,7 @@ import {
   writeImmutableProgramRun,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs";
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs";
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs";
+import { indexArtifactFile as indexFile } from "./lib/ai-pet-world-storage-catalog.mjs";
 
 const ROOT = process.cwd();
 const CONTRACT_ID =
@@ -117,30 +116,15 @@ try {
   );
   assert(engineeredMaskRecord?.path, "combined engineered mask is missing");
 
-  verifyHash(elevationRecord.outputPath, elevationRecord.outputSha256);
-  verifyHash(
-    worldCoverHumanRemoval.naturalizedLandCoverPath,
-    worldCoverHumanRemoval.naturalizedLandCoverSha256,
-  );
-  verifyHash(
-    worldCoverHumanRemoval.removalMaskPath,
-    worldCoverHumanRemoval.removalMaskSha256,
-  );
-  verifyHash(engineeredMaskRecord.path, engineeredMaskRecord.sha256);
+  const elevationSource = readRasterSource(elevationRecord.outputPath, elevationRecord.outputSha256);
+  const naturalizedLandCoverSource = readRasterSource(worldCoverHumanRemoval.naturalizedLandCoverPath, worldCoverHumanRemoval.naturalizedLandCoverSha256);
+  const worldCoverRemovalMaskSource = readRasterSource(worldCoverHumanRemoval.removalMaskPath, worldCoverHumanRemoval.removalMaskSha256);
+  const engineeredMaskSource = readRasterSource(engineeredMaskRecord.path, engineeredMaskRecord.sha256);
 
-  const elevation = readFloat32Gzip(elevationRecord.outputPath, PIXEL_COUNT);
-  const naturalizedLandCover = readUint8Gzip(
-    worldCoverHumanRemoval.naturalizedLandCoverPath,
-    PIXEL_COUNT,
-  );
-  const worldCoverRemovalMask = readUint8Gzip(
-    worldCoverHumanRemoval.removalMaskPath,
-    PIXEL_COUNT,
-  );
-  const engineeredMask = readUint8Gzip(
-    engineeredMaskRecord.path,
-    PIXEL_COUNT,
-  );
+  const elevation = decodeFloat32(elevationSource, elevationRecord.outputPath, PIXEL_COUNT);
+  const naturalizedLandCover = decodeUint8(naturalizedLandCoverSource, worldCoverHumanRemoval.naturalizedLandCoverPath, PIXEL_COUNT);
+  const worldCoverRemovalMask = decodeUint8(worldCoverRemovalMaskSource, worldCoverHumanRemoval.removalMaskPath, PIXEL_COUNT);
+  const engineeredMask = decodeUint8(engineeredMaskSource, engineeredMaskRecord.path, PIXEL_COUNT);
   const combinedRemovalMask = new Uint8Array(PIXEL_COUNT);
   for (let index = 0; index < PIXEL_COUNT; index += 1) {
     if (worldCoverRemovalMask[index] || engineeredMask[index]) {
@@ -174,8 +158,9 @@ try {
 
   const elevationStats = describeFloat32(elevation);
   const slopeRecord = soilHydrologyManifest.naturalHydrology;
-  verifyHash(slopeRecord.slopePath, slopeRecord.slopeSha256);
-  const slope = readFloat32Gzip(
+  const slopeSource = readRasterSource(slopeRecord.slopePath, slopeRecord.slopeSha256);
+  const slope = decodeFloat32(
+    slopeSource,
     slopeRecord.slopePath,
     slopeRecord.analysisGrid.width * slopeRecord.analysisGrid.height,
   );
@@ -634,34 +619,15 @@ function histogram(values) {
   return result;
 }
 
-function readFloat32Gzip(relativePath, expectedCount) {
-  const bytes = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, relativePath)));
-  assert(
-    bytes.length === expectedCount * Float32Array.BYTES_PER_ELEMENT,
-    `float32 payload mismatch: ${relativePath}`,
-  );
-  return new Float32Array(
-    bytes.buffer,
-    bytes.byteOffset,
-    expectedCount,
-  ).slice();
+function decodeFloat32(source, relativePath, expectedCount) {
+  const bytes = decodeRasterBytes(source, expectedCount * Float32Array.BYTES_PER_ELEMENT, `float32 payload mismatch: ${relativePath}`);
+  return new Float32Array(bytes.buffer, bytes.byteOffset, expectedCount).slice();
 }
 
-function readUint8Gzip(relativePath, expectedCount) {
-  const bytes = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, relativePath)));
-  assert(
-    bytes.length === expectedCount,
-    `uint8 payload mismatch: ${relativePath}`,
-  );
-  return new Uint8Array(bytes);
+function decodeUint8(source, relativePath, expectedCount) {
+  return new Uint8Array(decodeRasterBytes(source, expectedCount, `uint8 payload mismatch: ${relativePath}`));
 }
 
-function writeGzipAtomic(filePath, bytes) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempPath, zlib.gzipSync(bytes, { level: 9 }));
-  fs.renameSync(tempPath, filePath);
-}
 
 function updateRegionContract(manifest, remainingBlockers) {
   const contract = readJson(REGION_CONTRACT_PATH);
@@ -692,27 +658,9 @@ function updateRegionContract(manifest, remainingBlockers) {
   writeJsonAtomic(REGION_CONTRACT_PATH, contract);
 }
 
-function verifyHash(relativePath, expectedHash) {
+function readRasterSource(relativePath, expectedHash) {
   assert(relativePath && expectedHash, "evidence path or hash is missing");
-  const absolutePath = path.join(ROOT, relativePath);
-  assert(fs.existsSync(absolutePath), `evidence missing: ${relativePath}`);
-  assert(
-    sha256File(absolutePath) === expectedHash,
-    `evidence hash mismatch: ${relativePath}`,
-  );
-}
-
-function indexFile(filePath, sourceRunId) {
-  const stats = fs.statSync(filePath);
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId: sourceRunId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(filePath),
-  });
+  return readVerifiedRasterSource(ROOT, relativePath, expectedHash);
 }
 
 function countNonZero(values) {

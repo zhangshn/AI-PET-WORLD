@@ -1,3 +1,4 @@
+import { assertDisjointMeasurementWindows } from "./lib/earth-window-ranking.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -137,7 +138,7 @@ try {
     ),
     "transform fingerprints",
   );
-  assertNoOverlap(plan.assignments);
+  assertDisjointMeasurementWindows(plan.assignments, assert);
 
   const coarseProfile =
     buildMeasurementDerivedCoarseHydrologyProfile({
@@ -404,27 +405,6 @@ function pointBandCentroids(points, bandCount, width) {
   });
 }
 
-function assertNoOverlap(assignments) {
-  for (let left = 0; left < assignments.length; left += 1) {
-    const a = assignments[left].sourcePixelWindow;
-    for (
-      let right = left + 1;
-      right < assignments.length;
-      right += 1
-    ) {
-      const b = assignments[right].sourcePixelWindow;
-      const overlaps =
-        a.left < b.left + b.width &&
-        a.left + a.width > b.left &&
-        a.top < b.top + b.height &&
-        a.top + a.height > b.top;
-      assert(
-        !overlaps,
-        `selected windows overlap: ${assignments[left].slotId} and ${assignments[right].slotId}`,
-      );
-    }
-  }
-}
 
 function noComputeBoundary() {
   return {

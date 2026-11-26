@@ -1,3 +1,4 @@
+import { stageAiConsoleControlModules } from "./lib/stage-ai-console-control-modules.mjs"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -7,6 +8,7 @@ import { DatabaseSync } from "node:sqlite"
 
 const projectRoot = process.cwd()
 const storeSourcePath = path.join(projectRoot, "src", "server", "ai-console-control", "capability-lifecycle-store.ts")
+const contractSourcePath = path.join(path.dirname(storeSourcePath), "capability-lifecycle-contract.ts")
 const serviceSourcePath = path.join(projectRoot, "src", "server", "ai-console-control", "capability-command-service.ts")
 const projectionSourcePath = path.join(projectRoot, "src", "server", "ai-console", "capability-projection.ts")
 const routeSourcePath = path.join(projectRoot, "src", "app", "api", "ai-console", "control", "capabilities", "route.ts")
@@ -14,11 +16,11 @@ const schemaPath = path.join(projectRoot, "data", "ai-console", "schemas", "ai-c
 const storePath = path.join(projectRoot, ".runtime", "ai-console", "capabilities", "capability-lifecycle-v1.sqlite")
 const failures = []
 
-for (const sourcePath of [storeSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, schemaPath]) {
+for (const sourcePath of [storeSourcePath, contractSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath, schemaPath]) {
   if (!existsSync(sourcePath)) failures.push(`missing_file:${path.relative(projectRoot, sourcePath)}`)
 }
 if (failures.length === 0) {
-  const productSource = [storeSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath].map((sourcePath) => readFileSync(sourcePath, "utf8")).join("\n")
+  const productSource = [storeSourcePath, contractSourcePath, serviceSourcePath, projectionSourcePath, routeSourcePath].map((sourcePath) => readFileSync(sourcePath, "utf8")).join("\n")
   if (/ai-painter-progress|\/api\/ai-painter|(?:\.runtime|data)[\\/]ai-painter/u.test(productSource)) failures.push("legacy_source_coupling")
   for (const marker of [
     "new_ai_console_only", "ai_console_capability_lifecycle_writer_v1", "ai_console_capability_lifecycle_executor_v1",
@@ -54,9 +56,13 @@ else {
 
 let dynamicCommandTest = false
 if (failures.length === 0) {
-  const storeModule = await import(pathToFileURL(storeSourcePath).href)
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), "ai-console-capability-lifecycle-check-"))
   try {
+    stageAiConsoleControlModules(path.dirname(storeSourcePath), temporaryRoot, [
+      "capability-lifecycle-contract",
+      "capability-lifecycle-store",
+    ])
+    const storeModule = await import(pathToFileURL(path.join(temporaryRoot, "capability-lifecycle-store.ts")).href)
     process.chdir(temporaryRoot)
     const initialized = storeModule.initializeAiConsoleCapabilityLifecycleStore()
     if (initialized.registryRevision !== 0 || initialized.candidateCount !== 0) failures.push("temporary_store_initial_state_invalid")

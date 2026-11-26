@@ -1,3 +1,7 @@
+import {createQualificationResolver,validateQualificationRequest,observeQualificationGpu} from './lib/owned-diagnostic-host.mjs';
+import {publishQualificationRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {collectQualificationNodeSources,createQualificationSourceReader} from './lib/qualification-source-reader.mjs';
+import { createQualificationProcessIdentity } from './lib/windows-process-identity.mjs';
 import { createQualificationWorkerResultValidator } from './lib/qualification-worker-result.mjs';
 // One immutable qualification package: CPU -> GPU -> stop, never training.
 import assert from 'node:assert/strict';
@@ -5,15 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {createRequire,builtinModules} from 'node:module';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath} from 'node:url';
 import {resolveOwnedStopProjectDirectory} from './lib/ai-painter-owned-stop-request-v1.mjs';
 import {createAccounting,runOwnedPhase} from './lib/ai-painter-qualification-phase-runtime-v3.mjs';
 export {createAccounting} from './lib/ai-painter-qualification-phase-runtime-v3.mjs';
 import {collectPythonClosure,frozenInactiveFunctions} from './diagnose-ai-painter-parameter48-causal-gpu-v2.mjs';
-import {nodeImports} from './lib/ai-painter-execution-source-closure-v1.mjs';
-import {readCurrentExecutionRegistry,prepareCurrentExecutionRegistryAdvance,finalizePreparedCurrentExecutionRegistryAdvance} from '../src/server/ai-painter-current-execution-registry.mjs';
+import {readCurrentExecutionRegistry} from '../src/server/ai-painter-current-execution-registry.mjs';
 
 const SELF=fileURLToPath(import.meta.url),ROOT=path.resolve(path.dirname(SELF),'..');
 const hash=raw=>crypto.createHash('sha256').update(raw).digest('hex');
@@ -37,7 +39,6 @@ const OWN=['scripts/qualify-ai-painter-decode1-entry-gpu-v4.mjs',WORKER,
   'scripts/lib/ai-painter-decode1-entry-qualification-owned-worker-v4.mjs',
   'scripts/lib/ai-painter-qualification-phase-runtime-v3.mjs','scripts/tests/ai-painter-qualification-phase-runtime-v3.test.mjs'];
 const CANONICAL={path:OWN[9],sha256:'c4ae942c1f44a60fad1650f02c9dccb0f780472638693e7146fbbe9a2dc85af1'};
-const builtins=new Set([...builtinModules,...builtinModules.map(name=>'node:'+name)]);
 function logical(value){assert(typeof value==='string'&&value.length>0&&!/[\\:\x00-\x1f\x7f]/u.test(value)&&!value.startsWith('/')
   &&value.split('/').every(part=>part&&part!=='.'&&part!=='..'),'explicit project path required');return value;}
 export function byteBinding(value){logical(value?.path);assert(hex(value.sha256),'byte SHA required');return {path:value.path,sha256:value.sha256};}
@@ -110,29 +111,15 @@ export function validatePackage(value,p){
   for(const name of OWN)assert(value.programBindings.some(row=>row.path===name),'missing qualification source '+name);
   return true;
 }
-export function createHostPaths(root){
-  assert(path.isAbsolute(root));const pins=new Map();
-  function directory(name){logical(name);let resolved;
-    for(let i=1;i<=name.split('/').length;i++){const part=name.split('/').slice(0,i).join('/');resolved=resolveOwnedStopProjectDirectory(root,part);
-      const stat=fs.statSync(resolved,{bigint:true}),pin=[resolved,stat.dev,stat.ino,fs.realpathSync(resolved)].join('|');
-      if(pins.has(part))assert.equal(pins.get(part),pin,'directory identity changed');else pins.set(part,pin);}return resolved;}
-  function file(name){logical(name);const target=path.join(directory(path.posix.dirname(name)),path.posix.basename(name));
-    if(fs.existsSync(target)){const stat=fs.lstatSync(target);assert(stat.isFile()&&!stat.isSymbolicLink(),'regular unredirected file required');}return target;}
-  return {directory,file,mkdir(name){const target=path.join(directory(path.posix.dirname(logical(name))),path.posix.basename(name));if(!fs.existsSync(target))fs.mkdirSync(target);return directory(name);}};
-}
+const sourceAccess=createQualificationSourceReader({logical,hash,resolveOwnedStopProjectDirectory});
+export function createHostPaths(root){return sourceAccess.createHostPaths(root);}
 export function qualificationRunDirectory(root,out,verifiedPhysicalDirectory){
   assert(path.isAbsolute(root));logical(out);assert(out.startsWith(OUTPUT+'/decode1-entry-qualification-v4-'),'qualification run namespace required');
   const logicalDirectory=path.join(root,out);
   assert.equal(fs.realpathSync(logicalDirectory),fs.realpathSync(verifiedPhysicalDirectory),'formal runtime alias identity differs');
   return logicalDirectory;
 }
-export function createReader(root){const paths=createHostPaths(root),observed=new Map();
-  const reader={paths,bytes(name,expected,maximum=64*1024**2){const file=paths.file(name),before=fs.statSync(file);assert(before.size<=maximum,'input byte ceiling');
-    const raw=fs.readFileSync(file);assert.equal(raw.length,before.size);const sha=hash(raw);if(expected!==undefined)assert.equal(sha,expected,'source SHA mismatch: '+name);
-    if(observed.has(name))assert.equal(sha,observed.get(name),'source changed: '+name);observed.set(name,sha);return raw;},
-    bound(value){const raw=reader.bytes(value.path,value.sha256);if(value.bytes!==undefined)assert.equal(raw.length,value.bytes);return JSON.parse(raw);},
-    verifyStable(){for(const [name,sha] of observed)reader.bytes(name,sha);},receipts(){return [...observed].map(([path,sha256])=>({path,sha256}));}};return reader;
-}
+export function createReader(root){return sourceAccess.createReader(root);}
 export function collectSourceClosure(root,reader,p,deadline){
   requireDeadline(deadline);const manifest=reader.bound(byteBinding(p.originalSourceLocator));
   const base=collectPythonClosure(root,reader,manifest.context.programBindings,p.sourceAlgorithmBindings,deadline);
@@ -140,36 +127,7 @@ export function collectSourceClosure(root,reader,p,deadline){
   for(const name of OWN){const raw=reader.bytes(name,name===CANONICAL.path?CANONICAL.sha256:undefined);assert(raw.length<=1048576);const b={path:name,sha256:hash(raw)};
     if(rows.has(name))assert.deepEqual(rows.get(name),b,'source binding collision');rows.set(name,b);}
 
-  // Follow actual Node imports (including installed providers and manifests),
-  // never append full training/auth/lifecycle roots merely because they exist.
-  const pending=[...rows.keys()],visited=new Set();
-  while(pending.length){
-    requireDeadline(deadline);const name=pending.shift();if(visited.has(name))continue;visited.add(name);
-    if(!/\.(?:mjs|cjs|js|ts|tsx)$/.test(name))continue;
-    const raw=reader.bytes(name,rows.get(name).sha256);
-    for(const edge of nodeImports(raw.toString('utf8'),{sourcePath:name,edges:true})){
-      if(builtins.has(edge.value)||edge.value.startsWith('node:'))continue;
-      let resolved;
-      try{resolved=createRequire(path.join(root,name)).resolve(edge.value);}
-      catch(error){if(edge.optional&&!edge.value.startsWith('.')&&error.code==='MODULE_NOT_FOUND')continue;throw error;}
-      const logicalName=path.relative(root,resolved).split(path.sep).join('/');logical(logicalName);
-      assert(!path.isAbsolute(logicalName)&&!logicalName.startsWith('../'),'Node dependency outside project');
-      const add=name=>{if(rows.has(name))return;const bytes=reader.bytes(name);assert(bytes.length<=1048576,'Node source individual bound');
-        rows.set(name,{path:name,sha256:hash(bytes)});pending.push(name);
-        if(rows.size>256){const error=new Error('qualification actual source closure exceeds256 at '+name);error.sourcePaths=[...rows.keys()];throw error;}};
-      add(logicalName);
-      if(!edge.value.startsWith('.')){
-        const parts=edge.value.split('/'),provider=edge.value.startsWith('@')?parts.slice(0,2).join('/'):parts[0];
-        let folder=path.dirname(resolved),found=false;
-        while(folder.startsWith(root+path.sep)){
-          const meta=path.join(folder,'package.json');
-          if(fs.existsSync(meta)&&JSON.parse(fs.readFileSync(meta)).name===provider){add(path.relative(root,meta).split(path.sep).join('/'));found=true;break;}
-          folder=path.dirname(folder);
-        }
-        assert(found,'Node provider manifest missing');
-      }
-    }
-  }
+  collectQualificationNodeSources({root,reader,rows,deadline,requireDeadline,logical,hash});
 
   assert(rows.size<=256,'program count limit');
   const sources=[...rows.values()].map(b=>{const raw=reader.bytes(b.path,b.sha256);assert(raw.length<=1048576);total+=raw.length;
@@ -245,51 +203,15 @@ export function verifyVersionBindings(reader,p){
     ...['predecessorPolicy','predecessorClaim','predecessorPackage','predecessorTerminal','normativeBytes'].map(key=>p.resourceFailureRecord[key])];
   for(const b of bindings){const raw=reader.bytes(b.path,b.sha256);if(b.bytes!==undefined)assert.equal(raw.length,b.bytes);}
 }
-export function dryResolve(root=ROOT,value=POLICY,deadline=Date.now()+240000){
-  bindPolicy(value);const reader=createReader(root),p=reader.bound(POLICY);validatePolicy(p);
-  reader.bytes(p.formalSpecification.path,p.formalSpecification.sha256);
-  verifyVersionBindings(reader,p);
-  const prior=p.priorCpuEvidence,terminal=reader.bound(prior.terminal),request=reader.bound(prior.request);
-  reader.bound(prior.acceptance);reader.bound(prior.policy);reader.bytes(prior.originalNormativeBytes.path,prior.originalNormativeBytes.sha256);
-  assert.equal(terminal.runId,request.runId);assert.deepEqual(byteBinding(terminal.request),byteBinding(prior.request));
-  assert.deepEqual(request.policy,byteBinding(prior.policy));assert.equal(terminal.worker.status,'cpu_candidate_verified_inactive');
-  assert.equal(terminal.worker.strictReloadPassed,true);assert.equal(terminal.worker.trainingAllowed,false);
-  for(const b of p.frozenCpuModelBindings){reader.bytes(b.path,b.sha256);assert.deepEqual(request.programBindings.find(row=>row.path===b.path),b);}
-  for(const row of p.sourceAlgorithmBindings)reader.bytes(row.binding.path,row.binding.sha256);
-  for(const b of Object.values(p.dataBindings))reader.bound(b);
-  const programBindings=collectSourceClosure(root,reader,p,deadline);
-  const python=path.join(root,'ml/ai-painter/.venv/Scripts/python.exe'),interpreter={path:python,sha256:hash(fs.readFileSync(reader.paths.file('ml/ai-painter/.venv/Scripts/python.exe')))};
-  const nodeInterpreter={path:process.execPath,sha256:hash(fs.readFileSync(process.execPath))};assert.deepEqual(nodeInterpreter,p.nodeInterpreter);
-  reader.verifyStable();requireDeadline(deadline);return {reader,policy:p,programBindings,python,interpreter,nodeInterpreter};
-}
+const qualificationResolver=createQualificationResolver({ROOT,getPolicy:()=>POLICY,bindPolicy,createReader,validatePolicy,verifyVersionBindings,byteBinding,collectSourceClosure,hash,requireDeadline});
+export function dryResolve(root=ROOT,value=POLICY,deadline=Date.now()+240000){return qualificationResolver(root,value,deadline);}
 export async function sequenceQualification(cpu,gpu){
   assert.equal(typeof cpu,'function');assert.equal(typeof gpu,'function');const accepted=await cpu();
   assert.equal(accepted.status,'cpu_preparation_passed','CPU did not pass; no GPU');return gpu(accepted);
 }
-export function validateRequest(value,p,pkg){
-  const mode=value.mode;assert(p.allowedModes.includes(mode));const keys=['schemaVersion','runId','mode','outputRoot','policy','package','deadlineUnixMs'];
-  if(mode==='gpu_qualify')keys.push('cpuAcceptance');assert.deepEqual(Object.keys(value).sort(),keys.sort());
-  assert.equal(value.schemaVersion,p.wireProtocols.request);assert.equal(value.runId,pkg.runId);
-  assert.equal(value.outputRoot,p.outputRoot+'/'+pkg.runId);assert.deepEqual(value.policy,POLICY);byteBinding(value.package);
-  if(mode==='gpu_qualify')byteBinding(value.cpuAcceptance);requireDeadline(value.deadlineUnixMs);return true;
-}
-function processIdentity(accounting,deadline){
-  requireDeadline(deadline);const command="$p=Get-CimInstance Win32_Process -Filter 'ProcessId = "+process.pid+"'; @{pid=$p.ProcessId;created=$p.CreationDate.ToUniversalTime().ToString('o');executable=$p.ExecutablePath;command=$p.CommandLine}|ConvertTo-Json -Compress";
-  const raw=execFileSync('powershell.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,timeout:Math.max(1,Math.min(3000,deadline-Date.now())),maxBuffer:8192});
-  accounting.external(Buffer.byteLength(raw));const value=JSON.parse(raw);assert.equal(value.pid,process.pid);
-  assert.equal(path.resolve(value.executable),path.resolve(process.execPath));assert.equal(path.resolve(process.argv[1]),SELF);
-  assert(value.created&&value.command.toLowerCase().includes(path.basename(SELF).toLowerCase()));
-  assert(value.command.includes(POLICY.sha256),'OS command does not bind this policy invocation');
-  return {processId:process.pid,processStartIdentity:process.pid+':'+value.created,creationTimeUtc:value.created,
-    executable:{path:process.execPath,sha256:hash(fs.readFileSync(process.execPath))},commandSha256:hash(Buffer.from(value.command))};
-}
-function gpuObservation(accounting,deadline){requireDeadline(deadline);
-  const raw=execFileSync('nvidia-smi',['--query-gpu=index,uuid,memory.total,memory.free,temperature.gpu','--format=csv,noheader,nounits'],
-    {encoding:'utf8',windowsHide:true,timeout:Math.max(1,Math.min(2500,deadline-Date.now())),maxBuffer:16384});
-  accounting.external(Buffer.byteLength(raw));const row=raw.trim().split(/\r?\n/).find(value=>value.trim().startsWith('0,'));assert(row,'GPU0 missing');
-  const [index,uuid,total,free,temp]=row.split(',').map(value=>value.trim());assert([+index,+total,+free,+temp].every(Number.isFinite));
-  return {index:+index,uuid,totalMiB:+total,freeMiB:+free,temperatureC:+temp,observedAtUtc:new Date().toISOString()};
-}
+export function validateRequest(value,p,pkg){return validateQualificationRequest(value,p,pkg,{policy:POLICY,byteBinding,requireDeadline});}
+let processIdentity = createQualificationProcessIdentity({ requireDeadline, entryFile: SELF, policy: () => POLICY, hash });
+function gpuObservation(accounting,deadline){return observeQualificationGpu(accounting,deadline,{requireDeadline,execFileSync});}
 export function validateGpuResources(value,p,expectedUuid=null){assert.equal(value.index,0);
   assert(typeof value.uuid==='string'&&value.uuid.length>0);if(expectedUuid!==null)assert.equal(value.uuid,expectedUuid,'GPU identity changed');
   assert(value.freeMiB>=p.resources.minimumFreeVramMiB&&value.temperatureC<p.resources.maximumTemperatureC,
@@ -313,10 +235,9 @@ export function qualificationFirstError(error,worker=null){
   // failure separately; never replace the trigger with a later observation.
   return host.message.startsWith('GPU resource guard: ')?host:(worker?.firstError??host);
 }
-async function publish(options,accounting){requireDeadline(options.deadlineUnixMs);const prepared=await prepareCurrentExecutionRegistryAdvance(options);
-  accounting.observeRegistryTransaction(prepared.transactionRoot);requireDeadline(options.deadlineUnixMs);
-  const result=await finalizePreparedCurrentExecutionRegistryAdvance({projectRoot:options.projectRoot,transactionId:prepared.transactionId,
-    deadlineUnixMs:options.deadlineUnixMs,beforeAtomicWrite:accounting.beforeAtomicWrite});accounting.requireBudget();requireDeadline(options.deadlineUnixMs);return result;}
+async function publish(options,accounting){
+  return publishQualificationRegistry(options,accounting,requireDeadline);
+}
 
 const COUNTS=['forwardAttempted','forwardCompleted','generatorAttempted','generatorCompleted','discriminatorAttempted','discriminatorCompleted',
   'optimizerConstruction','optimizerUpdates','cudaCalls','cudaInitializationAttempted','cudaInitializationCompleted'];

@@ -1,3 +1,4 @@
+import { withWorkFileIdentity } from './helpers/work-evidence-file-identity.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -190,10 +191,8 @@ test('legacy liveCursor zero without a live origin starts an explicit new lane r
 })
 
 for(const lane of ['durable-head','consumer'])for(const scenario of ['stable','file-replaced','device-replaced'])test(`work observer exact source identity ${lane}/${scenario}`,async t=>{
- const f=fixture(),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{}),before=ctx.getState(SOURCE),file=f.file(REG+'/events.jsonl'),original=fs.readFileSync(file),base=9007199254740992n
- const originals={lstatSync:fs.lstatSync,readFileSync:fs.readFileSync};let read=false,result
- const mocks=[t.mock.method(fs,'lstatSync',(p,options)=>{const s=originals.lstatSync(p,options);if(p===file){const ino=base+(read&&scenario==='file-replaced'?1n:0n),dev=7n+(read&&scenario==='device-replaced'?1n:0n);s.ino=options?.bigint?ino:Number(ino);s.dev=options?.bigint?dev:Number(dev)}return s}),t.mock.method(fs,'readFileSync',(p,...args)=>{const bytes=originals.readFileSync(p,...args);if(p===file)read=true;return bytes})]
- try{result=await ctx.observeCommittedRegistry({limit:1})}finally{for(const mock of mocks.reverse())mock.mock.restore()}
+ const f=fixture(),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{}),before=ctx.getState(SOURCE),file=f.file(REG+'/events.jsonl'),original=fs.readFileSync(file)
+ const result = await withWorkFileIdentity(t, file, scenario, () => ctx.observeCommittedRegistry({limit:1}))
  assert.equal(result.recorded,scenario==='stable',JSON.stringify(result))
  if(scenario==='stable'){assert.equal(f.rows(ctx).length,1);assert.equal(ctx.getState(SOURCE).liveCursor,1)}
  else{assert.equal(result.reasonCode,'work_registry_events_changed');assert.equal(f.rows(ctx).length,0);const after=ctx.getState(SOURCE);assert.equal(after.cursor??0,before.cursor??0);assert.equal(after.liveCursor??null,before.liveCursor??null)}

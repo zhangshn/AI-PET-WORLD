@@ -18,7 +18,7 @@ export const BASELINE_CODE_FILES = Object.freeze([
   'scripts/lib/natural-world-baseline-proof.mjs', 'scripts/lib/natural-world-baseline-ts-loader.mjs',
   'src/world/runtime/natural-world-bootstrap.ts', 'src/world/runtime/world-runtime-schema.ts',
   'src/world/runtime/world-runtime-record-validation.ts', 'src/world/runtime/world-runtime-store-adapter.ts',
-  'src/world/runtime/world-runtime-store.ts', 'src/world/runtime/world-runtime-production-store.ts',
+  'src/world/runtime/world-runtime-store.ts', 'src/world/runtime/world-runtime-production-store.ts', 'src/world/runtime/world-runtime-file-io.ts',
   'src/world/runtime/runtime-path-security.ts',
 ])
 export const BASELINE_SOURCE_PRODUCERS = Object.freeze([
@@ -29,7 +29,7 @@ export const BASELINE_SOURCE_PRODUCERS = Object.freeze([
   'scripts/lib/measurement-driven-anonymous-topology.mjs', 'scripts/lib/measurement-derived-coarse-hydrology.mjs',
   'scripts/lib/world-visual-dictionary-contract.mjs', 'src/world/runtime/world-runtime-record-validation.ts',
   'src/world/runtime/world-runtime-store-adapter.ts', 'src/world/runtime/world-runtime-store.ts',
-  'src/world/runtime/world-runtime-production-store.ts', 'src/world/runtime/runtime-path-security.ts',
+  'src/world/runtime/world-runtime-production-store.ts', 'src/world/runtime/world-runtime-file-io.ts', 'src/world/runtime/runtime-path-security.ts',
 ])
 const ID_KEYS = Object.keys(BASELINE_IDENTITY)
 const HASH = /^[a-f0-9]{64}$/

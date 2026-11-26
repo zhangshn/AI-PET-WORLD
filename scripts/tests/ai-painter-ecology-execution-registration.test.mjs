@@ -310,6 +310,22 @@ test('T-Q4-71 syntheticCPU ecology registration protocol (retained isolated evid
       assert.throws(()=>verifyBindings(other,{...input,packageBinding:{path:input.packageBinding.path,sha256:sha(raw)}}));
     }
   });
+  await runCase('tampered real source rejects fresh binding verification and registry read', async () => {
+    const other=path.join(root,'rejected-registry-source');fs.mkdirSync(other);
+    for (const logical of ['fixture','.runtime']) {
+      fs.cpSync(path.join(root,logical),path.join(other,logical),{recursive:true,errorOnExist:true,force:false});
+    }
+    const healthy = await readCurrentExecutionRegistry(other);
+    assert.equal(healthy.ok, true, healthy.errorCode);
+    assert.equal(healthy.registrySha256, current.registrySha256);
+    fs.appendFileSync(path.join(other,input.plan.programBindings.sidecar.path),'// retained deliberate tampering\n');
+    assert.throws(()=>verifyBindings(other,input),/file_sha256_mismatch/u);
+    const rejected=await readCurrentExecutionRegistry(other);
+    assert.equal(rejected.ok,false);assert.equal(rejected.status,'unknown_or_stale');
+    assert.match(rejected.errorCode,/program_sidecar_hash_mismatch/u);
+    write('tamper-rejection.json',{syntheticCPU:true,errorCode:rejected.errorCode,
+      rejectedAtUtc:new Date().toISOString(),originalCurrentSha256:current.registrySha256});
+  });
   await runCase('protocol-only terminal closes active registry without inventing training completion', async () => {
     const terminal=write(`${input.plan.outputRoot}/protocol-terminal.json`,{syntheticCPU:true,
       runId:input.plan.runId,executionState:'completed',status:'synthetic_cpu_protocol_completed_no_training',
@@ -327,22 +343,5 @@ test('T-Q4-71 syntheticCPU ecology registration protocol (retained isolated evid
     assert.equal(presentation.completedEpochs,null);assert.equal(presentation.actualOptimizerSteps,null);
     assert.equal(presentation.currentMetrics.reasonCode,'active_execution_not_registered');
     write('machine-current-terminal-read.json',{syntheticCPU:true,...read});
-  });
-  await runCase('tampered real source rejects fresh binding verification and registry read', async () => {
-    const other=path.join(root,'rejected-registry-source');fs.mkdirSync(other);
-    for (const logical of ['fixture','.runtime']) {
-      fs.cpSync(path.join(root,logical),path.join(other,logical),{recursive:true,errorOnExist:true,force:false});
-    }
-    // Restore the captured active revision in the separate negative fixture,
-    // along with its actual committed SQLite/events. No production record is touched.
-    const transactionRoot=`${REGISTRY_ROOT}/transactions/${current.registry.transactionId}`;
-    fs.copyFileSync(path.join(root,transactionRoot,'current.staged.json'),path.join(other,CURRENT_PATH));
-    fs.appendFileSync(path.join(other,input.plan.programBindings.sidecar.path),'// retained deliberate tampering\n');
-    assert.throws(()=>verifyBindings(other,input),/file_sha256_mismatch/u);
-    const rejected=await readCurrentExecutionRegistry(other);
-    assert.equal(rejected.ok,false);assert.equal(rejected.status,'unknown_or_stale');
-    assert.match(rejected.errorCode,/program_sidecar_hash_mismatch/u);
-    write('tamper-rejection.json',{syntheticCPU:true,errorCode:rejected.errorCode,
-      rejectedAtUtc:new Date().toISOString(),originalCurrentSha256:current.registrySha256});
   });
 });

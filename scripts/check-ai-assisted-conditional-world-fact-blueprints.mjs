@@ -1,3 +1,4 @@
+import { measureRouteConditionOverlap } from "./lib/condition-route-overlap.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -167,34 +168,13 @@ async function validateRow(row) {
     check(metadata.width === 1024 && metadata.height === 768, `condition_channel_size_invalid:${row.sourceRecordId}:${channel.id}`)
     check(metadata.space === "b-w", `condition_channel_color_space_invalid:${row.sourceRecordId}:${channel.id}`)
   }
-  const routeConditionAudit = await auditRouteCondition(conditionPack)
+  const { counts: routeConditionAudit } = await measureRouteConditionOverlap(conditionPack, resolveProjectPath)
   routeConditionAudits.push({ sourceRecordId: row.sourceRecordId, ...routeConditionAudit })
   check(routeConditionAudit.pathPixels > 0, `path_condition_empty:${row.sourceRecordId}`)
   check(routeConditionAudit.pathWaterOverlapPixels === 0, `path_overlaps_water_condition:${row.sourceRecordId}`)
   check(routeConditionAudit.pathCollisionOverlapPixels === 0, `path_overlaps_collision_condition:${row.sourceRecordId}`)
 }
 
-async function auditRouteCondition(conditionPack) {
-  const water = await readConditionChannel(conditionPack, "terrain_water")
-  const route = await readConditionChannel(conditionPack, "terrain_path_ground")
-  const collision = await readConditionChannel(conditionPack, "collision")
-  let pathPixels = 0
-  let pathWaterOverlapPixels = 0
-  let pathCollisionOverlapPixels = 0
-  for (let index = 0; index < route.data.length; index += 1) {
-    if (route.data[index] === 0) continue
-    pathPixels += 1
-    if (water.data[index] > 0) pathWaterOverlapPixels += 1
-    if (collision.data[index] > 0) pathCollisionOverlapPixels += 1
-  }
-  return { pathPixels, pathWaterOverlapPixels, pathCollisionOverlapPixels }
-}
-
-async function readConditionChannel(conditionPack, channelId) {
-  const channel = conditionPack.channels?.find((entry) => entry.id === channelId)
-  if (!channel) throw new Error(`condition channel missing: ${channelId}`)
-  return sharp(resolveProjectPath(channel.path), { failOn: "error" }).greyscale().raw().toBuffer({ resolveWithObject: true })
-}
 
 function boundsTouchesAnyPolygon(bounds, polygons) {
   const points = [

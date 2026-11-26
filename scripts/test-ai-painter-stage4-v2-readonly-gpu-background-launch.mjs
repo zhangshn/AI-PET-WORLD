@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
+import { createProgramGraphFixture } from "./tests/helpers/stage4-program-graph-fixture.mjs";
 import path from "node:path";
 
 import {
@@ -29,6 +30,13 @@ import {
 
 const fixedNow = new Date("2026-09-01T02:00:00.000Z");
 const results = [];
+const launcherPath = "scripts/launch-ai-painter-stage4-v2-readonly-gpu-qualification-background.mjs";
+const runnerPath = "scripts/run-ai-painter-stage4-v2-readonly-gpu-qualification.mjs";
+const copyProgramGraphFixture = createProgramGraphFixture(buildStage4V2QualificationProgramGraph, {
+  backgroundLauncher: launcherPath, nodeRunner: runnerPath,
+});
+const temporaryParent = fs.realpathSync(os.tmpdir());
+const fixtureRoots = new Set();
 
 await test("background launch binds exact package/run/output and child process identity", async () => {
   const fixture = buildFixture("identity-bound");
@@ -520,14 +528,20 @@ process.stdout.write(`${JSON.stringify({
 
 async function test(name, body) {
   await body();
+  for (const root of fixtureRoots) {
+    assert.equal(path.dirname(root), temporaryParent);
+    assert.ok(path.basename(root).startsWith("ai-painter-v2-launch-"));
+    assert.equal(fs.realpathSync(root), root);
+    fs.rmSync(root, { recursive: true });
+    fixtureRoots.delete(root);
+  }
   results.push({ name, status: "passed" });
 }
 
 function buildFixture(suffix) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `ai-painter-v2-launch-${suffix}-`));
-  writeText(root, "scripts/launch-ai-painter-stage4-v2-readonly-gpu-qualification-background.mjs", "// fixture launcher\n");
-  writeText(root, "scripts/run-ai-painter-stage4-v2-readonly-gpu-qualification.mjs", "// fixture runner\n");
-  writeProgramGraphFixtureFiles(root);
+  const root = fs.mkdtempSync(path.join(temporaryParent, `ai-painter-v2-launch-${suffix}-`));
+  fixtureRoots.add(root);
+  copyProgramGraphFixture(root);
   fs.mkdirSync(path.join(root, ".runtime", "ai-painter"), { recursive: true });
 
   const packageId = `stage4-v2-readonly-gpu-package-${suffix}`;
@@ -540,8 +554,8 @@ function buildFixture(suffix) {
   const manifestPath = `${packageDirectory}/package-manifest.json`;
   const terminalPath = `${packageDirectory}/materialization-terminal.json`;
   const programGraphPath = `${packageDirectory}/program-graph-manifest.json`;
-  const launcher = bindProjectFile(root, "scripts/launch-ai-painter-stage4-v2-readonly-gpu-qualification-background.mjs");
-  const runner = bindProjectFile(root, "scripts/run-ai-painter-stage4-v2-readonly-gpu-qualification.mjs");
+  const launcher = bindProjectFile(root, launcherPath);
+  const runner = bindProjectFile(root, runnerPath);
   const programLineage = { backgroundLauncher: launcher, nodeRunner: runner };
   const programGraph = buildStage4V2QualificationProgramGraph({
     projectRoot: root,
@@ -634,32 +648,6 @@ function buildFixture(suffix) {
     manifestBinding,
     current,
   };
-}
-
-function writeProgramGraphFixtureFiles(root) {
-  writeText(root, "scripts/lib/ai-painter-python-import-ast-v1.py",
-    fs.readFileSync(path.join(process.cwd(), "scripts", "lib",
-      "ai-painter-python-import-ast-v1.py"), "utf8"));
-  writeText(root,
-    "scripts/lib/ai-painter-stage4-v2-qualification-continuation-v1.mjs",
-    "export async function dispatch(url) { return import(url.href); }\n");
-  writeText(root,
-    "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
-    "export async function dispatch(url) { return import(url); }\n");
-  writeText(root,
-    "scripts/launch-ai-painter-stage4-v2-controlled-smoke-background.mjs",
-    "export async function launch() { return import('./run-ai-painter-stage4-v2-controlled-smoke.mjs'); }\n");
-  writeText(root,
-    "scripts/run-ai-painter-stage4-v2-controlled-smoke.mjs",
-    "export async function run(ok) { return ok ? import('./plan-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs') : import('./adjudicate-ai-painter-stage4-v2-controlled-smoke-failure-boundary.mjs'); }\n");
-  for (const logicalPath of [
-    "scripts/plan-ai-painter-stage4-v2-controlled-smoke.mjs",
-    "scripts/plan-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs",
-    "scripts/run-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs",
-    "scripts/adjudicate-ai-painter-stage4-v2-controlled-smoke-failure-boundary.mjs",
-    "scripts/adjudicate-ai-painter-stage4-v2-readonly-gpu-qualification-failure.mjs",
-    "scripts/lib/ai-painter-stage4-v2-controlled-smoke-adapters-v1.mjs",
-  ]) writeText(root, logicalPath, `fixture:${logicalPath}\n`);
 }
 
 function fakeSpawnResult(processId) {

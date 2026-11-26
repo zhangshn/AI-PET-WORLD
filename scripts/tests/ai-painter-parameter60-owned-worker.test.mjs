@@ -61,10 +61,11 @@ test("caller closure, PID, transport and total stream inconsistencies cannot qua
 
 // Fault cases use only memory files, an EventEmitter child and a manual clock.
 // No compiler, real process, filesystem fixture or existing guard is touched.
-function harness(fault = {}) {
+function harness(fault = {}, adapterSource = null) {
   const cwd = path.resolve("F:/private-parameter60-test"), self = "/private/helper.mjs";
   const guardPath = path.join(cwd, ".runtime/ai-painter/owned-worker-guards/active.json");
   const files = new Map([[process.execPath, Buffer.from("private executable")], [self, Buffer.from(source)]]);
+  if (adapterSource) files.set("/private/version-helper.mjs", Buffer.from(adapterSource));
   const handles = new Map(), writes = [], controls = [], timers = new Map(), intervals = new Map();
   let now = 0, serial = 0, spawns = 0, builds = 0, kills = 0, command, callback;
   if (fault.existingGuard) files.set(guardPath, Buffer.from("unfamiliar existing guard bytes"));
@@ -113,10 +114,14 @@ function harness(fault = {}) {
   const nativeSource = { path: "fixed-v2.cs", sha256: hash("v2 source") };
   const evidenceWriter = fs.readFileSync(new URL("../lib/exclusive-evidence-write.mjs", import.meta.url), "utf8")
     .replace(/^import .+\r?$/gmu, "").replace(/export function /gu, "function ");
+  const versionEntry = adapterSource ? ";\n(() => {\n" + adapterSource.replace(/^import .+;\r?$/gmu, "")
+    .replace('const SELF = fileURLToPath(import.meta.url);', 'const SELF = "/private/version-helper.mjs";')
+    .replace(/export function /gu, "function ").replace('export { validateParameter60NativeProof };', '')
+    + ";return runParameter60OwnedWorker;\n})()" : ";runParameter60OwnedWorker";
   const js = evidenceWriter + "\n" + source.replace(/^import .+;\r?$/gmu, "")
     .replace('const SELF = fileURLToPath(import.meta.url);', 'const SELF = "/private/helper.mjs";')
-    .replace(/export function /gu, "function ") + ";runParameter60OwnedWorker";
-  const run = runInNewContext(js, { assert, Buffer, crypto, fs: memoryFs, path, Date: Clock, Error,
+    .replace(/export function /gu, "function ").replace('export { validateParameter60NativeProof };', "") + versionEntry;
+  const run = runInNewContext(js, { assert, Buffer, crypto, fs: memoryFs, path, Date: Clock, Error, validateParameter60NativeProof,
     performance: { now: () => now }, structuredClone,
     process: { platform: "win32", pid: 123, env: {} },
     nativeOwnerSourceIdentity: () => nativeSource,
@@ -384,6 +389,102 @@ test("build, spawn, evidence persistence and guard identity failures preserve pr
   const error = await cleanClose(h, pending);
   assert.equal(error, main); assert.match(error.ownedReceipt.persistenceError, /secondary ENOSPC/u);
 });
+
+for (const version of [2, 3, 4]) {
+  const adapterSource = fs.readFileSync(new URL(`../lib/ai-painter-decode1-entry-qualification-owned-worker-v${version}.mjs`, import.meta.url), 'utf8');
+  for (const mode of ['clean', 'no_eof', 'callback_and_persistence_failure', 'guard_drift', 'missing_proof', 'timeout', 'busy_guard'])
+    test(`shared transport v${version}: ${mode} retains adapter identity and cleanup boundaries`, async () => {
+      const primary = Object.assign(new Error('original callback error'), {code: 'PRIMARY'});
+      const secondary = new Error('secondary terminal write error');
+      const fault = mode === 'callback_and_persistence_failure' ? {primary: secondary, writeFailure: file => file.endsWith('-terminal.json')}
+        : mode === 'guard_drift' ? {guardDrift: true} : mode === 'busy_guard' ? {existingGuard: true} : {};
+      const h = harness(fault, adapterSource);
+      if (mode === 'busy_guard') {
+        const before = Buffer.from(h.files.get(h.guardPath));
+        assert.throws(() => h.start(), error => error.code === 'OWNED_GUARD_BUSY');
+        assert.deepEqual(h.files.get(h.guardPath), before); assert.equal(h.stats.spawns, 0); return;
+      }
+      const pending = h.start(mode === 'callback_and_persistence_failure' ? {onSpawn() { throw primary; }} : {}).catch(error => error);
+      const originalGuard = Buffer.from(h.files.get(h.guardPath));
+      assert.equal(JSON.parse(originalGuard).helperSha256, hash(adapterSource));
+      assert.equal(h.stats.spawns, 1);
+      if (mode === 'timeout') h.tick(10001);
+      else if (mode === 'missing_proof') h.close();
+      else { h.receipt(h.proof()); h.close({eof: mode !== 'no_eof'}); }
+      const result = await pending;
+      if (mode === 'clean') {
+        assert.equal(result.ownedReceipt.cleanupConfirmed, true);
+        assert.equal(h.files.has(h.guardPath), false);
+        assert.deepEqual(h.files.get(result.guardTerminalPath), originalGuard);
+      } else {
+        assert(result instanceof Error);
+        assert.equal(result.ownedReceipt.cleanupConfirmed, false);
+        assert(h.files.has(h.guardPath));
+        if (mode === 'callback_and_persistence_failure') {
+          assert.equal(result, primary);
+          assert.match(result.ownedReceipt.persistenceError, /secondary terminal write error/);
+        }
+      }
+      assert.equal(h.stats.timers, 0); assert.equal(h.stats.intervals, 0);
+    });
+}
+
+for (const version of [1, 2, 3, 4]) {
+  const adapter = version === 1 ? null : fs.readFileSync(new URL(`../lib/ai-painter-decode1-entry-qualification-owned-worker-v${version}.mjs`, import.meta.url), 'utf8');
+  for (const mode of ['stdin', 'stdout', 'stderr', 'unref', 'multiple_with_primary_and_persistence', 'timeout', 'non_error_throw'])
+    test(`parent cleanup v${version}: ${mode} preserves failure evidence and settles`, async () => {
+      const main = Object.assign(new Error('original callback failed'), {code: 'PRIMARY'});
+      const persistence = Object.assign(new Error('terminal save failed'), {code: 'ENOSPC'});
+      const combined = mode === 'multiple_with_primary_and_persistence';
+      const h = harness(combined ? {primary: persistence, writeFailure: file => file.endsWith('-terminal.json')} : {}, adapter);
+      let settled = false;
+      const pending = h.start(combined ? {onSpawn() { throw main; }} : {})
+        .then(value => { settled = true; return value; }, error => { settled = true; return error; });
+      const guardBytes = Buffer.from(h.files.get(h.guardPath)), attempted = [];
+      const failing = combined ? ['stdin', 'stdout', 'stderr', 'unref']
+        : mode === 'timeout' || mode === 'non_error_throw' ? ['stdout'] : [mode];
+      for (const name of ['stdin', 'stdout', 'stderr', 'unref']) {
+        const object = name === 'unref' ? h.child : h.child[name], method = name === 'unref' ? 'unref' : 'destroy';
+        const original = object[method];
+        object[method] = function () {
+          attempted.push(name);
+          if (failing.includes(name)) {
+            if (mode === 'non_error_throw') throw 'non-Error cleanup failure';
+            throw Object.assign(new Error(name + ' cleanup failed'), {code: 'EIO'});
+          }
+          return original.call(this);
+        };
+      }
+      assert.doesNotThrow(() => {
+        if (mode === 'timeout') h.tick(10000);
+        else { h.receipt(h.proof()); h.close(); }
+      });
+      await Promise.resolve();
+      assert.equal(settled, true, 'cleanup must not leave the invocation pending');
+      const error = await pending, receipt = error.ownedReceipt;
+      assert(error instanceof Error);
+      assert.deepEqual(attempted, ['stdin', 'stdout', 'stderr', 'unref']);
+      assert.deepEqual(Array.from(receipt.parentCleanupErrors, row => row.operation), failing.map(name => name === 'unref' ? 'child.unref' : name + '.destroy'));
+      assert.equal(receipt.parentCleanupErrors.length, failing.length);
+      assert.equal(receipt.cleanupConfirmed, false); assert.equal(receipt.guardReleaseConfirmed, false);
+      assert.deepEqual(h.files.get(h.guardPath), guardBytes);
+      assert.equal(receipt.liveOwnerCleanupConfirmed, mode !== 'timeout');
+      if (combined) { assert.equal(error, main); assert.match(receipt.persistenceError, /terminal save failed/); }
+      else if (mode === 'timeout') assert.equal(error.code, 'ETIMEDOUT');
+      else {
+        assert.equal(error.code, mode === 'non_error_throw' ? 'OWNED_PARENT_CLEANUP_ERROR' : 'EIO');
+        const saved = JSON.parse(h.files.get(receipt.guard.terminalEvidence));
+        assert.equal(saved.primaryError.code, error.code);
+        assert.deepEqual(saved.parentCleanupErrors, JSON.parse(JSON.stringify(receipt.parentCleanupErrors)));
+        assert.equal(saved.guardReleaseConfirmed, false);
+      }
+      if (mode !== 'timeout') assert.equal(receipt.termination, null, 'parent cleanup failure is not a forced native stop');
+      const writes = h.writes.length;
+      assert.doesNotThrow(() => h.close());
+      assert.equal(h.writes.length, writes); assert.equal(attempted.length, 4);
+      assert.equal(h.stats.timers, 0); assert.equal(h.stats.intervals, 0);
+    });
+}
 
 const nativeRoot = process.env.AI_PAINTER_PARAMETER60_NATIVE_FIXTURE_ROOT;
 test("optional single private CPU arithmetic native fixture, <=20s including build/cleanup", { skip: !nativeRoot }, async () => {

@@ -7,8 +7,7 @@ import {
   projectPath,
   writeImmutableProgramRun,
 } from "./lib/ai-painter-program-event-store.mjs"
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { indexArtifactFile } from "./lib/ai-pet-world-storage-catalog.mjs"
 import {
   buildAllHistoryGenerationInputBoundary,
   validateGenerationInputHistoryBoundary,
@@ -460,17 +459,7 @@ function artifactDescriptor(relativePath) {
 }
 
 function indexFile(relativePath) {
-  const absolutePath = path.resolve(ROOT, relativePath)
-  const stats = fs.statSync(absolutePath)
-  indexArtifact({
-    logicalPath: logicalProjectPath(absolutePath),
-    physicalUri: fs.realpathSync(absolutePath),
-    storageLayer: "hot",
-    runId,
-    byteSize: stats.size,
-    modifiedAtUtc: stats.mtime.toISOString(),
-    sha256: sha256File(absolutePath),
-  })
+  indexArtifactFile(path.resolve(ROOT, relativePath), runId)
 }
 
 function readJson(relativePath) {

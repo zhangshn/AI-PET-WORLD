@@ -1,8 +1,23 @@
 """Pure original metric/rank formula with explicit schedule; no qualification."""
 from collections.abc import Sequence, Mapping
-from painter_stage4_v24_dry_single_world_checkpoint_worker import (
-    require, _finite_number, OBJECT_CHANNELS, VALIDATION_ROWS, ELIGIBLE_EPOCHS,
+import math
+
+from ai_painter.complete_world.native_rgb_structured_object_objective_cpu_v17 import (
+    OBJECT_CHANNELS,
 )
+
+from ai_painter.complete_world.stage4_v24_candidate_contract import VALIDATION_ROWS
+
+ELIGIBLE_EPOCHS = (24, 36, 48)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 def rank_validation_epoch(observations, expected_validation_ids, *, epoch, eligible_epochs=ELIGIBLE_EPOCHS):
     """Apply the frozen three-level rank to exactly eight ordered rows."""

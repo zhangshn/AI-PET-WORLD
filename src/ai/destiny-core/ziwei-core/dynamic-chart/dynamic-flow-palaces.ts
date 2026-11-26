@@ -1,3 +1,8 @@
+import {
+  calculateDaYunPalace,
+  calculateXiaoXianPalace
+} from "../shared/dynamic-palace-calculations"
+
 import type {
   BranchPalace,
   TimeBranch,
@@ -23,19 +28,7 @@ export function getDaYunPalace(params: {
   startAge: number
   currentAge: number
 }): BranchPalace {
-  if (params.currentAge < params.startAge) {
-    return params.lifePalace
-  }
-
-  const movedSteps = Math.floor(
-    (params.currentAge - params.startAge) / 10
-  )
-  const finalSteps =
-    params.direction === "forward"
-      ? movedSteps
-      : -movedSteps
-
-  return moveBranch(params.lifePalace, finalSteps)
+  return calculateDaYunPalace(params, moveBranch)
 }
 
 export function getLiuNianPalace(currentYear: number): BranchPalace {
@@ -78,40 +71,12 @@ export function getLiuShiPalace(params: {
   return moveBranch(params.liuRiPalace, offset)
 }
 
-const XIAO_XIAN_START_BY_BIRTH_YEAR_BRANCH: Record<BranchPalace, BranchPalace> = {
-  zi: "xu",
-  chou: "wei",
-  yin: "chen",
-  mao: "chou",
-  chen: "xu",
-  si: "wei",
-  wu: "chen",
-  wei: "chou",
-  shen: "xu",
-  you: "wei",
-  xu: "chen",
-  hai: "chou"
-}
-
-export function getXiaoXianDirection(gender: ZiweiGender): ZiweiCycleDirection {
-  return gender === "male" ? "forward" : "backward"
-}
-
-export function getXiaoXianStartPalace(
-  birthYearBranch: BranchPalace
-): BranchPalace {
-  return XIAO_XIAN_START_BY_BIRTH_YEAR_BRANCH[birthYearBranch]
-}
+export { getXiaoXianDirection, getXiaoXianStartPalace } from "../shared/dynamic-palace-calculations"
 
 export function getXiaoXianPalace(params: {
   birthYearBranch: BranchPalace
   gender: ZiweiGender
   currentAge: number
 }): BranchPalace {
-  const startPalace = getXiaoXianStartPalace(params.birthYearBranch)
-  const direction = getXiaoXianDirection(params.gender)
-  const ageSteps = Math.max(1, params.currentAge) - 1
-  const finalSteps = direction === "forward" ? ageSteps : -ageSteps
-
-  return moveBranch(startPalace, finalSteps)
+  return calculateXiaoXianPalace(params, moveBranch)
 }

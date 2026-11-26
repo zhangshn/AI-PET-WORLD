@@ -325,8 +325,8 @@ function persistPreparationTerminal(root,request,native,maximum,terminal,stage,e
 }
 export function preservePreparationFailure(error,persist) {
   try{persist();}
-  catch(secondary){
-    try{process.stderr.write(JSON.stringify({errorCode:'local_prepare_terminal_evidence_write_failed',originalErrorPreserved:true,detail:String(secondary.message).slice(0,2048)})+'\n');}
+  catch{
+    try{process.stderr.write(JSON.stringify({errorCode:'local_prepare_terminal_evidence_write_failed',stage:'persist_terminal',originalErrorPreserved:true,detailOmitted:true})+'\n');}
     catch{/* A failed diagnostic stream cannot replace the pipeline failure. */}
   }
   throw error;

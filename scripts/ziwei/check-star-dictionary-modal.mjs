@@ -1,24 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { createZiweiCheckRequire } from "../lib/ziwei-check-module-loader.mjs"
 import path from "node:path"
-import ts from "typescript"
 
 const root = process.cwd()
-const require = createRequire(import.meta.url)
-
-require.extensions[".ts"] = (module, filename) => {
-  const source = readFileSync(filename, "utf8")
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-      jsx: ts.JsxEmit.ReactJSX
-    }
-  }).outputText
-
-  module._compile(output, filename)
-}
+const require = createZiweiCheckRequire(import.meta.url, { reactJsx: true })
 
 const files = {
   contract: path.join(
@@ -37,8 +22,7 @@ const files = {
   clientPage: path.join(root, "src/app/ziwei/_components/ziwei-client-page.tsx"),
   chartGrid: path.join(root, "src/app/ziwei/_components/ziwei-chart-grid.tsx"),
   styles: path.join(root, "src/app/ziwei/_styles/ziwei-page.module.css"),
-  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md"),
-  executionTable: path.join(root, "data/ziwei/legacy-execution-verification-baseline-v1.txt")
+  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md")
 }
 
 function fail(message) {
@@ -127,7 +111,7 @@ requireIncludes(
     "通用象义",
     "读盘步骤",
     "entry.detail",
-    "entry.detail.sourceLabel"
+    "value={selectedEntry.detail.sourceLabel}"
   ],
   "star-dictionary-modal.tsx"
 )
@@ -162,13 +146,8 @@ requireIncludes(
 )
 requireIncludes(
   texts.pageStructure,
-  ["星曜字典", "StarDictionaryModal", "starDictionaryEntries"],
+  ["星曜字典", "星曜解释弹窗应先显示通用星曜解释", "数据字典是数据字典，当前盘解释是当前盘解释"],
   "PAGE_ACCEPTANCE.md"
-)
-requireIncludes(
-  texts.executionTable,
-  ["星曜字典弹层", "check-star-dictionary-modal.mjs"],
-  "EXECUTION_TABLE.md"
 )
 
 const {

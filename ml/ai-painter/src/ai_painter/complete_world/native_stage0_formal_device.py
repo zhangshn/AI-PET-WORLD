@@ -119,7 +119,7 @@ def verify_checkpoint(path,trial,expected,count):
     c.need(computed==expected,"disk checkpoint field mismatch")
     import painter_stage4_decode1_entry_weight_lifecycle_v1 as lifecycle
     return {"independentCpuReconstruction":True,"deviceRngBytesVerified":True,"checkpoint":c.binding(path),"stateDigest":computed,
-            "generatorStateSha256":lifecycle.shared.v24.core.cpu.state_hash(fresh.g)}
+            "generatorStateSha256":lifecycle.core.cpu.state_hash(fresh.g)}
 
 
 def png(array):
@@ -195,8 +195,8 @@ def validation(trial,ids,epoch,folder,root,guard,checkpoint):
                     p=c.ROOT/rel
                     c.need(p.parent==folder and p.name in ("responsibilities.f32.zlib","original-256.png"),"189 artifact path")
                     return c.publish(p,raw,root,reserve=65536)
-                subject,original,res=judge.subject_artifacts(reader,source_plan,sample,evidence,trial.g,list(trial.channels),
-                    folder.relative_to(c.ROOT).as_posix(),publish,shared=lifecycle.shared)
+                subject,original,res=judge.subject_artifacts_from_core(reader,source_plan,sample,evidence,trial.g,list(trial.channels),
+                    folder.relative_to(c.ROOT).as_posix(),publish,core=lifecycle.core)
                 # Retain original interface and exact geometry-bound features.
                 extra["responsibility"]={**res,"subject":subject,"original":original}
                 with Image.open(io.BytesIO(image)) as src:

@@ -1,3 +1,4 @@
+import { assertDisjointMeasurementWindows } from "./lib/earth-window-ranking.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -437,7 +438,7 @@ try {
     if (!candidate) return structuredClone(raw);
     return replaceAssignment(raw, candidate);
   });
-  assertNoOverlap(assignments);
+  assertDisjointMeasurementWindows(assignments, assert, "selected measurement windows");
   assertUnique(
     assignments.map((entry) => entry.measurementWindowId ?? entry.candidateId),
     "measurement-window identities",
@@ -967,23 +968,6 @@ function replaceAssignment(raw, candidate) {
   };
 }
 
-function assertNoOverlap(assignments) {
-  for (let left = 0; left < assignments.length; left += 1) {
-    const a = assignments[left].sourcePixelWindow;
-    for (let right = left + 1; right < assignments.length; right += 1) {
-      const b = assignments[right].sourcePixelWindow;
-      const overlaps =
-        a.left < b.left + b.width &&
-        a.left + a.width > b.left &&
-        a.top < b.top + b.height &&
-        a.top + a.height > b.top;
-      assert(
-        !overlaps,
-        `selected measurement windows overlap: ${assignments[left].slotId} and ${assignments[right].slotId}`,
-      );
-    }
-  }
-}
 
 function assertUnique(values, label) {
   assert(new Set(values).size === values.length, `${label} are not unique`);

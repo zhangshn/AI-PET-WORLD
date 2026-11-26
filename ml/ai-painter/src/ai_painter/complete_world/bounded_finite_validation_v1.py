@@ -1,4 +1,4 @@
-"""Standalone bounded finite predicate; not integrated into model execution."""
+"""Bounded finite predicates shared by precision operators."""
 from collections.abc import Iterator
 
 import torch
@@ -40,3 +40,13 @@ def bounded_all_finite(value: torch.Tensor) -> bool:
     if value.dtype not in (torch.float32, torch.float64):
         raise TypeError("bounded_all_finite requires float32 or float64 dtype")
     return all(bool(torch.isfinite(block).all()) for block in _iter_bounded_views(value))
+
+
+# The caller supplies its existing predicate to preserve late-bound instrumentation.
+# Tensor subclasses and other dtypes keep native torch.isfinite dispatch.
+def bounded_finite_compatible(value, bounded_predicate):
+    if (type(value) in (torch.Tensor, torch.nn.Parameter)
+            and value.layout == torch.strided and value.device.type in ("cpu", "cuda")
+            and value.dtype in (torch.float32, torch.float64)):
+        return bounded_predicate(value)
+    return bool(torch.isfinite(value).all())

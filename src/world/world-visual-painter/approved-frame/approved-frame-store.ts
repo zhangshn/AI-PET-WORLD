@@ -190,10 +190,19 @@ export async function readLatestWorldVisualApprovedFrameRecord(input: {
       typeof index.path !== "string" ||
       index.ownerId !== input.ownerId ||
       index.worldId !== input.worldId ||
-      index.tick !== input.currentTick ||
+      typeof index.tick !== "number" ||
+      !Number.isSafeInteger(index.tick) ||
+      index.tick < 0 ||
       !/^[a-f0-9]{64}$/u.test(index.recordSha256 ?? "")
     ) {
       return invalidRead(indexPath, "Latest approved frame index is invalid.")
+    }
+    if (index.tick !== input.currentTick) {
+      return {
+        ...invalidRead(indexPath, "Approved frame tick does not match the current world."),
+        warnings: ["current_tick_mismatch"],
+        tags: ["world_visual_approved_frame_store_read", "current_runtime_binding_failed", "invalid"],
+      }
     }
 
     const expectedRecordRoot = path.dirname(indexPath)

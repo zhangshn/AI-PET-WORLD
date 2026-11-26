@@ -1,13 +1,15 @@
+import { publishFileAtomic, fsyncDirectoryBestEffort } from "./atomic-file-publication.mjs"
 import fs from "node:fs"
 import path from "node:path"
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { isDeepStrictEqual } from "node:util"
 import { enrichTrainingProcessLedgerEvent } from "./ai-painter-training-ledger-event-analysis.mjs"
 import {
-  indexArtifact,
+  indexArtifactFile as indexWrittenArtifact,
   indexProgramEvent,
   openStorageCatalog,
+  readArtifactFileMetadata,
 } from "./ai-pet-world-storage-catalog.mjs"
 import { logicalProjectPath } from "./ai-pet-world-storage.mjs"
 
@@ -88,7 +90,7 @@ export function writeImmutableProgramRun({ root, runId, fileName, record, latest
   const runRoot = path.resolve(ROOT, root, runId)
   const runPath = path.join(runRoot, fileName)
   if (fs.existsSync(runPath)) throw new Error(`immutable program run already exists: ${projectPath(runPath)}`)
-  writeTextAtomic(runPath, `${JSON.stringify(record, null, 2)}\n`, null, { exclusive: true })
+  publishFileAtomic(runPath, `${JSON.stringify(record, null, 2)}\n`, { exclusive: true })
   writeJsonAtomic(path.resolve(ROOT, root, "latest.json"), {
     schemaVersion: `${record.schemaVersion}-latest-pointer`,
     runId,
@@ -120,7 +122,13 @@ export function projectPath(value) {
 }
 
 export function writeJsonAtomic(value, body) {
-  writeTextAtomic(value, `${JSON.stringify(body, null, 2)}\n`)
+  publishFileAtomic(value, `${JSON.stringify(body, null, 2)}\n`)
+}
+
+export function writeImmutableProjectJson(target, value) {
+  const absolute = path.resolve(ROOT, target)
+  if (fs.existsSync(absolute)) throw new Error(`immutable_output_already_exists:${projectPath(absolute)}`)
+  publishFileAtomic(absolute, `${JSON.stringify(value, null, 2)}\n`, { exclusive: true })
 }
 
 function readLedgerSnapshot() {
@@ -164,21 +172,6 @@ function buildLedgerSummary(events) {
   return summary
 }
 
-function indexWrittenArtifact(filePath, runId = null) {
-  const info = fs.statSync(filePath)
-  indexArtifact({
-    logicalPath: logicalProjectPath(filePath),
-    physicalUri: fs.realpathSync(filePath),
-    storageLayer: "hot",
-    runId,
-    byteSize: info.size,
-    modifiedAtUtc: info.mtime.toISOString(),
-    sha256: createHash("sha256")
-      .update(fs.readFileSync(filePath))
-      .digest("hex"),
-  })
-}
-
 function assertEventInput(input, { requireId = false } = {}) {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("program event input must be an object")
@@ -216,7 +209,9 @@ function parseLedgerLine(line, index) {
 function writeLedgerAppendAtomic(raw, event) {
   const separator = raw.length > 0 && raw.at(-1) !== 0x0a ? Buffer.from("\n", "utf8") : Buffer.alloc(0)
   const eventLine = Buffer.from(`${JSON.stringify(event)}\n`, "utf8")
-  writeTextAtomic(LEDGER_PATH, Buffer.concat([raw, separator, eventLine]), "beforeLedgerRename")
+  publishFileAtomic(LEDGER_PATH, Buffer.concat([raw, separator, eventLine]), {
+    beforePublish: context => invokeProgramEventStoreTestHook("beforeLedgerRename", context),
+  })
 }
 
 function reconcileLatestProjection(events) {
@@ -279,8 +274,8 @@ function verifyProgramEventCommitUnlocked(event, events) {
 
   return {
     event,
-    ledger: fileBinding(LEDGER_PATH),
-    latest: fileBinding(LATEST_LEDGER_PATH),
+    ledger: { ...ledgerArtifact },
+    latest: { ...latestArtifact },
     legacyIdlessEventCount: events.filter((candidate) => typeof candidate?.id !== "string" || candidate.id.trim() === "").length,
     catalog: {
       programEventId: event.id,
@@ -327,7 +322,8 @@ function assertCatalogProgramEvent(row, event) {
 }
 
 function verifyCatalogArtifact(db, filePath) {
-  const binding = fileBinding(filePath)
+  const { physicalUri, byteSize, sha256 } = readArtifactFileMetadata(filePath)
+  const binding = { path: projectPath(filePath), byteSize, sha256 }
   const logicalPath = logicalProjectPath(filePath)
   const row = db.prepare(`
     SELECT logical_path, physical_uri, storage_layer, run_id, byte_size, sha256
@@ -337,7 +333,7 @@ function verifyCatalogArtifact(db, filePath) {
   if (!row) throw new Error(`program event artifact catalog row is missing: ${logicalPath}`)
   const expected = {
     logical_path: logicalPath,
-    physical_uri: fs.realpathSync(filePath),
+    physical_uri: physicalUri,
     storage_layer: "hot",
     run_id: null,
     byte_size: binding.byteSize,
@@ -351,51 +347,12 @@ function verifyCatalogArtifact(db, filePath) {
   return binding
 }
 
-function fileBinding(filePath) {
-  const stat = fs.statSync(filePath)
-  return {
-    path: projectPath(filePath),
-    byteSize: stat.size,
-    sha256: createHash("sha256").update(fs.readFileSync(filePath)).digest("hex"),
-  }
-}
-
 function readJsonIfValid(filePath) {
   if (!fs.existsSync(filePath)) return null
   try {
     return JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/u, ""))
   } catch {
     return null
-  }
-}
-
-function writeTextAtomic(filePath, text, testHook = null, { exclusive = false } = {}) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
-  let descriptor = null
-  try {
-    descriptor = fs.openSync(temp, "wx")
-    fs.writeFileSync(descriptor, text, "utf8")
-    fs.fsyncSync(descriptor)
-    const closingDescriptor = descriptor
-    descriptor = null
-    fs.closeSync(closingDescriptor)
-    if (testHook) invokeProgramEventStoreTestHook(testHook, { filePath, temp })
-    if (exclusive) {
-      // A same-directory hard link publishes complete bytes without replacing an
-      // existing name. Do not fall back to rename: it can overwrite a racing run.
-      fs.linkSync(temp, filePath)
-      fs.unlinkSync(temp)
-    } else {
-      fs.renameSync(temp, filePath)
-    }
-    fsyncDirectoryBestEffort(path.dirname(filePath))
-  } catch (error) {
-    // Cleanup must neither replace the write failure nor skip independent cleanup.
-    // A failed close may already have consumed its descriptor; never retry it.
-    try { if (descriptor !== null) fs.closeSync(descriptor) } catch { /* Preserve the primary failure. */ }
-    try { if (fs.existsSync(temp)) fs.unlinkSync(temp) } catch { /* Leave the temporary file for diagnosis. */ }
-    throw error
   }
 }
 
@@ -733,26 +690,6 @@ function isValidProcessStartIdentity(identity) {
   return identity.source === "test_process_start_identity_v1"
     && typeof identity.value === "string"
     && identity.value.length > 0
-}
-
-function fsyncDirectoryBestEffort(directory) {
-  let descriptor = null
-  let syncFailed = false
-  try {
-    descriptor = fs.openSync(directory, "r")
-    fs.fsyncSync(descriptor)
-  } catch (error) {
-    if (!["EACCES", "EBADF", "EINVAL", "EISDIR", "EPERM"].includes(error?.code)) {
-      syncFailed = true
-      throw error
-    }
-  } finally {
-    try {
-      if (descriptor !== null) fs.closeSync(descriptor)
-    } catch (closeError) {
-      if (!syncFailed) throw closeError
-    }
-  }
 }
 
 function invokeProgramEventStoreTestHook(name, context) {

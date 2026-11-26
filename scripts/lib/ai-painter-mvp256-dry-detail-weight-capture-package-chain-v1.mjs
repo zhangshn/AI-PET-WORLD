@@ -1,3 +1,4 @@
+import { writeExclusiveEvidence } from './exclusive-evidence-write.mjs';
 // Internal immutable plan/package checks. No qualification by caller flags.
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
@@ -93,7 +94,7 @@ export function write(root,logical,value) { const file=inside(root,logical),data
   const scoped=outputBudgetContext.getStore()
   if(scoped){assert.equal(path.resolve(root),path.resolve(scoped.projectRoot));assert.ok(scoped.roots.some(r=>logical.startsWith(r+"/"))||scoped.files.includes(logical),"write outside explicit accounting scope")}
   if(scoped||process.env.DETAIL_WEIGHT_OUTPUT_ROOTS){const roots=scoped?.roots??JSON.parse(process.env.DETAIL_WEIGHT_OUTPUT_ROOTS),maximum=scoped?.maximum??Number(process.env.DETAIL_WEIGHT_OUTPUT_MAX),reserve=scoped?.reserveBytes??65536,budgetRoot=scoped?.projectRoot??process.env.DETAIL_WEIGHT_BUDGET_PROJECT_ROOT??root;const fileBytes=(scoped?.files??[]).reduce((n,r)=>{const f=inside(budgetRoot,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit budget file must be regular");return n+stat.size},0);assert.ok(roots.reduce((n,r)=>n+directoryBytes(inside(budgetRoot,r)),0)+fileBytes+data.length<=maximum-reserve,"total output reserve")}
-  fs.mkdirSync(path.dirname(file),{recursive:true});const fd=fs.openSync(file,"wx");try{fs.writeFileSync(fd,data);fs.fsyncSync(fd)}finally{fs.closeSync(fd)};return {path:logical,sha256:sha(data)} }
+  fs.mkdirSync(path.dirname(file),{recursive:true});writeExclusiveEvidence(file,data);return {path:logical,sha256:sha(data)} }
 export function validatePlan(root,plan) {
   assert.equal(plan.schema,PLAN_SCHEMA);assert.equal(plan.executionProfile,EXECUTION_PROFILE);assert.equal(plan.capabilityVersion,CAPABILITY)
   assert.ok(["managed-training","synthetic-cpu-bootstrap"].includes(plan.executionMode))
@@ -169,4 +170,317 @@ export function prepareManagedPlan({root,runId,packageId,outputRoot,lifecycleCpu
   if(resourcePolicy)assert.deepEqual(raw.effectiveExecutionCeiling,effectiveExecutionCeiling(root,plan))
   validatePlan(root,plan);read(root,modelCpuReport);read(root,modelCpuReceipt)
   return write(root,outputRoot+"/detail-weight-capture-plan.json",plan)
+}
+
+// Shared immutable executable reader. Version-specific entry/root checks remain
+// in each caller. Verification never launches the executable or grants authority.
+const stamp=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String).join(':');
+function runtimePlain(filename){
+ for(let current=filename;;current=path.dirname(current)){
+  assert.equal(fs.lstatSync(current,{bigint:true}).isSymbolicLink(),false,'runtime path redirection refused');
+  if(path.dirname(current)===current)break;
+ }
+}
+export function runtimeExecutableIdentity(filename){
+ const original=path.resolve(filename);runtimePlain(original);
+ const before=fs.lstatSync(original,{bigint:true});assert.ok(before.isFile(),'regular runtime executable required');
+ const canonical=fs.realpathSync.native(original);runtimePlain(canonical);
+ assert.equal(stamp(fs.lstatSync(canonical,{bigint:true})),stamp(before),'canonical runtime file identity differs');
+ const hasher=crypto.createHash('sha256'),buffer=Buffer.alloc(1048576);
+ const fd=fs.openSync(canonical,'r'),errors=[];
+ const handleStamp=s=>[s.dev,s.ino,s.size,s.mtimeNs].map(String).join(':');let bytes=0;
+ try{
+  const handleBefore=fs.fstatSync(fd,{bigint:true});
+  assert.equal(handleStamp(handleBefore),handleStamp(before),'runtime handle identity differs');
+  for(;;){const count=fs.readSync(fd,buffer,0,buffer.length,null);if(count===0)break;bytes+=count;
+   assert.ok(BigInt(bytes)<=before.size,'runtime executable grew during hash');hasher.update(buffer.subarray(0,count));}
+  assert.equal(BigInt(bytes),before.size,'runtime executable size changed');
+  assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(handleBefore),'runtime handle changed during hash');
+ }catch(error){errors.push(error);}
+ finally{try{fs.closeSync(fd);}catch(error){errors.push(error);}}
+ if(errors.length===1)throw errors[0];
+ if(errors.length>1)throw new AggregateError(errors,'Runtime executable read and close failed',{cause:errors[0]});
+ runtimePlain(original);runtimePlain(canonical);
+ assert.equal(stamp(fs.lstatSync(original,{bigint:true})),stamp(before),'original runtime executable changed');
+ assert.equal(stamp(fs.lstatSync(canonical,{bigint:true})),stamp(before),'canonical runtime executable changed');
+ return {absolutePath:canonical,sha256:hasher.digest('hex')};
+}
+
+// Each adapter owns its observed-root identities and configuration snapshot.
+// Sharing the checker must never share its mutable observations.
+export function createRuntimeRootValidator(projectRoot,physicalRuntimeRoot){
+ const scopes=new Map(),environment=process.env.AI_PET_WORLD_DATA_ROOT;
+ const id=s=>[String(s.dev),String(s.ino)].join(':');
+ return function stable(root){
+ root=path.resolve(root);assert.equal(root,path.resolve(projectRoot),'configured project root required');
+ assert.equal(process.env.AI_PET_WORLD_DATA_ROOT,environment,'storage configuration changed');
+ const logical=path.join(root,'.runtime'),p=fs.lstatSync(root,{bigint:true}),link=fs.lstatSync(logical,{bigint:true});
+ const target=fs.lstatSync(physicalRuntimeRoot,{bigint:true});
+ assert.ok(p.isDirectory()&&!p.isSymbolicLink()&&target.isDirectory()&&!target.isSymbolicLink());
+ assert.equal(fs.realpathSync(logical),fs.realpathSync(physicalRuntimeRoot),'formal runtime target differs');
+ const current={project:id(p),projectPhysical:fs.realpathSync(root),link:id(link),redirected:link.isSymbolicLink(),
+  linkTarget:link.isSymbolicLink()?fs.readlinkSync(logical):null,target:id(target),physical:fs.realpathSync(physicalRuntimeRoot)};
+ if(scopes.has(root))assert.deepEqual(current,scopes.get(root),'project/logical/physical root identity changed');else scopes.set(root,current);
+ return current;
+};
+}
+
+// Preserve caller-specific binding and root rules while sharing bounded reads.
+export function createRuntimeInputReader({binding,stable}){
+ function inside(root,logical){
+ binding({path:logical,sha256:'0'.repeat(64)});const scope=stable(root),parts=logical.split('/');
+ let physical=scope.projectPhysical;
+ if(parts[0]==='.runtime'){physical=scope.physical;parts.shift();}
+ for(const part of parts){physical=path.join(physical,part);if(fs.existsSync(physical))assert.equal(fs.lstatSync(physical).isSymbolicLink(),false,'descendant redirect refused');}
+ stable(root);return physical;
+}
+ function read(root,b){
+ binding(b);const file=inside(root,b.path),before=fs.lstatSync(file,{bigint:true});
+ assert.ok(before.isFile()&&!before.isSymbolicLink()&&before.size<=67108864n,'bounded regular input required');
+ const fd=fs.openSync(file,'r'),errors=[];let data;
+ try{assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(before),'input identity changed');
+  data=Buffer.alloc(Number(before.size));let n=0;while(n<data.length){const got=fs.readSync(fd,data,n,data.length-n,null);assert.ok(got>0);n+=got;}
+  assert.equal(stamp(fs.fstatSync(fd,{bigint:true})),stamp(before),'input changed during read');
+ }catch(error){errors.push(error);}
+ finally{try{fs.closeSync(fd);}catch(error){errors.push(error);}}
+ if(errors.length===1)throw errors[0];
+ if(errors.length>1)throw new AggregateError(errors,'Runtime input read and close failed',{cause:errors[0]});
+ assert.equal(stamp(fs.lstatSync(inside(root,b.path),{bigint:true})),stamp(before),'input replaced');assert.equal(sha(data),b.sha256,'input SHA differs');return data;
+}
+ return {inside,read};
+}
+
+// Each native adapter keeps its bound IO and error semantics. The inspector
+// already counts the negative-input arena; do not charge that directory twice.
+// One writer, with each adapter retaining its own authenticated IO and budget.
+export function createCpuEvidenceWriter({inside,sha,read,cpuDiskBytes,assertCpuNegativeInputBudget}){
+  return function cpuPersist(scope, roots, maximum, logical, value) {
+    assert.ok(roots.some(r => logical.startsWith(r + "/")), "CPU write outside accounting roots");
+    assert.ok(!logical.startsWith(scope.layout.root + "/"), "ordinary output cannot write negative inputs");
+    const physical = inside(scope.root, logical), raw = Buffer.from(JSON.stringify(value) + "\n");
+    assert.ok(raw.length <= 2097152, "single JSON budget");
+    assertCpuNegativeInputBudget(cpuDiskBytes(scope, roots), raw.length, maximum);
+    fs.mkdirSync(path.dirname(physical), { recursive: true });
+    writeExclusiveEvidence(physical, raw);
+    const binding = { path: logical, sha256: sha(raw) };
+    read(scope.root, binding);
+    return binding;
+}
+}
+
+export function createCpuOutputByteCounter({read,inside,directoryBytes,inputError}){
+  return function cpuDiskBytes(scope,roots){
+  read(scope.root,scope.requestBinding);read(scope.root,scope.declarationBinding)
+  const observation=scope.inspector.scan();let total=observation.totalBytes
+  for(const logical of roots){
+    if(logical!==scope.outputRoot){total+=directoryBytes(inside(scope.root,logical));continue}
+    const base=inside(scope.root,logical)
+    for(const entry of fs.readdirSync(base,{withFileTypes:true})){
+      const child=logical+"/"+entry.name;if(child===scope.layout.root)continue
+      const physical=inside(scope.root,child),stat=fs.lstatSync(physical)
+      if(stat.isSymbolicLink())throw inputError(child,"ordinary output link refused")
+      if(stat.isDirectory())total+=directoryBytes(physical)
+      else if(stat.isFile())total+=stat.size
+      else throw inputError(child,"unsupported ordinary output type")
+    }
+  }
+  return total+(scope.registryKeeper?.closedSidecarDebitBytes()??0)
+}
+}
+
+// CPU fixture contracts are shared; each adapter supplies its original fixed directory.
+export function cpuRegistryFixtureBudgetTotal({diskBytes,closedSidecarDebitBytes=0,streamBytes=0,guardBytes=0,linkReserveBytes=0,reserveBytes=0}){
+  const values=[diskBytes,closedSidecarDebitBytes,streamBytes,guardBytes,linkReserveBytes,reserveBytes]
+  for(const value of values)assert.ok(Number.isSafeInteger(value)&&value>=0,"CPU fixture accounting requires actual nonnegative byte charges")
+  const total=values.reduce((a,b)=>a+b,0);assert.ok(Number.isSafeInteger(total));return total
+}
+export function createCpuRegistryFixtureLeaseValidator(registryFixtureNames,fixtureDirectory){
+  return function validateCpuRegistryFixtureLeaseRequest(context,value){
+  assert.deepEqual(Object.keys(value).sort(),["callIdentity","declaration","name","request","root","rootIdentity","schema"].sort(),"exact CPU registry request fields")
+  assert.equal(value.schema,"cpu-registry-fixture-keeper-request-v1")
+  assert.ok(registryFixtureNames.includes(value.name),"exact CPU registry fixture name")
+  assert.equal(value.callIdentity,context.callIdentity,"current CPU registry call required")
+  assert.deepEqual(value.request,context.request,"current CPU registry request required")
+  assert.deepEqual(value.declaration,context.declaration,"current CPU registry declaration required")
+  // Keep the same ordinary private fixture under this call. The compact
+  // directory leaves room for SQLite WAL/journal sidecars on Windows.
+  assert.equal(value.root,context.entryRoot+"/"+fixtureDirectory+"/"+value.name,"exact CPU registry fixture root")
+  assert.match(value.rootIdentity,/^[1-9][0-9]*:[1-9][0-9]*$/u,"actual ordinary fixture root identity required")
+  return value
+}
+}
+
+// The adapter owns its map; sharing code must not share retained directory identities.
+export function createOwnedStopEvidenceRoot({inside,initializeOwnedStopControlEvidence,ownedStopLedgers}){
+  return function stopEvidenceRoot(root,plan,packageBinding) {
+  const parent=fs.realpathSync(inside(root,plan.outputRoot))
+  const evidenceRoot=path.join(parent,"operator-stop-control")
+  const key=JSON.stringify([plan.runId,plan.packageId,packageBinding.path,packageBinding.sha256])
+  const pinned=ownedStopLedgers.get(evidenceRoot)
+  if(pinned){
+    const actual=fs.lstatSync(evidenceRoot,{bigint:true})
+    assert.equal(pinned.key,key,"owned stop ledger package changed")
+    assert.ok(actual.isDirectory()&&!actual.isSymbolicLink(),"owned stop ledger redirected")
+    assert.equal(fs.realpathSync(evidenceRoot),evidenceRoot)
+    assert.equal(actual.dev,pinned.dev);assert.equal(actual.ino,pinned.ino)
+  }else{
+    initializeOwnedStopControlEvidence(evidenceRoot)
+    const actual=fs.lstatSync(evidenceRoot,{bigint:true})
+    ownedStopLedgers.set(evidenceRoot,Object.freeze({key,dev:actual.dev,ino:actual.ino}))
+  }
+  return evidenceRoot
+}
+}
+
+// Share accounting logic, while each adapter retains its own scope and budget policy.
+export function createNativeReceiptBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,OUTER_TERMINAL_BYTES,inside,directoryBytes,withOutputBudget}){
+  return async function withNativeReceiptBudget(root,receipt,action,files=[]){
+  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
+  const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)
+  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
+  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
+  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
+  const maximum=receipt.budget.outputBytes-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
+  assert.ok(Array.isArray(files)&&files.length<=2)
+  const fileBytes=files.reduce((n,r)=>{const f=inside(root,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit terminal file must be regular");return n+stat.size},0)
+  if(!Number.isInteger(receipt.budget.terminalReserveBytes))return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum,reserveBytes:65536},action)
+  const disk=receipt.outputAccountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)+fileBytes
+  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum:Math.min(maximum,disk+OUTER_TERMINAL_BYTES),reserveBytes:0},action)
+}
+}
+
+// These adapters require a live receipt check on every call, before any accounting I/O.
+export function createVerifiedNativeReceiptBudget({verifyLiveReceiptForBudget,...accounting}){
+  const withReceiptBudget=createNativeReceiptBudget(accounting)
+  return async function withNativeReceiptBudget(root,receipt,action,files=[]){
+    verifyLiveReceiptForBudget(root,receipt)
+    return withReceiptBudget(root,receipt,action,files)
+  }
+}
+
+// Ordinary output retains its terminal reserve and safe-integer stream accounting.
+export function createNativeOrdinaryBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,withOutputBudget}){
+  return async function withNativeOrdinaryBudget(root,receipt,action){
+  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
+  const streams=receipt.streamBytes??{stdout:0,stderr:0}
+  assert.ok(Number.isSafeInteger(streams.stdout)&&streams.stdout>=0&&Number.isSafeInteger(streams.stderr)&&streams.stderr>=0)
+  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
+  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
+  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
+  const maximum=Math.min(receipt.budget.outputBytes,receipt.budget.ordinaryOutputLimitBytes??receipt.budget.outputBytes)-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
+  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,maximum,reserveBytes:65536},action)
+}
+}
+
+export function createVerifiedNativeOrdinaryBudget({verifyLiveReceiptForBudget,...accounting}){
+  const withOrdinaryBudget=createNativeOrdinaryBudget(accounting)
+  return async function withNativeOrdinaryBudget(root,receipt,action){
+    verifyLiveReceiptForBudget(root,receipt)
+    return withOrdinaryBudget(root,receipt,action)
+  }
+}
+
+// Adapters keep explicit schema identities and their own bound IO operations.
+export function createNativeAccountingRoots({schema,inside,json,bind,sha,read}){
+  return function nativeAccountingRoots(root,outputRoot,nativeEvidenceRoot,cpuAccountingRoot=null,phase="cpu"){
+  const roots=cpuAccountingRoot?[cpuAccountingRoot]:phase==="review"?[outputRoot,outputRoot.replace(/-owned$/u,"")]:[outputRoot]
+  const namespaces=new Set(nativeEvidenceRoot?[nativeEvidenceRoot]:[])
+  if(cpuAccountingRoot){
+    assert.ok(outputRoot.startsWith(cpuAccountingRoot+"/"),"CPU output must belong to its accounting task")
+    // Only this explicitly bound CPU task is inspected, never historical GPU
+    // directories or alternative current execution registries.
+    const visit=logical=>{const entries=fs.readdirSync(inside(root,logical),{withFileTypes:true})
+      if(entries.some(entry=>entry.isDirectory()&&entry.name.startsWith("owned-cpu-")))assert.ok(entries.some(entry=>entry.isFile()&&entry.name==="native-evidence-root.json"),"prior CPU owned call is missing its namespace pointer")
+      for(const entry of entries){
+      const child=logical+"/"+entry.name;assert.equal(fs.lstatSync(inside(root,child)).isSymbolicLink(),false,"output junction prohibited")
+      if(entry.isDirectory())visit(child)
+      else if(entry.isFile()&&entry.name==="native-evidence-root.json"){
+        const value=json(root,bind(root,child)),runRoot=logical,key=sha(runRoot).slice(0,32)
+        const expected=".runtime/ai-painter/owned-worker-guards/"+[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
+        assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
+        assert.equal(value.schema,schema);assert.equal(value.outputRoot,runRoot);assert.equal(value.nativeEvidenceRoot,expected,"CPU namespace must derive from its Run")
+        assert.deepEqual(read(root,bind(root,child)),read(root,bind(root,expected+"/binding.json")))
+        namespaces.add(expected);assert.ok(namespaces.size<=31,"CPU namespace bound exceeded")
+      }
+    }}
+    if(fs.existsSync(inside(root,cpuAccountingRoot)))visit(cpuAccountingRoot)
+  }
+  return [...new Set([...roots,...namespaces])]
+}
+}
+
+export function createNativeEvidenceNamespace({schema,inside,sha,write,bind,json,read}){
+  return function nativeEvidenceNamespace(root,outputRoot,currentScope){
+  const logical=outputRoot+"/native-evidence-root.json",file=inside(root,logical)
+  const key=sha(outputRoot).slice(0,32),namespace=[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join("-")
+  const expectedRoot=`.runtime/ai-painter/owned-worker-guards/${namespace}`
+  if(!fs.existsSync(file)){
+    const siblings=fs.readdirSync(inside(root,outputRoot)).filter(name=>name.startsWith("owned-")&&outputRoot+"/"+name!==currentScope)
+    assert.equal(siblings.length,0,"previous call exists but namespace pointer is missing")
+    const nativeEvidenceRoot=expectedRoot
+    assert.equal(fs.existsSync(inside(root,nativeEvidenceRoot)),false,"existing namespace cannot be silently replaced")
+    fs.mkdirSync(inside(root,nativeEvidenceRoot),{recursive:false})
+    const value={schema:schema,outputRoot,nativeEvidenceRoot}
+    write(root,nativeEvidenceRoot+"/binding.json",value);write(root,logical,value)
+  }
+  const binding=bind(root,logical),value=json(root,binding)
+  assert.deepEqual(Object.keys(value).sort(),["nativeEvidenceRoot","outputRoot","schema"])
+  assert.equal(value.schema,schema);assert.equal(value.outputRoot,outputRoot)
+  assert.equal(value.nativeEvidenceRoot,expectedRoot,"namespace identity must derive from this Run outputRoot")
+  assert.match(value.nativeEvidenceRoot,/^\.runtime\/ai-painter\/owned-worker-guards\/[a-f0-9-]{36}$/u)
+  assert.deepEqual(read(root,bind(root,value.nativeEvidenceRoot+"/binding.json")),read(root,binding))
+  return value.nativeEvidenceRoot
+}
+}
+
+// Preserve each execution entry's bounded metadata policy.
+export function createPreparationFailureClassifier(boundedNativeFailureMetadata) {
+ return function classifyPreparationFailure(error,stage){
+ const reasons=new Map([
+  ['active execution refused','active_execution'],['concurrent active execution refused','active_execution'],['unknown or active guard refused','owned_guard'],
+  ['same live CPU call required','cpu_live_proof'],['same retained CPU call must confirm all fixture links removed','cpu_fixture_cleanup'],
+  ['GPU qualification cannot be consumed twice','qualification_consumed'],['consumed qualification cannot retry','qualification_consumed'],
+  ['consumed qualification without accepted result cannot retry','qualification_consumed'],['CPU preparation deadline','cpu_deadline'],
+  ['existing Run requires its exact registered preparation request','existing_run'],['existing model/CPU/consumed namespace refused','existing_run'],
+  ['source file ceiling','source_limit'],['unique source closure ceiling','source_limit'],
+  ...['key_missing','key_short','key_conflict','load_failed','root_mismatch','loader_source_mismatch','loader_version_mismatch','state_changed'].map(s=>['local_v2_deployment_'+s,'stable_configuration_'+s])
+ ]);
+ const ioCodes=new Set(['ENOENT','EACCES','EPERM','EBUSY','EEXIST','ETIMEDOUT','ENOSPC','EIO','OWNED_GUARD_BUSY']);
+ const observed=boundedNativeFailureMetadata(error);
+ const reason=reasons.get(error?.message)??(ioCodes.has(error?.code)?'io_'+error.code.toLowerCase():error?.code==='ERR_ASSERTION'?'contract_refused':observed.reason.replace(/[^a-z0-9]+/giu,'_').toLowerCase().slice(0,120));
+ const type=['Error','AssertionError','TypeError','SyntaxError','RangeError'].includes(error?.name)?error.name:'Error';
+ return {errorCode:'decode1_'+stage+'_'+reason,primaryError:{...observed,type,reason,code:ioCodes.has(error?.code)?error.code:observed.code},messageRecorded:observed.messageRecorded,rawStackRecorded:false};
+}
+}
+
+// Read one retained call's current evidence budget. Callers pass fresh local state
+// on each observation; no guard or stream accounting is cached across calls.
+export function calculateCpuEvidenceMaximum({cpuInputs,retainedGuardReleased,guardPath,guardBytes,budget,counts,OUTER_TERMINAL_BYTES}){
+      assert.ok(cpuInputs,"CPU-only retained-call evidence accounting")
+      let guardCharge=0
+      if(!retainedGuardReleased){const stat=fs.lstatSync(guardPath)
+        assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"retained CPU guard must remain ordinary")
+        assert.equal(fs.readFileSync(guardPath,"utf8"),guardBytes,"current CPU guard bytes changed")
+        guardCharge=stat.size
+      }
+      const maximum=budget.outputBytes-counts.stdout-counts.stderr-guardCharge-OUTER_TERMINAL_BYTES
+      assert.ok(Number.isSafeInteger(maximum)&&maximum>=0,"retained CPU streams/guard exhausted evidence budget")
+      return maximum // cpuPersist additionally charges links and exact closed sidecars.
+    }
+
+// Version adapters retain their validators and identities; all evidence is read in the original order.
+export function createQualityContextLoader({validatePlan,verifyFinalAcceptance,json,bind,read,PHASES,ADAPTER,expectedCapability}){
+ return function loadContext(context){
+ const root=context.projectRoot,plans=context.inputEvidence.filter(b=>b.path.endsWith('/quality-plan.json'));assert.equal(plans.length,1);
+ const plan=validatePlan(root,json(root,plans[0]));verifyFinalAcceptance(root,plan);
+ assert.equal(context.capabilityVersion,expectedCapability(plan));assert.equal(context.packageIdentity,plan.packageId);assert.equal(context.outputRoot,plan.outputRoot);
+ const packageBinding=bind(root,'.runtime/ai-painter/autonomous-closed-loop-packages/'+plan.packageId+'/package.json'),spec=json(root,packageBinding);
+ assert.equal(spec.schemaVersion,'ai-painter-autonomous-closed-loop-package-v1');assert.equal(spec.maxInfrastructureRecoveryAttempts,0);
+ assert.equal(spec.ownerAuthorizationRequired,false);assert.equal(spec.ownerInStateMachine,false);assert.deepEqual(spec.inputEvidence,context.inputEvidence);
+ assert.deepEqual(spec.programLineage,Object.fromEntries(Object.entries(plan.programBindings).map(([k,b])=>[k,b.sha256])));
+ assert.deepEqual(Object.keys(spec.phaseAdapters).sort(),[...PHASES].sort());
+ for(const phase of PHASES)assert.deepEqual(spec.phaseAdapters[phase],{kind:'project_module_export',path:ADAPTER,sha256:plan.programBindings.adapter.sha256,exportName:phase});
+ for(const b of spec.inputEvidence)read(root,b);
+ return {root,plan,packageBinding,spec,planBinding:plans[0],input:{plan,planBinding:plans[0],packageBinding,modelBinding:plan.modelBinding,modelIdentity:json(root,plan.modelBinding)}};
+};
 }
