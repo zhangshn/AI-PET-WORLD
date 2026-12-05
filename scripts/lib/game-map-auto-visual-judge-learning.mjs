@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { findEvidenceFiles } from "./game-map-evidence-files.mjs"
 
 const cwd = process.cwd()
 const learningRoot = path.resolve(".runtime/ai-painter/auto-visual-judge-learning")
@@ -158,14 +159,7 @@ function readLedgerEvents() {
 }
 
 function collectJsonEvidence(roots, matcher, limit) {
-  const files = []
-  for (const root of roots) {
-    const resolvedRoot = path.resolve(root)
-    if (!fs.existsSync(resolvedRoot)) continue
-    collectFiles(resolvedRoot, matcher, files)
-  }
-  return files
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return findEvidenceFiles(roots.map(root => path.resolve(root)), matcher)
     .slice(0, limit)
     .map((file) => ({
       path: projectRelative(file.path),
@@ -173,25 +167,6 @@ function collectJsonEvidence(roots, matcher, limit) {
       data: readJsonOrNull(file.path),
     }))
     .filter((entry) => entry.data)
-}
-
-function collectFiles(root, matcher, files) {
-  const stack = [root]
-  while (stack.length > 0) {
-    const current = stack.pop()
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const fullPath = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        stack.push(fullPath)
-        continue
-      }
-      const matched =
-        typeof matcher === "function" ? matcher(entry.name, fullPath) : entry.name === matcher
-      if (entry.isFile() && matched) {
-        files.push({ path: fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs })
-      }
-    }
-  }
 }
 
 function buildLearnedFailurePatterns(evidence) {

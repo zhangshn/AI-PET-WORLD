@@ -1,9 +1,10 @@
+import {runSmokeCommand} from './lib/ai-painter-stage4-smoke-process.mjs'
+import { readStage4TrainingResources, readStage4GpuMetrics } from "./lib/training-hardware-snapshot.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs"
 import { auditAiAssistedProfessionalAesthetic } from "./lib/ai-assisted-professional-aesthetic.mjs"
@@ -121,7 +122,7 @@ const child = spawn(PYTHON, trainerArgs, { cwd: ROOT, env: pythonEnv(), windowsH
 const telemetryRows = []
 const startedAt = Date.now()
 const heartbeat = () => {
-  const gpu = gpuSnapshot()
+  const gpu = readStage4GpuMetrics()
   const progress = fs.existsSync(paths.progress) ? safeRead(paths.progress) : null
   telemetryRows.push({ recordedAtUtc: new Date().toISOString(), epoch: progress?.currentEpoch ?? null, optimizerStep: progress?.optimizerStep ?? null, phase: progress?.phase ?? "initializing", ...gpu })
   writeJsonAtomic(paths.monitorTelemetry, { schemaVersion: "stage4-native-condition-encoder-smoke-monitor-resource-telemetry-v1", status: "recording", rows: telemetryRows, peakGpuMemoryMiB: Math.max(...telemetryRows.map((row) => row.memoryUsedMiB || 0)), recordedAtUtc: new Date().toISOString() })
@@ -214,9 +215,14 @@ function buildCapsule(terminalStatus, nextLegalAction, review, qualified) {
 }
 
 function outputPaths(root) { const trainingOutput = path.join(root, "training-output"); return { trainingOutput, progress: path.join(trainingOutput, "progress.json"), trainingManifest: path.join(trainingOutput, "manifest.json"), trainingTelemetry: path.join(trainingOutput, "resource-telemetry.json"), ticket: path.join(root, "internal-ticket.json"), consumption: path.join(root, "internal-ticket-consumption.json"), activeConfig: path.join(root, "active-config.json"), preflightConfig: path.join(root, "preflight-active-config.json"), cpuReport: path.join(root, "cpu-report.json"), resourcePreflight: path.join(root, "resource-preflight.json"), trainerPreflightBinding: path.join(root, "trainer-preflight-binding.json"), executionState: path.join(root, "execution-state.json"), monitorTelemetry: path.join(root, "monitor-resource-telemetry.json"), stdout: path.join(root, "trainer.stdout.log"), stderr: path.join(root, "trainer.stderr.log"), reviewAssets: path.join(root, "review-assets"), reviewProgress: path.join(root, "review-progress.json"), machineReview: path.join(root, "machine-review.json"), qualification: path.join(root, "late-stability-qualification.json"), manifest: path.join(root, "manifest.json"), finalization: path.join(root, "finalization", "finalization.json"), terminal: path.join(root, "phase-terminal.json"), failure: path.join(root, "failure-report.json"), capsule: path.join(root, "local-task-capsule.json") } }
-function resourceSnapshot() { const gpu = gpuSnapshot(); const processes = runSync("nvidia-smi", ["--query-compute-apps=pid,process_name", "--format=csv,noheader,nounits"], 30_000, true).stdout.split(/\r?\n/u).filter((row) => /python/iu.test(row)); const disk = fs.statfsSync(ROOT); const diskFreeBytes = Number(disk.bavail) * Number(disk.bsize); const blockers = []; if (!gpu.name) blockers.push("cuda_unavailable"); if (!Number.isFinite(gpu.utilizationPercent) || gpu.utilizationPercent > 10) blockers.push("gpu_not_idle"); if (!Number.isFinite(gpu.memoryFreeMiB) || gpu.memoryFreeMiB < 4096) blockers.push("gpu_memory_insufficient"); if (processes.length) blockers.push("python_gpu_process_active"); if (diskFreeBytes < 4 * 1024 ** 3) blockers.push("disk_insufficient"); return { schemaVersion: "stage4-native-condition-encoder-resource-preflight-v1", passed: blockers.length === 0, blockers, cpuLogicalProcessors: os.cpus().length, memoryFreeBytes: os.freemem(), diskFreeBytes, gpu: { ...gpu, pythonComputeProcesses: processes }, thresholds: { maxIdleUtilizationPercent: 10, minFreeMemoryMiB: 4096, minDiskFreeBytes: 4 * 1024 ** 3 }, recordedAtUtc: new Date().toISOString() } }
-function gpuSnapshot() { const result = runSync("nvidia-smi", ["--query-gpu=name,utilization.gpu,memory.used,memory.free", "--format=csv,noheader,nounits"], 30_000, true); const values = result.stdout.trim().split(",").map((value) => value.trim()); return { name: values[0] || null, utilizationPercent: Number(values[1]), memoryUsedMiB: Number(values[2]), memoryFreeMiB: Number(values[3]) } }
-function runSync(command, args, timeout, allowFailure = false) { const result = spawnSync(command, args, { cwd: ROOT, env: pythonEnv(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout }); if (!allowFailure && (result.error || result.status !== 0)) throw result.error ?? new Error(`${command} exited ${result.status}: ${result.stderr || result.stdout}`); return result }
+function resourceSnapshot() {
+  return readStage4TrainingResources(ROOT, "stage4-native-condition-encoder-resource-preflight-v1", { includeThresholds: true })
+}
+
+
+function runSync(command, args, timeout, allowFailure = false) {
+  return runSmokeCommand(ROOT, pythonEnv(), command, args, timeout, allowFailure)
+}
 function pythonEnv() { return { ...process.env, PYTHONUTF8: "1", PYTHONPATH: `${resolve("ml/ai-painter/src")};${resolve("ml/ai-painter/scripts")}` } }
 function resolve(relative) { const candidate = path.resolve(ROOT, relative); assert.ok(candidate === ROOT || candidate.startsWith(`${ROOT}${path.sep}`), `path escapes project: ${relative}`); return candidate }
 function read(file) { return JSON.parse(fs.readFileSync(file, "utf8")) }

@@ -3,23 +3,52 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-// Evidence IO for one diagnostic output. Directory creation and policy choice
-// remain in each entrypoint; accounting is read live for each write.
-export function createDiagnosticEvidenceOutput({absolute,logical,policy,directoryBytes,digest,RESERVE,fs:filesystem=fs,crypto:cryptoProvider=crypto}) {
-  const fs=filesystem,crypto=cryptoProvider;
-  let completeAccounting=null;
-const put=(name,value,{failure=false,replace=false}={})=>{
-    assert(/^[a-z-]+\.json$/.test(name),"private evidence name");
-    const bytes=Buffer.from(JSON.stringify(value,null,2)+"\n");
-    const previousBytes=completeAccounting?completeAccounting.measure().totalBytes:directoryBytes(absolute);
-    const maximum=completeAccounting?.maximum??policy.resources.maxOutputBytes;
-    assert(previousBytes+bytes.length<=maximum-(failure?0:RESERVE),"diagnostic complete evidence limit");
-    const file=path.join(absolute,name);
-    if(replace){const tmp=file+"."+crypto.randomUUID()+".tmp";fs.writeFileSync(tmp,bytes,{flag:"wx"});fs.renameSync(tmp,file);}
-    else fs.writeFileSync(file,bytes,{flag:"wx"});
-    return {path:logical+"/"+name,sha256:digest(bytes),bytes:bytes.length};
+function evidenceBytes(value) {
+  const serialized = JSON.stringify(value, null, 2);
+  assert(typeof serialized === "string", "JSON evidence value required");
+  return Buffer.from(serialized + "\n");
+}
+
+function publishBytes(file, bytes, replace, filesystem, cryptoProvider) {
+  if (replace) {
+    const temporary = file + "." + cryptoProvider.randomUUID() + ".tmp";
+    filesystem.writeFileSync(temporary, bytes, {flag: "wx"});
+    filesystem.renameSync(temporary, file);
+  } else {
+    filesystem.writeFileSync(file, bytes, {flag: "wx"});
+  }
+}
+
+// Each diagnostic obtains the current accounting at the time of the write.
+export function createDiagnosticEvidenceOutput({absolute, logical, policy, directoryBytes, digest, RESERVE, fs: filesystem = fs, crypto: cryptoProvider = crypto}) {
+  let completeAccounting = null;
+  function put(name, value, {failure = false, replace = false} = {}) {
+    assert(typeof name === "string" && /^[a-z-]+\.json$/.test(name), "private evidence name");
+    const bytes = evidenceBytes(value);
+    const previousBytes = completeAccounting ? completeAccounting.measure().totalBytes : directoryBytes(absolute);
+    const maximum = completeAccounting?.maximum ?? policy.resources.maxOutputBytes;
+    assert(previousBytes + bytes.length <= maximum - (failure ? 0 : RESERVE), "diagnostic complete evidence limit");
+    publishBytes(path.join(absolute, name), bytes, replace, filesystem, cryptoProvider);
+    return {path: logical + "/" + name, sha256: digest(bytes), bytes: bytes.length};
+  }
+  return {put, setAccounting(value) { completeAccounting = value; }};
+}
+
+export function createQualificationEvidenceWriter({logical, check, accounting, out, paths, hash, fs: filesystem = fs, crypto: cryptoProvider = crypto}) {
+  return function put(name, data, {replace = false, failure = false} = {}) {
+    logical(name);
+    assert(name.endsWith(".json"));
+    check();
+    const bytes = evidenceBytes(data);
+    if (failure) assert(bytes.length <= 65536, "bounded first-error evidence");
+    accounting.requireBudget(bytes.length);
+    const relative = out + "/" + name;
+    const file = paths.file(relative);
+    const retired = replace ? filesystem.statSync(file).size : 0;
+    publishBytes(file, bytes, replace, filesystem, cryptoProvider);
+    if (replace) accounting.retired(retired);
+    return {path: relative, sha256: hash(bytes), bytes: bytes.length};
   };
-  return {put,setAccounting(value){completeAccounting=value;}};
 }
 
 // Policy-relative diagnostic roots share the same exclusive directory setup.

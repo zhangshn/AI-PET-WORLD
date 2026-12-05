@@ -263,3 +263,44 @@ export function createOwnedStopNativeControl(options) {
 export function createOwnedStopNativeControlForIsolatedTests(options, dependencies) {
   return control(options, value => createOwnedStopHandoffForIsolatedTests(value, dependencies));
 }
+
+
+export function startOwnedStopPolling({control, inactive, stop, updateStatus}, clock = globalThis) {
+  let preparing = false
+  let prepareDeadline
+  const fast = clock.setInterval(() => {
+    try {
+      const reason = control.abortReason()
+      if (reason) stop(reason)
+    } catch (error) {
+      stop(error)
+    }
+  }, 100)
+  const slow = clock.setInterval(() => {
+    if (preparing || inactive()) return
+    preparing = true
+    prepareDeadline = clock.setTimeout(() => {
+      try {
+        control.dispose()
+      } catch (error) {
+        updateStatus({disposeError: String(error?.message ?? error).slice(0, 256)})
+      }
+      updateStatus({available: false, status: 'unavailable_prepare_deadline'})
+      clock.clearInterval(fast)
+      clock.clearInterval(slow)
+    }, 2000)
+    Promise.resolve().then(() => control.preparePending()).catch(error => {
+      updateStatus({lastPrepareError: String(error?.message ?? error).slice(0, 256)})
+    }).finally(() => {
+      clock.clearTimeout(prepareDeadline)
+      preparing = false
+    })
+  }, 500)
+  return {
+    cancel() {
+      clock.clearInterval(fast)
+      clock.clearInterval(slow)
+      clock.clearTimeout(prepareDeadline)
+    },
+  }
+}

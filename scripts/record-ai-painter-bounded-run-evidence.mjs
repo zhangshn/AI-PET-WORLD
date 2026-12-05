@@ -1,48 +1,65 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { indexArtifact, indexProgramEvent } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { isDeepStrictEqual } from "node:util"
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
+import { indexArtifact, indexProgramEvent, openStorageCatalog, readArtifactFileMetadata } from "./lib/ai-pet-world-storage-catalog.mjs"
+import { logicalProjectPath, physicalPathForLogical, physicalRuntimeRoot, projectRoot } from "./lib/ai-pet-world-storage.mjs"
 
 const args = parseArgs(process.argv.slice(2))
-const root = process.cwd()
 const runRoot = resolveLogical(args.runRoot)
 const terminal = resolveLogical(args.terminal)
 if (!fs.statSync(runRoot).isDirectory()) throw new Error("run root is not a directory")
 if (!fs.statSync(terminal).isFile()) throw new Error("terminal is not a file")
-const terminalValue = JSON.parse(fs.readFileSync(terminal, "utf8"))
-const timestamp = terminalValue.recordedAtUtc ?? new Date().toISOString()
-const status = terminalValue.status ?? "unknown"
+const terminalBytes = fs.readFileSync(terminal)
+const terminalValue = JSON.parse(terminalBytes.toString("utf8"))
+const terminalSha256 = crypto.createHash("sha256").update(terminalBytes).digest("hex")
 const eventLedger = path.join(runRoot, "program-event.json")
-if (fs.existsSync(eventLedger)) throw new Error("program event already exists")
-const event = {
-  id: `${args.runId}:${args.kind}`,
-  timestamp,
-  action: args.action,
-  runId: args.runId,
-  kind: args.kind,
-  status,
-  title: args.title,
-  titleZh: args.titleZh,
-  evidencePath: logicalProjectPath(terminal),
-  terminalSha256: sha256(terminal),
-}
-fs.writeFileSync(eventLedger, `${JSON.stringify(event, null, 2)}\n`, { encoding: "utf8", flag: "wx" })
-
-for (const file of walk(runRoot)) {
-  const stat = fs.statSync(file)
-  indexArtifact({
-    logicalPath: logicalProjectPath(file),
-    physicalUri: fs.realpathSync(file),
-    storageLayer: "hot",
+const db = openStorageCatalog()
+db.exec("BEGIN IMMEDIATE")
+let event
+try {
+  const prior = fs.existsSync(eventLedger) ? JSON.parse(fs.readFileSync(eventLedger, "utf8")) : undefined
+  const timestamp = terminalValue.recordedAtUtc ?? prior?.timestamp ?? new Date().toISOString()
+  event = {
+    id: `${args.runId}:${args.kind}`,
+    timestamp,
+    action: args.action,
     runId: args.runId,
-    artifactType: args.kind,
-    byteSize: stat.size,
-    modifiedAtUtc: stat.mtime.toISOString(),
-    sha256: sha256(file),
-  })
+    kind: args.kind,
+    status: terminalValue.status ?? "unknown",
+    title: args.title,
+    titleZh: args.titleZh,
+    evidencePath: logicalProjectPath(terminal),
+    terminalSha256,
+  }
+  if (prior !== undefined && !isDeepStrictEqual(prior, event)) throw new Error("existing program event differs")
+  const existing = db.prepare("SELECT event_json FROM program_events WHERE event_id = ?").get(event.id)
+  if (existing) {
+    if (!isDeepStrictEqual(JSON.parse(existing.event_json), event)) throw new Error("catalog program event differs")
+    throw new Error("program event already exists")
+  }
+  if (prior === undefined) publishFileAtomic(eventLedger, JSON.stringify(event, null, 2) + "\n", { exclusive: true })
+  for (const file of walk(runRoot)) {
+    indexArtifact({
+      logicalPath: logicalProjectPath(file),
+      storageLayer: "hot",
+      runId: args.runId,
+      artifactType: args.kind,
+      ...readArtifactFileMetadata(file),
+    })
+  }
+  if (readArtifactFileMetadata(terminal).sha256 !== terminalSha256) throw new Error("terminal changed during indexing")
+  indexProgramEvent(event)
+  db.exec("COMMIT")
+} catch (error) {
+  try {
+    db.exec("ROLLBACK")
+  } catch (rollbackError) {
+    throw new AggregateError([error, rollbackError], "Catalog update and rollback failed", { cause: error })
+  }
+  throw error
 }
-indexProgramEvent(event)
 process.stdout.write(`${JSON.stringify({ status: "indexed", runId: args.runId, event, eventLedger: logicalProjectPath(eventLedger) }, null, 2)}\n`)
 
 function parseArgs(values) {
@@ -60,12 +77,8 @@ function parseArgs(values) {
 
 function resolveLogical(value) {
   if (path.isAbsolute(value)) throw new Error("absolute logical path is forbidden")
-  const normalized = value.replaceAll("\\", "/")
-  const resolved = normalized === ".runtime" || normalized.startsWith(".runtime/")
-    ? path.resolve("D:/AI-PET-WORLD-DATA/hot/runtime", normalized.slice(".runtime/".length))
-    : path.resolve(root, value)
-  const permitted = resolved.startsWith(path.resolve(root) + path.sep)
-    || resolved.startsWith(path.resolve("D:/AI-PET-WORLD-DATA/hot/runtime") + path.sep)
+  const resolved = physicalPathForLogical(value)
+  const permitted = resolved.startsWith(projectRoot + path.sep) || resolved.startsWith(physicalRuntimeRoot + path.sep)
   if (!permitted) throw new Error("logical path escapes registered storage")
   return resolved
 }
@@ -78,8 +91,4 @@ function walk(directory) {
     else if (entry.isFile()) files.push(child)
   }
   return files
-}
-
-function sha256(file) {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
 }

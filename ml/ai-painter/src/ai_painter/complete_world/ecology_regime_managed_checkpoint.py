@@ -123,32 +123,23 @@ def validate_selection(configuration, run_id, epoch, selection, counts):
 
 
 def _references(model, critic):
-    torch, _, validate, _, _ = components()
+    _, strict, validate, _, _ = components()
     from ai_painter.complete_world.object_ecology_regime_conditioned import (
         build_fresh_object_ecology_regime_conditioned,
     )
     from ai_painter.complete_world.native_rgb_conditional_texture_cpu import (
         build_conditional_texture_discriminator,
     )
-    validate(model)
-    # Recompute the canonical full graph; caller flags and stored graph claims
-    # cannot establish identity. Factories restore CPU RNG and never run forward.
-    with torch.device("cpu"), torch.random.fork_rng(devices=[]):
-        fresh = build_fresh_object_ecology_regime_conditioned(
-            condition_channel_order=model.condition_channel_order)
-        fresh_critic = build_conditional_texture_discriminator()
-    require(_graph(model) == _graph(fresh), "generator full graph differs")
-    require(type(critic) is type(fresh_critic) and _graph(critic) == _graph(fresh_critic),
-            "discriminator full graph differs")
-    return fresh.state_dict(), fresh_critic.state_dict()
+    return strict.ecology_reference_states(
+        model, critic, validate=validate, graph=_graph,
+        generator_factory=build_fresh_object_ecology_regime_conditioned,
+        critic_factory=build_conditional_texture_discriminator,
+    )
 
 
 def _state(state, reference, label):
-    torch, strict, _, _, _ = components()
-    result = strict._state(state, reference, label)
-    require(all(type(value) is torch.Tensor and value.is_contiguous() for value in state.values()),
-            label + " contiguous state required")
-    return result
+    _, strict, _, _, _ = components()
+    return strict.contiguous_checkpoint_state(state, reference, label)
 
 
 def _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts):
@@ -166,18 +157,9 @@ def _metadata(configuration, run_id, package_binding, dataset_binding, epoch, se
 
 
 def encode(model, critic, *, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts):
-    torch, _, _, _, _ = components()
+    _, strict, _, _, _ = components()
     payload = _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts)
-    g_reference, d_reference = _references(model, critic)
-    gs = {n: v.detach().cpu().clone() for n, v in model.state_dict().items()}
-    ds = {n: v.detach().cpu().clone() for n, v in critic.state_dict().items()}
-    payload.update(graph={"generator": _graph(model), "discriminator": _graph(critic)},
-                   generator=_state(gs, g_reference, "generator"),
-                   discriminator=_state(ds, d_reference, "discriminator"))
-    buffer = io.BytesIO()
-    torch.save(payload, buffer)
-    require(buffer.tell() <= MAX_BYTES, "checkpoint byte budget exhausted")
-    return buffer.getvalue()
+    return strict.encode_network_pair(payload, model, critic, _references(model, critic), _graph, MAX_BYTES)
 
 
 def reload(raw, *, model, critic, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts):
@@ -198,30 +180,5 @@ def reload(raw, *, model, critic, configuration, run_id, package_binding, datase
             "checkpoint graph differs")
     gs = _state(payload["generator"], g_reference, "generator")
     ds = _state(payload["discriminator"], d_reference, "discriminator")
-    # Capture original storage before invoking any loader. Recovery never calls
-    # load_state_dict again, including when a post-load hook raises after writes.
-    targets = [dict(network.state_dict()) for network in (model, critic)]
-    saved = [{name: value.detach().clone() for name, value in state.items()} for state in targets]
-    try:
-        model.load_state_dict(gs, strict=True)
-        critic.load_state_dict(ds, strict=True)
-        validate(model)
-        strict._require_installed_state(model, gs, "generator")
-        strict._require_installed_state(critic, ds, "discriminator")
-    except BaseException as primary:
-        errors = []
-        for label, network, target, previous in zip(("generator", "discriminator"), (model, critic), targets, saved):
-            try:
-                with torch.no_grad():
-                    for name, value in target.items():
-                        value.copy_(previous[name])
-                require(all(torch.equal(value.reshape(-1).view(torch.uint8),
-                                        previous[name].reshape(-1).view(torch.uint8))
-                            for name, value in target.items()), label + " rollback bytes differ")
-                strict._require_installed_state(network, previous, label + " rollback")
-            except BaseException as secondary:
-                errors.append(label + ": " + str(secondary))
-        if errors:
-            primary.secondary_checkpoint_restore_errors = errors
-        raise
+    strict.install_network_pair(model, critic, gs, ds, validate)
     return {"modelStateLoaded": True, "automaticResumeAllowed": False, "checkpointQualified": False}

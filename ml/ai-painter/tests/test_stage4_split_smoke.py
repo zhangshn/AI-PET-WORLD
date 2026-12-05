@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import torch
+from cpu_test_state import set_class_threads
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[2]
@@ -46,12 +47,7 @@ class SyntheticDataset(SplitReleaseDataset):
 class SplitSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.previous_threads = torch.get_num_threads()
-        torch.set_num_threads(1)
-
-    @classmethod
-    def tearDownClass(cls):
-        torch.set_num_threads(cls.previous_threads)
+        set_class_threads(cls, 1)
 
     def setUp(self):
         torch.manual_seed(20263722)

@@ -1,3 +1,4 @@
+import { writeImmutableBytes } from "./lib/geospatial-source-bytes.mjs"
 import { writeGzipAtomic } from "./lib/earth-raster-evidence.mjs"
 import crypto from "node:crypto"
 import { execFileSync } from "node:child_process"
@@ -712,18 +713,6 @@ function updateRegionContract(evidenceRunId, remainingBlockers) {
   contract.blockers = remainingBlockers
   writeJsonAtomic(REGION_CONTRACT_PATH, contract)
   indexFile(REGION_CONTRACT_PATH, runId)
-}
-
-function writeImmutableBytes(filePath, bytes) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  if (fs.existsSync(filePath)) {
-    const existing = fs.readFileSync(filePath)
-    if (!existing.equals(bytes)) {
-      throw new Error(`immutable source differs: ${projectPath(filePath)}`)
-    }
-    return
-  }
-  fs.writeFileSync(filePath, bytes)
 }
 
 

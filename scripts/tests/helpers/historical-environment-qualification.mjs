@@ -11,6 +11,8 @@ const root=path.resolve(import.meta.dirname,'../../..')
 const registry='data/ai-painter/system-governance/ai-painter-capability-release-registry-v2.json'
 export const HISTORICAL_WORLD_PATH='data/world-runtime/mvp-natural-owner-001/mvp-natural-world-001.json'
 export const HISTORICAL_WORLD_SHA='93a6202c69b470ac79094ed1686889e7a85605a3554f5728be8df414ca569868'
+// Original qualification 165 integration tree. The manifests supply each file's length and digest.
+const qualifiedSnapshot='.runtime/ai-painter/controller-repair-reviews/world-environment-qualification-165-20261031/integration/tests-53cf1f5ca76145ba9d679e93bf910fe1'
 const before='.runtime/ai-painter/controller-repair-reviews/natural-world-maintenance-policy-179-20261103/bootstrap-before.json'
 const registrySha='05f9be0a495e1b48d7634e8ac9cefa26dc94aebd6d973b0f01fbd55de8ae6daf'
 const hash=b=>createHash('sha256').update(b).digest('hex')
@@ -87,8 +89,12 @@ export function createHistoricalWeatherFixture() {
     fs.writeFileSync(target,bytes,{flag:'wx'})
   }
   try{
+    const snapshot=path.join(root,qualifiedSnapshot)
+    const useSnapshot=fs.existsSync(snapshot)
     for(const {path:file,sha256,bytes} of refs.values()){
-      const raw=file===registry?readHistoricalWeatherRegistry():original(file===HISTORICAL_WORLD_PATH?before:file,sha256)
+      const raw=useSnapshot
+        ? fs.readFileSync(path.join(snapshot,file))
+        : file===registry ? readHistoricalWeatherRegistry() : original(file===HISTORICAL_WORLD_PATH?before:file,sha256)
       assert.equal(raw.length,bytes);assert.equal(hash(raw),sha256)
       put(file,raw)
     }

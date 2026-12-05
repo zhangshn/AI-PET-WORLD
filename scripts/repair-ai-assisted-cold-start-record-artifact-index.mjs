@@ -1,3 +1,4 @@
+import { listArtifactFiles } from "./lib/dataset-artifact-files.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -111,7 +112,7 @@ assert(sha256File(requiredArtifacts[2]) === record.originalImage.sha256, "origin
 
 const filesByLogicalPath = new Map()
 for (const target of targetRoots) {
-  for (const filePath of collectFiles(target.root)) {
+  for (const filePath of listArtifactFiles(target.root)) {
     const logicalPath = projectPath(filePath)
     if (!filesByLogicalPath.has(logicalPath)) {
       const info = fs.statSync(filePath)
@@ -260,15 +261,7 @@ console.log(JSON.stringify({
   gpuTrainingStarted: false,
 }, null, 2))
 
-function collectFiles(directory) {
-  const files = []
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const child = path.join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...collectFiles(child))
-    else if (entry.isFile()) files.push(child)
-  }
-  return files
-}
+
 function resolveProjectPath(value) {
   assert(value, "required project path is missing")
   const resolved = path.resolve(ROOT, value)

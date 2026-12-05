@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -10,8 +11,21 @@ from ai_painter.blueprint.channels import V1_CONDITION_CHANNELS
 from ai_painter.dataset.migration_v1 import migrate_dataset_v1, scan_v1_samples
 from ai_painter.dataset.v1_review import confirm_v1_sample
 
+from dataset_v1_test_support import fixture_json, review_submission
+
 
 class DatasetV1BatchMigrationTests(unittest.TestCase):
+    def test_failed_force_migration_preserves_draft_and_can_retry(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sample = _stage_v0(root, "sample-001")
+            self.assertEqual(migrate_dataset_v1(root)["migrated"], 1)
+            original = {p.relative_to(sample): p.read_bytes() for p in sample.rglob("*") if p.is_file()}
+            with patch("ai_painter.dataset.migration_v1.render_v1_masks_from_file", side_effect=OSError("render interrupted")):
+                self.assertEqual(migrate_dataset_v1(root, force=True)["failed"], 1)
+            self.assertEqual(original, {p.relative_to(sample): p.read_bytes() for p in sample.rglob("*") if p.is_file()})
+            self.assertEqual(migrate_dataset_v1(root, force=True)["migrated"], 1)
+
     def test_multiple_v0_samples_migrate_successfully(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -66,7 +80,7 @@ class DatasetV1BatchMigrationTests(unittest.TestCase):
             root = Path(temporary)
             sample = _stage_v0(root, "sample-001")
             migrate_dataset_v1(root)
-            confirm_v1_sample(root, "sample-001", _submission(sample))
+            confirm_v1_sample(root, "sample-001", review_submission(sample))
             before = _sha256(sample / "blueprint.v1.review.json")
             result = migrate_dataset_v1(root, ["sample-001"], force=True)
             self.assertEqual(result["failed"], 1)
@@ -77,7 +91,7 @@ class DatasetV1BatchMigrationTests(unittest.TestCase):
             root = Path(temporary)
             sample = _stage_v0(root, "sample-001")
             migrate_dataset_v1(root)
-            (sample / "blueprint.json").write_text(_json(_v0("sample-001", seed=99)), encoding="utf-8")
+            (sample / "blueprint.json").write_text(fixture_json(_v0("sample-001", seed=99)), encoding="utf-8")
             skipped = migrate_dataset_v1(root)
             self.assertEqual(skipped["skipped"], 1)
             forced = migrate_dataset_v1(root, ["sample-001"], force=True)
@@ -98,7 +112,7 @@ def _stage_v0(root: Path, sample_id: str) -> Path:
     sample = root / "accepted" / "dataset_v0" / "scene" / "world" / sample_id
     sample.mkdir(parents=True)
     Image.new("RGB", (256, 192), (80, 120, 60)).save(sample / "target.png")
-    (sample / "blueprint.json").write_text(_json(_v0(sample_id)), encoding="utf-8")
+    (sample / "blueprint.json").write_text(fixture_json(_v0(sample_id)), encoding="utf-8")
     return sample
 
 
@@ -121,26 +135,6 @@ def _v0(sample_id: str, seed: int = 3) -> dict[str, object]:
             {"id": "shelter-1", "kind": "shelter", "x": 110, "y": 70, "width": 32, "height": 28, "stage": 1},
         ],
     }
-
-
-def _submission(sample: Path) -> dict[str, object]:
-    blueprint = json.loads((sample / "blueprint.v1.json").read_text(encoding="utf-8"))
-    return {
-        "sampleId": sample.name,
-        "reviewer": "reviewer-a",
-        "blueprintHash": _sha256(sample / "blueprint.v1.json"),
-        "targetImageHash": _sha256(sample / "target.png"),
-        "overallDecision": "approved",
-        "overallConfirmation": True,
-        "decisions": [
-            {"structureId": item["id"], "type": item["type"], "decision": "approved", "reviewerNote": "确认"}
-            for item in blueprint["structures"] if item["requiresManualReview"]
-        ],
-    }
-
-
-def _json(data: dict[str, object]) -> str:
-    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 def _sha256(path: Path) -> str:

@@ -6,7 +6,6 @@ Device implementation is not GPU admission, training or quality qualification.
 from contextlib import contextmanager
 import random
 import sys
-import importlib
 import numpy as np
 import torch
 import painter_stage4_ecology_terrain_detail_weight_training_profile_v1 as inherited
@@ -74,13 +73,11 @@ def _generator_candidate(model, critic, sample, order, prediction):
 def _component_profile(components):
     if components is None:
         return sys.modules[__name__]
-    routes = {"stage4_mvp256_dry_final_rgb_base_weight_quality24_v1": "painter_stage4_final_rgb_base_weight_training_profile_v1",
-        "stage4_mvp256_dry_joint_object_priority_quality24_v1": "painter_stage4_joint_object_priority_training_profile_v1"}
     capability = getattr(components, "CAPABILITY", None)
-    require(capability in routes, "only registered final RGB/joint profile components accepted")
-    candidate = importlib.import_module(routes[capability])
+    require(capability == "stage4_mvp256_dry_joint_object_priority_quality24_v1", "only registered joint profile components accepted")
+    import painter_stage4_joint_object_priority_training_profile_v1 as candidate
     require(components is candidate and candidate.CAPABILITY == capability,
-        "only registered final RGB/joint profile components accepted")
+        "only registered joint profile components accepted")
     return candidate
 
 

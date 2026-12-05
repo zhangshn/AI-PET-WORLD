@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { inspectCapabilityScopeAdmission } from "./lib/ai-painter-capability-scope-admission.mjs";
+
 const ROOT = process.cwd();
 const historicalContracts = {
   "data/ai-painter/system-governance/ai-painter-autonomous-package-decision-contract-v1.json": "38594b9ed27c7f70bacebda203eefe956d6ed48d6c4624a5884b9d7ab8e354a6",
@@ -34,7 +36,12 @@ for (const [historicalPath, historicalSha256] of Object.entries(historicalContra
   assert(records.length === 1, `historical contract must have one supersession record: ${historicalPath}`);
   assert(records[0].historicalSha256 === historicalSha256, `historical supersession SHA mismatch: ${historicalPath}`);
   assert(records[0].executionStatus === "historical_read_only_not_valid_for_new_work", `historical contract is executable: ${historicalPath}`);
-  assert(sha256(readBytes(records[0].successorPath)) === records[0].successorSha256, `successor SHA mismatch: ${records[0].successorPath}`);
+  // The supersession pins revision zero. The release writer owns the three append-only registry fields.
+  const { successorPath, successorSha256 } = records[0];
+  const successorBytes = successorPath === currentContracts.releaseRegistry
+    ? JSON.stringify({ ...readJson(successorPath), status: "active_no_capability_release", registryRevision: 0, releaseRecords: [] }, null, 2) + "\n"
+    : readBytes(successorPath);
+  assert(sha256(successorBytes) === successorSha256, `successor SHA mismatch: ${records[0].successorPath}`);
 }
 
 const business = readJson(currentContracts.business);
@@ -152,7 +159,9 @@ for (const forbiddenField of condition.forbiddenFieldNames ?? []) {
   assert(!objectHasKey(condition, forbiddenField), `current condition contract contains forbidden historical field: ${forbiddenField}`);
 }
 const currentConditionCheckerText = readText("scripts/check-current-world-visual-conditions.mjs");
-const currentConditionCompilerText = readText("scripts/compile-current-world-visual-conditions.mjs");
+const compilerEntry = readText("scripts/compile-current-world-visual-conditions.mjs");
+assert(compilerEntry.includes('from "./lib/natural-world-condition-compiler.mjs"') && compilerEntry.includes("await compileCurrentWorldVisualConditions()"), "condition compiler command binding missing");
+const currentConditionCompilerText = compilerEntry + readText("scripts/lib/natural-world-condition-compiler.mjs");
 const typedResizeCheckerText = readText("ml/ai-painter/scripts/check_typed_condition_resize_behavior.py");
 assert(!currentConditionCheckerText.includes("world-visual-generation-task-packages/latest.json"), "current condition checker still reads the historical latest pointer");
 assert(currentConditionCheckerText.includes("currentPackageRegistry"), "current condition checker does not select through the formal current registry");
@@ -185,9 +194,13 @@ for (const forbidden of ["waiting_owner_decision", "waiting_capability_change", 
 }
 
 const releaseRegistry = readJson(currentContracts.releaseRegistry);
-assert(releaseRegistry.status === "active_no_capability_release", "current registry incorrectly claims a released capability");
-assert(releaseRegistry.registryRevision === 0, "empty release registry revision must be zero");
-assert(Array.isArray(releaseRegistry.releaseRecords) && releaseRegistry.releaseRecords.length === 0, "current registry must not contain a released capability");
+const admission = inspectCapabilityScopeAdmission({ projectRoot: ROOT, requiredCapabilityScope: "ai_painter" });
+assert(releaseRegistry.registryRevision === releaseRegistry.releaseRecords.length, "registry revision and record count differ");
+for (const [index, record] of releaseRegistry.releaseRecords.entries()) {
+  assert(record.registryRevision === index + 1, "release revisions must be contiguous");
+  assert(sha256(readBytes(record.releasePath)) === record.releaseSha256, "release artifact SHA mismatch");
+  assert(sha256(readBytes(record.machineReleaseAdjudicationPath)) === record.machineReleaseAdjudicationSha256, "release adjudication SHA mismatch");
+}
 assert(releaseRegistry.uniqueWriter?.identity === "local_ai_capability_release_orchestrator", "release registry unique writer mismatch");
 assert(releaseRegistry.trustBoundary?.ownerDecisionAcceptedAsReleaseAuthority === false, "Owner decision remains a release authority");
 
@@ -215,7 +228,7 @@ assert(!governanceSource.includes("normalizeOwnerActionRequest"), "current gover
 
 const packageJson = readJson("package.json");
 assert(packageJson.scripts?.["record:ai-painter-owner-action-request"] === undefined, "Owner action request remains a current package entry");
-assert(packageJson.scripts?.["legacy:record:ai-painter-owner-action-request"], "historical Owner request recorder is not explicitly namespaced as legacy");
+assert(!Object.keys(packageJson.scripts).some((name) => name.startsWith("legacy:")), "retired commands must remain outside the current project");
 assert(packageJson.scripts?.["record:ai-painter-policy-boundary-report"], "policy boundary report entry is missing");
 assert(packageJson.scripts?.["check:ai-painter-local-autonomy-governance"], "local autonomy governance check entry is missing");
 
@@ -229,7 +242,8 @@ console.log(JSON.stringify({
   ownerActionRequestCurrentEntryRemoved: true,
   machineReleaseAdjudicationRequired: true,
   persistentTicketReplayProtectionRequired: true,
-  currentCapabilityReleaseStatus: "none_released",
+  currentCapabilityReleaseStatus: admission.registry.status,
+  registeredReleaseCount: admission.registry.releaseCount,
   conditionContractIdentity: condition.conditionContractIdentity,
   conditionContractPath: currentContracts.condition,
   conditionContractSha256: sha256(readBytes(currentContracts.condition)),

@@ -79,7 +79,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import {createCpuRegistryFixtureClient, createCpuRegistryFixtureKeeper} from '../lib/cpu-registry-fixture-keeper.mjs'
+import {createCpuRegistryFixtureClient, createCpuRegistryFixtureKeeper, createQualityKeeperRequestValidator} from '../lib/cpu-registry-fixture-keeper.mjs'
 import {assertCpuNegativeInputBudget} from '../lib/ai-painter-ecology-quality-owned-native-v1.mjs'
 
 function keeperFixture(t, {failAcknowledgement = false, directory = 'registry-fixtures'} = {}) {
@@ -240,15 +240,15 @@ for (const kind of ['decode1-entry-weight-quality', 'object-support-structure-qu
   test(`${kind}: source checks retain each admitted capability independently`, () => {
     const file = `scripts/lib/ai-painter-${kind}-owned-native-v1.mjs`
     const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-    const validator = tree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'validateCpuRegistryKeeperRequest')
-    assert(validator)
-    const classBinding = tree.statements.filter(ts.isVariableStatement).flatMap(n => [...n.declarationList.declarations])
-      .find(n => n.name.getText(tree) === 'CpuRegistryFixtureKeeper')
+    const declarations = tree.statements.filter(ts.isVariableStatement).flatMap(n => [...n.declarationList.declarations])
+    const validator = declarations.find(n => n.name.getText(tree) === 'validateCpuRegistryKeeperRequest')
+    assert.equal(validator?.initializer?.expression?.getText(tree), 'createQualityKeeperRequestValidator')
+    const classBinding = declarations.find(n => n.name.getText(tree) === 'CpuRegistryFixtureKeeper')
     assert.equal(classBinding.initializer.expression.getText(tree), 'createCpuRegistryFixtureKeeper')
     const options = classBinding.initializer.arguments[0]
     assert(options.properties.some(n => n.name?.getText(tree) === 'validateRequest'
       && n.initializer?.getText(tree) === 'validateCpuRegistryKeeperRequest'))
-    const calls = [], admitted = [], root = path.resolve('private-capability-fixture')
+    const calls = [], admitted = [], root = process.cwd()
     for (const version of ['version-a', 'version-b']) {
       const route = {CAPABILITY: version, SPECIFICATION: {path: version, sha256: 'a'.repeat(64)}, OUTPUT_ROOT: '.runtime/' + version}
       const entryRoot = route.OUTPUT_ROOT + '/private-run/cpu-entry'
@@ -259,17 +259,20 @@ for (const kind of ['decode1-entry-weight-quality', 'object-support-structure-qu
         outputRoot: entryRoot, formalSpecification: route.SPECIFICATION, runId: 'private-run', packageId: 'private-package', programBindings: programs}
       const layout = {root: route.OUTPUT_ROOT + '/private-run/cpu-negative-inputs'}
       const inside = (r, p) => path.join(r, p), runtime = path.join(root, '.runtime'), callIdentity = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+      const physicalRuntime = fs.realpathSync.native(runtime)
+      const identity = file => { const stat = fs.lstatSync(file, {bigint: true}); return String(stat.dev) + ':' + String(stat.ino) }
       const declaration = {schema: 'cpu-negative-input-declaration-v1', callIdentity, request: requestBinding,
         runId: request.runId, packageId: request.packageId, layout, programBindings: programs,
-        formalMapping: {projectPhysical: root, projectIdentity: '1:2', runtimeIdentity: '1:2', physicalRuntime: runtime,
-          physicalRuntimeIdentity: '1:2', physicalInputRoot: inside(root, layout.root)}}
-      const io = {realpathSync: {native: p => p}, lstatSync: () => ({dev: 1n, ino: 2n})}
+        formalMapping: {projectPhysical: fs.realpathSync.native(root), projectIdentity: identity(root), runtimeIdentity: identity(runtime), physicalRuntime,
+          physicalRuntimeIdentity: identity(physicalRuntime), physicalInputRoot: inside(root, layout.root)}}
       const json = (r, binding) => { assert.equal(r, root); return binding === requestBinding ? request : declaration }
       const currentPrograms = (r, selector) => { calls.push([r, selector.capabilityVersion]); return programs }
-      const run = new Function('assert', 'json', 'executionRoute', 'cpuNegativeInputLayout', 'path', 'fs', 'nodeIdentity',
-        'inside', 'finalProgramBindings', 'sourceFileCountMaximum', 'read', validator.getText(tree) + '; return validateCpuRegistryKeeperRequest')
-        (assert, json, v => { assert.equal(v, version); return route }, () => layout, path, io, s => `${s.dev}:${s.ino}`,
-          inside, currentPrograms, v => { assert.equal(v, version); return 256 }, () => Buffer.from('private source'))
+      const run = createQualityKeeperRequestValidator({
+        json, inside, finalProgramBindings: currentPrograms, read: () => Buffer.from('private source'),
+        executionRoute: selected => { assert.equal(selected, version); return route },
+        cpuNegativeInputLayout: () => layout, nodeIdentity: stat => String(stat.dev) + ':' + String(stat.ino),
+        sourceFileCountMaximum: selected => { assert.equal(selected, version); return 256 },
+      })
       const result = run({root, entryRoot, requestBinding, declarationBinding, callIdentity,
         persist() {}, measure() {}, ceased() {}, monitorEnded() {}})
       assert.equal(result.request, request)

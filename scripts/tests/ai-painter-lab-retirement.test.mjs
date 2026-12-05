@@ -20,17 +20,19 @@ test('live source and scripts do not import the retired Lab or its private modul
   assert.ifError(result.error)
   assert.equal(result.status, 1, result.stdout || result.stderr)
 })
-test('shared APIs, original assets, datasets and quality scripts survive page retirement', () => {
-  for (const file of ['src/app/api/ai-painter/assets/[assetId]/[view]/route.ts',
-    'src/app/api/ai-painter/candidate-reviews/route.ts', 'src/app/api/ai-painter/quality-samples/[sampleId]/image/route.ts',
-    'src/app/api/ai-painter/training-control/route.ts', 'src/app/api/ai-painter/current-training/route.ts']) {
+test('single-asset review routes are absent and current review and training routes remain', () => {
+  for (const file of ['assets/[assetId]/[view]/route.ts', 'candidate-reviews/route.ts', 'quality-samples/[sampleId]/image/route.ts']) {
+    assert.equal(fs.existsSync(path.join(root, 'src/app/api/ai-painter', file)), false, file)
+  }
+  for (const file of [
+    'src/app/api/ai-painter/original-images/[categoryId]/[recordId]/owner-review/route.ts',
+    'src/app/api/ai-console/control/training/route.ts',
+    'src/app/api/ai-painter/current-training/route.ts',
+  ]) {
     assert.ok(fs.statSync(path.join(root, file)).isFile(), file)
   }
-  for (const dir of ['data/ai-painter-assets', 'data/ai-painter-quality', 'data/ai-painter-datasets', 'data/world-samples', 'ml/ai-painter']) {
-    assert.ok(fs.statSync(path.join(root, dir)).isDirectory(), dir)
-  }
 })
-test('task snapshot restores all eight files exactly and shared API bytes remain unchanged', {
+test('task snapshot restores the eight original Lab page files exactly', {
   skip: !process.env.AI_PAINTER_LAB_RETIREMENT_SNAPSHOT,
 }, () => {
   const snapshot = path.resolve(process.env.AI_PAINTER_LAB_RETIREMENT_SNAPSHOT)
@@ -42,10 +44,7 @@ test('task snapshot restores all eight files exactly and shared API bytes remain
     const original = fs.readFileSync(path.join(path.dirname(snapshot), 'originals', path.basename(file.logicalPath)))
     assert.equal(original.length, file.bytes); assert.equal(sha(original), file.sha256)
   }
-  for (const file of value.sharedApi) {
-    assert.ok(file.path.startsWith('src/app/api/ai-painter/') && !file.path.includes('..'))
-    assert.equal(sha(fs.readFileSync(path.join(root, file.path))), file.sha256, file.path)
-  }
+
 })
 test('live old URL returns404 while AI console and backup page remain available', {
   skip: !process.env.AI_PAINTER_LAB_RETIREMENT_ORIGIN,

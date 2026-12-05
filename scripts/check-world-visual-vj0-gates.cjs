@@ -16,6 +16,7 @@ const files = {
     "src/world/world-visual-painter/runtime-frame/runtime-frame-gate.ts",
   candidateStore: "src/world/world-visual-painter/ai-image-candidate/visual-candidate-store.ts",
   worldPage: "src/app/world/world-live-runtime-page.tsx",
+  mapFrameStore: "src/world/game-map-frame/game-map-runtime-frame-store.ts",
   approvedApi: "src/app/api/world/visual/approved/route.ts",
   judgeApi: "src/app/api/world/visual/judge/route.ts",
   integrity: "src/app/api/world/visual/integrity/route.ts",
@@ -39,14 +40,14 @@ const checks = [
     'runtimeEnvironment !== "production"'
   ),
   assertIncludes(
-    "/world 实际渲染闸门接入受控 MVP 环境策略",
+    "/world 读取当前存档绑定的完整游戏帧",
     source.worldPage,
-    "gameWorldDisplayBoundaryPassed"
+    "readLatestGameMapRuntimeFrameRecord({"
   ),
   assertIncludes(
-    "/world player page requires game-world display gate",
+    "/world display requires the formal visual judge",
     source.worldPage,
-    "gameWorldDisplayBoundaryPassed"
+    "compositeOutput.tags.includes(WORLD_FORMAL_JUDGE_REQUIRED_TAG)"
   ),
   assertIncludes(
     "Status API runtime gate uses game-world display boundary",
@@ -64,9 +65,34 @@ const checks = [
     "gameWorldDisplayBoundaryPassed"
   ),
   assertIncludes(
-    "当前 tick 正常匹配：/world 要求 record tick 与 current tick 一致",
+    "玩家页面从实际存档读取世界身份",
     source.worldPage,
-    "currentTickMatched"
+    "worldId: saveRecord.worldId"
+  ),
+  assertIncludes(
+    "玩家页面从实际存档读取当前 tick",
+    source.worldPage,
+    "currentTick: saveRecord.tick"
+  ),
+  assertIncludes(
+    "玩家页面从实际存档读取事实集合",
+    source.worldPage,
+    "currentSourceFactIds: factManifest.sourceFactIds"
+  ),
+  assertIncludes(
+    "玩家页面只在已找到记录时考虑渲染",
+    source.worldPage,
+    "runtimeFrameReadResult.status === \"found\" &&"
+  ),
+  assertIncludes(
+    "玩家页面渲染前调用游戏帧展示检查",
+    source.worldPage,
+    "isWorldDisplayRuntimeFrame(runtimeFrame)"
+  ),
+  assertIncludes(
+    "帧读取器核对当前 tick",
+    source.mapFrameStore,
+    "record.tick !== input.currentTick"
   ),
   assertIncludes(
     "旧 tick 被阻断：ApprovedFrame Store 检查 current_tick_mismatch",
@@ -74,24 +100,24 @@ const checks = [
     "current_tick_mismatch"
   ),
   assertIncludes(
-    "worldId 不匹配被阻断：/world 检查 record worldId",
-    source.worldPage,
-    "currentWorldMatched"
+    "帧读取器核对当前世界",
+    source.mapFrameStore,
+    "record.worldId !== input.worldId"
   ),
   assertIncludes(
-    "ApprovedFrame 自身 worldId 不匹配被阻断",
-    source.worldPage,
-    "currentFrameWorldMatched"
+    "帧记录与嵌入的游戏帧必须同属一个世界",
+    source.mapFrameStore,
+    "value.worldId !== value.runtimeFrame.worldId"
   ),
   assertIncludes(
-    "sourceFactIds 不匹配被阻断：/world 检查 record sourceFactIds",
-    source.worldPage,
-    "currentSourceFactsMatched"
+    "帧读取器核对存档事实集合",
+    source.mapFrameStore,
+    "!sameStringSet(record.sourceFactIds, input.currentSourceFactIds)"
   ),
   assertIncludes(
-    "ApprovedFrame 自身 sourceFactIds 不匹配被阻断",
-    source.worldPage,
-    "currentFrameSourceFactsMatched"
+    "帧记录与嵌入的游戏帧必须有相同事实集合",
+    source.mapFrameStore,
+    "!sameStringSet(value.sourceFactIds, value.runtimeFrame.sourceFactIds)"
   ),
   assertIncludes(
     "Candidate 正式读取入口强制 currentTick",
@@ -219,9 +245,9 @@ const checks = [
     "approvalScope === \"approved_for_game_world\""
   ),
   assertIncludes(
-    "/world requires complete RuntimeFrame instead of raw ApprovedFrame image",
+    "/world requires the composed game map to be eligible for display",
     source.worldPage,
-    "buildWorldRuntimeFrameGate"
+    "runtimeFrame.composition.compositionStatus.canEnterWorld === true"
   ),
   assertIncludes(
     "ApprovedFrame Store accepts game-world protocol",
@@ -289,9 +315,9 @@ const checks = [
     "fact_and_rights_quality"
   ),
   assertIncludes(
-    "没有 ApprovedFrame 时 /world 不展示图片",
+    "/world 在完整帧未就绪时展示阻断页面",
     source.worldPage,
-    "approved_frame_empty"
+    "<WorldRuntimeFrameBlockedPage"
   ),
   assertIncludes(
     "Integrity API 检查 GenerationCondition 存在",

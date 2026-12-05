@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import fsPromises, { readFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { DatabaseSync } from "node:sqlite"
 import test from "node:test"
 import {
@@ -78,6 +79,9 @@ test("generic advance publishes the registry last and verifies every local proje
     assert.equal(result.registry.nextMachineAction, "fixture-next-task")
     assert.match(result.registry.queuedAtUtc, /^\d{4}-\d{2}-\d{2}T/u)
     assert.equal(result.registry.supersedes.currentSha256, before.registrySha256)
+    const initialSnapshot = `${transactionRootFor(before.registry.transactionId)}/current.staged.json`
+    assert.equal(await sha256File(root, initialSnapshot), before.registrySha256)
+    assert.deepEqual(await readJson(root, initialSnapshot), before.registry)
     assert.equal(await exists(root, writerClaimPath()), false)
     assert.equal((await registryEvents(root)).length, 2)
 
@@ -819,3 +823,91 @@ for (const stage of ["prepare", "finalize"]) {
     })
   }
 }
+
+async function interruptRegistryRecord(context, matchesTarget, operation) {
+  const primary = Object.assign(new Error("record write interrupted"), { code: "EIO" })
+  const originalWrite = fsPromises.writeFile.bind(fsPromises)
+  const originalOpen = fsPromises.open.bind(fsPromises)
+  let targetName
+  let observedPartial = false
+  let hits = 0
+  const interrupt = async (file, write) => {
+    targetName = String(file).replace(/\.tmp-\d+-[0-9a-f-]+$/iu, "")
+    await write(Buffer.from("{"))
+    observedPartial = existsSync(targetName)
+    hits += 1
+    throw primary
+  }
+  const writeMock = context.mock.method(fsPromises, "writeFile", (file, bytes, options) =>
+    matchesTarget(String(file)) ? interrupt(file, part => originalWrite(file, part, options)) : originalWrite(file, bytes, options))
+  const openMock = context.mock.method(fsPromises, "open", async (file, flags, ...rest) => {
+    const handle = await originalOpen(file, flags, ...rest)
+    if (matchesTarget(String(file)) && flags === "wx") {
+      const realWrite = handle.writeFile.bind(handle)
+      context.mock.method(handle, "writeFile", () => interrupt(file, realWrite))
+    }
+    return handle
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(operation, error => error === primary)
+  } finally {
+    writeMock.mock.restore()
+    openMock.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(hits, 1)
+  assert.equal(observedPartial, false, "readers saw a partial transaction record")
+  await assert.rejects(fsPromises.stat(targetName), { code: "ENOENT" })
+}
+
+test("interrupted writer claim leaves the previous revision available for retry", async (context) => {
+  await withFixture(async ({ root, advance }) => {
+    const before = await readCurrentExecutionRegistry(root)
+    const finalName = absolute(root, writerClaimPath())
+    await interruptRegistryRecord(context, file => file === finalName || file.startsWith(finalName + ".tmp-"),
+      () => prepareCurrentExecutionRegistryAdvance({ ...advance, _testHooks: hooks() }))
+    assert.equal(await exists(root, writerClaimPath()), false)
+    const after = await readCurrentExecutionRegistry(root)
+    assert.equal(after.ok, true)
+    assert.equal(after.registrySha256, before.registrySha256)
+    assert.equal((await registryEvents(root)).length, 1)
+    const retry = await advanceCurrentExecutionRegistry({ ...advance, _testHooks: hooks() })
+    assert.equal(retry.ok, true)
+    assert.equal(retry.registry.registryRevision, 2)
+  })
+})
+
+test("interrupted committed record can recover the same transaction exactly once", async context => {
+  await withFixture(async ({ root, advance }) => {
+    const prepared = await prepareCurrentExecutionRegistryAdvance({ ...advance, _testHooks: hooks() })
+    const transactionId = prepared.transactionId
+    const finalName = absolute(root, transactionRootFor(transactionId) + "/transaction.json")
+    await interruptRegistryRecord(context, file => file === finalName || file.startsWith(finalName + ".tmp-"),
+      () => finalizePreparedCurrentExecutionRegistryAdvance({ projectRoot: root, transactionId, _testHooks: hooks() }))
+    assert.equal(sqliteTransactionStatus(root, transactionId), "committed")
+    const recovered = await recoverPreparedCurrentExecutionRegistryAdvance({
+      projectRoot: root, transactionId, _testHooks: hooks({ probe: "dead" }),
+    })
+    assert.equal(recovered.ok, true)
+    assert.equal(recovered.registry.transactionId, transactionId)
+    assert.equal(recovered.registry.registryRevision, 2)
+    const events = await registryEvents(root)
+    assert.equal(events.filter(event => event.transactionId === transactionId).length, 1)
+    assert.equal(await exists(root, writerClaimPath()), false)
+  })
+})
+
+test("interrupted staged bytes leave no public fragment and permit a fresh transaction", async context => {
+  await withFixture(async ({ root, advance }) => {
+    const before = await readCurrentExecutionRegistry(root)
+    await interruptRegistryRecord(context, file => /[\\/]current\.staged\.json(?:\.tmp-|$)/u.test(file),
+      () => prepareCurrentExecutionRegistryAdvance({ ...advance, _testHooks: hooks() }))
+    assert.equal(await exists(root, writerClaimPath()), false)
+    assert.equal((await readCurrentExecutionRegistry(root)).registrySha256, before.registrySha256)
+    assert.equal((await registryEvents(root)).length, 1)
+    const retried = await advanceCurrentExecutionRegistry({ ...advance, _testHooks: hooks() })
+    assert.equal(retried.ok, true)
+    assert.equal(retried.registry.registryRevision, 2)
+  })
+})

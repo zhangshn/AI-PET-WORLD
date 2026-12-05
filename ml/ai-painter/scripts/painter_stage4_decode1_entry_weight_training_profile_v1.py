@@ -299,10 +299,8 @@ def _probe_state(model, critic, device):
     except BaseException as error:
         primary = error; raise
     finally:
-        errors = []
-        def attempt(action):
-            try: action()
-            except BaseException as error: errors.append(error)
+        cleanup = inherited.ProbeCleanup()
+        attempt = cleanup.attempt
         for m, value in modes: attempt(lambda m=m, value=value: setattr(m, "training", value))
         for p, value in flags: attempt(lambda p=p, value=value: p.requires_grad_(value))
         attempt(lambda: require(state == tuple(inherited.network_snapshot(n) for n in networks), "probe G/D state/grad/identity changed"))
@@ -319,10 +317,7 @@ def _probe_state(model, critic, device):
             lambda: setattr(torch.backends.cuda.matmul, "fp32_precision", backend[4]), lambda: setattr(torch.backends.cudnn.conv, "fp32_precision", backend[5])]
         if cuda_rng is not None: actions.append(lambda: torch.cuda.set_rng_state(cuda_rng, device))
         for action in actions: attempt(action)
-        if errors:
-            if primary is None: raise errors[0]
-            try: primary.secondary_probe_errors = [str(error)[:2048] for error in errors]
-            except BaseException: pass
+        cleanup.finish(primary)
 
 
 def _failure_summary(error, failure_evidence, raw, calls, labels):

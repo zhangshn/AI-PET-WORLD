@@ -28,15 +28,20 @@ from ai_painter.complete_world import object_support_structure_failure_capture_v
 import object_support_structure_quality_auth_v1 as auth
 assert capture.digest(b'abc') == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
 assert auth.RuntimeMap is capture.RuntimeMap
-roles = [auth.required_program_roles(cap) for cap in (auth.CAPABILITY, auth.FINAL_RGB_CAPABILITY, auth.JOINT_CAPABILITY)]
-assert all(row['executionAuth'] for row in roles)
+assert auth.required_program_roles(auth.CAPABILITY)['executionAuth']
+try:
+    auth.required_program_roles('stage4_mvp256_dry_joint_object_priority_quality24_v1')
+except (ValueError, RuntimeError, AssertionError):
+    pass
+else:
+    raise AssertionError('retired execution identity accepted')
 assert not any(n == 'torch' or n.startswith('torch.') for n in sys.modules)
-print(json.dumps({'queries': len(roles), 'torchLoaded': False}))
+print(json.dumps({'queries': 2, 'torchLoaded': False}))
 '''
         result = subprocess.run([sys.executable, '-I', '-B', '-c', program, str(ROOT)],
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {'queries': 3, 'torchLoaded': False})
+        self.assertEqual(json.loads(result.stdout), {'queries': 2, 'torchLoaded': False})
 
     def setUp(self):
         # Imports below are for explicit synthetic tensor work, not the cold child.
@@ -70,6 +75,22 @@ print(json.dumps({'queries': len(roles), 'torchLoaded': False}))
                 bad['tensorDescriptors']['synthetic']['sha256'] = '0' * 64
                 with self.assertRaisesRegex(ValueError, 'descriptor/SHA'):
                     capture.safe_load_bytes(raw, capture.digest(raw), bad)
+
+    def test_capture_preserves_the_original_error_for_surrogate_filenames(self):
+        from hashlib import sha256
+
+        for text in ("地图缺失", "地图-" + chr(0xdcff), chr(0xd800) * 900, "x" * 5000):
+            with self.subTest(length=len(text)):
+                receipt = self.capture.capture_failure(
+                    OSError(text), model=None, critic=None, context={}, mapping=None,
+                    output="unused", execution_binding={}, remaining_output_bytes=0)
+                saved = json.loads(self.capture.json_bytes(receipt))
+                error = saved["primaryError"]
+                self.assertEqual(error["type"], "OSError")
+                self.assertEqual(error["messageSha256"], sha256(text.encode("utf-8", "surrogatepass")).hexdigest())
+                self.assertEqual(error["message"], text.encode("utf-8", "backslashreplace").decode()[:4096])
+                self.assertEqual(saved["secondaryCaptureFailure"]["message"], "capture budget/reserve exhausted")
+                self.assertFalse(saved["qualificationAllowed"])
 
     def test_copy_detaches_and_rejects_unsupported_input(self):
         torch, capture = self.torch, self.capture

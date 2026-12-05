@@ -2,17 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const legacyUiRoot = path.join(projectRoot, "src", "app", "ai-painter-progress");
-const redirectPath = path.join(legacyUiRoot, "[[...legacyPath]]", "page.tsx");
 const sharedTypesPath = path.join(projectRoot, "src", "server", "ai-painter-current-training-types.ts");
 const currentTrainingServerPath = path.join(projectRoot, "src", "server", "ai-painter-current-training.ts");
 const localTaskServerPath = path.join(projectRoot, "src", "server", "ai-painter-local-task-console.ts");
 const sharedApiRoot = path.join(projectRoot, "src", "app", "api", "ai-painter");
 
 function listFiles(root) {
+  if (!fs.existsSync(root)) return [];
   const entries = fs.readdirSync(root, { withFileTypes: true });
   return entries.flatMap((entry) => {
     const target = path.join(root, entry.name);
@@ -20,58 +19,36 @@ function listFiles(root) {
   });
 }
 
-assert.ok(fs.existsSync(redirectPath), "retired legacy route must keep one compatibility redirect");
-assert.deepEqual(
-  listFiles(legacyUiRoot).map((value) => path.relative(projectRoot, value).split(path.sep).join("/")),
-  ["src/app/ai-painter-progress/[[...legacyPath]]/page.tsx"],
-  "legacy UI tree must contain only the compatibility redirect",
-);
-
-const redirectSource = fs.readFileSync(redirectPath, "utf8");
-assert.match(redirectSource, /permanentRedirect\(["']\/ai-console["']\)/u);
-assert.doesNotMatch(redirectSource, /api\/ai-painter|current-training|\.runtime|data\/ai-painter/u);
+assert.deepEqual(listFiles(legacyUiRoot), [], "retired UI route is present");
 
 assert.ok(fs.existsSync(sharedTypesPath), "server-owned training snapshot types must exist");
-for (const serverPath of [currentTrainingServerPath, localTaskServerPath]) {
-  const source = fs.readFileSync(serverPath, "utf8");
-  assert.match(source, /@\/server\/ai-painter-current-training-types/u);
-  assert.doesNotMatch(source, /@\/app\/ai-painter-progress/u);
-}
+const currentTraining = fs.readFileSync(currentTrainingServerPath, "utf8");
+assert.match(currentTraining, /@\/server\/ai-painter-current-training-types/u);
+assert.doesNotMatch(currentTraining, /@\/app\/ai-painter-progress/u);
+assert.equal(fs.existsSync(localTaskServerPath), false, "retired Phase 1 preview implementation is present");
+assert.equal(fs.existsSync(path.join(sharedApiRoot, "task-console", "route.ts")), false, "retired Phase 1 preview route is present");
 
 assert.ok(fs.existsSync(sharedApiRoot), "shared AI Painter APIs must remain available for non-retired consumers");
 for (const requiredApi of [
-  "assets/[assetId]/[view]/route.ts",
-  "candidate-reviews/route.ts",
-  "quality-samples/[sampleId]/image/route.ts",
+  "current-training/route.ts",
+  "original-images/[categoryId]/[recordId]/owner-review/route.ts",
 ]) {
   assert.ok(fs.existsSync(path.join(sharedApiRoot, ...requiredApi.split("/"))), `shared API removed: ${requiredApi}`);
 }
 
-const archivedDocsRoot = path.join(projectRoot, "docs", "ai-painter-progress");
-const archivedDocs = listFiles(archivedDocsRoot).filter(file => file.endsWith(".md"));
-assert.equal(archivedDocs.length, 10, "nine retired specifications plus retirement index must be preserved");
-for (const file of archivedDocs) {
-  const text = fs.readFileSync(file, "utf8");
-  assert.match(text, /^状态：historical-retired-reference\r?$/mu, `archive status missing: ${file}`);
-  assert.doesNotMatch(text, /^(?:状态|文档状态)：`?active[^\r\n]*/mu, `archived document must not claim active authority: ${file}`);
-  if (path.basename(file) !== "README.md") assert.ok(text.includes("已原地归档"), `archive warning missing: ${file}`);
-}
-
-for (const entrypoint of [
-  "check-ai-painter-model-training-alignment.mjs",
-  "check-ai-painter-generated-results-page-lock.mjs",
-  "check-ai-painter-admin-backend-automation.mjs",
+for (const retiredApi of [
+  "assets/[assetId]/[view]/route.ts",
+  "candidate-reviews/route.ts",
+  "quality-samples/[sampleId]/image/route.ts",
 ]) {
-  const run = spawnSync(process.execPath, [path.join(projectRoot, "scripts", entrypoint)], {
-    cwd: projectRoot, encoding: "utf8", timeout: 10000, windowsHide: true,
-  });
-  assert.ifError(run.error);
-  assert.equal(run.status, 2, `retired checker must fail closed: ${entrypoint}`);
-  assert.equal(run.stdout.trim(), "", "retired checker must not publish an old qualification result");
-  const receipt = JSON.parse(run.stderr.trim());
-  assert.equal(receipt.status, "retired_document_entrypoint_blocked");
-  assert.equal(receipt.entrypoint, entrypoint);
-  assert.equal(receipt.currentQualificationGranted, false);
+  assert.equal(fs.existsSync(path.join(sharedApiRoot, retiredApi)), false, "retired single-asset API present: " + retiredApi);
 }
 
-console.log("ai-painter-progress retirement: passed (10 archived documents, 3 blocked legacy entrypoints)");
+const archivedDocsRoot = path.join(projectRoot, "docs", "ai-painter-progress");
+assert.deepEqual(listFiles(archivedDocsRoot), [], "retired page documents must stay outside the project");
+const scripts = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")).scripts;
+for (const name of ["ai-painter-local-task-console-phase1", "ai-painter-current-training-dashboard", "ai-painter-model-training-alignment", "ai-painter-generated-results-page-lock", "ai-painter-admin-backend-automation"]) {
+  assert.equal(Object.hasOwn(scripts, "check:" + name), false, "retired command is still registered: " + name);
+  assert.equal(fs.existsSync(path.join(projectRoot, "scripts", "check-" + name + ".mjs")), false, "retired checker still present: " + name);
+}
+console.log("Retired dashboard routes and commands are absent. Current shared API entries are present.");

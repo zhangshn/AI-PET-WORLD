@@ -1,5 +1,6 @@
 // Candidate adapter over the existing evidence IO, package materializer and six-phase engine.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
+import {verifyObjectSupportCpuReport,readObjectSupportCpuAcceptance} from './ai-painter-review-runner.mjs';
 import {localPreparationRoute} from './ai-painter-local-prepare-v1.mjs';
 import {projectRoot,physicalRuntimeRoot} from './ai-pet-world-storage.mjs';
 import * as io from './ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
@@ -44,7 +45,6 @@ export {withOutputBudget,directoryBytes};
 const PHASES=['preflight','execute','validate','review','adjudicate','finalize'];
 const stable=io.createRuntimeRootValidator(projectRoot,physicalRuntimeRoot);
 const inputReader=io.createRuntimeInputReader({binding,stable});
-const id=s=>[String(s.dev),String(s.ino)].join(':');
 
 
 
@@ -407,52 +407,11 @@ export function makeInternalCandidate(root,planBinding){
  phaseAdapters:Object.fromEntries(PHASES.map(exportName=>[exportName,{path:ADAPTER,exportName}]))};
 }
 export function verifyCpuReport(raw,request,plan){
- const {MODEL_CAPABILITY}=executionRoute(plan.capabilityVersion??request.configuration?.capabilityVersion??CAPABILITY);
- assert.equal(raw.schema,'object-support-structure-quality-entry-cpu-report-v1');assert.equal(raw.status,'passed');
- assert.ok(Number.isSafeInteger(raw.passed)&&raw.passed>=20);for(const key of ['failed','errors','skipped'])assert.equal(raw[key],0);
- assert.equal(raw.synthetic,true);assert.equal(raw.gpuInitialized,false);
- assert.deepEqual(raw.actualCalls,Object.fromEntries(['moduleForwardCalls','autogradCalls','optimizerConstructionAttempts','optimizerUpdates','cudaInitializationAttempts'].map(k=>[k,0])));
- for(const key of ['programBindings','configuration','runtimeIdentity']){assert.deepEqual(raw[key],plan[key]);assert.deepEqual(request[key],plan[key]);}
- assert.equal(Object.hasOwn(request,'modelBinding'),false,'CPU bootstrap must not import a reference identity');
- assert.equal(request.modelIdentityOutput,plan.outputRoot+'/model-identity.json');
- assert.equal(request.modelCapabilityVersion,MODEL_CAPABILITY);
- assert.equal(raw.modelBinding.path,request.modelIdentityOutput);binding(raw.modelBinding);
- if(plan.modelBinding)assert.deepEqual(raw.modelBinding,plan.modelBinding);
- validateModelIdentity(raw.initialModel);
- assert.equal(request.schema,'object-support-structure-quality-cpu-request-v1');assert.equal(request.runId,plan.runId);assert.equal(request.packageId,plan.packageId);
- assert.equal(request.outputRoot,plan.outputRoot+'/cpu-entry');assert.equal(raw.items.length,raw.passed);assert.ok(raw.items.every(x=>x.status==='passed'));
- return raw;
+ const route=executionRoute(plan.capabilityVersion??request.configuration?.capabilityVersion??CAPABILITY);
+ return verifyObjectSupportCpuReport(raw,request,plan,route.MODEL_CAPABILITY,{binding,validateModelIdentity});
 }
 export function verifyFinalAcceptance(root,plan){
- const acceptance=json(root,plan.finalCpuAcceptance);assert.equal(acceptance.schema,'object-support-structure-quality-final-cpu-acceptance-v1');
- assert.equal(acceptance.status,'passed');assert.deepEqual(acceptance.programBindings,plan.programBindings);
- const raw=json(root,acceptance.report),request=json(root,raw.request);verifyCpuReport(raw,request,plan);
- assert.deepEqual(raw.initialModel,json(root,plan.modelBinding));
- const receipt=json(root,acceptance.ownedReceipt);assert.equal(receipt.phase,'cpu');assert.equal(receipt.cleanupConfirmed,true);
- assert.equal(receipt.processCleanupConfirmed,true);
- assert.equal(receipt.ownerClosed,true);assert.equal(receipt.proof.exitCode,0);assert.equal(receipt.proof.assignedBeforeResume,true);
- assert.equal(receipt.proof.killOnJobClose,true);assert.equal(receipt.proof.activeProcessesAfterCleanup,0);
- assert.equal(receipt.cpuNegativeInputs?.fixtureLinksRemoved,true);
- assert.equal(receipt.cpuNegativeInputs.linkMetadataReserveBytes,49152);assert.equal(receipt.cpuNegativeInputs.reserveIsMeasurement,false);
- assert.equal(receipt.cpuNegativeInputs.root,plan.outputRoot+'/cpu-negative-inputs');
- assert.equal(receipt.cpuNegativeInputs.declaration.path,receipt.cpuNegativeInputs.root+'/input-declaration.json');
- const declaration=json(root,receipt.cpuNegativeInputs.declaration);assert.deepEqual(declaration.request,raw.request);
- assert.deepEqual(declaration.programBindings,plan.programBindings);assert.equal(declaration.callIdentity,receipt.guard.identity);
- const base=plan.outputRoot+'/cpu-negative-inputs',expected=[{name:'reader',path:base+'/reader-link',target:base+'/reader-target'},
-  {name:'snapshot',path:base+'/snapshot-link',target:base+'/snapshot-target'},{name:'program',path:base+'/program-project/scripts/lib',target:base+'/program-target'}];
- assert.equal(receipt.cpuNegativeInputs.links.length,3);
- for(const [i,link] of receipt.cpuNegativeInputs.links.entries()){assert.deepEqual({name:link.name,path:link.path,target:link.target},expected[i]);
-  assert.equal(link.present,false);assert.match(link.observedIdentity,/^\d+:\d+$/u);
-  assert.equal(fs.existsSync(inside(root,link.path)),false,'CPU fixture link remains');
-  const observation=json(root,bind(root,plan.outputRoot+'/cpu-entry/negative-observation-'+link.name+'.json'));
-  assert.equal(observation.callIdentity,receipt.guard.identity);assert.deepEqual(observation.request,raw.request);
-  assert.deepEqual(observation.link,{...link,present:true});}
- assert.ok(Array.isArray(receipt.cpuNegativeInputs.directoryIdentities)&&receipt.cpuNegativeInputs.directoryIdentities.length>=8);
- for(const entry of receipt.cpuNegativeInputs.directoryIdentities){assert.ok(entry.path===base||entry.path.startsWith(base+'/'));
-  const stat=fs.lstatSync(inside(root,entry.path),{bigint:true});assert.ok(stat.isDirectory()&&!stat.isSymbolicLink());
-  assert.equal(id(stat),entry.identity,'CPU input directory replaced after cleanup');}
- // Python independently verifies the exact command, native binaries and guard.
- return acceptance;
+ return readObjectSupportCpuAcceptance(root,plan,{json,bind,inside,verifyCpuReport});
 }
 export function validatePreparationNamespace(bindingValue,request,expected){
  binding(bindingValue);assert.equal(bindingValue.path,expected.outputRoot+'/local-prepare/request.json');

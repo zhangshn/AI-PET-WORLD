@@ -2,8 +2,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 
-export function publishFileAtomic(filePath, contents, { exclusive = false, beforePublish } = {}) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+export function publishFileAtomic(filePath, contents, { exclusive = false, beforePublish, createParent = true, mode } = {}) {
+  if (createParent) fs.mkdirSync(path.dirname(filePath), { recursive: true })
   const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
   let descriptor = null
   let tempIdentity = null
@@ -13,7 +13,7 @@ export function publishFileAtomic(filePath, contents, { exclusive = false, befor
     return current.isFile() && current.dev === tempIdentity.dev && current.ino === tempIdentity.ino
   }
   try {
-    descriptor = fs.openSync(temp, "wx")
+    descriptor = fs.openSync(temp, "wx", mode)
     tempIdentity = fs.fstatSync(descriptor, { bigint: true })
     fs.writeFileSync(descriptor, contents, "utf8")
     fs.fsyncSync(descriptor)

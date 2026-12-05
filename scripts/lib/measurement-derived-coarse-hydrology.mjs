@@ -239,11 +239,9 @@ export function buildMeasurementDerivedCoarseHydrologyProfile({
       const flowAccumulation =
         accumulation.readUInt32LE(cellIndex * 4);
       const drainageLikelihood = drainage[cellIndex] / 255;
-      const normalizedSlope = clamp(
-        slope.readFloatLE(cellIndex * 4),
-        0,
-        1,
-      );
+      const measuredSlope = slope.readFloatLE(cellIndex * 4);
+      assert(Number.isFinite(measuredSlope), "slope analysis cell is not finite");
+      const normalizedSlope = clamp(measuredSlope, 0, 1);
       const elevationMetres = elevation.readFloatLE(cellIndex * 4);
       assert(
         Number.isFinite(elevationMetres),
@@ -1834,6 +1832,10 @@ function assertAssignment(assignment) {
       Number.isInteger(assignment.sourcePixelWindow?.width) &&
       Number.isInteger(assignment.sourcePixelWindow?.height),
     "measurement assignment is incomplete for coarse hydrology aggregation",
+  );
+  assert(
+    assignment.sourcePixelWindow.width > 0 && assignment.sourcePixelWindow.height > 0,
+    "source pixel window must have positive width and height",
   );
 }
 

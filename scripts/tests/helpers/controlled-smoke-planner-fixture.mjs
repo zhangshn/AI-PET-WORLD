@@ -255,16 +255,7 @@ function fixture() {
       currentSha256: sha256(currentPath),
       currentStaged: stagedBinding,
     });
-  const lifecycleRoot = `.runtime/ai-painter/capability-lifecycle/${CAPABILITY}`;
-  write(root, `${lifecycleRoot}/readonly-evidence.json`, {
-    schemaVersion: "ai-painter-capability-stage-evidence-v1",
-    bindings: [qualificationTerminal],
-  });
-  const lifecycleStatePath = write(root, `${lifecycleRoot}/state.json`, {
-    schemaVersion: "ai-painter-capability-lifecycle-state-v1",
-    state: "readonly_gpu_qualified",
-    latestEvidence: { path: "readonly-evidence.json" },
-  });
+  const lifecycleStatePath = writeQualifiedLifecycle(root, qualificationTerminal);
   const current = {
     ok: true,
     registrySha256: sha256(currentPath),
@@ -468,6 +459,24 @@ function copy(root, relative) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(source, target);
 }
+export function writeQualifiedLifecycle(root, terminal) {
+  const base = `.runtime/ai-painter/capability-lifecycle/${CAPABILITY}`;
+  const targetState = "readonly_gpu_qualified";
+  const relative = "evidence/003-readonly_gpu_qualified.json";
+  const identity = {
+    capabilityVersion: CAPABILITY, ownerAuthorizationRequired: false, ownerResponseRequired: false,
+  };
+  const evidencePath = write(root, `${base}/${relative}`, {
+    schemaVersion: "ai-painter-capability-stage-evidence-v1",
+    ...identity, targetState, status: "passed", bindings: [terminal],
+  });
+  return write(root, `${base}/state.json`, {
+    schemaVersion: "ai-painter-capability-lifecycle-state-v1",
+    ...identity, state: targetState, sequence: 3,
+    latestEvidence: { path: relative, sha256: sha256(evidencePath) },
+  });
+}
+
 function write(root, relative, value) {
   const target = path.join(root, ...relative.split("/"));
   fs.mkdirSync(path.dirname(target), { recursive: true });

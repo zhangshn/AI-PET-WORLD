@@ -1,4 +1,4 @@
-import { readVerifiedRasterSource, decodeRasterBytes, writeGzipAtomic } from "./lib/earth-raster-evidence.mjs";
+import { readEarthRunManifest, readVerifiedRasterSource, decodeRasterBytes, writeGzipAtomic } from "./lib/earth-raster-evidence.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -77,12 +77,16 @@ appendAiPainterProgramEvent({
 
 try {
   const regionContract = readJson(REGION_CONTRACT_PATH);
-  const measurementManifest = readLatestManifest(MEASUREMENT_LATEST_PATH);
-  const soilHydrologyManifest = readLatestManifest(
-    SOIL_HYDROLOGY_LATEST_PATH,
-  );
-  const engineeredRemovalManifest = readLatestManifest(
-    ENGINEERED_REMOVAL_LATEST_PATH,
+  const { manifest: measurementManifest, evidence: measurementSource } =
+    readEarthRunManifest(ROOT, MEASUREMENT_LATEST_PATH, "measurement_window");
+  const { manifest: soilHydrologyManifest, evidence: soilHydrologySource } =
+    readEarthRunManifest(ROOT, SOIL_HYDROLOGY_LATEST_PATH, "soil_and_natural_hydrology");
+  const { manifest: engineeredRemovalManifest, evidence: engineeredRemovalSource } =
+    readEarthRunManifest(ROOT, ENGINEERED_REMOVAL_LATEST_PATH, "engineered_feature_removal");
+  assert(
+    soilHydrologyManifest.parentMeasurementRunId === measurementSource.runId &&
+      soilHydrologyManifest.parentMeasurementManifestPath === measurementSource.path,
+    "soil hydrology parent measurement differs from the selected measurement manifest",
   );
 
   assert(
@@ -313,11 +317,7 @@ try {
       runtimeFrameEligible: false,
       canEnterWorld: false,
     },
-    sourceEvidence: buildSourceEvidence({
-      measurementManifest,
-      soilHydrologyManifest,
-      engineeredRemovalManifest,
-    }),
+    sourceEvidence: [measurementSource, soilHydrologySource, engineeredRemovalSource],
   };
   const worldFactsPath = path.join(runRoot, "naturalized-world-facts.json");
   writeJsonAtomic(worldFactsPath, worldFacts);
@@ -491,40 +491,6 @@ try {
     evidencePath: projectPath(failurePath),
   });
   throw error;
-}
-
-function readLatestManifest(latestPath) {
-  const latest = readJson(latestPath);
-  assert(latest.runPath, `latest pointer has no runPath: ${projectPath(latestPath)}`);
-  return readJson(path.join(ROOT, latest.runPath));
-}
-
-function buildSourceEvidence({
-  measurementManifest,
-  soilHydrologyManifest,
-  engineeredRemovalManifest,
-}) {
-  const records = [
-    {
-      role: "measurement_window",
-      runId: measurementManifest.runId,
-      path: readJson(MEASUREMENT_LATEST_PATH).runPath,
-    },
-    {
-      role: "soil_and_natural_hydrology",
-      runId: soilHydrologyManifest.runId,
-      path: readJson(SOIL_HYDROLOGY_LATEST_PATH).runPath,
-    },
-    {
-      role: "engineered_feature_removal",
-      runId: engineeredRemovalManifest.runId,
-      path: readJson(ENGINEERED_REMOVAL_LATEST_PATH).runPath,
-    },
-  ];
-  return records.map((entry) => ({
-    ...entry,
-    sha256: sha256File(path.join(ROOT, entry.path)),
-  }));
 }
 
 function reconstructNaturalLandCover(values, removalMask, width) {

@@ -126,3 +126,106 @@ test("preflight SHA, omitted inventory and out-of-root rejection cannot verify u
     assert.equal(r.ledger.semantic.errors.length,0)
   }
 })
+
+test("report and pending names can coexist as regular files", () => {
+  const input = fixture()
+  fs.mkdirSync(path.join(input.diagnosticRoot, "folder"))
+  const planned = (name, pendingPath) => ({path: name, pendingPath, value: {}})
+  const cases = [
+    [planned("future", "future/pending")],
+    [planned("future/pending", "future")],
+    [planned("folder", "pending")],
+    [planned("request.json/child", "pending")],
+    [planned("one", "two"), planned("two/child", "three")],
+  ]
+  if (process.platform === "win32") {
+    cases.push([planned("result.json", "RESULT.JSON")], [planned("REQUEST.JSON", "pending")])
+  }
+  for (const plans of cases) {
+    rejects(account({...input, planned: plans}), "duplicate_planned_or_existing_path")
+  }
+  const accepted = account({...input, planned: [planned("folder/a", "folder/b"), planned("new/a", "new/b")]})
+  assert.equal(accepted.ledger.diagnostic.status, "verified")
+  assert.equal(accepted.ledger.diagnostic.planned.length, 4)
+})
+
+test("concurrent append is rejected without reading past the initial file length", () => {
+  const input = fixture()
+  const file = path.join(input.diagnosticRoot, input.diagnosticBindings[0].path)
+  const read = fs.readSync
+  let total = 0
+  let appended = false
+  try {
+    fs.readSync = function (...args) {
+      const bytes = read.apply(this, args)
+      total += bytes
+      if (!appended) {
+        appended = true
+        fs.appendFileSync(file, Buffer.alloc(8192, 32))
+      }
+      return bytes
+    }
+    const result = account(input)
+    assert.equal(appended, true)
+    assert.equal(total, 3)
+    rejects(result, "changed_during_read")
+    assert.equal(result.ledger.resourceInventoryVerified, false)
+  } finally { fs.readSync = read }
+})
+
+test("a late file invalidates an inventory before verification is returned", () => {
+  const input = fixture()
+  const open = fs.openSync
+  const firstFile = path.join(input.diagnosticRoot, input.diagnosticBindings[0].path)
+  let reads = 0
+  try {
+    fs.openSync = function (file, ...args) {
+      const fd = open.call(this, file, ...args)
+      if (file === firstFile && ++reads === 2) {
+        put(path.join(input.diagnosticRoot, "late.json"), "{}\n")
+      }
+      return fd
+    }
+    const result = account(input)
+    rejects(result, "changed_during_inventory")
+    assert.equal(result.ledger.resourceInventoryVerified, false)
+    assert.equal(result.ledger.diagnostic.status, "rejected")
+  } finally { fs.openSync = open }
+})
+
+test("mixed-case JSON files and pending witnesses receive the same semantic check", () => {
+  const input = fixture()
+  for (const name of ["mixed.JSON", "mixed.Json.PENDING-witness", "REPORT.JSON.ab12.Pending"]) {
+    const bytes = put(path.join(input.diagnosticRoot, name), "{partial")
+    input.diagnosticBindings.push({path: name, sha256: bytes.sha256})
+  }
+  const result = account(input)
+  assert.equal(result.ledger.resourceInventoryVerified, true)
+  assert.equal(result.ledger.semanticEvidenceVerified, false)
+  assert.equal(result.ledger.semantic.errors.length, 3)
+  assert.equal(result.ledger.status, "rejected")
+})
+
+test("planned report and pending reject values that lose information in JSON", () => {
+  const input = fixture()
+  const options = value => ({path: "report-new.json", pendingPath: "report-new.pending", value})
+  const sparse = [1, , 3]
+  const cycle = {}
+  cycle.self = cycle
+  for (const value of [sparse, new Map([["data", 1]]), new Set([1]), new Date(0), cycle]) {
+    for (const plan of [options(value), {...options({}), pendingValue: value}]) {
+      const result = account({...input, planned: [plan]})
+      rejects(result, "invalid_planned_json")
+      assert.equal(result.ledger.diagnostic.planned.length, 0)
+      assert.equal(result.ledger.resourceInventoryVerified, false)
+    }
+  }
+
+  const child = Object.assign(Object.create(null), {z: "中文", a: 0})
+  const valid = {right: child, left: [child, null, true]}
+  const result = account({...input, planned: [options(valid)]})
+  assert.equal(result.ledger.diagnostic.status, "verified")
+  const sorted = {a: 0, z: "中文"}
+  const expected = Buffer.from(JSON.stringify({left: [sorted, null, true], right: sorted}, null, 2) + "\n")
+  assert.ok(result.ledger.diagnostic.planned.every(row => row.sha256 === sha(expected)))
+})

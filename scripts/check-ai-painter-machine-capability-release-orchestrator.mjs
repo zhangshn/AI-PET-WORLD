@@ -19,7 +19,10 @@ let negative = 0;
 try {
   copy(CAPABILITY_LIFECYCLE_CONTRACT_PATH);
   copy(RUNTIME_AUTONOMY_POLICY_PATH);
-  copy(TRUSTED_RELEASE_REGISTRY_PATH);
+  const registryContract = JSON.parse(fs.readFileSync(path.join(projectRoot, TRUSTED_RELEASE_REGISTRY_PATH), "utf8"));
+  write(TRUSTED_RELEASE_REGISTRY_PATH, Buffer.from(JSON.stringify({
+    ...registryContract, status: "active_no_capability_release", registryRevision: 0, releaseRecords: [],
+  })));
   const source = write("fixtures/source.json", Buffer.from("{\"source\":true}\n"));
   const capabilityVersion = "machine-release-fixture-capability-v1";
   createCapabilityCandidate({ schemaVersion: "ai-painter-capability-change-candidate-v1", capabilityVersion, changeClass: "model_family", ownerAuthorizationRequired: false, ownerInLifecycle: false, sourceEvidence: [source] }, { root: fixtureRoot });

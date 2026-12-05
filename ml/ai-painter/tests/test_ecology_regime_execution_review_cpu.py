@@ -25,7 +25,6 @@ import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
 import painter_stage4_ecology_regime_training_profile as profile
 from ai_painter.complete_world import ecology_regime_managed_checkpoint as codec
 
-EVIDENCE_ROOT = ROOT / ".runtime/ai-painter/ecology-entry-adapters-t-q4-72/review"
 ORDER = tuple("terrain_grass terrain_water terrain_path_ground terrain_shoreline terrain_natural_boundary terrain_mud_patch terrain_tall_grass walkable collision object_footprints object_tree object_rock object_vegetation focal_area object_instance coordinate_x coordinate_y signed_distance_path signed_distance_water signed_distance_shoreline signed_distance_object_ground signed_distance_boundary moisture_proximity".split())
 IDS = [review.SUBJECT_ID] + ["synthetic-validation-" + str(i) for i in range(1, 8)]
 
@@ -205,8 +204,9 @@ class SyntheticModel(torch.nn.Module):
 class PipelineTests(CpuIsolationTests):
     def setUp(self):
         super().setUp()
-        EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="synthetic-", dir=EVIDENCE_ROOT))
+        directory = tempfile.TemporaryDirectory(prefix="ecology-review-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
         self.reader = Reader(self.root)
         self.config = configuration()
         self.package = self.reader.put("synthetic/package.json", {"synthetic": True})

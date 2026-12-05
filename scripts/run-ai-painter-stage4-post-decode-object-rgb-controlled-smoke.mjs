@@ -1,7 +1,7 @@
+import { readStage4TrainingResources } from "./lib/training-hardware-snapshot.mjs"
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs";
@@ -505,51 +505,9 @@ function validateContract(value) {
   assert.deepEqual(value.previewEpochs, PREVIEW_EPOCHS);
 }
 function resourceSnapshot() {
-  const gpu = spawnSync(
-    "nvidia-smi",
-    [
-      "--query-gpu=name,utilization.gpu,memory.used,memory.free",
-      "--format=csv,noheader,nounits",
-    ],
-    { encoding: "utf8", windowsHide: true },
-  );
-  const parts = gpu.stdout
-    .trim()
-    .split(",")
-    .map((value) => value.trim());
-  const processes = spawnSync(
-    "nvidia-smi",
-    ["--query-compute-apps=pid,process_name", "--format=csv,noheader,nounits"],
-    { encoding: "utf8", windowsHide: true },
-  );
-  const python = processes.stdout
-    .split(/\r?\n/u)
-    .filter((row) => /python/iu.test(row));
-  const disk = fs.statfsSync(ROOT);
-  const diskFreeBytes = Number(disk.bavail) * Number(disk.bsize);
-  const blockers = [];
-  if (gpu.status !== 0) blockers.push("cuda_unavailable");
-  if (Number(parts[1]) > 10) blockers.push("gpu_not_idle");
-  if (Number(parts[3]) < 4096) blockers.push("gpu_memory_insufficient");
-  if (python.length) blockers.push("python_gpu_process_active");
-  if (diskFreeBytes < 4 * 1024 ** 3) blockers.push("disk_insufficient");
-  return {
-    schemaVersion: "stage4-post-decode-object-rgb-resource-preflight-v1",
-    passed: blockers.length === 0,
-    blockers,
-    cpuLogicalProcessors: os.cpus().length,
-    memoryFreeBytes: os.freemem(),
-    diskFreeBytes,
-    gpu: {
-      name: parts[0],
-      utilizationPercent: Number(parts[1]),
-      memoryUsedMiB: Number(parts[2]),
-      memoryFreeMiB: Number(parts[3]),
-      pythonComputeProcesses: python,
-    },
-    recordedAtUtc: new Date().toISOString(),
-  };
+  return readStage4TrainingResources(ROOT, "stage4-post-decode-object-rgb-resource-preflight-v1")
 }
+
 function closeFailure(code, detail) {
   const finalization = path.join(executionRoot, "failure-finalization.json");
   writeExclusive(finalization, {

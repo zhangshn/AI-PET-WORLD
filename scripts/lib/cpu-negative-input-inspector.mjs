@@ -86,3 +86,90 @@ export function createCpuNegativeLinkValidator({ nodeIdentity, inputError }) {
   return nodeIdentity(stat)
 }
 }
+
+// Confirm that the acknowledgement belongs to this request and that the SQLite
+// files it names are still the ones visible in the caller's fixture directory.
+export function verifyCpuRegistryFixtureAcknowledgement({
+  ack, context, request, childRequest, requestReady, root, resolvePath,
+}) {
+  assert.equal(ack.schema, 'cpu-registry-fixture-keeper-ack-v1')
+  for (const key of ['callIdentity', 'entryRoot', 'request', 'declaration']) {
+    assert.deepEqual(ack[key], context[key])
+  }
+  assert.deepEqual(ack.childRequest, childRequest)
+  assert.equal(ack.name, request.name)
+  assert.equal(ack.root, request.root)
+  assert.equal(ack.rootIdentity, request.rootIdentity)
+
+  const identity = stat => `${stat.dev}:${stat.ino}`
+  const ready = fs.lstatSync(requestReady, { bigint: true })
+  assert.equal(ack.readyIdentity, identity(ready))
+  assert.ok(ready.isFile() && !ready.isSymbolicLink() && ready.size === 0n)
+  assert.equal(ack.walActivated, true)
+  assert.equal(ack.emptySchema, true)
+  assert.equal(ack.activeTransaction, false)
+  assert.equal(ack.keeperWritesWhileChildActive, 0)
+  assert.equal(ack.nativeAuthorityClaimed, false)
+
+  const runtime = request.root + '/.runtime'
+  const registry = runtime + '/ai-painter/current-execution-registry'
+  const database = registry + '/registry.sqlite'
+  const expected = [
+    [request.root, true], [runtime, true], [runtime + '/ai-painter', true], [registry, true],
+    [database, false], [database + '-wal', false], [database + '-shm', false],
+  ]
+  assert.equal(ack.identities.length, expected.length)
+  for (const [index, [file, directory]] of expected.entries()) {
+    const stat = fs.lstatSync(resolvePath(file), { bigint: true })
+    const entry = ack.identities[index]
+    assert.equal(entry.path, file)
+    assert.equal(entry.directory, directory)
+    assert.ok(!stat.isSymbolicLink() && (directory ? stat.isDirectory() : stat.isFile()))
+    assert.equal(entry.identity, identity(stat))
+  }
+  assert.equal(identity(fs.lstatSync(root, { bigint: true })), request.rootIdentity)
+}
+
+// Older entry tests contained their SQLite fixture inline. Inspect the verified test bytes when reading a saved plan.
+export function managedRegistryFixtureProgramRoles(entryTestBytes) {
+  assert.ok(Buffer.isBuffer(entryTestBytes))
+  if (!entryTestBytes.includes('managed-ecology-registry-fixture.mjs')) return {}
+  return {
+    managedRegistryFixture: 'scripts/tests/helpers/managed-ecology-registry-fixture.mjs',
+    exclusiveEvidenceWriter: 'scripts/lib/exclusive-evidence-write.mjs',
+  }
+}
+
+export function verifyStoredCpuFixtureCleanup({root, plan, receipt, requestBinding, json, bind, inside}) {
+  const inputs = receipt.cpuNegativeInputs
+  assert.equal(inputs?.fixtureLinksRemoved, true)
+  assert.equal(inputs.linkMetadataReserveBytes, 49152)
+  assert.equal(inputs.reserveIsMeasurement, false)
+  const layout = cpuNegativeInputLayout(plan.outputRoot)
+  assert.equal(inputs.root, layout.root)
+  assert.equal(inputs.declaration.path, layout.root + '/input-declaration.json')
+  const declaration = json(root, inputs.declaration)
+  assert.deepEqual(declaration.request, requestBinding)
+  assert.deepEqual(declaration.programBindings, plan.programBindings)
+  assert.equal(declaration.callIdentity, receipt.guard.identity)
+
+  assert.equal(inputs.links.length, layout.links.length)
+  for (const [index, link] of inputs.links.entries()) {
+    assert.deepEqual({name: link.name, path: link.path, target: link.target}, layout.links[index])
+    assert.equal(link.present, false)
+    assert.match(link.observedIdentity, /^\d+:\d+$/u)
+    const entry = fs.lstatSync(inside(root, link.path), {throwIfNoEntry: false})
+    assert.equal(entry, undefined, 'CPU fixture link remains')
+    const observation = json(root, bind(root, plan.outputRoot + '/cpu-entry/negative-observation-' + link.name + '.json'))
+    assert.equal(observation.callIdentity, receipt.guard.identity)
+    assert.deepEqual(observation.request, requestBinding)
+    assert.deepEqual(observation.link, {...link, present: true})
+  }
+  assert.ok(Array.isArray(inputs.directoryIdentities) && inputs.directoryIdentities.length >= 8)
+  for (const entry of inputs.directoryIdentities) {
+    assert.ok(entry.path === layout.root || entry.path.startsWith(layout.root + '/'))
+    const stat = fs.lstatSync(inside(root, entry.path), {bigint: true})
+    assert.ok(stat.isDirectory() && !stat.isSymbolicLink())
+    assert.equal(String(stat.dev) + ':' + String(stat.ino), entry.identity, 'CPU input directory replaced after cleanup')
+  }
+}

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from ai_painter.blueprint.v1_masks import render_v1_masks_from_file
 from ai_painter.dataset.v1_review import validate_v1_review_record
 
 from .layout import DatasetLayout
+from .publication import v1_sample_output, world_sample_transaction
 
 
 def scan_v1_samples(dataset_root: Path) -> list[dict[str, Any]]:
@@ -53,20 +55,29 @@ def inspect_v1_sample(sample_dir: Path) -> dict[str, Any]:
 
 def migrate_dataset_v1(dataset_root: Path, sample_ids: list[str] | None = None, *, force: bool = False) -> dict[str, Any]:
     scene_root = DatasetLayout(dataset_root).accepted / "scene" / "world"
-    items = sorted(path for path in scene_root.iterdir() if path.is_dir()) if scene_root.exists() else []
-    if sample_ids is not None:
-        wanted = set(sample_ids)
+    if not scene_root.parent.is_dir():
+        return _batch_result([_missing_result(name) for name in sorted(set(sample_ids or []))])
+    with world_sample_transaction(scene_root):
+        items = sorted(path for path in scene_root.iterdir() if path.is_dir()) if scene_root.exists() else []
+        wanted = set(sample_ids) if sample_ids is not None else {path.name for path in items}
         items = [path for path in items if path.name in wanted]
         missing = sorted(wanted - {path.name for path in items})
-    else:
-        missing = []
-    results = [_missing_result(sample_id) for sample_id in missing]
-    for sample_dir in items:
-        results.append(migrate_sample_v1(sample_dir, force=force))
-    return _batch_result(results)
+        results = [_missing_result(name) for name in missing]
+        results.extend(_migrate_locked_sample(path, force) for path in items)
+        return _batch_result(results)
 
 
 def migrate_sample_v1(sample_dir: Path, *, force: bool = False) -> dict[str, Any]:
+    if not sample_dir.parent.parent.is_dir():
+        return _migrate_locked_sample(sample_dir, force)
+    try:
+        with world_sample_transaction(sample_dir.parent):
+            return _migrate_locked_sample(sample_dir, force)
+    except (OSError, sqlite3.OperationalError) as error:
+        return {"sampleId": sample_dir.name, "status": "failed", "reason": str(error)}
+
+
+def _migrate_locked_sample(sample_dir: Path, force: bool) -> dict[str, Any]:
     sample_id = sample_dir.name
     current = inspect_v1_sample(sample_dir)
     if current["status"] == "invalid":
@@ -77,8 +88,9 @@ def migrate_sample_v1(sample_dir: Path, *, force: bool = False) -> dict[str, Any
         return {"sampleId": sample_id, "status": "failed", "reason": "review record exists; refusing to overwrite"}
     try:
         _assert_core_files(sample_dir)
-        _clear_v1_outputs(sample_dir, force=force)
-        record = _write_v1_outputs(sample_dir)
+        with v1_sample_output(sample_dir) as staged:
+            _clear_v1_outputs(staged, force=force)
+            record = _write_v1_outputs(staged)
         return {"sampleId": sample_id, "status": "migrated", "maskCount": record["maskCount"], "reviewPending": True}
     except (OSError, ValueError, json.JSONDecodeError) as error:
         return {"sampleId": sample_id, "status": "failed", "reason": str(error)}

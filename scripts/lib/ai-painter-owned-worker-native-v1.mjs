@@ -15,6 +15,42 @@ export function nativeBuildFailureObservation(error){return buildFailures.get(er
 export function nativeOwnerSourceIdentity(){return {path:sourcePath,sha256:digest(fs.readFileSync(sourcePath))};}
 function put(file, bytes) { return writeExclusiveEvidence(file, bytes); }
 
+// The caller records its first stop reason before attempting the write.
+export function writeNativeJobStop(child, reason, terminal) {
+  if (terminal || child.exitCode != null || child.signalCode != null) return false;
+  const input = child.stdin;
+  if (!input.writable || input.destroyed || input.writableEnded || input.writableFinished) return false;
+  input.write(Buffer.from(reason).toString('base64') + '\n');
+  return true;
+}
+
+// Legacy Windows Job receipt. Stream-closure v2 has a separate wire contract.
+export function validateNativeJobReceipt({proof, ownerPid, bindingBase64, ownerClosed, protocolError, stdoutBytes, stderrBytes}) {
+  return ownerClosed===true
+    && !protocolError
+    && proof!==null
+    && typeof proof==="object"
+    && !Array.isArray(proof)
+    && Number.isSafeInteger(ownerPid)
+    && ownerPid>0
+    && proof.ownerPid===ownerPid
+    && Number.isSafeInteger(proof.rootPid)
+    && proof.rootPid>0
+    && typeof proof.rootCreationDateUtc==="string"
+    && proof.rootCreationDateUtc.length>0
+    && typeof bindingBase64==="string" && bindingBase64.length>0
+    && proof.bindingBase64===bindingBase64
+    && proof.assignedBeforeResume===true
+    && proof.killOnJobClose===true
+    && proof.activeProcessesAfterCleanup===0
+    && !proof.observationError
+    && !proof.cleanupError
+    && Number.isSafeInteger(stdoutBytes) && stdoutBytes>=0
+    && Number.isSafeInteger(stderrBytes) && stderrBytes>=0
+    && proof.stdoutBytes===stdoutBytes
+    && proof.stderrBytes===stderrBytes;
+}
+
 // A fresh build per invocation avoids accepting an executable from a writable cache.
 // These hashes record actual build inputs/outputs; they are not cleanup authorization.
 export function createNativeOwnerCommand(executable,args,cwd,deadline,cleanupMs,guardRecord,guardBytes){

@@ -11,8 +11,7 @@ const files = {
   starGroupList: path.join(root, "src", "app", "ziwei", "_components", "star-group-list.tsx"),
   flowDepth: path.join(root, "src", "app", "ziwei", "_lib", "ziwei-dynamic-flow-depth.ts"),
   styles: path.join(root, "src", "app", "ziwei", "_styles", "ziwei-page.module.css"),
-  pageStructure: path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md"),
-  executionTable: path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
+  pageStructure: path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
 }
 
 const texts = Object.fromEntries(
@@ -153,31 +152,18 @@ for (const marker of [
   requireIncludes(texts.flowDepth, marker, "ziwei-dynamic-flow-depth.ts")
 }
 
-const docMarkers = [
+for (const marker of [
   "宫格密度规则",
   "宫格直接显示格局指标条",
   "宫格主盘完整展示本宫星曜",
   "不得用 +N 折叠主盘星曜",
   "主星和杂曜在宫格中横向排列",
   "动态命宫标记",
-  "三方四正动态线条",
-  "| 61 | P13 | 首屏十二宫宫格内容密度整改",
-  "| 81 | P13 | 格局与十二宫盘联动强化",
-  "| 111 | P17 | 流动时间盘下移与宫格紧缩",
-  "| 117 | P18 | 十二宫主盘动态命宫标记",
-  "| 119 | P18 | 十二宫主盘三方四正动态线条"
-]
-
-for (const marker of docMarkers) {
-  const text =
-    marker.startsWith("| 61 |") ||
-    marker.startsWith("| 81 |") ||
-    marker.startsWith("| 111 |") ||
-    marker.startsWith("| 117 |") ||
-    marker.startsWith("| 119 |")
-      ? texts.executionTable
-      : texts.pageStructure
-  requireIncludes(text, marker, "ziwei docs")
+  "三方四正动态线条"
+]) {
+  if (!texts.pageStructure.includes(marker)) {
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
+  }
 }
 
 console.log("[check-chart-cell-density] ok")

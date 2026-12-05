@@ -2,6 +2,9 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import sharp from "sharp"
+import { isDeepStrictEqual } from "node:util"
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
+import { archiveProblems, completeRegistrationJournal, registryRecordFiles, withRegistryWriter } from "./lib/complete-map-training-sample-registry.mjs"
 import {
   REGISTRATION_REQUEST_SCHEMA_VERSION,
   SAMPLE_SCHEMA_VERSION,
@@ -13,8 +16,9 @@ const ROOT = process.cwd()
 const registrationStartedAt = new Date().toISOString()
 let activeRequestPath = null
 let activeRequest = null
+let registeredSampleCreated = false
 process.on("uncaughtException", (error) => {
-  const rejectionId = `sample-registration-rejected-${registrationStartedAt.replace(/[:.]/g, "-")}`
+  const rejectionId = `sample-registration-rejected-${registrationStartedAt.replace(/[:.]/g, "-")}-${crypto.randomUUID()}`
   const record = {
     schemaVersion: "complete-map-sample-registration-rejection-v1",
     status: "rejected_or_failed",
@@ -26,7 +30,7 @@ process.on("uncaughtException", (error) => {
     sourceType: activeRequest?.sourceType ?? null,
     independentTrainingEligible: activeRequest?.independentTrainingEligible === true,
     reason: error instanceof Error ? error.message : String(error),
-    registeredSampleCreated: false,
+    registeredSampleCreated,
     automaticStorage: true,
   }
   const failureRoot = path.join(ROOT, ".runtime", "ai-painter", "sample-registration-rejections")
@@ -39,7 +43,8 @@ process.on("uncaughtException", (error) => {
 const requestArg = argumentValue("--request")
 assert(requestArg, `usage: node scripts/register-complete-map-training-sample.mjs --request <${REGISTRATION_REQUEST_SCHEMA_VERSION}.json>`)
 const requestPath = resolveProjectPath(requestArg)
-const request = readJson(requestPath)
+const requestBytes = fs.readFileSync(requestPath)
+const request = JSON.parse(requestBytes.toString("utf8"))
 activeRequestPath = requestPath
 activeRequest = request
 const dictionaryPointer = readJson(resolveProjectPath("data/world-visual-data-dictionary/latest.json"))
@@ -87,57 +92,64 @@ delete record.imagePathOriginal
 const recordFailures = validateRegisteredSampleRecord(record, dictionaryVersionId)
 assert(recordFailures.length === 0, `normalized sample record rejected: ${recordFailures.join(", ")}`)
 
-if (fs.existsSync(recordPath)) {
-  const existing = readJson(recordPath)
-  assert(existing.imageSha256 === imageSha256, "sampleId already exists with a different image")
-  assert(existing.sampleType === record.sampleType, "sampleId already exists with a different sample type")
-  for (const field of ["sourceType", "split", "trainingUsage", "ownerReviewStatus", "machineReviewStatus", "blueprintHash", "taskPackageId", "directorPlanId"]) {
-    assert(JSON.stringify(existing[field]) === JSON.stringify(record[field]), `sampleId already exists with different immutable field: ${field}`)
+const result = await withRegistryWriter(registryRoot, async () => {
+  const records = registryRecordFiles(path.join(registryRoot, "records")).map(readJson)
+  const existing = records.find(row => row.sampleId === sampleId)
+  if (existing) {
+    assert(existing.recordPath === projectPath(recordPath), "existing sample record path mismatch")
+    const failures = validateRegisteredSampleRecord(existing, dictionaryVersionId)
+    assert(!failures.length, `invalid existing sample record: ${failures.join(", ")}`)
+    assert(existing.imageSha256 === imageSha256 && existing.imagePath === projectPath(imagePath), "registered image identity mismatch")
+    assert(existing.sourceRegistrationRequestPath === projectPath(requestArchivePath), "registration archive path mismatch")
+    const archived = readJson(requestArchivePath)
+    assert(isDeepStrictEqual(archived, request), "archived and submitted requests differ")
+    assert(!archiveProblems(archived, existing, dictionaryVersionId).length, "archived request differs from record")
+    for (const [key, value] of Object.entries(independentEvidence ?? {}))
+      assert(isDeepStrictEqual(existing[key], value), `independent evidence differs: ${key}`)
+    assert(fs.existsSync(imagePath) && sha256(fs.readFileSync(imagePath)) === imageSha256, "registered image missing or altered")
+    completeRegistrationJournal(registryRoot, records, null, verifyRecovery)
+    return { status: "already_registered", sampleId, recordPath: projectPath(recordPath), imageSha256 }
   }
-  assert(JSON.stringify(existing.conditionHashes) === JSON.stringify(record.conditionHashes), "sampleId already exists with different condition hashes")
-  console.log(JSON.stringify({ status: "already_registered", sampleId, recordPath: projectPath(recordPath), imageSha256 }, null, 2))
-  process.exit(0)
-}
+  completeRegistrationJournal(registryRoot, records, null, verifyRecovery)
+  for (const existing of records) {
+    assert(existing.imageSha256 !== imageSha256, `image already registered as sampleId=${existing.sampleId}`)
+    const existingImagePath = resolveProjectPath(existing.imagePath)
+    assert(fs.existsSync(existingImagePath), `registered image is missing: ${existing.sampleId}`)
+    const existingBytes = fs.readFileSync(existingImagePath)
+    assert(sha256(existingBytes) === existing.imageSha256, `registered image is altered: ${existing.sampleId}`)
+    const existingPerceptualHash = existing.imagePerceptualHash ?? await differenceHash(existingBytes)
+    const distance = hammingDistance(imagePerceptualHash, existingPerceptualHash)
+    const normalizedDifference = await normalizedThumbnailDifference(imageBytes, existingBytes)
+    if (distance <= 6 || normalizedDifference <= 4) {
+      return { status: "near_duplicate_not_registered", sampleId, imageSha256, imagePerceptualHash, duplicateOfSampleId: existing.sampleId, duplicateOfImageSha256: existing.imageSha256, perceptualDistance: distance, normalizedThumbnailDifference }
+    }
+  }
+  if (fs.existsSync(imagePath)) {
+    assert(sha256(fs.readFileSync(imagePath)) === imageSha256, "existing image bytes differ")
+  } else publishFileAtomic(imagePath, imageBytes, { exclusive: true })
+  if (fs.existsSync(requestArchivePath)) {
+    assert(isDeepStrictEqual(readJson(requestArchivePath), request), "existing request archive differs")
+  } else publishFileAtomic(requestArchivePath, requestBytes, { exclusive: true })
+  publishFileAtomic(recordPath, JSON.stringify(record, null, 2) + "\n", { exclusive: true })
+  registeredSampleCreated = true
+  completeRegistrationJournal(registryRoot, [...records, record], sampleId, verifyRecovery)
+  return { status: "sample_registered", sampleId, recordPath: projectPath(recordPath), imagePath: projectPath(imagePath), imageSha256 }
+})
+console.log(JSON.stringify(result, null, 2))
 
-for (const existingRecordPath of walkJson(path.join(registryRoot, "records"))) {
-  const existing = readJson(existingRecordPath)
-  assert(existing.imageSha256 !== imageSha256, `image already registered as sampleId=${existing.sampleId}`)
-  const existingImagePath = resolveProjectPath(existing.imagePath)
-  if (!fs.existsSync(existingImagePath)) continue
-  const existingPerceptualHash = existing.imagePerceptualHash ?? await differenceHash(fs.readFileSync(existingImagePath))
-  const distance = hammingDistance(imagePerceptualHash, existingPerceptualHash)
-  const normalizedDifference = await normalizedThumbnailDifference(imageBytes, fs.readFileSync(existingImagePath))
-  if (distance <= 6 || normalizedDifference <= 4) {
-    console.log(JSON.stringify({ status: "near_duplicate_not_registered", sampleId, imageSha256, imagePerceptualHash, duplicateOfSampleId: existing.sampleId, duplicateOfImageSha256: existing.imageSha256, perceptualDistance: distance, normalizedThumbnailDifference }, null, 2))
-    process.exit(0)
+function verifyRecovery(row) {
+  const source = readJson(resolveProjectPath(row.sourceRegistrationRequestPath))
+  const failures = [...validateRegisteredSampleRecord(row, dictionaryVersionId), ...archiveProblems(source, row, dictionaryVersionId)]
+  assert(!failures.length, `cannot recover event for ${row.sampleId}: ${failures.join(", ")}`)
+  assert(row.registeredByProgram === true && row.manualRecordFabrication === false, "missing program registration identity")
+  assert(Number.isFinite(Date.parse(row.createdAtUtc)) && formatShanghai(row.createdAtUtc) === row.createdAtAsiaShanghai, "invalid original registration time")
+  assert(row.recordPath === projectPath(path.join(registryRoot, "records", row.sampleId + ".json")), "registered path mismatch")
+  assert(sha256(fs.readFileSync(resolveProjectPath(row.imagePath))) === row.imageSha256, "registered image bytes differ")
+  if (source.independentTrainingEligible === true) {
+    for (const [key, value] of Object.entries(validateAndHashIndependentEvidence(source, dictionaryVersionId)))
+      assert(isDeepStrictEqual(row[key], value), `independent evidence differs: ${key}`)
   }
 }
-
-fs.mkdirSync(path.dirname(imagePath), { recursive: true })
-fs.mkdirSync(path.dirname(recordPath), { recursive: true })
-fs.mkdirSync(path.dirname(requestArchivePath), { recursive: true })
-if (!fs.existsSync(imagePath)) fs.copyFileSync(sourceImagePath, imagePath, fs.constants.COPYFILE_EXCL)
-fs.copyFileSync(requestPath, requestArchivePath, fs.constants.COPYFILE_EXCL)
-writeJson(recordPath, record)
-appendJsonLine(path.join(registryRoot, "events.jsonl"), {
-  schemaVersion: "complete-map-sample-registry-event-v1",
-  action: "sample_registered",
-  sampleId,
-  sampleType: record.sampleType,
-  imageSha256,
-  recordPath: projectPath(recordPath),
-  createdAtUtc,
-  createdAtAsiaShanghai: record.createdAtAsiaShanghai,
-})
-writeJson(path.join(registryRoot, "latest.json"), {
-  schemaVersion: "complete-map-sample-registry-latest-v1",
-  sampleId,
-  imageSha256,
-  recordPath: projectPath(recordPath),
-  createdAtUtc,
-})
-
-console.log(JSON.stringify({ status: "sample_registered", sampleId, recordPath: projectPath(recordPath), imagePath: projectPath(imagePath), imageSha256 }, null, 2))
 
 function argumentValue(name) {
   const index = process.argv.indexOf(name)
@@ -157,22 +169,6 @@ function readJson(filePath) {
 function writeJson(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`)
-}
-
-function appendJsonLine(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  fs.appendFileSync(filePath, `${JSON.stringify(value)}\n`)
-}
-
-function walkJson(directory) {
-  if (!fs.existsSync(directory)) return []
-  const files = []
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const filePath = path.join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...walkJson(filePath))
-    if (entry.isFile() && entry.name.endsWith(".json")) files.push(filePath)
-  }
-  return files
 }
 
 function sha256(bytes) {

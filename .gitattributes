@@ -25,31 +25,73 @@
 *.pt binary
 *.pth binary
 
-# Frozen specification evidence retains its original CRLF bytes and SHA-256.
+# Keep content-addressed document snapshots byte-identical on checkout.
+data/ai-painter/system-governance/document-baselines/*.txt -text
+# This original is also checked explicitly by document governance.
 data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.60-a88d9351.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.69-792bf647.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.70-b74d1834.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.71-d050fbc0.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.72-376b1158.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.73-911eefef.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.74-9762045c.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.75-05510fc2.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.76-59b3ba51.txt -text
-data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.18-40c24065.txt -text
-data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.17-1ccaca00.txt -text
-data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.16-d14a5a1c.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.84-7b1867f4.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.85-d577ef34.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.86-db7c2a7e.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.87-437f8a60.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.88-6f6bbb4c.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.89-545e71b7.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.90-5696f0d8.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.91-d58ad795.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.92-b57bfd18.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.99-0bdd8f24.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.100-d53ea61f.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.101-ab99d677.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.102-8efd26c3.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.103-0ffb499f.txt -text
-data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.104-ad4c4d2c.txt -text
+
+# This frozen policy is registered by the SHA-256 of its CRLF bytes.
+data/ai-painter/system-governance/ai-painter-decode1-entry-weight-quality-execution-policy-v12.json text eol=crlf
+
+# Preserve source and policy bytes used by registered file-digest checks.
+data/ai-painter/system-governance/ai-painter-mixed-train-stem-pair-support1-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-mixed-train-support-weight1-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-native-stage-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-native-training-memory-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-native-training-memory-policy-v2.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-native-weight-vjp-bounded-columns-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-natural-world-bootstrap-contract-v2.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-replay-retention-balanced-boundary-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-replay-retention-balanced-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-road-attribution-probe-policy-v1.json text eol=crlf
+data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v17.json text eol=crlf
+data/ai-painter/system-governance/stage4-mvp-native-rgb-structured-object-v18-contract-v1.json text eol=crlf
+data/ai-painter/system-governance/stage4-mvp-v24-object-head-core-priority-policy-v5.json text eol=crlf
+docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md text eol=crlf
+ml/ai-painter/scripts/painter_stage4_appearance_regime_detail_weight_training_profile.py text eol=crlf
+ml/ai-painter/scripts/painter_stage4_decode1_entry_weight_training_profile_v1.py text eol=crlf
+ml/ai-painter/scripts/painter_stage4_detail_weight_managed_worker.py text eol=crlf
+ml/ai-painter/scripts/painter_stage4_v24_object_head_core_priority_probe.py -text
+ml/ai-painter/src/ai_painter/blueprint/channels.py text eol=crlf
+ml/ai-painter/src/ai_painter/blueprint/v1_masks.py text eol=crlf
+ml/ai-painter/src/ai_painter/blueprint/v1_schema.py text eol=crlf
+ml/ai-painter/src/ai_painter/blueprint/v1_types.py text eol=crlf
+ml/ai-painter/src/ai_painter/blueprint/v1_validator.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/decode2_inner_weight_reduction_precision_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/native_rgb_aperiodic_detail_renderer.py -text
+ml/ai-painter/src/ai_painter/complete_world/object_ecology_decode1_entry_weight_precision_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/object_support_terrain_gradient_device_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/stem_inner_weight_reduction_precision_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/stem_weight_reduction_precision_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_joint_priority_device_v1.py text eol=crlf
+ml/ai-painter/src/ai_painter/dataset/__init__.py -text
+ml/ai-painter/src/ai_painter/dataset/audit.py text eol=crlf
+ml/ai-painter/src/ai_painter/dataset/importer.py text eol=crlf
+ml/ai-painter/src/ai_painter/dataset/layout.py text eol=crlf
+ml/ai-painter/src/ai_painter/dataset/source_registry.py text eol=crlf
+ml/ai-painter/tests/test_stage4_v24_object_head_core_priority_probe.py -text
+scripts/lib/ai-assisted-condition-alignment-image-v2.mjs text eol=crlf
+scripts/lib/ai-assisted-style-fingerprint-image-v2.mjs text eol=crlf
+scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs -text
+scripts/lib/ai-painter-decode1-entry-weight-quality-review-v1.mjs text eol=crlf
+scripts/lib/ai-painter-decode1-entry-weight-quality-source-closure-v1.mjs text eol=crlf
+scripts/lib/ai-painter-local-prepare-v1.mjs text eol=crlf
+scripts/lib/ai-painter-mvp-detail-sufficiency-image-v2.mjs text eol=crlf
+scripts/lib/ai-painter-object-support-structure-quality-registration-v1.mjs text eol=crlf
+scripts/lib/ai-painter-professional-aesthetic-image-v2.mjs text eol=crlf
+scripts/lib/execution-source-imports.mjs text eol=crlf
+scripts/lib/native-stage0-continuation-host.mjs -text
+scripts/lib/native-stage0-formal-review.mjs -text
+scripts/lib/natural-world-temporal-data.mjs text eol=crlf
+scripts/lib/review-image-runtime.mjs text eol=crlf
+scripts/lib/training-heartbeat-publication.mjs text eol=crlf
+scripts/run-native-stage0-continuation.mjs -text
+scripts/windows/ai-painter-owned-worker-owner-stream-completion-v1.cs text eol=lf
+scripts/windows/ai-painter-owned-worker-owner-stream-v2.cs text eol=lf
+scripts/windows/ai-painter-owned-worker-owner.cs text eol=lf
+src/server/ai-console/training-history-safe-bytes.mjs text eol=crlf
+
+# Stage4 current CPU program identities include these Windows source bytes.
+scripts/lib/natural-world-condition-compiler.mjs text eol=crlf
+scripts/lib/natural-world-visual-manifest.mjs text eol=crlf
+scripts/lib/natural-world-visual-task.mjs text eol=crlf

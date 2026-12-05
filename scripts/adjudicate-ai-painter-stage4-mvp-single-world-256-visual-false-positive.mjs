@@ -1,3 +1,6 @@
+import { verifyStage4EvidenceBinding } from "./lib/stage4-evidence-paths.mjs"
+import { parseReviewOptions } from "./lib/command-line-options.mjs"
+import { writeOrVerifyJsonFile } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -18,7 +21,7 @@ const OUTPUT_ROOT = `.runtime/ai-painter/stage4-mvp-single-natural-world-256-fal
 const TERMINAL_PATH = `${OUTPUT_ROOT}/terminal.json`
 const CAPSULE_PATH = `${OUTPUT_ROOT}/task-capsule.json`
 
-const args = parseArgs(process.argv.slice(2))
+const args = parseReviewOptions(process.argv.slice(2))
 const detailReviewBinding = {
   path: required(args, "detail-review").replaceAll("\\", "/"),
   sha256: required(args, "detail-review-sha256"),
@@ -205,15 +208,6 @@ process.stdout.write(`${JSON.stringify({
   nextBoundedAction: terminal.nextBoundedAction,
 }, null, 2)}\n`)
 
-function parseArgs(values) {
-  const parsed = new Map()
-  for (let index = 0; index < values.length; index += 2) {
-    assert.ok(values[index]?.startsWith("--"), "invalid argument")
-    assert.ok(values[index + 1] && !values[index + 1].startsWith("--"), `missing value for ${values[index]}`)
-    parsed.set(values[index].slice(2), values[index + 1])
-  }
-  return parsed
-}
 function required(values, name) { const value = values.get(name); assert.ok(value, `--${name} is required`); return value }
 function inside(logicalPath) {
   assert.equal(path.isAbsolute(logicalPath), false, "project-relative path required")
@@ -225,21 +219,9 @@ function sha256File(filePath) { return crypto.createHash("sha256").update(fs.rea
 function projectPath(filePath) { return path.relative(ROOT, path.resolve(filePath)).replaceAll("\\", "/") }
 function bind(logicalPath) { const absolute = inside(logicalPath); return { path: projectPath(absolute), sha256: sha256File(absolute) } }
 function verifyBinding(binding, role) {
-  assert.ok(binding && typeof binding === "object", `${role} binding missing`)
-  assert.match(binding.sha256 ?? "", /^[a-f0-9]{64}$/u, `${role} SHA-256 invalid`)
-  const absolute = inside(binding.path)
-  assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`)
-  assert.equal(sha256File(absolute), binding.sha256, `${role} SHA-256 mismatch`)
-  return absolute
+  return verifyStage4EvidenceBinding(ROOT, binding, role)
 }
 function readBoundJson(binding, role) { return JSON.parse(fs.readFileSync(verifyBinding(binding, role), "utf8")) }
 function writeOrVerifyJson(logicalPath, value) {
-  const absolute = inside(logicalPath)
-  const content = `${JSON.stringify(value, null, 2)}\n`
-  fs.mkdirSync(path.dirname(absolute), { recursive: true })
-  if (fs.existsSync(absolute)) {
-    assert.equal(fs.readFileSync(absolute, "utf8"), content, `${logicalPath} differs`)
-    return
-  }
-  fs.writeFileSync(absolute, content, { encoding: "utf8", flag: "wx" })
+  writeOrVerifyJsonFile(inside(logicalPath), value, { differenceMessage: logicalPath + " differs" })
 }

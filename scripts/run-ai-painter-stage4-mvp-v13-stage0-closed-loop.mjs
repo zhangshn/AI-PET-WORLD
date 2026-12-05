@@ -1,8 +1,10 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
+import { processIdentity } from "./lib/windows-process-identity.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { execFile, execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 
@@ -29,6 +31,8 @@ const STAGE = { stage: 0, width: 256, height: 192, epochCount: 24 }
 const BUDGET = { maxGpuMemoryFraction: 0.7, maxEpochs: 24,
   maxOptimizerSteps: 1152, timeoutSeconds: 43200 }
 const PROGRAMS = [
+  "scripts/lib/atomic-file-publication.mjs",
+  "scripts/lib/windows-process-identity.mjs",
   "scripts/run-ai-painter-stage4-mvp-v13-stage0-closed-loop.mjs",
   WORKER, MATERIALIZER,
   "ml/ai-painter/scripts/check_stage4_mvp_instance_object_v13_cpu.py",
@@ -65,12 +69,7 @@ function readJson(root, binding) {
 }
 function writeExclusive(root, logical, value) {
   const target = projectFile(root, logical)
-  fs.mkdirSync(path.dirname(target), { recursive: true })
-  const fd = fs.openSync(target, "wx")
-  try {
-    fs.writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`, "utf8")
-    fs.fsyncSync(fd)
-  } finally { fs.closeSync(fd) }
+  publishFileAtomic(target, JSON.stringify(value, null, 2) + "\n", { exclusive: true })
   return bind(root, logical)
 }
 function updateHeartbeat(root, outputRoot, runId) {
@@ -79,15 +78,7 @@ function updateHeartbeat(root, outputRoot, runId) {
   assert.equal(value.runId, runId)
   assert.equal(value.processId, process.pid)
   value.heartbeatAtUtc = new Date().toISOString()
-  const staged = `${target}.staged-${process.pid}`
-  fs.writeFileSync(staged, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" })
-  fs.renameSync(staged, target)
-}
-function processIdentity(pid) {
-  const command = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if($null -eq $p){exit 3}; [string]$p.ProcessId+':'+$p.CreationDate.ToUniversalTime().ToString('o')`
-  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
-    encoding: "utf8", windowsHide: true, timeout: 10_000,
-  }).trim()
+  publishFileAtomic(target, JSON.stringify(value, null, 2) + "\n", { createParent: false })
 }
 function capsule(root, outputRoot, taskId, kind, evidence, name) {
   return writeExclusive(root, `${outputRoot}/${name}-capsule.json`, {

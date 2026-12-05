@@ -1,5 +1,5 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { runCandidateCommand } from "./lib/live-world-candidate-command.mjs";
 import path from "node:path";
 
 const root = process.cwd();
@@ -37,35 +37,6 @@ async function fileExists(filePath) {
 async function writeJson(filePath, value) {
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-}
-
-function runCommand(command, env) {
-  return new Promise((resolve) => {
-    const child = spawn(command, {
-      cwd: root,
-      shell: true,
-      env: {
-        ...process.env,
-        ...env,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on("close", (exitCode) => {
-      resolve({ exitCode, stdout, stderr });
-    });
-    child.on("error", (error) => {
-      resolve({ exitCode: -1, stdout, stderr: error.message });
-    });
-  });
 }
 
 function validateChunkVisualInput(input) {
@@ -146,7 +117,7 @@ if (inputIssues.length > 0 || !modelExists || !innerInferenceCommand) {
   process.exit(2);
 }
 
-const result = await runCommand(innerInferenceCommand, {
+const result = await runCandidateCommand(innerInferenceCommand, {
   LIVE_WORLD_AI_PAINTER_MODEL_ROOT: modelRoot,
   LIVE_WORLD_AI_PAINTER_CHECKPOINT_PATH: checkpointPath,
   LIVE_WORLD_CANDIDATE_ID: candidateId,
@@ -155,7 +126,7 @@ const result = await runCommand(innerInferenceCommand, {
   LIVE_WORLD_OUTPUT_IMAGE_PATH: projectPath(outputImagePath),
   LIVE_WORLD_OUTPUT_META_PATH: projectPath(outputMetaPath),
   LIVE_WORLD_CANDIDATE_ROOT: projectPath(candidateRoot),
-});
+}, root);
 
 if (result.exitCode !== 0) {
   await writeJson(outputMetaPath, {

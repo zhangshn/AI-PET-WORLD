@@ -1,3 +1,4 @@
+import { bindStage4EvidenceFile } from "./lib/stage4-evidence-paths.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -12,13 +13,7 @@ const root = path.join(ROOT, ".runtime", "ai-painter", "owner-action-requests", 
 const authorizationPath = path.join(root, "gpu-authorization.json")
 const outputNamespace = `.runtime/ai-painter/stage4-epoch-complete-per-class-worst-luminance-readonly-gpu-qualifications/${runId}`
 const sha = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
-const bind = (relative, expected = null) => {
-  const file = path.resolve(ROOT, relative)
-  assert.equal(fs.existsSync(file), true, `binding_missing:${relative}`)
-  const actual = sha(file)
-  if (expected) assert.equal(actual, expected, `binding_sha_mismatch:${relative}`)
-  return { path: relative.replaceAll("\\", "/"), sha256: actual }
-}
+const bind = (relative, expected) => bindStage4EvidenceFile(ROOT, relative, expected)
 assert.equal(fs.existsSync(root), false, "authorization_namespace_exists")
 assert.equal(fs.existsSync(path.resolve(ROOT, outputNamespace)), false, "output_namespace_exists")
 const bindings = {

@@ -145,6 +145,14 @@ export type AiPainterTaskCapsule = {
   };
 };
 
+// The execution registry also accepts read-only tasks with bound evidence and no training candidate.
+export type RegisteredTaskCapsule = Partial<Omit<AiPainterTaskCapsule, "schemaVersion" | "evidence" | "integrity">> & {
+  schemaVersion: AiPainterTaskCapsule["schemaVersion"];
+  taskId?: string;
+  evidence: Array<Pick<AiPainterTaskCapsuleEvidence, "path" | "sha256" | "sha256Verified"> & Partial<AiPainterTaskCapsuleEvidence>>;
+  integrity: Pick<AiPainterTaskCapsule["integrity"], "status"> & Partial<AiPainterTaskCapsule["integrity"]>;
+};
+
 export type TrainingStagePreview = {
   epoch: number;
   recordedAtUtc: string | null;
@@ -407,12 +415,13 @@ export type CurrentTrainingDashboardSnapshot = {
   schemaVersion: "ai-painter-current-training-dashboard-v1";
   generatedAtUtc: string;
   readOnly: true;
-  taskCapsule: AiPainterTaskCapsule;
+  taskCapsule: RegisteredTaskCapsule;
   activity: CurrentExecutionActivity;
   status: {
     code:
       | "blocked_dataset_binding"
       | "current_registry_unknown_or_stale"
+      | "registered_task"
       | "candidate_planned"
       | "running"
       | "resource_blocked"

@@ -3,6 +3,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { validateRegisteredSampleRecord } from "./lib/complete-map-training-sample-contract.mjs"
 
+import { archiveProblems, registrationJournal, registryRecordFiles } from "./lib/complete-map-training-sample-registry.mjs"
+
 const ROOT = process.cwd()
 const dictionaryPointer = readJson("data/world-visual-data-dictionary/latest.json")
 const dictionaryVersionId = dictionaryPointer?.dictionaryVersionId
@@ -14,7 +16,7 @@ const seenIds = new Set()
 const seenHashes = new Set()
 
 check(Boolean(dictionaryVersionId), "current_dictionary_missing")
-for (const recordPath of walkJson(recordRoot)) {
+for (const recordPath of registryRecordFiles(recordRoot)) {
   const record = readJson(recordPath)
   if (!record) {
     failures.push(`record_unreadable:${projectPath(recordPath)}`)
@@ -23,7 +25,9 @@ for (const recordPath of walkJson(recordRoot)) {
   const recordFailures = validateRegisteredSampleRecord(record, dictionaryVersionId)
   for (const failure of recordFailures) failures.push(`${record.sampleId ?? projectPath(recordPath)}:${failure}`)
   check(record.recordPath === projectPath(recordPath), `${record.sampleId}:record_path_mismatch`)
-  check(fs.existsSync(resolveProjectPath(record.sourceRegistrationRequestPath)), `${record.sampleId}:registration_request_archive_missing`)
+  const archived = readJson(record.sourceRegistrationRequestPath)
+  if (!archived) failures.push(`${record.sampleId}:registration_request_archive_missing_or_unreadable`)
+  else for (const reason of archiveProblems(archived, record, dictionaryVersionId)) failures.push(`${record.sampleId}:${reason}`)
   const imagePath = resolveProjectPath(record.imagePath)
   check(fs.existsSync(imagePath), `${record.sampleId}:image_missing`)
   if (fs.existsSync(imagePath)) check(sha256(fs.readFileSync(imagePath)) === record.imageSha256, `${record.sampleId}:image_hash_mismatch`)
@@ -58,6 +62,14 @@ function validateIndependentEvidence(record) {
   }
 }
 
+try {
+  const journal = registrationJournal(registryRoot, records)
+  for (const row of journal.missing) failures.push(`${row.sampleId}:registration_event_missing`)
+  check(journal.latestMatches, "registration_latest_mismatch")
+} catch (error) {
+  failures.push(`registration_journal_unreadable:${error.message}`)
+}
+
 const counts = records.reduce((result, record) => {
   result[record.sampleType] = (result[record.sampleType] ?? 0) + 1
   return result
@@ -77,17 +89,6 @@ const result = {
 
 console[failures.length === 0 ? "log" : "error"](JSON.stringify(result, null, 2))
 process.exit(failures.length === 0 ? 0 : 1)
-
-function walkJson(directory) {
-  if (!fs.existsSync(directory)) return []
-  const files = []
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const filePath = path.join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...walkJson(filePath))
-    if (entry.isFile() && entry.name.endsWith(".json")) files.push(filePath)
-  }
-  return files
-}
 
 function readJson(value) {
   try {

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import {spawnSync} from 'node:child_process'
 import {parse} from '@babel/parser'
 import test from 'node:test'
 import {loadLoopRuntime} from '../lib/world-evolution-runtime-loader.mjs'
@@ -95,14 +94,14 @@ test('weather static dependency graph is acyclic and shared admission imports on
   assert.ok(done.size > 5)
 })
 
-test('historical current-named inference commands fail before invoking an old writer', () => {
+test('retired world inference commands have no package entry or compatibility executable', () => {
   for (const name of ['run:current-world-visual-inference', 'run:current-world-bootstrap-inference', 'run:current-world-foundation-bootstrap-inference']) {
-    assert.equal(pkg.scripts[name], `node scripts/reject-legacy-world-entrypoint.mjs ${name}`)
-    const result = spawnSync(process.execPath, ['scripts/reject-legacy-world-entrypoint.mjs', name], {cwd:root, encoding:'utf8', timeout:5000})
-    assert.equal(result.status, 2)
-    const report = JSON.parse(result.stderr)
-    assert.equal(report.status, 'historical_entrypoint_not_dispatchable')
-    assert.equal(report.modelStarted, false)
+    assert.equal(Object.hasOwn(pkg.scripts, name), false)
+    assert.equal(Object.hasOwn(pkg.scripts, 'pre' + name), false)
+    assert.equal(Object.hasOwn(pkg.scripts, 'post' + name), false)
+  }
+  for (const file of ['reject-legacy-world-entrypoint.mjs', 'block-retired-live-world-command.mjs']) {
+    assert.equal(fs.lstatSync(path.join(root, 'scripts', file), {throwIfNoEntry: false}), undefined)
   }
 })
 

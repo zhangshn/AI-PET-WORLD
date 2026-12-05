@@ -35,13 +35,6 @@ const flowDepthPath = path.join(
   "ziwei-dynamic-flow-depth.ts"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const closureDocPath = path.join(
-  root,
-  "docs",
-  "ziwei",
-  "DYNAMIC_FLOW_CLOSURE_REPORT.md"
-)
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-flow-time-palace-sync] ${message}`)
@@ -53,9 +46,7 @@ for (const filePath of [
   clientPath,
   chartGridPath,
   flowDepthPath,
-  pageDocPath,
-  closureDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -67,8 +58,6 @@ const clientText = readFileSync(clientPath, "utf8")
 const chartGridText = readFileSync(chartGridPath, "utf8")
 const flowDepthText = readFileSync(flowDepthPath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const closureDocText = readFileSync(closureDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 for (const marker of [
   "isZiweiDynamicFlowWithinSelectedDepth",
@@ -131,27 +120,11 @@ for (const marker of [
 }
 
 for (const marker of [
-  "流动时间切换当前查看盘时",
-  "主盘当前宫位同步跳到该流的命宫",
-  "层级累计高亮"
+  "命宫、身宫、原命、大限命、流年命、流月命、流日命、流时命等标记按当前选择显示"
 ]) {
   if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
-}
-
-for (const marker of [
-  "palace=mao&flow=daYun",
-  "同步回归原盘命宫",
-  "层级累计高亮"
-]) {
-  if (!closureDocText.includes(marker)) {
-    fail(`closure report is missing marker: ${marker}`)
-  }
-}
-
-if (!executionDocText.includes("| 122 | P18 | 流动时间命宫联动修正")) {
-  fail("execution table is missing P18-122 row")
 }
 
 console.log("[check-flow-time-palace-sync] ok")

@@ -35,8 +35,6 @@ const stylePath = path.join(
   "ziwei-page.module.css"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-flow-focus-panel] ${message}`)
@@ -48,9 +46,7 @@ for (const filePath of [
   clientPath,
   registryPath,
   stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -62,8 +58,6 @@ const clientText = readFileSync(clientPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const componentMarkers = [
   "export function DynamicFlowFocusPanel",
@@ -141,20 +135,11 @@ for (const marker of styleMarkers) {
   }
 }
 
-const docMarkers = [
-  "当前流动盘焦点",
-  "dynamic-flow-focus-panel.tsx",
-  "check-dynamic-flow-focus-panel.mjs",
-  "| 112 | P17 | 当前流动盘焦点模块"
-]
-
-for (const marker of docMarkers) {
-  const text = marker.startsWith("| 112 |")
-    ? executionDocText
-    : `${pageDocText}\n${directoryDocText}`
-
-  if (!text.includes(marker)) {
-    fail(`docs are missing marker: ${marker}`)
+for (const marker of [
+  "中宫展示出生信息、命身宫、当前查看盘层和摘要"
+]) {
+  if (!pageDocText.includes(marker)) {
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
 }
 

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { boundJson } from './diagnostic-shadow-evidence.mjs'
+import { bind, boundJson, persist, projectFile } from './diagnostic-shadow-evidence.mjs'
 
 // A failed query or close cannot produce a usable ledger record.
 export function readDiagnosticPhaseRecord(executionRoot, packageIdentity, phase) {
@@ -51,4 +51,35 @@ export function loadDiagnosticPhase(context, phase) {
 
 export function loadPassedDiagnosticPhase(context, phase) {
   return readPhaseArtifact(context, phase, true)
+}
+
+// These phase builders use each adapter's lifecycle wrapper, including its deadline and failure recording.
+export function createDiagnosticReplayPhase({ phase, worker, runProcess, inputFlag, timeoutMs, remainingMilliseconds }) {
+  assert(['--source', '--request'].includes(inputFlag), 'unknown diagnostic worker input')
+  return context => phase(context, async request => {
+    const root = context.projectRoot
+    const executable = projectFile(root, 'ml/ai-painter/.venv/Scripts/python.exe')
+    const input = inputFlag === '--source'
+      ? request.sourceResult
+      : bind(root, `${context.outputRoot}/diagnostic-request.json`)
+    const args = [worker, inputFlag, input.path, `${inputFlag}-sha256`, input.sha256]
+    const timeout = Math.min(timeoutMs, remainingMilliseconds(context, request))
+    const { stdout } = await runProcess(root, executable, args, timeout)
+    const artifact = persist(root, diagnosticPhasePath(context, 'execute'), { replay: JSON.parse(stdout) })
+    return { status: 'passed', artifact }
+  })
+}
+
+export function createDiagnosticEvidenceReview(phase, loadPhase) {
+  return context => phase(context, async () => {
+    const summary = loadPhase(context, 'validate')
+    const artifact = persist(context.projectRoot, diagnosticPhasePath(context, 'review'), {
+      scope: 'diagnostic_evidence_review_not_visual_judge',
+      summary,
+      visualQualification: 'not_assessed',
+      automaticRepairAllowed: false,
+      originalImagesRetained: true,
+    })
+    return { status: 'passed', artifact }
+  })
 }

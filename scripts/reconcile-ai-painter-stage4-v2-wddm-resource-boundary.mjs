@@ -1,3 +1,4 @@
+import { createVerifiedJsonBindingReader } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -16,6 +17,7 @@ import {
 } from "./run-ai-painter-stage4-v2-readonly-gpu-qualification.mjs";
 
 const ROOT = process.cwd();
+const readBinding = createVerifiedJsonBindingReader(inside, projectPath);
 const CAPABILITY = "stage4_full_resolution_typed_semantic_transport_rgb_responsibility_v2";
 const CURRENT_TASK = "stage4_v2_readonly_gpu_qualification_failure_adjudicated";
 const CURRENT_STATUS = "stage4_v2_readonly_gpu_resource_boundary_failure_confirmed";
@@ -353,13 +355,6 @@ function pickBinding(binding) {
   };
 }
 
-function readBinding(binding, role) {
-  assert.match(binding?.sha256 ?? "", /^[a-f0-9]{64}$/u, `${role} SHA-256 invalid`);
-  const absolute = inside(binding.path);
-  assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`);
-  assert.equal(sha256File(absolute), binding.sha256, `${role} SHA-256 mismatch`);
-  return { value: readJson(absolute), binding: bind(projectPath(absolute)) };
-}
 
 function readBoundFile(absolute, role) {
   assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`);

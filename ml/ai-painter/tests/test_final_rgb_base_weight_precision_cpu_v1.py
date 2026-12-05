@@ -58,15 +58,23 @@ def values(mask=(True, True, True), size=(4, 5)):
         ((1, 48, *size), (48, 48, 3, 3), (48,)), mask))
 
 
+def configure_precision_test_cpus(case):
+    import psutil
+
+    case.addClassCleanup(torch.set_num_threads, torch.get_num_threads())
+    torch.set_num_threads(2)
+    if torch.get_num_interop_threads() != 2:
+        torch.set_num_interop_threads(2)
+    process = psutil.Process()
+    affinity = process.cpu_affinity()
+    case.addClassCleanup(process.cpu_affinity, affinity)
+    process.cpu_affinity(affinity[:2])
+
+
 class PrecisionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        torch.set_num_threads(2)
-        if torch.get_num_interop_threads() != 2:
-            torch.set_num_interop_threads(2)
-        import psutil
-        process = psutil.Process()
-        process.cpu_affinity(process.cpu_affinity()[:2])
+        configure_precision_test_cpus(cls)
         cls.rng = torch.get_rng_state().clone()
         cls.parent = parent.build_fresh_object_ecology_terrain_detail_weight_precision(condition_channel_order=ORDER)
         cls.model = candidate.build_fresh_object_ecology_final_rgb_base_weight_precision(condition_channel_order=ORDER)
@@ -631,12 +639,7 @@ class OutputPrecisionTests(unittest.TestCase):
     """Target90 operator and standalone original Conv only; no renderer factory."""
     @classmethod
     def setUpClass(cls):
-        torch.set_num_threads(2)
-        if torch.get_num_interop_threads() != 2:
-            torch.set_num_interop_threads(2)
-        import psutil
-        process = psutil.Process()
-        process.cpu_affinity(process.cpu_affinity()[:2])
+        configure_precision_test_cpus(cls)
 
     def setUp(self):
         self.guards = ExitStack()

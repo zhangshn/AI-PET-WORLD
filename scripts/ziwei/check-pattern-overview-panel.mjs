@@ -168,8 +168,7 @@ const files = {
     "ziwei-page.module.css"
   ),
   pageDoc: path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md"),
-  directoryDoc: path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md"),
-  executionDoc: path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
+  directoryDoc: path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
 }
 
 const texts = Object.fromEntries(

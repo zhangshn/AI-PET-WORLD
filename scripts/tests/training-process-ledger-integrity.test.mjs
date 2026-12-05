@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 // Journal, SQLite, lock and atomic persistence regressions.
 import { isDeepStrictEqual } from 'node:util'
 import assert from 'node:assert/strict'
@@ -211,9 +212,9 @@ test(`immutable program run preserves original: ${scenario}`,t=>{
     return fs[operation](from,to)
   }
   const io={...fs,renameSync:(from,to)=>publish('renameSync',from,to),linkSync:(from,to)=>publish('linkSync',from,to)}
-  const functions=['writeImmutableProgramRun','writeJsonAtomic','publishFileAtomic','fsyncDirectoryBestEffort'].map(ledgerFunctionSource)
-  const run=new Function('fs','path','ROOT','process','randomUUID','projectPath','indexWrittenArtifact',`${functions.join('\n')}\nreturn writeImmutableProgramRun;`)(
-    io,path,root,process,()=> 'private',v=>path.relative(root,v).replaceAll('\\','/'),(file,id)=>indexed.push({file,id}),
+  const functions=['writeImmutableProgramRun','writeIndexedJson','publishFileAtomic','fsyncDirectoryBestEffort'].map(ledgerFunctionSource)
+  const run=new Function('fs','path','ROOT','process','randomUUID','projectPath','indexWrittenArtifact','createHash',`${functions.join('\n')}\nreturn writeImmutableProgramRun;`)(
+    io,path,root,process,()=> 'private',v=>path.relative(root,v).replaceAll('\\','/'),(file,id,layer,sha)=>{assert.equal(layer,"hot");assert.equal(sha,createHash("sha256").update(fs.readFileSync(file)).digest("hex"));indexed.push({file,id})},createHash,
   )
   let threw=false,error,result
   try{result=run({root:'runs',runId:'run-id',fileName:'report.json',record,latest:{purpose:'private'}})}catch(caught){threw=true;error=caught}
@@ -540,7 +541,7 @@ test('catalog retains valid rows, reports invalid JSON or statuses and closes it
       if(id==='node:module')return {createRequire:()=>name=>{
         assert.equal(name,'node:sqlite')
         return {DatabaseSync:class {
-          constructor(file,options){assert.equal(file,'private-catalog');assert.equal(options.readOnly,true)}
+          constructor(file,options){assert.equal(file,path.toNamespacedPath('private-catalog'));assert.equal(options.readOnly,true)}
           exec(sql){assert(['PRAGMA busy_timeout=5000','BEGIN','COMMIT'].includes(sql))}
           close(){closes++}
           prepare(sql){return {

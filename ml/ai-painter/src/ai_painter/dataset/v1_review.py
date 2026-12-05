@@ -5,9 +5,9 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
 from typing import Any
 
+from .publication import v1_sample_output, world_sample_transaction
 from ai_painter.blueprint.channels import V1_CONDITION_CHANNELS
 # Preserve the existing review import API; validation has one implementation.
 from ai_painter.blueprint.review_validation import (
@@ -28,10 +28,21 @@ DECISIONS = {"approved", "rejected", "needs_correction"}
 
 
 def confirm_v1_sample(dataset_root: Path, sample_id: str, submission: dict[str, Any]) -> dict[str, object]:
-    sample_dir = dataset_root.resolve() / "accepted" / "dataset_v0" / "scene" / "world" / sample_id
+    _validate_sample_id(sample_id)
+    world = dataset_root.resolve() / "accepted" / "dataset_v0" / "scene" / "world"
+    if not world.parent.is_dir():
+        raise ValueError("blueprint.v1.json and target.png are required")
+    with world_sample_transaction(world):
+        sample = world / sample_id
+        if not sample.is_dir():
+            raise ValueError("blueprint.v1.json and target.png are required")
+        with v1_sample_output(sample) as staged:
+            return _confirm_sample(staged, sample_id, submission)
+
+
+def _confirm_sample(sample_dir: Path, sample_id: str, submission: dict[str, Any]) -> dict[str, object]:
     blueprint_path = sample_dir / "blueprint.v1.json"
     target_path = sample_dir / "target.png"
-    _validate_sample_id(sample_id)
     if not blueprint_path.is_file() or not target_path.is_file():
         raise ValueError("blueprint.v1.json and target.png are required")
     blueprint = _read_json(blueprint_path)
@@ -41,14 +52,6 @@ def confirm_v1_sample(dataset_root: Path, sample_id: str, submission: dict[str, 
     required = _manual_review_structures(blueprint)
     _validate_submission(submission, sample_id, blueprint, blueprint_path, target_path, required)
     reviewed = _mark_reviewed(blueprint, required)
-    with TemporaryDirectory() as temporary:
-        work_blueprint = Path(temporary) / "blueprint.v1.json"
-        work_masks = Path(temporary) / "masks_v1"
-        work_blueprint.write_text(_json(reviewed), encoding="utf-8")
-        rendered = render_v1_masks_from_file(work_blueprint, work_masks)
-        mask_errors = _validate_rendered_masks(work_blueprint, work_masks, rendered)
-        if mask_errors:
-            raise ValueError("; ".join(mask_errors))
     blueprint_path.write_text(_json(reviewed), encoding="utf-8")
     mask_dir = sample_dir / "masks_v1"
     if mask_dir.exists():

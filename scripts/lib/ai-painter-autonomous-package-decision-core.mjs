@@ -1,6 +1,9 @@
-import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import {
+  canonicalize, canonicalJson, deepFreeze, invariant, readImmutableFile, readImmutableJson,
+  sha256Of, validateEvidence, validateProgramLineage, validateProjectRelativePath, validateSafeId, validateSha256,
+} from "./ai-painter-capability-scope-admission.mjs";
+
+export { canonicalJson, sha256Of };
 
 export const RUNTIME_AUTONOMY_CONTRACT_ID = "ai-painter-capability-runtime-autonomy-contract-v2";
 export const TRUSTED_RELEASE_REGISTRY_SCHEMA = "ai-painter-capability-release-registry-v1";
@@ -62,103 +65,9 @@ export const CAPABILITY_CHANGE_ACTIONS = Object.freeze(new Set([
   "evidence_source.change", "condition_contract.change", "runtime_interface.change",
 ]));
 
-const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/;
 const SAFE_RUNTIME_NAMESPACE_PATTERN = /^\.runtime\/ai-painter\/[a-zA-Z0-9._/-]+$/;
 const ACTIVE_POLICY_STATUSES = new Set(["policy_active_no_capability_release", "policy_active_with_capability_release"]);
 const ACTIVE_REGISTRY_STATUSES = new Set(["active_no_capability_release", "active_with_capability_release"]);
-
-function invariant(condition, message) { if (!condition) throw new Error(message); }
-
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
-  }
-  return value;
-}
-
-function deepFreeze(value) {
-  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
-  for (const child of Object.values(value)) deepFreeze(child);
-  return Object.freeze(value);
-}
-
-export function canonicalJson(value) { return JSON.stringify(canonicalize(value)); }
-
-export function sha256Of(value) {
-  const input = Buffer.isBuffer(value) ? value : Buffer.from(typeof value === "string" ? value : canonicalJson(value), "utf8");
-  return createHash("sha256").update(input).digest("hex");
-}
-
-function validateSha256(value, field) {
-  invariant(typeof value === "string" && SHA256_PATTERN.test(value), `${field} must be a lowercase SHA-256`);
-}
-
-function validateSafeId(value, field) {
-  invariant(typeof value === "string" && SAFE_ID_PATTERN.test(value), `${field} is invalid`);
-}
-
-function validateProjectRelativePath(relativePath, field) {
-  invariant(typeof relativePath === "string" && relativePath.length > 0, `${field} is required`);
-  invariant(!path.isAbsolute(relativePath) && !/^[a-zA-Z]:[\\/]/.test(relativePath), `${field} must be project-relative`);
-  invariant(!relativePath.includes("\\") && !relativePath.split("/").includes(".."), `${field} must be normalized without traversal`);
-  invariant(path.posix.normalize(relativePath) === relativePath, `${field} must be a normalized logical path`);
-}
-
-function resolveImmutableProjectFile(projectRoot, relativePath, field) {
-  validateProjectRelativePath(relativePath, field);
-  const root = path.resolve(projectRoot);
-  const resolved = path.resolve(root, relativePath);
-  invariant(resolved.startsWith(`${root}${path.sep}`), `${field} escapes project root`);
-  invariant(fs.existsSync(resolved) && fs.statSync(resolved).isFile(), `${field} does not identify an existing file`);
-  const physicalRoot = fs.realpathSync(root);
-  const physicalFile = fs.realpathSync(resolved);
-  invariant(physicalFile.startsWith(`${physicalRoot}${path.sep}`), `${field} resolves outside project root`);
-  return resolved;
-}
-
-function readImmutableFile(projectRoot, relativePath, field, expectedSha256 = null) {
-  const absolutePath = resolveImmutableProjectFile(projectRoot, relativePath, field);
-  const bytes = fs.readFileSync(absolutePath);
-  const sha256 = sha256Of(bytes);
-  if (expectedSha256 !== null) {
-    validateSha256(expectedSha256, `${field} SHA-256`);
-    invariant(sha256 === expectedSha256, `${field} SHA-256 mismatch`);
-  }
-  return { relativePath, absolutePath, bytes, sha256 };
-}
-
-function readImmutableJson(projectRoot, relativePath, field, expectedSha256 = null) {
-  const evidence = readImmutableFile(projectRoot, relativePath, field, expectedSha256);
-  let value;
-  try { value = JSON.parse(evidence.bytes.toString("utf8")); }
-  catch { throw new Error(`${field} is not valid JSON`); }
-  invariant(value && typeof value === "object" && !Array.isArray(value), `${field} must be a JSON object`);
-  return { ...evidence, value };
-}
-
-function validateProgramLineage(lineage) {
-  invariant(lineage && typeof lineage === "object" && !Array.isArray(lineage), "programLineage must be an object");
-  invariant(Object.keys(lineage).length > 0, "programLineage must not be empty");
-  for (const [role, digest] of Object.entries(lineage)) {
-    validateSafeId(role, "programLineage role");
-    validateSha256(digest, `programLineage.${role}`);
-  }
-}
-
-function validateEvidence(inputEvidence) {
-  invariant(Array.isArray(inputEvidence) && inputEvidence.length > 0, "inputEvidence must be non-empty");
-  const identities = new Set();
-  for (const evidence of inputEvidence) {
-    invariant(evidence && typeof evidence === "object", "evidence entry must be an object");
-    validateProjectRelativePath(evidence.path, "evidence path");
-    validateSha256(evidence.sha256, "evidence sha256");
-    const identity = `${evidence.path}\u0000${evidence.sha256}`;
-    invariant(!identities.has(identity), "duplicate evidence identity");
-    identities.add(identity);
-  }
-}
 
 export function validateRuntimeAutonomyPolicy(policy) {
   invariant(policy?.contractId === RUNTIME_AUTONOMY_CONTRACT_ID, "unexpected policy contractId");

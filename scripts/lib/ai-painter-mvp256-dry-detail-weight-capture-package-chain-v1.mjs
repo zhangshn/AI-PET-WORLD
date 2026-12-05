@@ -11,6 +11,7 @@ export const CAPABILITY = "stage4_mvp256_dry_appearance_regime_detail_weight_pre
 export const PLAN_SCHEMA = "detail-weight-capture-managed-plan-v1"
 export const EXECUTION_PROFILE = "detail_weight_failure_capture_execution_v1"
 export const PHASE_EXPORTS = { preflight: "preflight", execute: "execute", validate: "validate", review: "review", adjudicate: "adjudicate", finalize: "finalize" }
+const dryReviewReadback = 'scripts/lib/ai-painter-mvp256-dry-review-readback.mjs'
 export const ADAPTER = "scripts/run-ai-painter-mvp256-dry-detail-weight-capture-training.mjs"
 export const sha = value => crypto.createHash("sha256").update(value).digest("hex")
 export const RESOURCE_POLICY = Object.freeze({path:"data/ai-painter/system-governance/stage4-mvp256-dry-detail-weight-capture-resource-policy-v3.json",sha256:"edc444bd4b0fe1b9257103342a5cbe4b30794b907081cd80c8bf77b2cdffe63c"})
@@ -114,6 +115,7 @@ export function validatePlan(root,plan) {
   for(const split of ["datasetManifest","trainSplit","validationSplit"])assert.deepEqual(plan[split],candidate.frozenBindings[split])
   assert.equal(plan.programBindings.worker.path,"ml/ai-painter/scripts/painter_stage4_detail_weight_capture_execution_worker.py")
   assert.equal(plan.programBindings.adapter.path,ADAPTER)
+  assert.equal(plan.programBindings.dryReviewReadback?.path, dryReviewReadback, 'dry review readback source required')
   for(const b of Object.values(plan.programBindings))read(root,b)
   return plan
 }
@@ -150,7 +152,7 @@ export function validateCompleted(value,packageBinding,plan) {
 export function finalProgramBindings(root,frozen){
   const result=Object.fromEntries(frozen.map((b,i)=>{read(root,b);return ["frozen-"+String(i).padStart(4,"0"),b]}))
   const tests="ml/ai-painter/tests/test_painter_stage4_detail_weight_capture_execution_worker.py"
-  const roles={adapter:ADAPTER,worker:"ml/ai-painter/scripts/painter_stage4_detail_weight_capture_execution_worker.py",gpuQualifier:"ml/ai-painter/scripts/qualify_stage4_detail_weight_capture_execution_gpu.py",cpuReview:"ml/ai-painter/scripts/review_stage4_detail_weight_capture_execution_cpu.py",managedCheckpoint:"ml/ai-painter/src/ai_painter/complete_world/detail_weight_managed_checkpoint.py",checkpointTests:tests,workerTests:tests,gpuTests:tests,reviewTests:tests,packageChain:"scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs",cpuAcceptance:"scripts/run-ai-painter-mvp256-dry-detail-weight-capture-cpu-acceptance.mjs",integrationTests:"scripts/tests/ai-painter-mvp256-dry-detail-weight-capture-integration.test.mjs"}
+  const roles={dryReviewReadback,adapter:ADAPTER,worker:"ml/ai-painter/scripts/painter_stage4_detail_weight_capture_execution_worker.py",gpuQualifier:"ml/ai-painter/scripts/qualify_stage4_detail_weight_capture_execution_gpu.py",cpuReview:"ml/ai-painter/scripts/review_stage4_detail_weight_capture_execution_cpu.py",managedCheckpoint:"ml/ai-painter/src/ai_painter/complete_world/detail_weight_managed_checkpoint.py",checkpointTests:tests,workerTests:tests,gpuTests:tests,reviewTests:tests,packageChain:"scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs",cpuAcceptance:"scripts/run-ai-painter-mvp256-dry-detail-weight-capture-cpu-acceptance.mjs",integrationTests:"scripts/tests/ai-painter-mvp256-dry-detail-weight-capture-integration.test.mjs"}
   for(const [role,file]of Object.entries(roles))result[role]=bind(root,file)
   return result
 }
@@ -225,6 +227,43 @@ export function createRuntimeRootValidator(projectRoot,physicalRuntimeRoot){
 };
 }
 
+// Shared byte checks. Each package supplies its own roles, path policy and allowed manifest transition.
+export function verifyDeploymentSourceRoles(root, programs, roles, readSource) {
+  assert.ok(programs && typeof programs === "object" && !Array.isArray(programs), "deployment source closure required")
+  for (const [role, logical] of Object.entries(roles)) {
+    assert.equal(programs[role]?.path, logical, "deployment source role omitted/retargeted: " + role)
+    readSource(root, programs[role])
+  }
+  return { dependenciesVerified: Object.keys(roles).length }
+}
+
+export function verifyLegacyNativeTestRename(original, current) {
+  const baseline = Buffer.from(original).toString("utf8").replaceAll("\r\n", "\n")
+  const updated = Buffer.from(current).toString("utf8").replaceAll("\r\n", "\n")
+  const identifier = /\bmodule\b/gu
+  assert.equal((baseline.match(identifier) ?? []).length, 4, "exact four legacy test identifiers required")
+  assert.equal(updated, baseline.replace(identifier, "nativeModule"), "native test change beyond identifier rename")
+  return true
+}
+
+export function verifyLegacy179ProgramBindings(frozen, programs, currentManifest, historicalBinding) {
+  assert.equal(Object.keys(frozen).length, 179, "exact historical source count required")
+  for (const [role, binding] of Object.entries(frozen)) {
+    const expected = role === "source-137" ? currentManifest : historicalBinding(role, binding)
+    assert.deepEqual(programs["frozen-" + role], expected, "old role omitted/changed")
+  }
+  return true
+}
+
+export function bindLegacy179ProjectManifest(root, frozen, { historicalPath, json, bind, verifyTransition }) {
+  const original = frozen["source-137"]
+  assert.equal(original?.path, "package.json", "exact historical source137 manifest required")
+  const baseline = json(root, { path: historicalPath, sha256: original.sha256 })
+  const current = bind(root, "package.json")
+  verifyTransition(baseline, json(root, current))
+  return current
+}
+
 // Preserve caller-specific binding and root rules while sharing bounded reads.
 export function createRuntimeInputReader({binding,stable}){
  function inside(root,logical){
@@ -266,6 +305,33 @@ export function createCpuEvidenceWriter({inside,sha,read,cpuDiskBytes,assertCpuN
     read(scope.root, binding);
     return binding;
 }
+}
+
+export function measureNativeOutput({
+  registryKeeper, keeperActive, cpuInputs, outputRoot, callIdentity, persist,
+  outputLimit, streamBytes, guardBytes, linkReserveBytes, diskBytes, scanBeforeObservation,
+}) {
+  if (registryKeeper && keeperActive) registryKeeper.service();
+  // Two older contracts validate the disk before permitting observation writes.
+  if (cpuInputs && scanBeforeObservation) diskBytes();
+  if (cpuInputs) {
+    for (const link of cpuInputs.inspector.scan().links) {
+      if (!link.observedIdentity || cpuInputs.acknowledged.has(link.name)) continue;
+      persist(outputRoot + "/cpu-entry/negative-observation-" + link.name + ".json", {
+        schema: "cpu-negative-input-live-observation-v1", callIdentity,
+        request: cpuInputs.requestBinding, link, observedAtUtc: new Date().toISOString(),
+      }, outputLimit - streamBytes - guardBytes);
+      cpuInputs.acknowledged.add(link.name);
+    }
+  }
+  const bytes = diskBytes();
+  if (registryKeeper) {
+    registryKeeper.recordScan({
+      diskBytes: bytes - linkReserveBytes - registryKeeper.closedSidecarDebitBytes(),
+      streamBytes, guardBytes, linkReserveBytes,
+    });
+  }
+  return bytes + guardBytes;
 }
 
 export function createCpuOutputByteCounter({read,inside,directoryBytes,inputError}){
@@ -332,21 +398,244 @@ export function createOwnedStopEvidenceRoot({inside,initializeOwnedStopControlEv
 }
 }
 
-// Share accounting logic, while each adapter retains its own scope and budget policy.
-export function createNativeReceiptBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,OUTER_TERMINAL_BYTES,inside,directoryBytes,withOutputBudget}){
-  return async function withNativeReceiptBudget(root,receipt,action,files=[]){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
-  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
-  const maximum=receipt.budget.outputBytes-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
-  assert.ok(Array.isArray(files)&&files.length<=2)
-  const fileBytes=files.reduce((n,r)=>{const f=inside(root,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit terminal file must be regular");return n+stat.size},0)
-  if(!Number.isInteger(receipt.budget.terminalReserveBytes))return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum,reserveBytes:65536},action)
-  const disk=receipt.outputAccountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)+fileBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum:Math.min(maximum,disk+OUTER_TERMINAL_BYTES),reserveBytes:0},action)
+// Each owner creates one store alongside its private set of live native calls.
+// Each supervisor owns its own receipt map. Reading a file or copying a receipt cannot recreate membership.
+// File access for isolated CPU fixtures. Receipt ownership belongs to the caller.
+export function isolatedFailureFixtureFiles({target, parentIdentity, nodeIdentity, source,
+  sourceHash, runtime, runtimeHash, directoryBytes}) {
+  function verify() {
+    const stat = fs.lstatSync(target, {bigint: true})
+    assert.ok(stat.isDirectory() && !stat.isSymbolicLink() && nodeIdentity(stat) === parentIdentity, "native failure parent changed")
+    assert.equal(sha(fs.readFileSync(source)), sourceHash, "native failure source changed")
+    assert.equal(sha(fs.readFileSync(runtime)), runtimeHash, "native failure runtime changed")
+  }
+  function persist(logical, value, maximum) {
+    verify()
+    const name = path.basename(logical)
+    assert.match(name, /^native-failure-[a-f0-9-]{36}-[a-f0-9-]{36}\.json$/u)
+    const filename = path.join(target, name)
+    const raw = Buffer.from(JSON.stringify(value) + "\n")
+    assert.ok(directoryBytes(target) + raw.length <= maximum, "native failure evidence budget")
+    writeExclusiveEvidence(filename, raw)
+    return {path: filename, sha256: sha(raw)}
+  }
+  return {verify, persist}
 }
+
+export function createNativeFailureReceiptStore({ schema, terminalLimit, describeError }) {
+  const calls = new WeakMap()
+  function rememberFailureCall(receipt, context) {
+    calls.set(receipt, context)
+    return receipt
+  }
+  function contextFor(root, receipt) {
+    const context = calls.get(receipt)
+    assert.ok(context, "current native failure call required")
+    assert.equal(path.resolve(root), context.root, "native failure root differs")
+    return context
+  }
+  function currentNativeFailureScope(root, receipt) {
+    const context = contextFor(root, receipt)
+    context.verify()
+    return Object.freeze({ ...context.identity, outputRoot: context.parentLogical,
+      callIdentity: context.callIdentity, phase: context.phase })
+  }
+  async function persistNativeFailureEvidence(root, receipt, error, stage) {
+    const context = contextFor(root, receipt)
+    assert.ok(["preparation", "preflight", "qualification", "training", "review"].includes(stage), "native failure stage invalid")
+    context.verify()
+    const primaryError = describeError(error)
+    const value = { schema, status: "failed_closed", executionState: "failed_closed", ...context.identity,
+      phase: context.phase, stage, callIdentity: context.callIdentity, recordedAtUtc: new Date().toISOString(), primaryError,
+      streamObservation: context.streamObservation(), cleanupQualificationGranted: false, guardReleaseGranted: false,
+      normalWriteQualificationGranted: false, automaticRetries: 0, privateCpuFixture: context.privateCpuFixture === true }
+    const bytes = Buffer.byteLength(JSON.stringify(value) + "\n")
+    assert.ok(bytes <= 16384, "native failure evidence budget")
+    assert.ok(context.failureBytes + bytes <= terminalLimit, "native failure evidence already exhausted")
+    const maximum = context.maximum()
+    assert.ok(Number.isSafeInteger(maximum) && maximum >= 0, "native failure evidence budget")
+    const disk = context.measure()
+    assert.ok(disk + bytes <= maximum, "native failure evidence budget")
+    const file = context.parentLogical + "/native-failure-" + context.callIdentity + "-" + crypto.randomUUID() + ".json"
+    const binding = context.persist(file, value, Math.min(maximum, disk + terminalLimit - context.failureBytes))
+    context.failureBytes += bytes
+    context.verify()
+    return binding
+  }
+  return { rememberFailureCall, currentNativeFailureScope, persistNativeFailureEvidence }
+}
+
+export function verifyNativeFailureInputs({ root, outputRoot, inside, nodeIdentity, parentIdentity,
+  failurePrograms, read, cpuInputs, runtimeStamp, executable, runtimePinned }) {
+  const stat = fs.lstatSync(inside(root, outputRoot), { bigint: true })
+  assert.ok(stat.isDirectory() && !stat.isSymbolicLink() && nodeIdentity(stat) === parentIdentity, "native failure parent changed")
+  for (const binding of Object.values(failurePrograms)) read(root, binding)
+  if (cpuInputs) {
+    read(root, cpuInputs.requestBinding)
+    read(root, cpuInputs.declarationBinding)
+  }
+  assert.equal(runtimeStamp(fs.lstatSync(executable, { bigint: true })), runtimePinned, "native failure runtime changed")
+}
+
+export function nativeFailureEvidenceMaximum(outputLimit, streamBytes, ownGuardHeld, guardPath, guardBytes) {
+  let guardCharge = 0
+  if (ownGuardHeld) {
+    const stat = fs.lstatSync(guardPath)
+    assert.ok(stat.isFile() && !stat.isSymbolicLink())
+    assert.equal(fs.readFileSync(guardPath, "utf8"), guardBytes, "current CPU guard bytes changed")
+    guardCharge = stat.size
+  }
+  return outputLimit - streamBytes - guardCharge
+}
+
+export function createLiveOwnedReceiptStore({ liveReceipts, read, sha }) {
+  const byBinding = new Map()
+  const byReceipt = new WeakMap()
+
+  function bindingKey(root, binding) {
+    return JSON.stringify([path.resolve(root), binding?.path, binding?.sha256])
+  }
+
+  function hasLiveOwnedProof(receipt) {
+    if (!receipt || typeof receipt !== "object" || !liveReceipts.has(receipt)) return false
+    const retained = byReceipt.get(receipt)
+    try {
+      return Boolean(retained && JSON.stringify(receipt) === retained.snapshot)
+    } catch {
+      return false
+    }
+  }
+
+  function retainLiveOwnedReceipt(root, binding, receipt) {
+    assert.ok(liveReceipts.has(receipt), "same live native call required")
+    const key = bindingKey(root, binding)
+    const snapshot = JSON.stringify(receipt)
+    assert.equal(sha(snapshot + "\n"), binding.sha256, "live receipt bytes differ")
+    read(root, binding)
+    assert.ok(!byBinding.has(key), "live receipt already retained")
+    const retained = {receipt, snapshot, root: path.resolve(root), binding: Object.freeze({...binding})}
+    byBinding.set(key, retained)
+    byReceipt.set(receipt, retained)
+  }
+
+  function requireLiveOwnedReceipt(root, binding) {
+    const retained = byBinding.get(bindingKey(root, binding))
+    assert.ok(retained, "same retained native call required; stored proof grants no authority")
+    assert.ok(hasLiveOwnedProof(retained.receipt), "same live native call required")
+    assert.equal(JSON.stringify(retained.receipt), retained.snapshot, "retained live receipt mutated")
+    read(root, binding)
+    return retained.receipt
+  }
+
+  function verifyLiveReceiptForBudget(root, receipt) {
+    assert.ok(hasLiveOwnedProof(receipt), "same live native call required")
+    const retained = byReceipt.get(receipt)
+    assert.equal(path.resolve(root), retained.root, "live native root differs")
+    read(root, retained.binding)
+  }
+
+  return {hasLiveOwnedProof, retainLiveOwnedReceipt, requireLiveOwnedReceipt, verifyLiveReceiptForBudget}
+}
+
+// Share accounting logic, while each adapter retains its own scope and budget policy.
+export function persistNativeReleaseReceipts({
+  receipt, confirmed, budget, counts, terminalReserve, outputBytes, scope, persist, evidenceMaximum, releaseGuard,
+}) {
+  try {
+    const finalShape = {...receipt, cleanupConfirmed: confirmed, guard: {
+      ...receipt.guard, state: confirmed ? 'released_after_live_empty_job' : 'retained',
+    }}
+    const originalBytes = Buffer.byteLength(JSON.stringify(receipt) + '\n')
+    const finalBytes = Buffer.byteLength(JSON.stringify(finalShape) + '\n')
+    assert.ok(originalBytes <= budget.maximumReceiptBytes && finalBytes <= budget.maximumReceiptBytes, 'live receipt envelope exceeded')
+    const remaining = () => budget.outputBytes - counts.stdout - counts.stderr - terminalReserve
+    assert.ok(outputBytes() + originalBytes + finalBytes <= remaining(), 'final live receipts must fit reserved capacity')
+    const maximum = evidenceMaximum ?? remaining
+    persist(scope + '/original-receipt.json', receipt, maximum())
+    if (confirmed) {
+      releaseGuard()
+      receipt.cleanupConfirmed = true
+      receipt.guard.state = 'released_after_live_empty_job'
+    }
+    persist(scope + '/release-receipt.json', receipt, maximum())
+    assert.ok(outputBytes() + counts.stdout + counts.stderr <= budget.outputBytes, 'owned phase total output budget')
+  } catch (error) {
+    receipt.cleanupConfirmed = false
+    receipt.persistenceError = String(error)
+    receipt.secondaryEvidenceError = String(error)
+  }
+}
+
+export function createNativeBudgetHeartbeat({publish, abortReason, deadline, stop, outputExceeded}) {
+  return () => {
+    try {
+      publish()
+      const reason = abortReason()
+      if (reason) stop(reason)
+      if (Date.now() >= deadline) stop("wall_timeout")
+      if (outputExceeded()) stop("output_budget")
+    } catch (error) {
+      stop(error)
+    }
+  }
+}
+
+// A tracked CPU fixture also pays for its link and retained sidecars.
+function nativeOutputBalance(receipt, ordinary, fixture) {
+  assert.ok(Array.isArray(receipt.outputAccountingRoots) && receipt.outputAccountingRoots.length <= 32)
+  const {stdout, stderr} = receipt.streamBytes ?? {stdout: 0, stderr: 0}
+  const isInteger = ordinary ? Number.isSafeInteger : Number.isInteger
+  assert.ok(isInteger(stdout) && stdout >= 0 && isInteger(stderr) && stderr >= 0)
+  const guard = receipt.guard
+  const guardBytes = guard?.state === "retained" && typeof guard.path === "string" && fs.existsSync(guard.path)
+    ? fs.statSync(guard.path).size : 0
+
+  let linkBytes = 0
+  let sidecarBytes = 0
+  if (fixture !== null) {
+    const {cpuScopes, hasLiveCpuFixtureCleanup, CPU_LINK_RESERVE_BYTES} = fixture
+    if (cpuScopes.has(receipt)) {
+      assert.ok(hasLiveCpuFixtureCleanup(receipt), "current CPU fixture cleanup required")
+      linkBytes = CPU_LINK_RESERVE_BYTES
+    }
+    sidecarBytes = cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes() ?? 0
+  }
+
+  const {outputBytes} = receipt.budget
+  const limit = ordinary ? Math.min(outputBytes, receipt.budget.ordinaryOutputLimitBytes ?? outputBytes) : outputBytes
+  return limit - stdout - stderr - guardBytes - linkBytes - sidecarBytes
+}
+
+function terminalBudget({inside, directoryBytes, withOutputBudget, OUTER_TERMINAL_BYTES}, fixture) {
+  return async function withNativeReceiptBudget(root, receipt, action, files = []) {
+    const maximum = nativeOutputBalance(receipt, false, fixture)
+    const roots = receipt.outputAccountingRoots
+    assert.ok(Array.isArray(files) && files.length <= 2)
+    let disk = 0
+    for (const logical of files) {
+      const file = inside(root, logical)
+      if (!fs.existsSync(file)) continue
+      const stat = fs.lstatSync(file)
+      assert.ok(stat.isFile() && !stat.isSymbolicLink(), "explicit terminal file must be regular")
+      disk += stat.size
+    }
+    if (!Number.isInteger(receipt.budget.terminalReserveBytes)) {
+      return withOutputBudget({projectRoot: root, roots, files, maximum, reserveBytes: 65536}, action)
+    }
+    for (const logical of roots) disk += directoryBytes(inside(root, logical))
+    return withOutputBudget({
+      projectRoot: root, roots, files, maximum: Math.min(maximum, disk + OUTER_TERMINAL_BYTES), reserveBytes: 0
+    }, action)
+  }
+}
+
+export function createNativeReceiptBudget(accounting) {
+  return terminalBudget(accounting, accounting)
+}
+
+// These two older transports have no CPU fixture registry.
+export function createUnscopedNativeReceiptBudget(terminalBytes) {
+  return terminalBudget({inside, directoryBytes, withOutputBudget, OUTER_TERMINAL_BYTES: terminalBytes}, null)
 }
 
 // These adapters require a live receipt check on every call, before any accounting I/O.
@@ -359,18 +648,18 @@ export function createVerifiedNativeReceiptBudget({verifyLiveReceiptForBudget,..
 }
 
 // Ordinary output retains its terminal reserve and safe-integer stream accounting.
-export function createNativeOrdinaryBudget({cpuScopes,hasLiveCpuFixtureCleanup,CPU_LINK_RESERVE_BYTES,withOutputBudget}){
-  return async function withNativeOrdinaryBudget(root,receipt,action){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0}
-  assert.ok(Number.isSafeInteger(streams.stdout)&&streams.stdout>=0&&Number.isSafeInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  if(cpuScopes.has(receipt))assert.ok(hasLiveCpuFixtureCleanup(receipt),"current CPU fixture cleanup required")
-  const heldSidecars=cpuScopes.get(receipt)?.registryKeeper.closedSidecarDebitBytes()??0
-  const maximum=Math.min(receipt.budget.outputBytes,receipt.budget.ordinaryOutputLimitBytes??receipt.budget.outputBytes)-streams.stdout-streams.stderr-guardBytes-(cpuScopes.has(receipt)?CPU_LINK_RESERVE_BYTES:0)-heldSidecars
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,maximum,reserveBytes:65536},action)
+function ordinaryBudget(withOutputBudget, fixture) {
+  return async function withNativeOrdinaryBudget(root, receipt, action) {
+    const maximum = nativeOutputBalance(receipt, true, fixture)
+    return withOutputBudget({projectRoot: root, roots: receipt.outputAccountingRoots, maximum, reserveBytes: 65536}, action)
+  }
 }
+
+export function createNativeOrdinaryBudget(accounting) {
+  return ordinaryBudget(accounting.withOutputBudget, accounting)
 }
+
+export const withUnscopedNativeOrdinaryBudget = ordinaryBudget(withOutputBudget, null)
 
 export function createVerifiedNativeOrdinaryBudget({verifyLiveReceiptForBudget,...accounting}){
   const withOrdinaryBudget=createNativeOrdinaryBudget(accounting)
@@ -455,6 +744,28 @@ export function createPreparationFailureClassifier(boundedNativeFailureMetadata)
 
 // Read one retained call's current evidence budget. Callers pass fresh local state
 // on each observation; no guard or stream accounting is cached across calls.
+export function createPreparationFailureRecorder({
+  classifyPreparationFailure, currentNativeFailureScope, persistNativeFailureEvidence, boundedNativeFailureMetadata,
+}) {
+  return async function preservePreparationCliFailure({request, error, root = process.cwd()}) {
+    const phase = request?.mode === 'qualify-only' ? 'qualification' : 'preparation'
+    const failure = classifyPreparationFailure(error, request?.mode === 'prepare-only' || request?.mode === 'qualify-only' ? phase : 'arguments')
+    const refusal = {
+      schema: 'object-support-structure-quality-entry-refusal-v1', status: 'failed_closed',
+      ...failure, automaticRetries: 0,
+    }
+    if (!request?.mode) return refusal
+    try {
+      const receipt = error?.ownedReceipt
+      const scope = currentNativeFailureScope(root, receipt)
+      const evidence = await persistNativeFailureEvidence(root, receipt, error, phase)
+      return {...refusal, runId: scope.runId, evidence, evidenceStatus: 'preserved_from_current_call'}
+    } catch (secondary) {
+      return {...refusal, evidenceStatus: 'failed_to_preserve', secondaryEvidenceFailure: boundedNativeFailureMetadata(secondary)}
+    }
+  }
+}
+
 export function calculateCpuEvidenceMaximum({cpuInputs,retainedGuardReleased,guardPath,guardBytes,budget,counts,OUTER_TERMINAL_BYTES}){
       assert.ok(cpuInputs,"CPU-only retained-call evidence accounting")
       let guardCharge=0

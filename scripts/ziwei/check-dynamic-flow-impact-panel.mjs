@@ -43,8 +43,6 @@ const stylePath = path.join(
   "ziwei-page.module.css"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-flow-impact-panel] ${message}`)
@@ -57,9 +55,7 @@ for (const filePath of [
   clientPath,
   registryPath,
   stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -72,8 +68,6 @@ const clientText = readFileSync(clientPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const libMarkers = [
   "buildDynamicFlowImpactSummary",
@@ -161,18 +155,11 @@ for (const marker of [
 }
 
 for (const marker of [
-  "流动盘叠加影响",
-  "ziwei-dynamic-flow-impact.ts",
-  "dynamic-flow-impact-panel.tsx",
-  "check-dynamic-flow-impact-panel.mjs",
-  "| 114 | P17 | 流动盘叠加影响分析"
+  "选择流年时保留大限层级，不删除上级证据",
+  "下级流层只追加短周期触发和降权说明"
 ]) {
-  const text = marker.startsWith("| 114 |")
-    ? executionDocText
-    : `${pageDocText}\n${directoryDocText}`
-
-  if (!text.includes(marker)) {
-    fail(`docs are missing marker: ${marker}`)
+  if (!pageDocText.includes(marker)) {
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
 }
 

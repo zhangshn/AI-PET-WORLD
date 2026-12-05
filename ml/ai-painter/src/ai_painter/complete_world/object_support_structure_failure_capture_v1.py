@@ -53,8 +53,10 @@ def primary_error(error):
         text = str(error)
     except BaseException:
         text = "<message unavailable>"
-    return {"type": type(error).__name__, "message": text[:4096],
-            "messageSha256": hashlib.sha256(text.encode()).hexdigest()}
+    # Preserve the full message identity even for surrogate-escaped filenames.
+    message = text[:4096].encode("utf-8", "backslashreplace").decode("utf-8")[:4096]
+    return {"type": type(error).__name__, "message": message,
+            "messageSha256": hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()}
 
 
 def digest(raw):

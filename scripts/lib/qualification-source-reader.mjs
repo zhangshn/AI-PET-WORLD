@@ -52,3 +52,21 @@ export function collectQualificationNodeSources({root, reader, rows, deadline, r
     }
   }
 }
+
+export function readQualificationSourceInputs(rows, base, reader, frozenInactiveFunctions) {
+  const basePaths = new Set(base.map(binding => binding.path));
+  let total = 0;
+  const sources = Array.from(rows.values(), binding => {
+    const raw = reader.bytes(binding.path, binding.sha256);
+    assert(raw.length <= 1048576);
+    total += raw.length;
+    return {
+      path: binding.path,
+      source: raw.toString('utf8'),
+      base: basePaths.has(binding.path),
+      inactiveFunctions: binding.path.endsWith('.py') ? frozenInactiveFunctions(binding.path, raw, binding) : [],
+    };
+  });
+  assert(total <= 16777216, 'complete source byte limit');
+  return sources;
+}

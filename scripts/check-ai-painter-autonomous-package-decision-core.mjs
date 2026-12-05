@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import {
   CAPABILITY_RELEASE_SCHEMA,
@@ -253,6 +254,21 @@ function createReleaseFixture({
     ticketIssuerKeyId: issuerKeyId,
     ticketIssuerPublicKeySha256: publicKeySha256,
   };
+  const ledgerRoot = path.join(projectRoot, ".runtime", "ai-painter");
+  fs.mkdirSync(ledgerRoot, { recursive: true });
+  const ledger = new DatabaseSync(path.join(ledgerRoot, "capability-release-ledger.sqlite"));
+  try {
+    ledger.exec(`CREATE TABLE releases (
+      capability_release_identity TEXT PRIMARY KEY, registry_revision INTEGER NOT NULL UNIQUE,
+      release_path TEXT NOT NULL UNIQUE, release_sha256 TEXT NOT NULL UNIQUE,
+      recorded_at_utc TEXT NOT NULL, owner_decision_used INTEGER NOT NULL CHECK (owner_decision_used = 0)
+    )`);
+    if (!untrusted) ledger.prepare("INSERT INTO releases VALUES (?, ?, ?, ?, ?, 0)").run(
+      releaseIdentity, record.registryRevision, capabilityReleasePath, releaseSha256, "2026-08-24T07:00:00Z"
+    );
+  } finally {
+    ledger.close();
+  }
   const releaseRecords = untrusted ? [] : duplicateRegistryRecord ? [record, { ...record }] : [record];
   writeJson(projectRoot, TRUSTED_RELEASE_REGISTRY_PATH, {
     schemaVersion: TRUSTED_RELEASE_REGISTRY_SCHEMA,

@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs";
 import {heartbeatPublicationRule,replaceHeartbeatFile,guardedHeartbeat,ownedWorkerIsRunning} from './lib/training-heartbeat-publication.mjs';
 export {heartbeatPublicationRule,replaceHeartbeatFile,guardedHeartbeat,ownedWorkerIsRunning} from './lib/training-heartbeat-publication.mjs';
 // One bounded experiment controller using the existing current-registry writer.
@@ -844,16 +845,19 @@ export function observedExperimentTermination(result, progress, runId) {
 
 function write(logical, value, mutable = false) {
   const target = path.join(root, logical);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temporary = mutable ? target + ".tmp" : target;
-  const fd = fs.openSync(temporary, mutable ? "w" : "wx");
-  try { fs.writeFileSync(fd, JSON.stringify(value, null, 2) + "\n"); fs.fsyncSync(fd); }
-  finally { fs.closeSync(fd); }
-  if (mutable) {
-    const publication = replaceHeartbeatFile(temporary, target);
-    if (publication.recovered) console.warn(JSON.stringify({ event: "heartbeat_publication_recovered",
-      path: logical, ...publication, recordedAtUtc: new Date().toISOString() }));
+  const contents = JSON.stringify(value, null, 2) + "\n";
+  if (!mutable) {
+    publishFileAtomic(target, contents, { exclusive: true });
+    return;
   }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temporary = target + ".tmp";
+  const fd = fs.openSync(temporary, "w");
+  try { fs.writeFileSync(fd, contents); fs.fsyncSync(fd); }
+  finally { fs.closeSync(fd); }
+  const publication = replaceHeartbeatFile(temporary, target);
+  if (publication.recovered) console.warn(JSON.stringify({ event: "heartbeat_publication_recovered",
+    path: logical, ...publication, recordedAtUtc: new Date().toISOString() }));
 }
 function runCpu(args, timeout = 120000) {
   const result = spawnSync(python, args, { cwd: root, env, encoding: "utf8", windowsHide: true, timeout, maxBuffer: 2 ** 22 });

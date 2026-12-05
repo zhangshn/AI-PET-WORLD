@@ -1,3 +1,5 @@
+import { verifyStage4EvidenceBinding } from "./lib/stage4-evidence-paths.mjs"
+import { parseReviewOptions } from "./lib/command-line-options.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -11,7 +13,7 @@ const V10_CAPABILITY = "stage4_mvp_native_complete_rgb_aperiodic_detail_renderer
 const V11_CAPABILITY = "stage4_mvp_native_complete_rgb_object_context_renderer_v11"
 const V12_CAPABILITY = "stage4_mvp_native_complete_rgb_local_texture_renderer_v12"
 const V9_CAPABILITY = "stage4_mvp_native_complete_rgb_detail_recovery_renderer_v9"
-const args = parseArgs(process.argv.slice(2))
+const args = parseReviewOptions(process.argv.slice(2))
 const manifestBinding = {
   path: required(args, "candidate-manifest").replaceAll("\\", "/"),
   sha256: required(args, "candidate-manifest-sha256"),
@@ -79,15 +81,6 @@ process.stdout.write(`${JSON.stringify({
   report: bind(projectPath(outputPath)),
 }, null, 2)}\n`)
 
-function parseArgs(values) {
-  const parsed = new Map()
-  for (let index = 0; index < values.length; index += 2) {
-    assert.ok(values[index]?.startsWith("--"), "invalid argument")
-    assert.ok(values[index + 1] && !values[index + 1].startsWith("--"), `missing value for ${values[index]}`)
-    parsed.set(values[index].slice(2), values[index + 1])
-  }
-  return parsed
-}
 function required(values, name) { const value = values.get(name); assert.ok(value, `--${name} is required`); return value }
 function inside(logicalPath) {
   assert.equal(path.isAbsolute(logicalPath), false, "project-relative path required")
@@ -99,12 +92,7 @@ function sha256File(filePath) { return crypto.createHash("sha256").update(fs.rea
 function projectPath(filePath) { return path.relative(ROOT, path.resolve(filePath)).replaceAll("\\", "/") }
 function bind(logicalPath) { const absolute = inside(logicalPath); return { path: projectPath(absolute), sha256: sha256File(absolute) } }
 function verifyBinding(binding, role) {
-  assert.ok(binding && typeof binding === "object", `${role} binding missing`)
-  assert.match(binding.sha256 ?? "", /^[a-f0-9]{64}$/u, `${role} SHA-256 invalid`)
-  const absolute = inside(binding.path)
-  assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`)
-  assert.equal(sha256File(absolute), binding.sha256, `${role} SHA-256 mismatch`)
-  return absolute
+  return verifyStage4EvidenceBinding(ROOT, binding, role)
 }
 function readBoundJson(binding, role) { return JSON.parse(fs.readFileSync(verifyBinding(binding, role), "utf8")) }
 function writeExclusiveJson(filePath, value) {

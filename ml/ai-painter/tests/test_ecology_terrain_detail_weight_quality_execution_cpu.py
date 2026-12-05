@@ -23,6 +23,7 @@ os.environ["CUDA_VISIBLE_DEVICES"] = ""
 for part in ("ml/ai-painter/scripts", "ml/ai-painter/src", "ml/ai-painter/tests"):
     sys.path.insert(0, str(ROOT / part))
 import torch
+from terrain_detail_policy_fixture import read_original_terrain_policy
 import ecology_terrain_detail_weight_quality_auth_v1 as auth
 import painter_stage4_ecology_terrain_detail_weight_quality_worker_v1 as worker
 import painter_stage4_ecology_terrain_detail_weight_training_profile_v1 as profile
@@ -326,7 +327,8 @@ class ExecutionProtocolCpuTests(unittest.TestCase):
 
     def test_only_current_spec_and_no_old_clause_requirement(self):
         self.assertEqual(auth.SPECIFICATION, {"path": checkpoint.SPEC_PATH, "sha256": checkpoint.SPEC_SHA})
-        self.assertEqual(hashlib.sha256((ROOT / checkpoint.SPEC_PATH).read_bytes()).hexdigest(), checkpoint.SPEC_SHA)
+        snapshot = ROOT / "data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.69-792bf647.txt"
+        self.assertEqual(hashlib.sha256(snapshot.read_bytes()).hexdigest(), checkpoint.SPEC_SHA)
         source = inspect.getsource(checkpoint.derive_configuration)
         self.assertIn("AI-PAINTER-SPEC-1.69", source); self.assertIn('b"17.1"', source)
         self.assertNotIn("9.6.42", source)
@@ -418,7 +420,7 @@ class ExecutionProtocolCpuTests(unittest.TestCase):
         self.assertEqual(checkpoint.validate_execution_policy(policy, configuration), policy)
         self.assertEqual(configuration["executionCeiling"]["maxWallSeconds"], 8400)
         self.assertEqual(auth.ROLES["executionPolicy"], auth.EXECUTION_POLICY_PATH)
-        old_raw = (ROOT / "data/ai-painter/system-governance/ai-painter-terrain-detail-weight-quality-execution-policy-v1.json").read_bytes()
+        old_raw = read_original_terrain_policy()
         self.assertEqual(hashlib.sha256(old_raw).hexdigest(), "0695a6f736236a278b82cb561dbcb1adf3e0830cda989867fbaeb4039dff7e29")
         old = json.loads(old_raw)
         with self.assertRaises(ValueError): checkpoint.validate_execution_policy(old, configuration)

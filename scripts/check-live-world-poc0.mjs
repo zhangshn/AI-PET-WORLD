@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hashPocSourceInput } from "./lib/live-world-visual-input.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,27 +23,6 @@ const EXPECTED_COUNTS = {
 
 function fail(message) {
   throw new Error(message);
-}
-
-function stableStringify(value) {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-      .join(",")}}`;
-  }
-
-  return JSON.stringify(value);
-}
-
-function hashPayload(input) {
-  const clone = structuredClone(input);
-  clone.inputPayloadHash = "";
-  return createHash("sha256").update(stableStringify(clone)).digest("hex");
 }
 
 function assertGrid(name, grid) {
@@ -165,7 +144,7 @@ assertGrid("biomeMask", input.biomeMask);
 assertGrid("walkableMask", input.walkableMask);
 assertGrid("collisionMask", input.collisionMask);
 
-const expectedHash = hashPayload(input);
+const expectedHash = hashPocSourceInput(input);
 if (input.inputPayloadHash !== expectedHash) {
   fail(`inputPayloadHash mismatch. expected=${expectedHash} actual=${input.inputPayloadHash}`);
 }

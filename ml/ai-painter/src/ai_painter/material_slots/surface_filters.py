@@ -502,3 +502,12 @@ def normalize_material_bright_border_to_inner(
 
 def luma(values: np.ndarray) -> np.ndarray:
     return values[:, 0] * 0.2126 + values[:, 1] * 0.7152 + values[:, 2] * 0.0722
+
+
+def low_frequency_reference(image: Image.Image) -> Image.Image:
+    width, height = image.size
+    reduced_size = (max(8, width // 16), max(8, height // 16))
+    return image.resize(reduced_size, Image.Resampling.BICUBIC).resize(
+        (width, height),
+        Image.Resampling.BICUBIC,
+    ).filter(ImageFilter.GaussianBlur(radius=1.2))

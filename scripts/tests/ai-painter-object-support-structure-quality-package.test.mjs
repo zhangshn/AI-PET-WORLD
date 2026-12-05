@@ -150,8 +150,9 @@ test('bounded closure declares device objective, five-gradient bridge and every 
  for(const name of ['native_rgb_object_support_structure_device_v1.py','object_support_structure_priority_update_device_v1.py',
   'native_rgb_object_support_structure_candidate_cpu_v1.py','object_support_structure_priority_update_cpu_v1.py',
   'painter_stage4_object_support_structure_training_profile_cpu_v1.py','object_support_structure_checkpoint_v1.py',
-  'ecology_terrain_detail_weight_checkpoint_v1.py','painter_stage4_ecology_terrain_detail_weight_training_profile_v1.py'])
+  'checkpoint_metadata.py','ecology_terrain_detail_weight_checkpoint_v1.py','painter_stage4_ecology_terrain_detail_weight_training_profile_v1.py'])
   assert.ok(Object.values(roles).some(p=>p.endsWith('/'+name)),name);
+ assert.equal(chain.ROLES.loopTests,'ml/ai-painter/tests/test_object_support_structure_lifecycle_cpu_v1.py');
  assert.equal(chain.ROLES.cpuHarness,'ml/ai-painter/tests/test_object_support_structure_execution_cpu_v1.py');
  assert.equal(chain.ROLES.reviewDriver,'scripts/run-ai-painter-object-support-structure-quality-review-v1.mjs');
  for(const name of ['src/server/ai-console/bound-training-presentation.mjs','src/server/ai-console/training-history-detail-adapters.mjs'])
@@ -315,4 +316,20 @@ test('operator stop remains wired to the real retained call and never treats sec
 
 test('unknown native options fail before compilation, spawn, stop or any filesystem mutation',async()=>{
  await assert.rejects(native.runNative({bypass:true}),/unsupported native option/);
+});
+
+
+test('native failure metadata reads each diagnostic once and preserves a primary failure with an unreadable field', () => {
+  let reads = 0;
+  const failure = Object.assign(new Error('wall_timeout'), {syscall: 'read'});
+  Object.defineProperties(failure, {
+    name: {get() { return ++reads === 1 ? 'TypeError' : 'unstable field'; }},
+    code: {get() { throw new Error('code unavailable'); }},
+  });
+  const record = native.boundedNativeFailureMetadata(failure);
+  assert.equal(reads, 1);
+  assert.equal(record.type, 'TypeError');
+  assert.equal(record.reason, 'wall_timeout');
+  assert.equal(record.operation, 'read');
+  assert.deepEqual(record.unreadableFields, ['code']);
 });

@@ -1,3 +1,4 @@
+import {selectSmokePython} from './lib/ai-painter-stage4-smoke-process.mjs'
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -48,6 +49,7 @@ import {
   closeStage4V2UnconsumedQualificationTicket,
   consumeStage4V2QualificationTicket,
   projectLogicalPath,
+  readJsonFromBinding,
   readJsonObject,
   recoverStage4V2QualificationTicketConsumption,
   resolveProjectPath,
@@ -193,12 +195,11 @@ export async function runStage4V2ReadonlyGpuQualification({
       assert.equal(packageManifestSha256, manifestBinding.sha256,
         "explicit package manifest SHA-256 mismatch");
     }
-    bindProjectFile(root, manifestBinding.path, manifestBinding.sha256);
-    const manifest = readProjectJson(root, manifestBinding.path);
+    const { value: manifest } = readJsonFromBinding(root, manifestBinding, "package manifest");
     verifyPackageManifest(manifest, current.registry);
     context.manifest = manifest;
-    const packagePayload = readBoundProjectJson(root, manifest.packagePayload);
-    const ticket = readBoundProjectJson(root, manifest.preReleaseQualificationTicket);
+    const { value: packagePayload } = readJsonFromBinding(root, manifest.packagePayload);
+    const { value: ticket } = readJsonFromBinding(root, manifest.preReleaseQualificationTicket);
     context.packagePayload = packagePayload;
     context.ticket = ticket;
     const preflightRoot = resolveProjectPath(root, packagePayload.preflightDirectory);
@@ -217,7 +218,7 @@ export async function runStage4V2ReadonlyGpuQualification({
       ), "existing qualification preflight is not recoverable");
       const stagedTerminalBinding = context.outerJournal.evidence?.terminal;
       assertProjectBinding(root, stagedTerminalBinding, "existing qualification terminal");
-      const stagedTerminal = readBoundProjectJson(root, stagedTerminalBinding);
+      const { value: stagedTerminal } = readJsonFromBinding(root, stagedTerminalBinding);
       if (context.outerJournal.state === "artifacts_staged"
         && stagedTerminal.status === "stage4_v2_readonly_gpu_qualification_passed") {
         reconcileQualificationLifecycleJournalFromCanonical(context, now);
@@ -617,7 +618,7 @@ async function recoverCommittedQualificationPublication({
   assertProjectBinding(context.root, terminalBinding, "journal terminal");
   assertProjectBinding(context.root, finalizationBinding, "journal finalization");
   assertProjectBinding(context.root, capsuleBinding, "journal capsule");
-  const terminal = readBoundProjectJson(context.root, terminalBinding);
+  const { value: terminal } = readJsonFromBinding(context.root, terminalBinding);
   const succeeded = terminal.executionState === "completed"
     && terminal.status === "stage4_v2_readonly_gpu_qualification_passed";
   const failed = terminal.executionState === "failed_closed"
@@ -782,7 +783,7 @@ async function recoverPreparedQualificationPublicationIfPresent({
   const pending = readProjectJson(context.root, pendingPath);
   assert.equal(pending.transactionId, claim.transactionId,
     "prepared qualification publication transaction identity mismatch");
-  const stagedCurrent = readBoundProjectJson(context.root, pending.currentStaged);
+  const { value: stagedCurrent } = readJsonFromBinding(context.root, pending.currentStaged);
   assert.equal(stagedCurrent.capabilityVersion, STAGE4_V2_CAPABILITY);
   assert.equal(stagedCurrent.packageId, context.packagePayload.packageId);
   assert.equal(stagedCurrent.runId, context.packagePayload.runId);
@@ -826,7 +827,7 @@ export async function recoverInterruptedQualification({
     "stale active recovery package mismatch");
   assert.equal(registry.activeExecution.runId, registry.runId,
     "stale active recovery run mismatch");
-  const materializationTerminal = readBoundProjectJson(root, registry.terminalEvidence);
+  const { value: materializationTerminal } = readJsonFromBinding(root, registry.terminalEvidence);
   assert.equal(
     materializationTerminal.schemaVersion,
     "ai-painter-stage4-v2-readonly-gpu-materialization-terminal-v1",
@@ -837,9 +838,9 @@ export async function recoverInterruptedQualification({
     assert.equal(normalizeLogicalPath(root, packageManifestPath), manifestBinding.path,
       "recovery manifest is not the stale current package");
   }
-  const manifest = readBoundProjectJson(root, manifestBinding);
-  const packagePayload = readBoundProjectJson(root, manifest.packagePayload);
-  const ticket = readBoundProjectJson(root, manifest.preReleaseQualificationTicket);
+  const { value: manifest } = readJsonFromBinding(root, manifestBinding);
+  const { value: packagePayload } = readJsonFromBinding(root, manifest.packagePayload);
+  const { value: ticket } = readJsonFromBinding(root, manifest.preReleaseQualificationTicket);
   assert.equal(packagePayload.packageId, registry.packageId);
   assert.equal(packagePayload.runId, registry.runId);
   validatePackagePayload(packagePayload, manifest);
@@ -1143,7 +1144,7 @@ export async function recoverInterruptedQualification({
     const pending = readProjectJson(root, pendingPath);
     assert.equal(pending.transactionId, claim.transactionId,
       "prepared recovery pending transaction identity mismatch");
-    const stagedCurrent = readBoundProjectJson(root, pending.currentStaged);
+    const { value: stagedCurrent } = readJsonFromBinding(root, pending.currentStaged);
     assert.equal(stagedCurrent.packageId, packagePayload.packageId,
       "prepared recovery belongs to a different package");
     assert.equal(stagedCurrent.runId, packagePayload.runId,
@@ -1574,7 +1575,7 @@ function reconcileQualificationLifecycleJournalFromCanonical(context, now) {
   assert.equal(context.outerJournal?.state, "artifacts_staged");
   const terminalBinding = context.outerJournal.evidence?.terminal;
   assertProjectBinding(context.root, terminalBinding, "staged qualification terminal");
-  const terminal = readBoundProjectJson(context.root, terminalBinding);
+  const { value: terminal } = readJsonFromBinding(context.root, terminalBinding);
   assert.equal(terminal.executionState, "completed");
   assert.equal(terminal.status, "stage4_v2_readonly_gpu_qualification_passed");
   const lifecycle = verifyStage4V2ReadonlyGpuQualifiedLifecycle({
@@ -1613,7 +1614,7 @@ function invokeRunnerHook(hooks, point, detail) {
 }
 
 function runCpuAndProgramPreflight({ root, packagePayload, commandRunner, now }) {
-  const parentContract = readBoundProjectJson(root, packagePayload.bindings.parentContract);
+  const { value: parentContract } = readJsonFromBinding(root, packagePayload.bindings.parentContract);
   const commands = [];
   for (const prerequisite of Object.values(parentContract.prerequisiteBindings ?? {})) {
     const command = prerequisite.checkerCommand?.command;
@@ -2024,7 +2025,7 @@ export function validatePythonQualificationEvidence({ root, packagePayload, acti
   const cuda = readJsonObject(paths.cudaTelemetry);
   const state = readJsonObject(paths.stateIntegrity);
   const result = readJsonObject(paths.qualificationResult);
-  const activeConfig = readBoundProjectJson(root, activeConfigBinding);
+  const { value: activeConfig } = readJsonFromBinding(root, activeConfigBinding);
 
   assert.equal(diagnostic.schemaVersion, "ai-painter-stage4-v2-readonly-gpu-diagnostic-v1");
   assert.equal(cuda.schemaVersion, "ai-painter-stage4-v2-readonly-gpu-cuda-telemetry-v1");
@@ -2057,7 +2058,7 @@ export function validatePythonQualificationEvidence({ root, packagePayload, acti
   assert.equal(result.ticket?.ticketId, activeConfig.ticket?.ticketId,
     "qualification ticket identity mismatch");
   assert.equal(result.ticket?.status, "consumed_once", "qualification ticket was not consumed once");
-  const graphManifest = readBoundProjectJson(root, packagePayload.programGraphManifest);
+  const { value: graphManifest } = readJsonFromBinding(root, packagePayload.programGraphManifest);
   assertBindingIdentity(result.programGraphManifest?.binding,
     packagePayload.programGraphManifest, "qualification Python program graph");
   assert.equal(result.programGraphManifest?.graphId, graphManifest.graphId,
@@ -2090,7 +2091,7 @@ export function validatePythonQualificationEvidence({ root, packagePayload, acti
   assert.equal(diagnostic.packageId, packagePayload.packageId, "diagnostic package mismatch");
   assert.equal(diagnostic.runId, packagePayload.runId, "diagnostic run mismatch");
   assert.equal(diagnostic.architectureId, STAGE4_V2_ARCHITECTURE, "diagnostic architecture mismatch");
-  const datasetRelease = readBoundProjectJson(root, packagePayload.bindings.datasetRelease);
+  const { value: datasetRelease } = readJsonFromBinding(root, packagePayload.bindings.datasetRelease);
   assert.equal(diagnostic.datasetReleaseIdentity, datasetRelease.datasetReleaseIdentity,
     "diagnostic dataset release mismatch");
   assert.equal(diagnostic.seed, packagePayload.fixedInputs.seed, "diagnostic seed mismatch");
@@ -2413,7 +2414,7 @@ function validateQualificationSourceBindings({
     "diagnostic source index");
   assertProjectBinding(root, source.sourceManifest, "diagnostic source manifest");
   assertProjectBinding(root, source.sourceIndex, "diagnostic source index");
-  const conditionContract = readBoundProjectJson(root,
+  const { value: conditionContract } = readJsonFromBinding(root,
     packagePayload.bindings.conditionContract);
   const channelOrder = conditionContract.tensorContract?.channelOrder;
   assert.ok(Array.isArray(channelOrder)
@@ -2855,10 +2856,6 @@ function appendHostRecoveryEvent({ runId, terminalBinding, timestamp }) {
   return verifyAiPainterProgramEventCommitted(event);
 }
 
-function readBoundProjectJson(root, binding) {
-  bindProjectFile(root, binding.path, binding.sha256);
-  return readProjectJson(root, binding.path);
-}
 
 function readProjectJson(root, logicalPath) {
   return readJsonObject(resolveProjectPath(root, logicalPath, { mustExist: true, kind: "file" }));
@@ -2875,21 +2872,7 @@ function normalizeLogicalPath(root, input) {
 }
 
 function resolveProjectPython(root) {
-  const configured = process.env.AI_PAINTER_PYTHON?.trim();
-  const candidates = configured
-    ? [configured]
-    : process.platform === "win32"
-      ? ["ml/ai-painter/.venv/Scripts/python.exe", "python"]
-      : ["ml/ai-painter/.venv/bin/python", "python3", "python"];
-  for (const candidate of candidates) {
-    if (candidate === "python" || candidate === "python3") return candidate;
-    try {
-      return resolveProjectPath(root, candidate, { mustExist: true, kind: "file" });
-    } catch {
-      // Continue to the next platform-appropriate interpreter.
-    }
-  }
-  throw new Error("ai_painter_python_runtime_unavailable_for_host");
+  return selectSmokePython(root, resolveProjectPath)
 }
 
 function pythonEnvironment(root, cudaVisible) {

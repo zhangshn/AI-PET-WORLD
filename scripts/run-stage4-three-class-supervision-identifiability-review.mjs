@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
+import { streamedFileSha256 as shaFile } from "./lib/streamed-file-sha256.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -13,7 +13,6 @@ const ACTIONS = Object.freeze(["audit_64_approved_records_and_three_class_legal_
 const DENIALS = Object.freeze(["read_or_load_checkpoint_weights", "modify_model", "modify_loss", "select_free_hyperparameters", "start_gpu", "start_training", "rerun_stage0", "lower_review_thresholds", "use_failed_preview_as_training_target", "use_review_threshold_or_result_as_training_target", "start_smoke", "start_stage0", "start_stage1", "start_stage2", "start_stage5", "formal_inference", "checkpoint_promotion", "runtime_frame", "world_entry"])
 const arg = (name) => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1] }
 const projectFile = (value) => { assert.equal(path.isAbsolute(value), false, `absolute_path_rejected:${value}`); const target = path.resolve(ROOT, value); assert.equal(target.startsWith(`${ROOT}${path.sep}`), true, `project_path_required:${value}`); return target }
-const shaFile = (value) => { const hash = crypto.createHash("sha256"); const fd = fs.openSync(value, "r"); const buffer = Buffer.allocUnsafe(1024 * 1024); try { let count; while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, count)) } finally { fs.closeSync(fd) } return hash.digest("hex") }
 const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: shaFile(value) })

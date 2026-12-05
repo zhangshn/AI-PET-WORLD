@@ -1,3 +1,5 @@
+import {buildEcologyCandidate} from './ecology-quality-plan-builders.mjs';
+import {managedRegistryFixtureProgramRoles} from './cpu-negative-input-inspector.mjs';
 // Own diagnostic plan/package adapter; neutral IO shares the existing budget.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 
@@ -9,6 +11,10 @@ export {CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,SPECIFICATION,CANDIDATE,MODEL_R
 export const ADAPTER='scripts/run-ai-painter-ecology-quality-v1.mjs';
 export const sha=io.sha,withOutputBudget=io.withOutputBudget,directoryBytes=io.directoryBytes;
 export const ROLES={
+ evidenceReader:'ml/ai-painter/scripts/ecology_evidence_io.py',
+ nativeStreamReader:'scripts/lib/ai-painter-owned-worker-stream.mjs',
+ qualityReviewPhases:'scripts/lib/ai-painter-review-runner.mjs',
+ ecologyQualityPlanBuilder:'scripts/lib/ecology-quality-plan-builders.mjs',
  cpuNegativeInputInspector:'scripts/lib/cpu-negative-input-inspector.mjs',
 adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-ecology-quality-package-chain-v1.mjs',
  worker:'ml/ai-painter/scripts/painter_stage4_ecology_quality_worker_v1.py',
@@ -23,6 +29,7 @@ adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-ecology-quality-package-cha
  loop:'ml/ai-painter/scripts/painter_stage4_ecology_quality_lifecycle_v1.py',
  loopTests:'ml/ai-painter/tests/test_ecology_quality_lifecycle_cpu.py',
  trainingProfile:'ml/ai-painter/scripts/painter_stage4_ecology_regime_training_profile.py',
+ checkpointMetadataSource:'ml/ai-painter/src/ai_painter/complete_world/checkpoint_metadata.py',
  managedCheckpoint:'ml/ai-painter/src/ai_painter/complete_world/ecology_quality_checkpoint_v1.py',
  ranking:'ml/ai-painter/scripts/ecology_quality_ranking_v1.py',
  checkpointTests:'ml/ai-painter/tests/test_ecology_quality_checkpoint_cpu.py',
@@ -70,6 +77,8 @@ export function finalProgramBindings(root){
  const frozen=json(root,FROZEN_PLAN).programBindings;assert.equal(Object.keys(frozen).length,179);
  const programs=Object.fromEntries(Object.entries(frozen).map(([role,b])=>{read(root,b);return ['frozen-'+role,b]}));
  for(const [role,p]of Object.entries(ROLES))programs[role]=bind(root,p);
+ const fixtureRoles=managedRegistryFixtureProgramRoles(read(root,programs.entryTests));
+ for(const [role,p]of Object.entries(fixtureRoles))programs[role]=bind(root,p);
  // Additional direct neutral imports are explicitly bound, even if not in old closure.
  for(const p of ['scripts/lib/ai-pet-world-storage.mjs','scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs',
   'scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','src/server/ai-painter-current-execution-registry.mjs'])
@@ -77,13 +86,8 @@ export function finalProgramBindings(root){
  for(const [role,p]of Object.entries(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES))programs[role]=bind(root,p);
  assert.ok(Object.keys(programs).length<=256);return programs;
 }
-export function verifyLocalDeploymentDependencyClosure(root,programs){
- assert.ok(programs&&typeof programs==='object'&&!Array.isArray(programs),'deployment source closure required');
- for(const [role,p]of Object.entries(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES)){
-  assert.equal(programs[role]?.path,p,'deployment source role omitted/retargeted: '+role);
-  read(root,programs[role]);
- }
- return {dependenciesVerified:Object.keys(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES).length};
+export function verifyLocalDeploymentDependencyClosure(root, programs) {
+  return io.verifyDeploymentSourceRoles(root, programs, LOCAL_DEPLOYMENT_DEPENDENCY_ROLES, read);
 }
 export function validatePlan(root,plan){
  assert.deepEqual(plan.configuration,deriveConfiguration(json(root,CANDIDATE)));
@@ -94,6 +98,8 @@ export function validatePlan(root,plan){
  const frozen=json(root,FROZEN_PLAN).programBindings;assert.equal(Object.keys(frozen).length,179);
  for(const [role,b]of Object.entries(frozen))assert.deepEqual(plan.programBindings['frozen-'+role],b,'old role omitted');
  for(const [role,p]of Object.entries(ROLES))assert.equal(plan.programBindings[role]?.path,p);
+ const fixtureRoles=managedRegistryFixtureProgramRoles(read(root,plan.programBindings.entryTests));
+ for(const [role,p]of Object.entries(fixtureRoles))assert.equal(plan.programBindings[role]?.path,p,'fixture dependency omitted or retargeted: '+role);
  verifyLocalDeploymentDependencyClosure(root,plan.programBindings);
  const seen=new Map();let bytes=0;for(const b of Object.values(plan.programBindings)){const raw=read(root,b);assert.ok(raw.length<=1048576);if(!seen.has(b.path))bytes+=raw.length;else assert.equal(seen.get(b.path),b.sha256);seen.set(b.path,b.sha256);assert.ok(bytes<=16777216);}
  const candidate=json(root,CANDIDATE);for(const key of ['datasetManifest','trainSplit','validationSplit'])assert.deepEqual(plan[key],candidate.frozenBindings[key]);
@@ -159,14 +165,11 @@ export function preparePlan({root,requestBinding,finalCpuAcceptance}){
   outputRoot,finalCpuAcceptance,historicalCheckpointMayInitialize:false,trainingRestartAllowed:false};
  validatePlan(root,plan);verifyFinalAcceptance(root,plan);return write(root,outputRoot+'/quality-plan.json',plan);
 }
-export function makeInternalCandidate(root,planBinding){
- const plan=validatePlan(root,json(root,planBinding));verifyFinalAcceptance(root,plan);
- return {schemaVersion:'ai-painter-autonomous-closed-loop-candidate-v1',packageIdentity:plan.packageId,capabilityVersion:CAPABILITY,
-  ownerAuthorizationRequired:false,maxInfrastructureRecoveryAttempts:0,outputRoot:plan.outputRoot,
-  programFiles:Object.fromEntries(Object.entries(plan.programBindings).map(([role,b])=>[role,b.path])),
-  inputEvidencePaths:[planBinding.path,...[SPECIFICATION,CANDIDATE,FROZEN_PLAN,MODEL_REFERENCE,plan.modelBinding,
-   plan.datasetManifest,plan.trainSplit,plan.validationSplit,plan.finalCpuAcceptance,plan.dataClosure].map(b=>b.path)].filter((v,i,a)=>a.indexOf(v)===i),
-  phaseAdapters:Object.fromEntries(PHASES.map(exportName=>[exportName,{path:ADAPTER,exportName}]))};
+export function makeInternalCandidate(root, planBinding){
+ return buildEcologyCandidate(root, planBinding, {
+  capabilityVersion: CAPABILITY, sources: [SPECIFICATION, CANDIDATE, FROZEN_PLAN, MODEL_REFERENCE],
+  phases: PHASES, adapter: ADAPTER, json, validatePlan, verifyFinalAcceptance,
+ });
 }
 const contextLoader=io.createQualityContextLoader({validatePlan,verifyFinalAcceptance,json,bind,read,PHASES,ADAPTER,expectedCapability:()=>CAPABILITY});
 export function loadContext(context){return contextLoader(context);}

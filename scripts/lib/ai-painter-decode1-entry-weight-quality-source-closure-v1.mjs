@@ -48,7 +48,7 @@ function collectActualExecutionSources(options) {
       sha256:'d6e05cf98a7902592d1b6518968eedb72961a57872d67a6e0695a4572101d7ea',excludeScopes:['load_package'],
       reason:'Only this route uses the bound metadata/sourceIndex/cpu.load_sample path, not historical release reconstruction.'},
     'ml/ai-painter/src/ai_painter/complete_world/object_support_structure_failure_capture_v1.py':{
-      sha256:'8551086d9d59cb192f50fb492153bc664bf0535c0c3e5b025c8cbb8ca1b14feb',excludeScopes:['_joint_program_limit'],
+      sha256:'263e7164b8fd3820a06d4ea9feb188169ee7764ab10cf50f9d63dce858fa70ff',excludeScopes:['_joint_program_limit'],
       reason:'This decode1 route rejects above256 before capture; the other JOINT route alone can enter the historical260 exception.'}
   }:finalRgbDeferredSurfaces;
   const qualificationCapture=capabilityVersion===QUALIFICATION_CAPTURE_CAPABILITY;
@@ -112,6 +112,7 @@ function collectActualExecutionSources(options) {
     assert.ok(Date.now()<deadline,'read-only source collection deadline');
     const batch=pending.splice(0), pythonBatch=[];
     for(const name of batch){
+      assert.ok(Date.now()<deadline,'read-only source collection deadline');
       const binding=bind(name), raw=fs.readFileSync(path.join(root,name));
       assert.equal(binding.path,name);assert.equal(binding.sha256,digest(raw),'source changed during collection');
       assert.ok(raw.length<=1048576,'execution source file ceiling');seen.set(name,binding);
@@ -140,18 +141,20 @@ function collectActualExecutionSources(options) {
       }
     }
   }
-  // Complete the bounded read-only graph before refusing it, so a failure
-  // reports the precise deficit. No oversized closure can be committed.
-  if(seen.size>maximumEntries){
-    const error=new Error('complete actual execution closure exceeds256 entries: '+seen.size+' (deficit '+(seen.size-maximumEntries)+')');
-    Object.assign(error,{sourcePaths:[...seen.keys()],sourceEdges,collectedBytes,boundSourceCount:seen.size,maximumEntries,deficit:seen.size-maximumEntries});
-    throw error;
-  }
   const result={};let bytes=0;
   for(const [name,binding] of [...seen].sort(([a],[b])=>a.localeCompare(b))){
-    const raw=fs.readFileSync(path.join(root,name));assert.equal(digest(raw),binding.sha256,'source changed before closure commit');bytes+=raw.length;
+    assert.ok(Date.now()<deadline,'read-only source collection deadline');
+    const raw=fs.readFileSync(path.join(root,name));
+    assert.equal(digest(raw),binding.sha256,'source changed before closure commit: '+name);
+    bytes+=raw.length;
     assert.ok(bytes<=16777216,'complete execution source byte ceiling');
     result[roles.get(name)??('source-'+digest(Buffer.from(name)).slice(0,24))]=binding;
+  }
+  assert.ok(Date.now()<deadline,'read-only source collection deadline');
+  if(seen.size>maximumEntries){
+    const error=new Error('complete actual execution closure exceeds256 entries: '+seen.size+' (deficit '+(seen.size-maximumEntries)+')');
+    Object.assign(error,{sourcePaths:[...seen.keys()],sourceEdges,collectedBytes:bytes,boundSourceCount:seen.size,maximumEntries,deficit:seen.size-maximumEntries});
+    throw error;
   }
   assert.equal(Object.keys(result).length,seen.size,'source role collision');
   lastSourceCollectionReport={schemaVersion:'decode1-entry-weight-quality-source-collection-report-v1',

@@ -1,14 +1,14 @@
 # AI-PET-WORLD 业务与技术架构
 
-更新时间：2026-11-11 10:17:28 +08:00
+更新时间：2026-12-05 07:30:36 +08:00
 
 状态：long-term-architecture-reference
 
-文档版本：`AI-PET-WORLD-ARCHITECTURE-1.28`
+文档版本：`AI-PET-WORLD-ARCHITECTURE-1.29`
 
-生效日期：`2026-11-11`
+生效日期：`2026-12-05`
 
-替代版本：`AI-PET-WORLD-ARCHITECTURE-1.27`
+替代版本：`AI-PET-WORLD-ARCHITECTURE-1.28`
 
 文档状态：`active_normative_target`
 
@@ -636,7 +636,7 @@ D:\AI-PET-WORLD-DATA\migrations      迁移清单、数量/字节/hash校验和�
 
 已完成热层迁移所保留的旧物理备份，应移出代码检出目录。此类离线备份允许在源卷的项目外独立归档根保存，以同卷目录重命名保留文件身份；它不是新的热层、可写世界根或训练来源。必须先确认无活动引用、生成逐文件摘要清单，迁移后复核摘要和数量，并在既有存储catalog登记新位置、原位置及恢复映射。原迁移记录保留原字节，以追加的迁移记录表达位置变化；不得直接改写历史证明或删除唯一副本。日常已完成Run仍使用上述D盘冷层，不混用两类归档。
 
-世界初始化的公共实现由`scripts/lib/natural-world-geospatial-generator.mjs`、`natural-world-visual-manifest.mjs`、`natural-world-visual-task.mjs`及`natural-world-condition-compiler.mjs`承担。Runtime直接调用这些模块；原`scripts/`命令入口只负责CLI兼容调用与导出，不再作为业务模块的依赖。源码绑定必须覆盖公共实现及入口，迁移不自动赋予历史事实或模型新的资格。
+世界初始化的公共实现由`scripts/lib/natural-world-geospatial-generator.mjs`、`natural-world-visual-manifest.mjs`、`natural-world-visual-task.mjs`及`natural-world-condition-compiler.mjs`承担。Runtime 和未发布替换几何的调用方直接传入各自的测量输入。世界事实发布与独立读回使用同一份现行生产源码清单，逐份核验摘要。已发布的历史事实按登记时的证据验证。
 
 多边形、边界相交、廊道及固定种子采样的纯计算由`scripts/lib/natural-world-geometry.mjs`承担，不读取来源、模型、存档或运行登记，不负责生成流程调度。生成器使用该唯一实现，原公共廊道函数保持兼容导出；新建事实发布的生产者绑定必须包含几何模块。拆分必须验证固定输入下的完整生成结果和随机序列不变；历史发布继续核验其原始绑定，不能为使旧发布通过而替换源码SHA或删去必需生产者。
 
@@ -2699,7 +2699,7 @@ flowchart TD
 **责任边界：**
 
 - 十个一级模块、52二级工作页、四业务Frame遵守正式catalog。
-- 旧/ai-painter-progress仅永久无状态跳转；新API不得转发旧/api/ai-painter。
+- 控制台由`/ai-console`提供服务。旧页面路径返回404，新API不得转发旧/api/ai-painter。
 - 当前、历史、硬件观测三独立链，不互相补造事实。
 - 七类登记执行器不授训练、Shell或游戏世界写权。
 
@@ -2722,7 +2722,7 @@ flowchart TD
 
 1. 唯一壳承载四业务Frame及ModuleFrame
 2. 按页加载
-3. 旧路由无状态永久跳转
+3. 核验退役页面及其子路径返回404
 4. 移动端/键盘保留选择
 
 **输出：**一致标题/导航/分页与连接状态

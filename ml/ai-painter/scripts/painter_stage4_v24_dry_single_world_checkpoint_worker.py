@@ -47,6 +47,8 @@ from ai_painter.complete_world.native_rgb_structured_object_objective_cpu_v17 im
 from ai_painter.complete_world.split_training import state_hash as nested_state_hash  # noqa: E402
 from ecology_quality_ranking_v1 import (  # noqa: E402
     require, _finite_number, ELIGIBLE_EPOCHS, VALIDATION_ROWS,
+    rank_validation_epoch as _rank_epoch, _validated_rank as _check_rank,
+    prefer_checkpoint as _prefer_ranked_checkpoint,
 )
 
 
@@ -399,86 +401,15 @@ def validation_observation(model, sample, channel_order, *, epoch):
 
 
 def rank_validation_epoch(observations, expected_validation_ids, *, epoch):
-    """Apply the frozen three-level rank to exactly eight ordered rows."""
-    require(epoch in ELIGIBLE_EPOCHS, "ineligible checkpoint-selection epoch")
-    require(isinstance(expected_validation_ids, Sequence)
-            and not isinstance(expected_validation_ids, str)
-            and len(expected_validation_ids) == VALIDATION_ROWS
-            and len(set(expected_validation_ids)) == VALIDATION_ROWS
-            and all(isinstance(value, str) and value
-                    for value in expected_validation_ids),
-            "frozen eight validation identities required")
-    require(isinstance(observations, Sequence)
-            and len(observations) == VALIDATION_ROWS,
-            "exactly eight validation observations required")
-    require(all(isinstance(row, Mapping) for row in observations)
-            and [row.get("sampleId") for row in observations]
-                == list(expected_validation_ids),
-            "validation identity or order differs")
-    coverage = {role: 0 for role in OBJECT_CHANNELS}
-    correlations, maes = [], []
-    for row in observations:
-        require(row.get("split") == "validation"
-                and type(row.get("epoch")) is int and row["epoch"] == epoch,
-                "validation split or epoch differs")
-        mae = row.get("fullRgbMae")
-        require(_finite_number(mae) and 0 <= mae <= 1,
-                "invalid validation RGB MAE")
-        maes.append(float(mae))
-        values = row.get("objectCorrelations")
-        require(isinstance(values, Mapping)
-                and set(values) == set(OBJECT_CHANNELS),
-                "four-class validation correlation map differs")
-        for role in OBJECT_CHANNELS:
-            value = values[role]
-            if value is None:
-                continue
-            require(_finite_number(value) and -1 <= value <= 1,
-                    "invalid applicable object correlation")
-            coverage[role] += 1
-            correlations.append(float(value))
-    require(all(count > 0 for count in coverage.values()),
-            "validation lacks one or more natural object classes")
-    worst, mean_mae = min(correlations), sum(maes) / VALIDATION_ROWS
-    return {"epoch": epoch,
-            "worstApplicableObjectCorrelation": worst,
-            "meanValidationRgbMae": mean_mae,
-            "applicableImageCounts": coverage,
-            "rank": [worst, -mean_mae, -epoch],
-            "qualificationGranted": False,
-            "checkpointPromotionEligible": False}
+    return _rank_epoch(observations, expected_validation_ids, epoch=epoch, eligible_epochs=ELIGIBLE_EPOCHS)
 
 
 def _validated_rank(value):
-    require(isinstance(value, Mapping)
-            and value.get("qualificationGranted") is False
-            and value.get("checkpointPromotionEligible") is False,
-            "invalid checkpoint rank boundary")
-    epoch = value.get("epoch")
-    worst = value.get("worstApplicableObjectCorrelation")
-    mean_mae = value.get("meanValidationRgbMae")
-    coverage = value.get("applicableImageCounts")
-    require(epoch in ELIGIBLE_EPOCHS
-            and _finite_number(worst) and -1 <= worst <= 1
-            and _finite_number(mean_mae) and 0 <= mean_mae <= 1
-            and isinstance(coverage, Mapping)
-            and set(coverage) == set(OBJECT_CHANNELS)
-            and all(type(count) is int and 1 <= count <= VALIDATION_ROWS
-                    for count in coverage.values())
-            and value.get("rank") == [worst, -mean_mae, -epoch],
-            "checkpoint rank fields disagree")
-    return tuple(value["rank"])
+    return _check_rank(value, eligible_epochs=ELIGIBLE_EPOCHS)
 
 
 def prefer_checkpoint(candidate, incumbent):
-    """Return true only for a better later eligible candidate."""
-    candidate_rank = _validated_rank(candidate)
-    if incumbent is None:
-        return True
-    incumbent_rank = _validated_rank(incumbent)
-    require(candidate["epoch"] > incumbent["epoch"],
-            "checkpoint candidates must advance through eligible epochs")
-    return candidate_rank > incumbent_rank
+    return _prefer_ranked_checkpoint(candidate, incumbent, eligible_epochs=ELIGIBLE_EPOCHS)
 
 
 def validation_epoch(model, samples, channel_order, *, epoch):

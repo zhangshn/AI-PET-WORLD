@@ -27,7 +27,6 @@ const stylePath = path.join(
   "ziwei-page.module.css"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-palace-markers] ${message}`)
@@ -38,8 +37,7 @@ for (const filePath of [
   chartGridPath,
   clientPath,
   stylePath,
-  pageDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -50,7 +48,6 @@ const chartGridText = readFileSync(chartGridPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 for (const marker of [
   "dynamicFlows: ZiweiDynamicFlowDetailView[]",
@@ -121,22 +118,10 @@ for (const marker of [
 
 for (const marker of [
   "动态命宫标记",
-  "原盘命宫",
-  "流年命宫",
-  "不同颜色",
-  "check-dynamic-palace-markers.mjs"
+  "命宫、身宫、原命、大限命、流年命、流月命、流日命、流时命等标记按当前选择显示"
 ]) {
   if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
-  }
-}
-
-for (const marker of [
-  "| 117 | P18 | 十二宫主盘动态命宫标记",
-  "check-dynamic-palace-markers.mjs"
-]) {
-  if (!executionDocText.includes(marker)) {
-    fail(`execution table is missing marker: ${marker}`)
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
 }
 

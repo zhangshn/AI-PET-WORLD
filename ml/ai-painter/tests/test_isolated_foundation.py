@@ -2,6 +2,7 @@
 import unittest
 
 import torch
+from cpu_test_state import set_class_threads
 
 from ai_painter.complete_world.isolated_foundation import run_isolated_foundation_epoch
 from ai_painter.complete_world.split_release import SplitReleaseDataset, canonical_bytes, digest
@@ -57,12 +58,7 @@ class TinyAutoencoder(torch.nn.Module):
 class IsolatedFoundationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.previous_threads = torch.get_num_threads()
-        torch.set_num_threads(1)
-
-    @classmethod
-    def tearDownClass(cls):
-        torch.set_num_threads(cls.previous_threads)
+        set_class_threads(cls, 1)
 
     def setUp(self):
         self.train, self.validation = Dataset("train"), Dataset("validation")

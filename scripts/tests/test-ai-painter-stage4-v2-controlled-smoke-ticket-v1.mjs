@@ -109,6 +109,25 @@ function binding(root, absolute) {
   };
 }
 
+test("an interrupted smoke receipt can resume the prepared ticket exactly once", (t) => {
+  const fixture = createFixture("interrupted-receipt");
+  t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+  const writeFile = fs.writeFileSync;
+  const failWrite = t.mock.method(fs, "writeFileSync", function (fd, data, ...options) {
+    if (typeof fd !== "number" || !String(data).includes(fixture.ticket.ticketId)) {
+      return writeFile.call(this, fd, data, ...options);
+    }
+    writeFile.call(this, fd, "{");
+    throw new Error("interrupted smoke receipt");
+  });
+  assert.throws(() => consumeStage4V2SmokeTicket(fixture.consumeArgs), /interrupted smoke receipt/u);
+  failWrite.mock.restore();
+  assert.equal(fs.existsSync(path.join(fixture.root, fixture.consumeArgs.consumptionPath)), false);
+  const recovered = consumeStage4V2SmokeTicket(fixture.consumeArgs);
+  assert.equal(recovered.recoveryStatus, "prepared_consumption_committed");
+  assert.equal(consumeStage4V2SmokeTicket(fixture.consumeArgs).recoveryStatus, "already_committed_verified");
+});
+
 test("ticket validation reads the issuer public key once", (t) => {
   const fixture = createFixture("public-key-read");
   t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));

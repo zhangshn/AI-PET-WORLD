@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { runCandidateCommand } from "./lib/live-world-candidate-command.mjs";
 import path from "node:path";
 
 const root = process.cwd();
@@ -27,35 +27,6 @@ async function fileExists(filePath) {
 async function sha256File(filePath) {
   const buffer = await readFile(filePath);
   return createHash("sha256").update(buffer).digest("hex");
-}
-
-function runCommand(command, env) {
-  return new Promise((resolve) => {
-    const child = spawn(command, {
-      cwd: root,
-      shell: true,
-      env: {
-        ...process.env,
-        ...env,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on("close", (exitCode) => {
-      resolve({ exitCode, stdout, stderr });
-    });
-    child.on("error", (error) => {
-      resolve({ exitCode: -1, stdout, stderr: error.message });
-    });
-  });
 }
 
 async function writeJson(filePath, value) {
@@ -88,14 +59,14 @@ for (const entry of dispatch.entries) {
     continue;
   }
 
-  const result = await runCommand(aiPainterCommand, {
+  const result = await runCandidateCommand(aiPainterCommand, {
     LIVE_WORLD_CANDIDATE_ID: entry.candidateId,
     LIVE_WORLD_CHUNK_ID: entry.chunkId,
     LIVE_WORLD_INPUT_PATH: projectPath(inputPath),
     LIVE_WORLD_OUTPUT_IMAGE_PATH: projectPath(outputImagePath),
     LIVE_WORLD_OUTPUT_META_PATH: projectPath(outputMetaPath),
     LIVE_WORLD_CANDIDATE_ROOT: entry.candidateRoot,
-  });
+  }, root);
 
   const imageGenerated = result.exitCode === 0 && await fileExists(outputImagePath);
   const imageHash = imageGenerated ? await sha256File(outputImagePath) : null;

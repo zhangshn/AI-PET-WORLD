@@ -125,3 +125,56 @@ test("historical composition gate cannot be waived by review status or absent Ow
     }
   });
 });
+
+test("both novelty audits follow actual bytes on replacement, rejection and retry", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "novelty-byte-identity-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const library = path.join(root, "data/world-samples/original-image-library/natural-home-v1");
+  fs.mkdirSync(library, { recursive: true });
+  fs.mkdirSync(path.join(root, "history"));
+  for (const [name, color] of [["first", "#669b48"], ["second", "#b5894c"]]) {
+    await sharp({ create: { width: 16, height: 16, channels: 3, background: color } })
+      .png({ compressionLevel: 0 }).toFile(path.join(root, name + ".png"));
+  }
+  // Each gate resolves its sample library against the process's project root.
+  const composition = new URL("../lib/ai-assisted-composition-novelty.mjs", import.meta.url);
+  const conditions = new URL("../lib/ai-assisted-pre-rgb-condition-guide-novelty.mjs", import.meta.url);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import { createHash } from "node:crypto";
+    import { auditAiAssistedCompositionNovelty } from ${JSON.stringify(composition)};
+    import { auditPreRgbConditionGuideNovelty } from ${JSON.stringify(conditions)};
+    const first = fs.readFileSync("first.png"), second = fs.readFileSync("second.png");
+    const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+    const reference = { recordId: "reference", categoryId: "complete-maps", relativeDirectory: "history",
+      originalImage: { path: "reference.png", sha256: digest(first) },
+      conditionBinding: { guidePath: "history/reference.png", guideSha256: digest(first) } };
+    fs.writeFileSync("data/world-samples/original-image-library/natural-home-v1/index.json",
+      JSON.stringify({records: [reference]}));
+    const stamp = new Date("2026-01-01T00:00:00.000Z");
+    function replace(file, bytes) { fs.writeFileSync(file, bytes); fs.utimesSync(file, stamp, stamp); }
+    const rgb = () => auditAiAssistedCompositionNovelty({record:{recordId:"new"}, imagePath:"candidate.png"});
+    const guide = () => auditPreRgbConditionGuideNovelty({sourceRecordId:"new", guidePath:"candidate.png"});
+    async function verify(bytes) {
+      assert.equal((await rgb()).candidateImageSha256, digest(bytes));
+      assert.equal((await guide()).candidateGuideSha256, digest(bytes));
+    }
+    assert.equal(first.length, second.length); assert.notEqual(digest(first), digest(second));
+    replace("candidate.png", first); replace("history/reference.png", first);
+    await verify(first);
+    replace("candidate.png", second); await verify(second);
+    replace("history/reference.png", second);
+    for (const audit of [rgb, guide]) {
+      const result = await audit(); assert.equal(result.skippedRecordCount, 1); assert.equal(result.passed, false);
+    }
+    replace("history/reference.png", first);
+    for (const audit of [rgb, guide]) assert.equal((await audit()).skippedRecordCount, 0);
+    replace("candidate.png", Buffer.from("invalid PNG"));
+    for (const audit of [rgb, guide]) await assert.rejects(audit());
+    replace("candidate.png", first); await verify(first);
+    fs.unlinkSync("candidate.png");
+    for (const audit of [rgb, guide]) await assert.rejects(audit(), {code: "ENOENT"});
+  `], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  assert.equal(result.status, 0, result.stderr);
+});

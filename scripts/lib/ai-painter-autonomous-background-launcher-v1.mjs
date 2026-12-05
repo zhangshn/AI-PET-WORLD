@@ -99,14 +99,28 @@ export function launchProjectCommandBackground({
   return receipt;
 }
 
-export function validateProjectCommandBackgroundReceipt({
+export function validateProjectCommandBackgroundReceipt(options = {}) {
+  return validatePersistedCommandReceipt(options, null);
+}
+
+// Read a closed, pinned historical command. Only reconstruct the old command
+// string; all files and the physical directory identity come from the real root.
+export function readArchivedProjectCommandReceipt(options, archive) {
+  if (typeof archive?.recordedProjectRoot !== 'string' || !path.isAbsolute(archive.recordedProjectRoot) || !/^[a-f0-9]{64}$/u.test(archive.receiptAndTerminalSha256)) {
+    throw new Error('invalid archived command identity');
+  }
+  validatePersistedCommandReceipt(options, archive);
+  return {launchIdentity: options.launchIdentity, status: 'verified_historical_exit'};
+}
+
+function validatePersistedCommandReceipt({
   root = process.cwd(),
   receipt,
   launchIdentity,
   runnerPath,
   runnerArgs = [],
   receiptRoot = BACKGROUND_LAUNCH_ROOT,
-} = {}) {
+}, archive) {
   const launchRoot = resolveInside(root, `${receiptRoot}/${launchIdentity}`);
   const attemptPath = resolveInside(root, path.relative(path.resolve(root), path.join(launchRoot, "spawn-attempt.json")));
   const receiptPath = path.join(launchRoot, "launch-receipt.json");
@@ -114,9 +128,24 @@ export function validateProjectCommandBackgroundReceipt({
     throw new Error("background command receipt namespace is incomplete");
   }
   const attempt = readProjectJson(root, attemptPath);
-  const persisted = readProjectJson(root, receiptPath);
+  const persistedBytes = fs.readFileSync(resolveExisting(root, path.relative(path.resolve(root), receiptPath)));
+  const persisted = JSON.parse(persistedBytes);
   if (JSON.stringify(persisted) !== JSON.stringify(receipt)) {
     throw new Error("background command receipt differs from persisted bytes");
+  }
+  if (archive) {
+    const prefix = `${receiptRoot}/${launchIdentity}/`;
+    const terminalPath = resolveExisting(root, prefix + 'background-process-terminal.json');
+    const terminalBytes = fs.readFileSync(terminalPath);
+    const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+    if (sha(sha(persistedBytes) + ':' + sha(terminalBytes)) !== archive.receiptAndTerminalSha256) throw new Error('archived command bytes differ');
+    const terminal = JSON.parse(terminalBytes);
+    if (!receipt.backgroundObservation || terminal.schemaVersion !== 'ai-painter-background-process-terminal-v1'
+      || terminal.status !== 'runner_process_exited' || terminal.exitCode !== 0 || terminal.launchIdentity !== launchIdentity
+      || terminal.processId !== receipt.processId || terminal.processStartIdentity !== receipt.processStartIdentity
+      || terminal.commandIdentitySha256 !== receipt.commandIdentitySha256 || terminal.runnerSha256 !== receipt.runnerSha256) {
+      throw new Error('archived command exit differs from receipt');
+    }
   }
   validateExactlyOnceBackgroundSpawnAttempt(attempt, {
     launchIdentity,
@@ -126,7 +155,7 @@ export function validateProjectCommandBackgroundReceipt({
     runnerArgs,
   });
   validateCommandReceipt(receipt, {
-    root, attempt, attemptPath, runnerPath, runnerArgs,
+    root, attempt, attemptPath, runnerPath, runnerArgs, recordedProjectRoot: archive?.recordedProjectRoot,
   });
   return true;
 }
@@ -424,7 +453,7 @@ function launchCommandDetached({
 }
 
 function validateCommandReceipt(receipt, {
-  root, attempt, attemptPath, runnerPath, runnerArgs,
+  root, attempt, attemptPath, runnerPath, runnerArgs, recordedProjectRoot,
 }) {
   if (receipt?.schemaVersion !== "ai-painter-local-program-background-command-receipt-v1"
     || receipt.status !== "background_process_started") {
@@ -454,7 +483,7 @@ function validateCommandReceipt(receipt, {
     || receipt.spawnAttempt?.sha256 !== sha256File(attemptPath)) {
     throw new Error("background command receipt spawn-attempt binding mismatch");
   }
-  if (receipt.backgroundObservation) validateBoundedBackgroundObservation({root, attempt, observation: receipt.backgroundObservation});
+  if (receipt.backgroundObservation) verifyBoundedObservation(root, attempt, receipt.backgroundObservation, recordedProjectRoot);
 }
 
 function invokeHook(hooks, name, value) {
@@ -547,16 +576,27 @@ function validateAutonomousReceipt(receipt, {
 }
 
 export function validateBoundedBackgroundObservation({root, attempt, observation}) {
+  return verifyBoundedObservation(root, attempt, observation);
+}
+
+function verifyBoundedObservation(root, attempt, observation, historicalRoot) {
   validateExactlyOnceBackgroundSpawnAttempt(attempt);
   const file = resolveExisting(root, observation.bindingPath);
   if (sha256File(file) !== observation.bindingSha256) throw new Error('background observation binding SHA changed');
   const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const launchRoot = path.dirname(file), stat = fs.lstatSync(launchRoot);
-  if (stat.isSymbolicLink() || String(stat.dev) !== binding.launchRootIdentity.dev || String(stat.ino) !== binding.launchRootIdentity.ino || path.resolve(binding.launchRoot) !== launchRoot || path.resolve(binding.projectRoot) !== path.resolve(root)) throw new Error('background observation namespace identity changed');
+  const launchRoot = path.dirname(file);
+  // Live v1 bindings were written with numeric Stats. Sealed migration records
+  // additionally require an exact match with the original physical file ID.
+  const stat = fs.lstatSync(launchRoot, {bigint:historicalRoot !== undefined});
+  const recordedProjectRoot = historicalRoot ?? root;
+  const recordedDirectory = path.resolve(recordedProjectRoot, path.relative(root, launchRoot));
+  if (!stat.isDirectory() || stat.isSymbolicLink() || String(stat.dev) !== binding.launchRootIdentity.dev || String(stat.ino) !== binding.launchRootIdentity.ino || path.resolve(binding.launchRoot) !== recordedDirectory || path.resolve(binding.projectRoot) !== path.resolve(recordedProjectRoot)) throw new Error('background observation namespace identity changed');
   if (binding.launchRootRealPath !== undefined && binding.launchRootRealPath !== fs.realpathSync(launchRoot)) throw new Error('background observation real namespace changed');
   if (JSON.stringify(binding.attempt) !== JSON.stringify(attempt) || binding.attemptSha256 !== sha256File(path.join(launchRoot, 'spawn-attempt.json'))) throw new Error('background observation attempt changed');
   if (binding.bootstrapSha256 !== observation.bootstrapSha256 || sha256File(path.join(launchRoot, 'background-observation-preload.mjs')) !== binding.bootstrapSha256) throw new Error('background observation bootstrap SHA changed');
-  const exactArgs = ['--import', pathToFileURL(path.join(launchRoot, 'background-observation-preload.mjs')).href, ...exactSpawnNodeArguments(attempt, resolveExisting(root, attempt.runnerPath))];
+  const runner = resolveExisting(root, attempt.runnerPath);
+  const recordedRunner = path.resolve(recordedProjectRoot, path.relative(root, runner));
+  const exactArgs = ['--import', pathToFileURL(path.join(recordedDirectory, 'background-observation-preload.mjs')).href, ...exactSpawnNodeArguments(attempt, recordedRunner)];
   const commandSha = crypto.createHash('sha256').update(JSON.stringify({executable: attempt.nodeExecutable, args: exactArgs})).digest('hex');
   if (JSON.stringify(binding.nodeArguments) !== JSON.stringify(exactArgs) || binding.physicalCommandIdentitySha256 !== commandSha || observation.physicalCommandIdentitySha256 !== commandSha || JSON.stringify(binding.limits) !== JSON.stringify(BACKGROUND_LOG_LIMITS)) throw new Error('background observation physical command or budget changed');
   const prefix = path.relative(path.resolve(root), launchRoot).replaceAll('\\', '/');

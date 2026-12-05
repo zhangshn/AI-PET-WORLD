@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { createReader, sha256, semanticHistoryMatches } from "./lib/ai-painter-stage4-dataset-audit.mjs";
 import { auditReplacementWindows, auditReplacementNeighborContext, auditConsumedSourceWindowIsolation } from "./audit-ai-painter-stage4-replacement-windows.mjs";
-import { buildEarthGeospatialCompleteMapConditions } from "./build-earth-geospatial-complete-map-conditions.mjs";
+import { buildEarthGeospatialCompleteMapConditions } from "./lib/natural-world-geospatial-generator.mjs";
 import { buildRealEarthRegionSourcePackage, buildIndependentTrainingRegionConnectivity } from "./lib/real-earth-region-governance.mjs";
 import { buildMeasurementDerivedCoarseHydrologyProfile } from "./lib/measurement-derived-coarse-hydrology.mjs";
 import { buildCompleteMapSemanticTopologySignature } from "./lib/complete-map-semantic-topology-signature.mjs";
@@ -22,7 +22,8 @@ import { rasterizePolygons } from "./lib/current-world-condition-raster.mjs";
 
 const REVISION = "measurement-derived-complete-world-proposal-v1";
 const PROGRAMS = ["scripts/prepare-ai-painter-stage4-replacement-geometry.mjs",
-  "scripts/build-earth-geospatial-complete-map-conditions.mjs", "scripts/lib/real-earth-region-governance.mjs",
+  "scripts/lib/natural-world-geospatial-generator.mjs", "scripts/lib/natural-world-geometry.mjs",
+  "scripts/lib/natural-world-composition.mjs", "scripts/lib/natural-world-hydrology.mjs", "scripts/lib/real-earth-region-governance.mjs",
   "scripts/lib/measurement-derived-coarse-hydrology.mjs", "scripts/lib/measurement-driven-anonymous-topology.mjs",
   "scripts/lib/anonymous-route-naturalness.mjs", "scripts/lib/anonymous-water-naturalness.mjs",
   "scripts/lib/measurement-derived-hydrology-routing.mjs", "scripts/lib/measurement-derived-hydrology-projection.mjs",
@@ -84,7 +85,8 @@ export function reviewReplacementHydrology({ root, reportBinding, candidateId, p
   for (const file of ["scripts/prepare-ai-painter-stage4-replacement-geometry.mjs",
     "scripts/lib/measurement-derived-hydrology-routing.mjs", "scripts/build-earth-geospatial-soil-hydrology.mjs",
     "scripts/lib/measurement-derived-hydrology-projection.mjs", "scripts/lib/anonymous-water-naturalness.mjs",
-    "scripts/build-earth-geospatial-complete-map-conditions.mjs",
+    "scripts/lib/natural-world-geospatial-generator.mjs", "scripts/lib/natural-world-geometry.mjs",
+  "scripts/lib/natural-world-composition.mjs", "scripts/lib/natural-world-hydrology.mjs",
     "scripts/tests/test-anonymous-water-flow-direction.mjs", "scripts/tests/test-measurement-derived-hydrology-projection.mjs",
     "scripts/tests/test-measurement-derived-hydrology-routing.mjs", "scripts/lib/ai-painter-stage4-dataset-audit.mjs",
     "scripts/audit-ai-painter-stage4-split-release.mjs", "scripts/audit-ai-painter-stage4-replacement-windows.mjs"])

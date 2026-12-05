@@ -15,11 +15,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-import psutil
-_process = psutil.Process()
-_process.cpu_affinity(_process.cpu_affinity()[:2])
-assert 0 < len(_process.cpu_affinity()) <= 2
+from cpu_test_state import prepare_guarded_same_call_cpu_module
+from same_call_source_fixture import original_bytes
 ROOT = Path(__file__).absolute().parents[3]
+ARCHIVE = ROOT / ".runtime/ai-painter/controller-repair-reviews/registry-publication-repair-024-20261024/baseline"
 import sys
 sys.path.insert(0,str(ROOT/"ml/ai-painter/src"))
 import torch
@@ -34,16 +33,32 @@ SYNTHETIC_DETAILS = dict(realModelForwards=0,realModelAutogradCalls=0,optimizerS
 
 
 def setUpModule():
-    torch.set_num_threads(2)
-    if torch.get_num_interop_threads() != 2: torch.set_num_interop_threads(2)
-    if torch.cuda.is_initialized(): raise RuntimeError("CUDA forbidden")
-    for obj,name in ((torch.nn.Module,"__call__"),(torch.autograd,"grad"),(torch.cuda,"_lazy_init"),(torch.optim.Optimizer,"__init__")):
-        guard=patch.object(obj,name,side_effect=AssertionError("forbidden real computation/optimizer/CUDA"))
-        guard.start();unittest.addModuleCleanup(guard.stop)
+    prepare_guarded_same_call_cpu_module()
+
+
+class MetadataNumberTests(unittest.TestCase):
+    def test_rejects_nonfinite_values_in_bound_documents(self):
+        binding = {"path": "metadata.json", "sha256": "a" * 64}
+        for token in (b"1e9999", b"-1e9999", b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(token=token):
+                mapping = unittest.mock.Mock()
+                mapping.binding.return_value = b'{"nested":[' + token + b']}'
+                with self.assertRaisesRegex(ValueError, "nonfinite JSON"):
+                    storage._document(mapping, binding)
+                mapping.binding.assert_called_once_with(binding, maximum=storage.JSON_MAXIMUM)
+
+    def test_preserves_finite_limits_and_duplicate_key_check(self):
+        self.assertEqual(storage._json(b'[1e308,-1e308,0,1.25]'), [1e308, -1e308, 0, 1.25])
+        with self.assertRaisesRegex(ValueError, "duplicate metadata key"):
+            storage._json(b'{"nested":{"value":1,"value":2}}')
 
 
 class Fixture:
     def __init__(self,base,capability=storage.CAPABILITY):
+        original_programs = [
+            (binding["path"], original_bytes(ROOT, ARCHIVE, binding["path"], binding["sha256"]))
+            for binding in component.required_source_bindings()
+        ]
         self.project = base/"project"
         self.project.mkdir()
         self.data = base/"data"
@@ -68,8 +83,8 @@ class Fixture:
         self.graph = [dict(name=n,shape=list(p.shape),dtype=str(p.dtype),elements=p.numel())
                       for n,p in self.model.named_parameters()]
         self.programs = {}
-        for i,binding in enumerate(component.required_source_bindings()):
-            self.programs[str(i)] = self.put(binding["path"],(ROOT/binding["path"]).read_bytes())
+        for i, (logical, raw) in enumerate(original_programs):
+            self.programs[str(i)] = self.put(logical, raw)
         self.programs["storage"] = self.put("storage.py",Path(storage.__file__).read_bytes())
         self.model_binding = self.put("model.json",dict(graph=self.graph,modelCapabilityVersion=storage.MODEL_CAPABILITY))
         self.source = self.put("synthetic-source.bin",b"not a real image")

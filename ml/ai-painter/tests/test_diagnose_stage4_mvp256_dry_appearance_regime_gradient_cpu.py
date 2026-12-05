@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuBackendStateCase
 sys.path.insert(0, str(Path(__file__).absolute().parents[3] / "ml/ai-painter/scripts"))
 import diagnose_stage4_mvp256_dry_appearance_regime_gradient_cpu as runner
 
@@ -69,13 +70,8 @@ def metadata_fixture():
         def json(self, binding): return deepcopy(values[binding["path"]])
     return Reader(), values
 
-class CaptureTests(unittest.TestCase):
-    def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
-        self.flags = (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled())
+class CaptureTests(CpuBackendStateCase):
     def tearDown(self):
-        torch.random.set_rng_state(self.rng); torch.set_num_threads(self.threads)
         torch.use_deterministic_algorithms(self.flags[0], warn_only=self.flags[1])
 
     def test_capture_rejection_keeps_error_graph_counters_and_once_only(self):

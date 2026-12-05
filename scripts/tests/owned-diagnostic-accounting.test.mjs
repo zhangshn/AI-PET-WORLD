@@ -1,3 +1,4 @@
+import {validateQualificationRequest as validate, observeQualificationGpu as observe} from '../lib/owned-diagnostic-host.mjs';
 import ts from 'typescript';
 import {directoryBytes as sharedDirectoryBytes} from '../lib/owned-diagnostic-accounting.mjs';
 import crypto from 'node:crypto';
@@ -177,9 +178,9 @@ test('policy diagnostic constructor keeps unique run identity and accounting iso
 
 function diagnosticHostFixture(overrides={}) {
   const raw=fs.readFileSync(new URL('../lib/owned-diagnostic-host.mjs',import.meta.url),'utf8'),tree=ts.createSourceFile('host.mjs',raw,99,true,1);
-  const functions=tree.statements.filter(ts.isFunctionDeclaration).map(n=>n.getText(tree).replace(/^export /,''));
+  const declarations=tree.statements.filter(n=>ts.isFunctionDeclaration(n)||ts.isVariableStatement(n)).map(n=>n.getText(tree).replace(/^export /,''));
   const dependencies={assert,fs:{existsSync:()=>false},path,execFileSync:()=>'',process:{pid:73,env:{EXISTING:'original'}},Date:class extends Date {constructor(){super('2026-01-02T03:04:05.000Z');}},readCurrentExecutionRegistry:async()=>({ok:true,registry:{activeExecution:null}}),...overrides};
-  return new Function(...Object.keys(dependencies),functions.join('\n')+';return {environment,gpuObservation,processIdentity,emptyRegistry};')(...Object.values(dependencies));
+  return new Function(...Object.keys(dependencies),declarations.join('\n')+';return {environment,gpuObservation,processIdentity,emptyRegistry};')(...Object.values(dependencies));
 }
 test('diagnostic environment reads live values without mutating them and preserves CPU/GPU options',()=>{
   const state={pid:73,env:{EXISTING:'one',CUDA_VISIBLE_DEVICES:'external'}},host=diagnosticHostFixture({process:state});
@@ -274,18 +275,8 @@ for(const version of [1,2,3,4])test('qualification v'+version+': resolver reads 
   const again=f.resolve();assert.equal(again.policy,f.p);
 });
 
-function admissionHelpers(){
-  const raw=fs.readFileSync(new URL('../lib/owned-diagnostic-host.mjs',import.meta.url),'utf8')
-  const ast=ts.createSourceFile('host.mjs',raw,99,true)
-  const declarations=['validateQualificationRequest','observeQualificationGpu'].map(name=>{
-    const n=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(n)
-    return n.getText(ast).replace(/^export /,'')
-  }).join('\n')
-  class Clock extends Date{constructor(...args){super(...(args.length?args:['2026-01-01T00:00:00.000Z']))}static now(){return 1000}}
-  return new Function('assert','Buffer','Date',declarations+';return {validateQualificationRequest,observeQualificationGpu}')(assert,Buffer,Clock)
-}
 test('qualification request helper uses each call policy and rejects changed identity before deadline admission',()=>{
-  const {validateQualificationRequest:validate}=admissionHelpers(),policy={path:'policy.json',sha256:'a'.repeat(64)}
+  const policy={path:'policy.json',sha256:'a'.repeat(64)}
   const p={allowedModes:['cpu_prepare','gpu_qualify'],wireProtocols:{request:'request-v1'},outputRoot:'out'},pkg={runId:'run'},calls=[]
   const dependencies={policy,byteBinding:b=>{calls.push('binding');assert.equal(b.sha256.length,64)},requireDeadline:d=>{calls.push('deadline');assert(d>1000)}}
   const value={schemaVersion:'request-v1',runId:'run',mode:'cpu_prepare',outputRoot:'out/run',policy:{...policy},package:{path:'package.json',sha256:'b'.repeat(64)},deadlineUnixMs:2000}
@@ -298,18 +289,19 @@ test('qualification request helper uses each call policy and rejects changed ide
   assert.throws(()=>validate({...value,mode:'gpu_qualify'},p,pkg,dependencies))
   assert.equal(validate({...value,mode:'gpu_qualify',cpuAcceptance:{path:'cpu.json',sha256:'d'.repeat(64)}},p,pkg,dependencies),true)
 })
-test('qualification GPU observation preserves bounded query, byte accounting and time without touching hardware',()=>{
-  const {observeQualificationGpu:observe}=admissionHelpers(),raw='0, GPU-private, 8192, 4096, 45\n',calls=[]
+test('qualification GPU observation preserves bounded query, byte accounting and time without touching hardware',t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  const raw='0, GPU-private, 8192, 4096, 45\n',calls=[]
   const value=observe({external:n=>calls.push(['bytes',n])},2000,{
     requireDeadline:d=>calls.push(['deadline',d]),execFileSync:(command,args,options)=>{calls.push(['command',command,args,options]);return raw}})
-  assert.deepEqual(value,{index:0,uuid:'GPU-private',totalMiB:8192,freeMiB:4096,temperatureC:45,observedAtUtc:'2026-01-01T00:00:00.000Z'})
+  assert.deepEqual(value,{index:0,uuid:'GPU-private',totalMiB:8192,freeMiB:4096,temperatureC:45,observedAtUtc:'1970-01-01T00:00:01.000Z'})
   assert.deepEqual(calls[0],['deadline',2000]);assert.equal(calls[1][1],'nvidia-smi')
   assert.deepEqual(calls[1][2],['--query-gpu=index,uuid,memory.total,memory.free,temperature.gpu','--format=csv,noheader,nounits'])
   assert.deepEqual(calls[1][3],{encoding:'utf8',windowsHide:true,timeout:1000,maxBuffer:16384})
   assert.deepEqual(calls[2],['bytes',Buffer.byteLength(raw)])
 })
 test('qualification GPU observation preserves preflight and accounting failures and rejects malformed output',()=>{
-  const {observeQualificationGpu:observe}=admissionHelpers(),failure=new Error('private GPU query failure')
+  const failure=new Error('private GPU query failure')
   for(const mode of ['deadline','query','account']){
     const calls=[],run=()=>observe({external:()=>{calls.push('account');if(mode==='account')throw failure}},2000,{
       requireDeadline:()=>{calls.push('deadline');if(mode==='deadline')throw failure},
@@ -322,3 +314,11 @@ test('qualification GPU observation preserves preflight and accounting failures 
     assert.equal(charged,true)
   }
 })
+
+test('an unencodable evidence value produces neither a file nor a receipt', () => {
+  const fixture = evidenceFixture();
+  for (const value of [undefined, Symbol('missing'), () => {}]) {
+    assert.throws(() => fixture.output.put('result.json', value), /JSON evidence value required/u);
+  }
+  assert.equal(fixture.files.size, 0);
+});

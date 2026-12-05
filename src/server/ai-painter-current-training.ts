@@ -16,6 +16,7 @@ import path from "node:path";
 import type {
   CurrentTrainingDashboardSnapshot,
   AiPainterTaskCapsule,
+  RegisteredTaskCapsule,
   TrainingStageDetail,
   V7CapacityRow,
 } from "@/server/ai-painter-current-training-types";
@@ -28,12 +29,13 @@ import { selectAuthoritativeTrainingEvidence } from "@/server/ai-painter-trainin
 import { readCurrentExecutionRegistry } from "@/server/ai-painter-current-execution-registry.mjs";
 
 const root = runtimeWorkingDirectory();
-const configPath =
-  "ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json";
+const conditionContractPath =
+  "data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json";
+const conditionContractSha256 = "c8941c7730edb73c0b0a733bc877cf550184e2f3ab2adb08102fb0214d38cac2";
 const datasetPointerPath =
   "data/world-samples/ai-assisted-cold-start-dataset-packages/latest.json";
 const migrationRegistryPath =
-  "data/ai-painter/system-governance/local-ai-capability-migration-registry-v1.json";
+  "data/ai-painter/system-governance/local-ai-capability-migration-registry-v2.json";
 const validationReconciliationPointerPath =
   ".runtime/ai-painter/v7-post-training-validation-reconciliations/latest.json";
 const fullTrainingFinalizationPath =
@@ -92,7 +94,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
   });
 
   const [
-    config,
+    conditionContract,
     datasetPointer,
     control,
     runtimeStatus,
@@ -106,7 +108,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     localProcesses,
     currentRegistry,
   ] = await Promise.all([
-    readJson(configPath),
+    readJson(conditionContractPath),
     readJson(datasetPointerPath),
     readTrainingControlState(),
     readTrainingRuntimeStatus(),
@@ -121,26 +123,9 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     readCurrentExecutionRegistry(root),
   ]);
   const rawStages = await readTrainingStages(currentRegistry);
-  const rawTaskCapsule = currentRegistry.ok
-    ? (currentRegistry.taskCapsule as AiPainterTaskCapsule)
+  const taskCapsule: RegisteredTaskCapsule = currentRegistry.ok
+    ? (currentRegistry.taskCapsule as RegisteredTaskCapsule)
     : buildUnknownRegistryTaskCapsule(currentRegistry.errorCode);
-  const taskCapsule = {
-    ...rawTaskCapsule,
-    latestBlocker: rawTaskCapsule.latestBlocker ?? {
-      code: "no_active_blocker",
-      summaryZh:
-        rawTaskCapsule.nextAllowedAction?.labelZh ??
-        "当前任务已登记，等待本地程序推进下一动作。",
-    },
-    taskIdentity: rawTaskCapsule.taskIdentity ?? {
-      modelId: null,
-      sampleId: null,
-      conditionLabel: null,
-      sampleSplit: null,
-      seed: null,
-      requiredBoundarySides: [],
-    },
-  } satisfies AiPainterTaskCapsule;
   const latestVerifiedExecution = currentRegistry.ok
     ? currentRegistry.latestTrainingExecution as PostDecodeFormalExecutionProjection | null
     : null;
@@ -276,25 +261,40 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
   const latestStage = currentStages.find(
     (stage) => stage.runId === latestTrainingRunId,
   );
+  const registry = currentRegistry.ok ? currentRegistry.registry : null;
+  const usesRegistryStatus = Boolean(registry && !taskCapsule.candidateTerminal);
+  const terminal = currentRegistry.currentTaskTerminal;
+  const terminalMatchesTask = terminal?.runId === registry?.runId && terminal?.packageId === registry?.packageId;
+  const conditionTensor = await sha256(conditionContractPath) === conditionContractSha256
+    ? object(conditionContract?.tensorContract) : null;
+  const taskStage = registry && stages.find(stage => stage.runId === registry.runId ||
+    (stage.runId === registry.activeExecution?.runId && registry.activeExecution.packageId === registry.packageId));
+  const taskRecord = taskStage?.manifestSha256 && await sha256(taskStage.manifestPath) === taskStage.manifestSha256
+    ? await readJson(taskStage.manifestPath) : null;
+  const registeredModelId = text(taskCapsule.taskIdentity?.modelId);
+  const recordModelId = text(taskRecord?.modelId);
+  const modelRecord = recordModelId && (!registeredModelId || registeredModelId === recordModelId) &&
+    (!taskRecord?.runId || taskRecord.runId === taskStage?.runId) ? taskRecord : null;
+  const modelId = registeredModelId ?? text(modelRecord?.modelId);
   const activeTaskIdentity = {
-    modelId: taskCapsule.taskIdentity.modelId ?? text(config?.modelId),
-    datasetPackageId: text(datasetManifest?.packageId),
-    checkpointSha256: latestStage?.checkpointSha256 ?? null,
+    modelId,
+    datasetPackageId: usesRegistryStatus ? null : text(datasetManifest?.packageId),
+    checkpointSha256: usesRegistryStatus ? null : latestStage?.checkpointSha256 ?? null,
     trainingChainId: null,
   };
-  const training = object(config?.training);
+  const training = object(modelRecord?.training);
   const projectedActivity = projectCurrentExecutionActivity({
     control,
     runtimeStatus,
-    stages,
-    epochTarget: number(training?.denoiserEpochs),
+    stages: usesRegistryStatus ? [] : stages,
+    epochTarget: usesRegistryStatus ? null : number(training?.denoiserEpochs),
     activeRunId: currentRegistry.ok ? text(currentRegistry.registry.activeExecution?.runId) : null,
     localProcesses,
     projectRelativePath,
   });
   const activity = projectPostDecodeFormalExecutionActivity({
     activity: projectedActivity,
-    execution: postDecodeFormalExecution,
+    execution: usesRegistryStatus ? null : postDecodeFormalExecution,
     stages,
   });
   const registryFailureStatus: CurrentTrainingDashboardSnapshot["status"] = {
@@ -308,23 +308,35 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     terminalPriority: 130,
     taskIdentity: { ...activeTaskIdentity },
   };
-  const projectedStatus = currentRegistry.ok ? selectAuthoritativeTrainingEvidence(
+  const registeredStatus: CurrentTrainingDashboardSnapshot["status"] | null =
+    usesRegistryStatus && registry ? {
+      code: "registered_task",
+      label: registry.taskKind === "readonly_post_training_visual_review" ? "训练后只读视觉审核" : registry.taskKind,
+      summary: [registry.taskGoal, registry.executionState, terminalMatchesTask ? terminal.status : null]
+        .filter(Boolean).join(" · "),
+      currentStep: text(registry.nextMachineAction),
+      source: "current_execution_registry",
+      occurredAtUtc: text(terminalMatchesTask ? terminal.recordedAtUtc : registry.recordedAtUtc),
+      terminalPriority: 120,
+      taskIdentity: activeTaskIdentity,
+    } : null;
+  const projectedStatus = currentRegistry.ok ? registeredStatus ?? selectAuthoritativeTrainingEvidence(
     [
       {
         code: "candidate_planned",
         label: "新候选已规划，等待CPU未激活实现",
         summary:
           taskCapsule.latestBlocker?.summaryZh ??
-          taskCapsule.nextAllowedAction.labelZh,
-        currentStep: taskCapsule.nextAllowedAction.code,
+          taskCapsule.nextAllowedAction?.labelZh,
+        currentStep: taskCapsule.nextAllowedAction?.code,
         source: "current_execution_registry",
-        occurredAtUtc: taskCapsule.candidateTerminal.recordedAtUtc,
+        occurredAtUtc: taskCapsule.candidateTerminal?.recordedAtUtc,
         terminalPriority: 120,
         taskIdentity: { ...activeTaskIdentity },
         valid:
           currentRegistry.ok &&
           taskCapsule.integrity.status === "verified" &&
-          taskCapsule.candidateTerminal.status === "planned",
+          taskCapsule.candidateTerminal?.status === "planned",
       },
       {
         code: "blocked_dataset_binding",
@@ -396,38 +408,38 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
         label: "Smoke验证通过，等待正式Stage 0",
         summary:
           taskCapsule.latestBlocker?.summaryZh ??
-          taskCapsule.nextAllowedAction.labelZh,
-        currentStep: taskCapsule.nextAllowedAction.code,
+          taskCapsule.nextAllowedAction?.labelZh,
+        currentStep: taskCapsule.nextAllowedAction?.code,
         source: "stage4_post_decode_object_rgb_smoke_terminal",
-        occurredAtUtc: taskCapsule.candidateTerminal.recordedAtUtc,
+        occurredAtUtc: taskCapsule.candidateTerminal?.recordedAtUtc,
         terminalPriority: 92,
         taskIdentity: {
           ...activeTaskIdentity,
         },
         valid:
           taskCapsule.integrity.status === "verified" &&
-          taskCapsule.candidateTerminal.status === "qualified",
+          taskCapsule.candidateTerminal?.status === "qualified",
       },
       {
         code: "candidate_failed_closed",
         label:
-          taskCapsule.candidateTerminal.programStatus ===
+          taskCapsule.candidateTerminal?.programStatus ===
           "failed_closed_candidate_space_exhausted"
             ? "验证已完成，候选已安全关闭"
             : "Stage4候选失败关闭",
         summary:
           taskCapsule.latestBlocker?.summaryZh ??
-          taskCapsule.nextAllowedAction.labelZh,
-        currentStep: taskCapsule.nextAllowedAction.code,
+          taskCapsule.nextAllowedAction?.labelZh,
+        currentStep: taskCapsule.nextAllowedAction?.code,
         source: "r5_stage4_task_capsule",
-        occurredAtUtc: taskCapsule.candidateTerminal.recordedAtUtc,
+        occurredAtUtc: taskCapsule.candidateTerminal?.recordedAtUtc,
         terminalPriority: 95,
         taskIdentity: {
           ...activeTaskIdentity,
         },
         valid:
           taskCapsule.integrity.status === "verified" &&
-          taskCapsule.candidateTerminal.status === "failed_closed",
+          taskCapsule.candidateTerminal?.status === "failed_closed",
       },
       {
         code: "idle",
@@ -447,7 +459,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     stages
       .map((stage) => stage.runId)
       .concat(
-        taskCapsule.candidateTerminal.runId ?? "",
+        taskCapsule.candidateTerminal?.runId ?? "",
         authorization.requestId ?? "",
         text(validationReconciliation?.reconciliationId) ?? "",
         text(object(validationReconciliation?.canonicalBatch)?.batchId) ?? "",
@@ -478,7 +490,7 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
       evidencePath: event.evidencePath ?? null,
     }));
   const dashboardStatus =
-    currentRegistry.ok && activity.lifecycle === "running" && !activity.stalled && activity.process.childAlive && activity.progress
+    currentRegistry.ok && !registeredStatus && activity.lifecycle === "running" && !activity.stalled && activity.process.childAlive && activity.progress
       ? {
           code: activity.taskKind === "formal_stage0_training" ? "formal_stage0_running" as const : "running" as const,
           label: activity.lifecycleLabelZh,
@@ -503,12 +515,12 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     activity,
     status: dashboardStatus,
     model: {
-      modelId: text(config?.modelId),
-      architectureVersion: text(config?.architectureVersion),
-      denoiserArchitecture: text(config?.denoiserArchitecture),
-      predictionTarget: text(config?.predictionTarget),
-      conditionChannels: number(config?.conditionChannels),
-      conditionChannelOrder: strings(config?.conditionChannelOrder),
+      modelId,
+      architectureVersion: text(modelRecord?.architectureVersion),
+      denoiserArchitecture: text(modelRecord?.denoiserArchitecture),
+      predictionTarget: text(modelRecord?.predictionTarget),
+      conditionChannels: number(conditionTensor?.channelCount),
+      conditionChannelOrder: strings(conditionTensor?.channelOrder),
       resolutionStages: arrayObjects(training?.resolutionStages).map((row) => ({
         width: number(row.width) ?? 0,
         height: number(row.height) ?? 0,
@@ -589,11 +601,11 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
     events,
     evidence: [
       ...taskCapsule.evidence.map((item) => ({
-        label: `任务胶囊：${item.labelZh}`,
+        label: item.labelZh ?? item.kind ?? "任务胶囊证据",
         path: item.path,
         sha256: item.sha256,
-        recordedAtUtc: item.recordedAtUtc,
-        recordedAtAsiaShanghai: item.recordedAtAsiaShanghai,
+        recordedAtUtc: item.recordedAtUtc ?? null,
+        recordedAtAsiaShanghai: item.recordedAtAsiaShanghai ?? null,
       })),
       ...(authorization.requestPath
         ? [
@@ -606,15 +618,20 @@ async function buildSnapshot(): Promise<CurrentTrainingDashboardSnapshot> {
             },
           ]
         : []),
-      {
-        label: "V7模型配置",
-        path: configPath,
-        sha256: await sha256(configPath),
-        recordedAtUtc: text(config?.createdAtUtc ?? config?.updatedAtUtc),
-        recordedAtAsiaShanghai: text(
-          config?.createdAtAsiaShanghai ?? config?.updatedAtAsiaShanghai,
-        ),
-      },
+      ...(conditionTensor ? [{
+        label: "现行地图条件合同",
+        path: conditionContractPath,
+        sha256: conditionContractSha256,
+        recordedAtUtc: null,
+        recordedAtAsiaShanghai: null,
+      }] : []),
+      ...(modelRecord && taskStage ? [{
+        label: "本任务模型记录",
+        path: taskStage.manifestPath,
+        sha256: taskStage.manifestSha256,
+        recordedAtUtc: taskStage.createdAtUtc,
+        recordedAtAsiaShanghai: taskStage.createdAtAsiaShanghai,
+      }] : []),
       {
         label: "MVP64数据manifest",
         path: datasetManifestPath,

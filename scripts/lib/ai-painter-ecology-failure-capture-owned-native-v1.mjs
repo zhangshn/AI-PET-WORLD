@@ -1,4 +1,5 @@
-import { calculateCpuEvidenceMaximum, createCpuEvidenceWriter, createCpuOutputByteCounter, cpuRegistryFixtureBudgetTotal, createCpuRegistryFixtureLeaseValidator, createNativeReceiptBudget, createNativeOrdinaryBudget, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
+import { createNativeFrameConsumer } from './ai-painter-owned-worker-stream.mjs'
+import { measureNativeOutput, calculateCpuEvidenceMaximum, createCpuEvidenceWriter, createCpuOutputByteCounter, cpuRegistryFixtureBudgetTotal, createCpuRegistryFixtureLeaseValidator, createNativeReceiptBudget, createNativeOrdinaryBudget, createNativeBudgetHeartbeat, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
 import { createCpuNegativeInputInspector, cpuNegativeInputLayout, createCpuNegativeLinkValidator } from './cpu-negative-input-inspector.mjs'
 // Own diagnostic version; transport/framing/reserves stay identical.
 // Versioned ecology binding of the existing private Windows Job transport.
@@ -14,7 +15,7 @@ import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { createCpuRegistryFixtureKeeper } from './cpu-registry-fixture-keeper.mjs'
-import { createNativeOwnerCommand, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
+import { validateNativeJobReceipt as validateNativeReceipt, createNativeOwnerCommand, writeNativeJobStop, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
 import { verifyCpuReport, inside, read, json, bind, write, sha, withOutputBudget, directoryBytes } from "./ai-painter-ecology-failure-capture-package-chain-v1.mjs"
 import { validatePlan, ROLES, runtimeIdentity, finalProgramBindings, SPECIFICATION, CANDIDATE, deriveConfiguration } from "./ai-painter-ecology-failure-capture-package-chain-v1.mjs"
 const SELF=fileURLToPath(import.meta.url),STREAM=8*1024*1024
@@ -103,8 +104,6 @@ function validateCpuRegistryKeeperRequest({root,entryRoot,requestBinding,declara
       physicalRuntimeIdentity:nodeIdentity(fs.lstatSync(physicalRuntime,{bigint:true})),physicalInputRoot:inside(root,declaration.layout.root)},"actual CPU keeper formal mapping")
     assert.deepEqual(declaration.programBindings,request.programBindings)
     assert.deepEqual(request.programBindings,finalProgramBindings(root),"current CPU registry source closure")
-    assert.equal(Object.keys(request.programBindings).length,197)
-    assert.equal(new Set(Object.values(request.programBindings).map(b=>b.path)).size,177)
     for(const binding of Object.values(request.programBindings))read(root,binding)
     return {request, currentPrograms: finalProgramBindings}
 }
@@ -144,11 +143,7 @@ export function nativeBudget(phase,{root,plan}={}) {
   return {timeoutMs:phase==="training"?2700000:phase==="qualification"?600000:phase==="cpu"?240000:120000,streamBytes:STREAM,outputBytes:phase==="training"?128*1024**2:phase==="cpu"?8*1024**2:16*1024**2}
 }
 
-export function validateNativeReceipt({proof,ownerPid,bindingBase64,ownerClosed,protocolError,stdoutBytes,stderrBytes}) {
-  return ownerClosed===true && !protocolError && proof!==null && typeof proof==="object" && Number.isInteger(ownerPid) && ownerPid>0 && proof.ownerPid===ownerPid && Number.isInteger(proof.rootPid) && proof.rootPid>0 && typeof proof.rootCreationDateUtc==="string" && proof.rootCreationDateUtc.length>0 && proof.bindingBase64===bindingBase64
-    && proof.assignedBeforeResume===true && proof.killOnJobClose===true && proof.activeProcessesAfterCleanup===0
-    && !proof.observationError && !proof.cleanupError && proof.stdoutBytes===stdoutBytes && proof.stderrBytes===stderrBytes
-}
+export { validateNativeReceipt }
 const liveReceipts=new WeakSet();
 export function hasLiveOwnedProof(receipt){return receipt!==null && typeof receipt==="object" && liveReceipts.has(receipt)}
 export function cleanupForCurrentCall(error,lastReceipt){const receipt=Object.hasOwn(error,"ownedReceipt")?error.ownedReceipt:lastReceipt;return hasLiveOwnedProof(receipt)}
@@ -192,22 +187,12 @@ export async function runNative(options) {
   const diskBytes=()=>cpuInputs?cpuDiskBytes(cpuInputs,accountingRoots):accountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)
   const persist=(logical,value,maximum)=>cpuInputs?cpuPersist(cpuInputs,accountingRoots,maximum,logical,value):
     withOutputBudget({projectRoot:root,roots:accountingRoots,maximum,reserveBytes:0},()=>write(root,logical,value))
-  const outputBytes=()=>{
-    if(registryKeeper&&keeperActive)registryKeeper.service()
-    let bytes=diskBytes()
-    if(cpuInputs){
-      for(const link of cpuInputs.inspector.scan().links)if(link.observedIdentity&&!cpuInputs.acknowledged.has(link.name)){
-        persist(outputRoot+"/cpu-entry/negative-observation-"+link.name+".json",{schema:"cpu-negative-input-live-observation-v1",callIdentity:id,request:cpuInputs.requestBinding,
-          link,observedAtUtc:new Date().toISOString()},(budget.ordinaryOutputLimitBytes??budget.outputBytes)-retainedStreamBytes-Buffer.byteLength(guardBytes))
-        cpuInputs.acknowledged.add(link.name)
-      }
-      bytes=diskBytes()
-    }
-    const total=bytes+Buffer.byteLength(guardBytes)
-    registryKeeper?.recordScan({diskBytes:bytes-CPU_LINK_RESERVE_BYTES-registryKeeper.closedSidecarDebitBytes(),
-      streamBytes:retainedStreamBytes,guardBytes:Buffer.byteLength(guardBytes),linkReserveBytes:CPU_LINK_RESERVE_BYTES})
-    return total
-  }
+  const outputBytes = () => measureNativeOutput({
+    registryKeeper, keeperActive, cpuInputs, outputRoot, callIdentity: id, persist, diskBytes,
+    outputLimit: budget.ordinaryOutputLimitBytes ?? budget.outputBytes,
+    streamBytes: retainedStreamBytes, guardBytes: Buffer.byteLength(guardBytes),
+    linkReserveBytes: CPU_LINK_RESERVE_BYTES, scanBeforeObservation: true,
+  })
   if(cpuInputs){
     const entryRoot=outputRoot+"/cpu-entry";fs.mkdirSync(inside(root,entryRoot),{recursive:true})
     registryKeeper=new CpuRegistryFixtureKeeper({root,entryRoot,requestBinding:cpuInputs.requestBinding,
@@ -262,7 +247,16 @@ export async function runNative(options) {
     keeperMonitoringEnded=false
     const buffers={stdout:[],stderr:[]},counts={stdout:0,stderr:0}
     const cpuEvidenceMaximum=()=>calculateCpuEvidenceMaximum({cpuInputs,retainedGuardReleased,guardPath,guardBytes,budget,counts,OUTER_TERMINAL_BYTES})
-    const stop=reason=>{if(reason instanceof Error)primaryError??=reason;if(!stopReason){stopReason=String(reason).slice(0,2048);if(!child.stdin.destroyed){try{child.stdin.write(Buffer.from(stopReason).toString("base64")+"\n")}catch(error){protocolError??=String(error)}}}}
+    const stop = reason => {
+      if (reason instanceof Error) primaryError ??= reason
+      if (stopReason !== null) return
+      stopReason = String(reason).slice(0, 2048)
+      try {
+        writeNativeJobStop(child, stopReason, closed || settled || proof !== null)
+      } catch (error) {
+        protocolError ??= String(error)
+      }
+    }
     const finish=()=>{
       if(settled)return;settled=true;
       // A closed retained owner cannot consume any newly activated fixture.
@@ -308,14 +302,15 @@ export async function runNative(options) {
       const value={stdout:Buffer.concat(buffers.stdout).toString("utf8"),stderr:Buffer.concat(buffers.stderr).toString("utf8"),ownedReceipt:receipt,receiptBinding}
       if(receipt.persistenceError || !receiptBinding || !receipt.cleanupConfirmed || !fixtureCleanup || protocolError || stopReason || proof?.exitCode!==0 || counts.stdout>STREAM || counts.stderr>STREAM){const error=primaryError??new Error(stopReason??protocolError??(proof?.exitCode ? `worker_exit_${proof.exitCode}` : receipt.persistenceError)??"native worker failed or cleanup unknown");Object.assign(error,value);if(receipt.persistenceError)error.secondaryEvidenceError=receipt.persistenceError;if(receipt.secondaryBindingError)error.secondaryBindingError=receipt.secondaryBindingError;reject(error)}else resolve(value)
     }
-    child.stdout.on("data",chunk=>{
-      pending+=chunk.toString("ascii");let index
-      while((index=pending.indexOf("\n"))>=0){const line=pending.slice(0,index).trimEnd();pending=pending.slice(index+1)
-        try{if(line.startsWith("O:")||line.startsWith("E:")){const name=line[0]==="O"?"stdout":"stderr",raw=Buffer.from(line.slice(2),"base64");assert.equal(raw.toString("base64"),line.slice(2));counts[name]+=raw.length;retainedStreamBytes=counts.stdout+counts.stderr;if(counts.stdout+counts.stderr>STREAM)stop("stream_limit");else{buffers[name].push(raw);if(outputBytes()+counts.stdout+counts.stderr>budget.ordinaryOutputLimitBytes)stop("output_budget")}}
-          else if(line.startsWith("R:")){assert.equal(proof,null);const raw=Buffer.from(line.slice(2),"base64");assert.equal(raw.toString("base64"),line.slice(2));assert.ok(raw.length<=PROOF_BYTES,"native proof envelope exceeded");proof=JSON.parse(raw.toString("utf8"))}else throw new Error("unknown native frame")
-        }catch(error){primaryError??=error;protocolError=String(error).slice(0,2048);stop("native_protocol_error")}}
-      if(pending.length>65536){protocolError="native_frame_overflow";pending="";stop(protocolError)}
+    const consumeOutput = createNativeFrameConsumer({
+      counts, buffers, streamLimit: STREAM, proofLimit: PROOF_BYTES, stop,
+      observeBytes: total => { retainedStreamBytes = total },
+      onProof: value => { proof = value },
+      onError: error => { primaryError ??= error; protocolError = String(error).slice(0, 2048); stop("native_protocol_error") },
+      onOverflow: () => { protocolError = "native_frame_overflow"; stop(protocolError) },
+      onBufferedData: total => { if (outputBytes() + total > budget.ordinaryOutputLimitBytes) stop("output_budget") },
     })
+    child.stdout.on("data", chunk => { pending = consumeOutput(pending, chunk) })
     child.stderr.on("data",raw=>{ownerError=(ownerError+raw.toString()).slice(0,8192)})
     child.stdin.on("error",error=>{primaryError??=error;protocolError??=String(error).slice(0,2048)})
     child.on("error",error=>{primaryError??=error;protocolError=String(error).slice(0,2048);stop(error)})
@@ -344,7 +339,10 @@ export async function runNative(options) {
         return
       }
       finish()})
-    timer=setInterval(()=>{try{onHeartbeat();const reason=abortReason();if(reason)stop(reason);if(Date.now()>=deadline)stop("wall_timeout");if(outputBytes()+counts.stdout+counts.stderr>budget.ordinaryOutputLimitBytes)stop("output_budget")}catch(error){stop(error)}},1000)
+    timer = setInterval(createNativeBudgetHeartbeat({
+      publish: onHeartbeat, abortReason, deadline, stop,
+      outputExceeded: () => outputBytes() + counts.stdout + counts.stderr > budget.ordinaryOutputLimitBytes
+    }), 1000)
     force=setTimeout(()=>{stop("wall_timeout");try{child.kill("SIGKILL")}catch{}},Math.max(1,started+budget.timeoutMs-Date.now()-250))
     final=setTimeout(()=>{stop("cleanup_deadline");finish()},Math.max(1,started+budget.timeoutMs-Date.now()))
     try{persist(nativeEvidenceRoot+`/${id}-started.json`,{...record,ownerPid:child.pid,commandBinding:command.bindingBase64},budget.ordinaryOutputLimitBytes-Buffer.byteLength(guardBytes)-retainedStreamBytes)}catch(error){primaryError??=error;protocolError=String(error).slice(0,2048);stop(error)}

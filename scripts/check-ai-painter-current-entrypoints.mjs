@@ -3,12 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {registeredTrainingInterfaces} from './lib/ai-painter-decode1-entry-weight-quality-registration-v1.mjs';
-import { verifyCurrentEntrypointCommand, retiredEntrypointCommand, verifyRetiredCommandExposure } from "./lib/ai-painter-current-entrypoint-command.mjs";
+import { verifyCurrentEntrypointCommand, verifyRetiredCommandExposure } from "./lib/ai-painter-current-entrypoint-command.mjs";
 import {
   readCurrentExecutionRegistry,
 } from "../src/server/ai-painter-current-execution-registry.mjs";
 
-import {readRetiredSource} from './lib/ai-painter-retired-source.mjs';
 
 const root = process.cwd();
 const staticOnly = process.argv.slice(2).includes("--static-only");
@@ -110,17 +109,10 @@ for (const entry of retiredIndex.retiredEntrypoints ?? []) {
   assert.equal(seen.has(entry.packageScript), false, `retired package script remains schedulable: ${entry.packageScript}`);
   assert.equal(seenFiles.has(entry.entryFile), false, `retired entry file remains schedulable: ${entry.entryFile}`);
   assert.equal(entry.retirementDisposition, "read_only_audit_not_dispatchable");
-  const command = packageJson.scripts?.[entry.packageScript];
-  assert.equal(command, retiredEntrypointCommand(entry.packageScript), `retired package entry must only report retirement: ${entry.packageScript}`);
-  for (const prefix of ["pre", "post"]) {
-    assert.equal(Object.hasOwn(packageJson.scripts, prefix + entry.packageScript), false,
-      `retired package entry must not execute npm lifecycle hooks: ${prefix}${entry.packageScript}`);
-  }
   const absolute = path.resolve(root, entry.entryFile);
   assert.ok(absolute.startsWith(`${path.resolve(root)}${path.sep}`));
-  assert.ok(fs.existsSync(absolute), `retired entry file missing: ${entry.entryFile}`);
+  assert.equal(fs.lstatSync(absolute, {throwIfNoEntry: false}), undefined, `retired entry file present: ${entry.entryFile}`);
   assert.match(entry.sourceSha256 ?? "", /^[a-f0-9]{64}$/u);
-  assert.equal(readRetiredSource(root, entry.entryFile).sha256, entry.sourceSha256);
 }
 assert.ok(retiredSeen.size > 0, "retired entrypoint index must not be empty");
 const retiredLiteralSourceReferences = verifyRetiredCommandExposure(packageJson.scripts, retiredIndex.retiredEntrypoints);
@@ -189,9 +181,9 @@ for (const relativeFile of enforcementFiles) {
 }
 
 for (const [name, command] of Object.entries(packageJson.scripts ?? {})) {
-  if (name.startsWith("legacy:")) continue;
+  assert.ok(!name.startsWith("legacy:"), "retired command is exposed: " + name);
   if (/owner-(action|decision|authorization)|owner:(action|decision|authorization)|authorize:ai-painter/i.test(name)) {
-    assert.fail(`historical Owner command is exposed without legacy namespace: ${name} -> ${command}`);
+    assert.fail(`historical Owner command is exposed: ${name} -> ${command}`);
   }
 }
 

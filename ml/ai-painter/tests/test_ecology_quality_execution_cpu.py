@@ -29,17 +29,6 @@ import painter_stage4_ecology_quality_worker_v1 as worker
 from ai_painter.complete_world import ecology_regime_gradient_failure_capture as capture
 
 
-def _expected_current_source_counts(reader):
-    frozen = auth.read_json(reader, auth.FROZEN_PLAN)["programBindings"]
-    auth.require(len(frozen) == 179, "original179 source closure differs")
-    neutral = ("scripts/lib/ai-pet-world-storage.mjs",
-        "scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs",
-        "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
-        "src/server/ai-painter-current-execution-registry.mjs")
-    paths = {binding["path"] for binding in frozen.values()} | set(auth.ROLES.values()) | set(neutral)
-    return 179 + len(auth.ROLES) + len(neutral), len(paths)
-
-
 class _NegativeSizeStatProxy:
     """Negative fixture only: delegate actual stat attributes; override size."""
     __slots__ = ("_actual", "st_size")
@@ -252,9 +241,7 @@ def _component_preparation_slot():
             declaration.get("programBindings") == request.get("programBindings") and
             declaration.get("linkMetadataReserveBytes") == 49152 and declaration.get("reserveIsMeasurement") is False and
             declaration.get("formalMapping") == _negative_formal_mapping(proof_reader, base), "exact current component preparation origin")
-        seen = auth.verify_programs(proof_reader, request["programBindings"])
-        auth.require((len(request["programBindings"]), len(seen)) == _expected_current_source_counts(proof_reader),
-                     "full current quality source closure required")
+        auth.verify_programs(proof_reader, request["programBindings"])
         paths = {b["path"]: reader.path(b["path"]) for b in closure["bindings"]}
         identities = {logical: capture._file_identity(path.lstat()) for logical, path in paths.items()}
         state["record"] = {"reader": reader, "closure": copy.deepcopy(closure), "plan": copy.deepcopy(plan),
@@ -316,6 +303,78 @@ def _component_preparation_slot():
  _publish_component_preparation, _consume_component_preparation) = _component_preparation_slot()
 
 
+class OwnedPlanEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = {
+            "schema": auth.PLAN_SCHEMA, "executionProfile": auth.PROFILE,
+            "executionMode": "bounded-quality-training", "capabilityVersion": auth.CAPABILITY,
+            "runId": "owned-plan-01", "packageId": "package-plan-01",
+            "outputRoot": auth.ROOT_PREFIX + "owned-plan-01",
+            "historicalCheckpointMayInitialize": False, "trainingRestartAllowed": False,
+        }
+        self.files = {"finalCpuAcceptance": "cpu-acceptance.json", "modelBinding": "model-identity.json",
+                      "dataClosure": "data-closure.json"}
+        for field, filename in self.files.items():
+            self.plan[field] = {"path": self.plan["outputRoot"] + "/" + filename, "sha256": "0" * 64}
+
+    def test_each_foreign_or_malformed_binding_precedes_configuration(self):
+        for field, filename in self.files.items():
+            for binding in ({"path": auth.ROOT_PREFIX + "another-run/" + filename, "sha256": "0" * 64},
+                            {"path": self.plan[field]["path"], "sha256": ""}, None):
+                with self.subTest(field=field, binding=binding), patch.object(auth, "configuration") as configuration:
+                    with self.assertRaises(ValueError):
+                        auth.validate_plan(None, {**self.plan, field: binding})
+                    configuration.assert_not_called()
+
+    def test_direct_model_check_refuses_foreign_binding_before_read(self):
+        self.plan["modelBinding"] = {"path": auth.ROOT_PREFIX + "another-run/model-identity.json", "sha256": "0" * 64}
+        with self.assertRaisesRegex(ValueError, "cross Run"):
+            auth.verify_model(None, self.plan, recompute=False)
+
+
+class MetadataSourceIdentityTests(unittest.TestCase):
+
+    def test_foreign_lock_is_rejected_before_read(self):
+        identity = {"capabilityVersion": auth.CAPABILITY, "runId": "local-run", "packageId": "local-package"}
+        active = dict(identity, executionState="executing", processId=7, processStartIdentity="7:start",
+                      programLineage={}, lock={"path": "data/other.json", "sha256": "a" * 64})
+        registry = dict(identity, activeExecution=active, executionState="executing", registryRevision=1)
+        reader = MemoryReader()
+        reader.put(auth.REGISTRY, registry)
+        context = types.SimpleNamespace(reader=reader, package_binding={}, package={},
+                                        plan=dict(identity, programBindings={}, outputRoot=auth.ROOT_PREFIX + "local-run"))
+        with patch.object(auth, "load_execution_package", return_value=context), patch.object(
+                auth, "process_identity", return_value="7:start"), patch.object(
+                reader, "snapshot", return_value=(json.dumps(registry).encode(), {})), patch.object(
+                reader, "read", side_effect=AssertionError("foreign lock file was read")) as read:
+            with self.assertRaisesRegex(ValueError, "immutable lock differs"):
+                auth.verify_live_context(context)
+            read.assert_not_called()
+
+    def test_heartbeat_expected_fields_preserve_json_types_and_presence(self):
+        scope = {"runId": "private-run", "packageId": "private-package"}
+        value = {**scope, "schemaVersion": "ai-painter-current-active-execution-heartbeat-v1",
+                 "capabilityVersion": auth.CAPABILITY, "executionState": "executing",
+                 "ttlSeconds": 120, "processId": 1, "processStartIdentity": "private-start",
+                 "heartbeatAtUtc": auth.datetime.now(auth.timezone.utc).isoformat(), "extra": None}
+        raw = json.dumps(value).encode()
+        auth._heartbeat_content(raw, scope, {"processId": 1, "extra": None})
+        for invalid in ({"processId": True}, {"processId": 1.0}, {"absent": None}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "live identity differs"):
+                auth._heartbeat_content(raw, scope, invalid)
+
+    def test_conflicting_input_identities_are_rejected_before_reading_task_files(self):
+        ref = {"path": "data/region.json", "sha256": "a" * 64}
+        diagnostic = {"inputBindings": [ref, dict(ref, sha256="b" * 64)], "rows": []}
+        with patch.object(auth.Reader, "__init__", return_value=None), patch.object(
+                auth.Reader, "json", return_value=diagnostic) as read:
+            with self.assertRaisesRegex(ValueError, "input source alias conflict"):
+                auth._ClosureMetadataReader(ROOT, ref)
+            read.assert_called_once_with(ref)
+            diagnostic["inputBindings"] = [ref, dict(ref)]
+            self.assertEqual(auth._ClosureMetadataReader(ROOT, ref)._metadata_bindings, {})
+
+
 class MemoryReader:
     """Explicit synthetic protocol store. Never a production reader or Job."""
     def __init__(self, values=None):
@@ -355,7 +414,8 @@ class ExecutionProtocolCpuTests(unittest.TestCase):
         cls.reader = MemoryReader()
         frozen = json.loads((ROOT / auth.FROZEN_PLAN["path"]).read_bytes())
         cls.programs = {"frozen-" + role: b for role, b in frozen["programBindings"].items()}
-        for role, p in auth.ROLES.items():
+        entry = (ROOT / auth.ROLES["entryTests"]).read_bytes()
+        for role, p in auth.program_role_paths(entry).items():
             cls.programs[role] = cls.reader.put(p, (ROOT / p).read_bytes())
         for b in cls.programs.values():
             cls.reader.values[b["path"]] = (ROOT / b["path"]).read_bytes()
@@ -1252,7 +1312,18 @@ class FrozenProgramIdentityCpuTests(unittest.TestCase):
         seen = auth.verify_programs(auth.Reader(ROOT), programs)
         self.assertEqual(programs["capture"]["sha256"], "0786d2f24f074fac7f9583abf377b7ee7213778c020340d1963bab0703cd4aba")
         self.assertEqual(programs["captureTests"]["sha256"], "5ea7d83261e1b6ce2675df8edce4cb6ec5e5e299f51f0e97f16db020bc388bbc")
-        self.assertEqual((len(programs), len(seen)), _expected_current_source_counts(auth.Reader(ROOT)))
+        self.assertEqual(seen, {binding["path"]: binding["sha256"] for binding in programs.values()})
+
+    def test_required_source_roles_cannot_be_substituted(self):
+        current = self.programs()
+        for role in ("cpuNegativeInputInspector", "localOperatorDeploymentManifest",
+                     "localOperatorDeploymentLoader", "checkpointMetadataSource"):
+            renamed = dict(current)
+            renamed["unregisteredRole"] = renamed.pop(role)
+            retargeted = {**current, role: current["adapter"]}
+            for change, programs in (("renamed", renamed), ("retargeted", retargeted)):
+                with self.subTest(role=role, change=change), self.assertRaises(ValueError):
+                    auth.verify_programs(auth.Reader(ROOT), programs)
 
     def test_old_tampered_capture_and_tampered_codec_tests_reject_actual_source_reads(self):
         current = self.programs()

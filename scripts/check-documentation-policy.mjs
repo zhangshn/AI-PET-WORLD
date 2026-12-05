@@ -29,16 +29,6 @@ const REQUIRED_GOVERNED_DOCS = [
   "docs/ai-console/README.md",
   "docs/ai-console/AI_CONSOLE_FORMAL_PRODUCT_AND_INFORMATION_ARCHITECTURE_SPEC.md",
   "docs/world-visual-data-dictionary/README.md",
-  "docs/ai-painter-progress/README.md",
-  "docs/ai-painter-progress/GENERATED_RESULTS_PAGE_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/TRAINING_DATA_PERSISTENCE_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/AI_MODEL_TRAINING_ARCHITECTURE_ALIGNMENT.md",
-  "docs/ai-painter-progress/AI_PAINTER_CONSOLE_PAGE_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/AI_PAINTER_ADMIN_BACKEND_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/AUTO_REPAIR_PLAN_RUNNER_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/AUTO_VISUAL_JUDGE_LEARNING_LOCKED_SPEC_20260709.md",
-  "docs/ai-painter-progress/ORIGINAL_IMAGE_LIBRARY_LOCKED_SPEC.md",
-  "docs/ai-painter-progress/CURRENT_TRAINING_BACKEND_CONSOLE_LOCKED_SPEC.md",
   "docs/ziwei/README.md",
 ]
 
@@ -68,7 +58,6 @@ const DIRECTORY_CLASSIFICATION = new Map([
   ["game-world-generation", "active-architecture"],
   ["ai-console", "active-platform-console-specification"],
   ["world-visual-data-dictionary", "active-reference"],
-  ["ai-painter-progress", "historical-retired-page-reference"],
   ["ziwei", "separate-subsystem"],
 ])
 

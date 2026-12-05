@@ -27,8 +27,6 @@ const stylePath = path.join(
   "ziwei-page.module.css"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-flow-time-selector] ${message}`)
@@ -39,9 +37,7 @@ for (const filePath of [
   componentPath,
   clientPath,
   stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -52,8 +48,6 @@ const componentText = readFileSync(componentPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const componentMarkers = [
   "export function FlowTimePicker",
@@ -162,30 +156,14 @@ for (const marker of styleMarkers) {
   }
 }
 
-const docMarkers = [
-  "流动时间点击选择器",
-  "流动时间盘下移",
-  "birth-input-panel.tsx",
-  "ziwei-client-page.tsx",
-  "check-flow-time-selector.mjs"
-]
-
-for (const marker of docMarkers) {
+for (const marker of [
+  "默认进入原盘状态",
+  "点击同一个大限应取消选择并回到原盘",
+  "选择流年时保留大限层级，不删除上级证据"
+]) {
   if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
-}
-
-if (!directoryDocText.includes("check-flow-time-selector.mjs")) {
-  fail("directory doc is missing check-flow-time-selector.mjs")
-}
-
-if (!executionDocText.includes("| 110 | P17 | 流动时间点击选择器")) {
-  fail("execution table is missing P17-110 row")
-}
-
-if (!executionDocText.includes("| 111 | P17 | 流动时间盘下移与宫格紧缩")) {
-  fail("execution table is missing P17-111 row")
 }
 
 console.log("[check-flow-time-selector] ok")

@@ -6,6 +6,7 @@ import path from "node:path"
 export const CAPABILITY = "stage4_mvp256_dry_appearance_regime_detail_weight_precision_v1"
 export const PLAN_SCHEMA = "detail-weight-managed-plan-v1"
 export const PHASE_EXPORTS = { preflight: "preflight", execute: "execute", validate: "validate", review: "review", adjudicate: "adjudicate", finalize: "finalize" }
+const dryReviewReadback = 'scripts/lib/ai-painter-mvp256-dry-review-readback.mjs'
 export const ADAPTER = "scripts/run-ai-painter-mvp256-dry-detail-weight-training.mjs"
 export const sha = value => crypto.createHash("sha256").update(value).digest("hex")
 export function inside(root, logical) {
@@ -46,6 +47,7 @@ export function validatePlan(root,plan) {
   for(const split of ["datasetManifest","trainSplit","validationSplit"])assert.deepEqual(plan[split],candidate.frozenBindings[split])
   assert.equal(plan.programBindings.worker.path,"ml/ai-painter/scripts/painter_stage4_detail_weight_managed_worker.py")
   assert.equal(plan.programBindings.adapter.path,ADAPTER)
+  assert.equal(plan.programBindings.dryReviewReadback?.path, dryReviewReadback, 'dry review readback source required')
   for(const b of Object.values(plan.programBindings))read(root,b)
   return plan
 }
@@ -79,7 +81,7 @@ export function validateCompleted(value,packageBinding,plan) {
 // Controller supplies frozen source identities, never qualification booleans.
 export function finalProgramBindings(root,frozen){
   const result=Object.fromEntries(frozen.map((b,i)=>{read(root,b);return ["frozen-"+String(i).padStart(4,"0"),b]}))
-  const roles={adapter:ADAPTER,worker:"ml/ai-painter/scripts/painter_stage4_detail_weight_managed_worker.py",gpuQualifier:"ml/ai-painter/scripts/qualify_stage4_detail_weight_gpu.py",cpuReview:"ml/ai-painter/scripts/review_stage4_detail_weight_cpu.py",managedCheckpoint:"ml/ai-painter/src/ai_painter/complete_world/detail_weight_managed_checkpoint.py",checkpointTests:"ml/ai-painter/tests/test_detail_weight_managed_checkpoint.py",workerTests:"ml/ai-painter/tests/test_painter_stage4_detail_weight_managed_worker.py",gpuTests:"ml/ai-painter/tests/test_qualify_stage4_detail_weight_gpu.py",reviewTests:"ml/ai-painter/tests/test_review_stage4_detail_weight_cpu.py",packageChain:"scripts/lib/ai-painter-mvp256-dry-detail-weight-package-chain-v1.mjs",cpuAcceptance:"scripts/run-ai-painter-mvp256-dry-detail-weight-cpu-acceptance.mjs",integrationTests:"scripts/tests/ai-painter-mvp256-dry-detail-weight-integration.test.mjs"}
+  const roles={dryReviewReadback,adapter:ADAPTER,worker:"ml/ai-painter/scripts/painter_stage4_detail_weight_managed_worker.py",gpuQualifier:"ml/ai-painter/scripts/qualify_stage4_detail_weight_gpu.py",cpuReview:"ml/ai-painter/scripts/review_stage4_detail_weight_cpu.py",managedCheckpoint:"ml/ai-painter/src/ai_painter/complete_world/detail_weight_managed_checkpoint.py",checkpointTests:"ml/ai-painter/tests/test_detail_weight_managed_checkpoint.py",workerTests:"ml/ai-painter/tests/test_painter_stage4_detail_weight_managed_worker.py",gpuTests:"ml/ai-painter/tests/test_qualify_stage4_detail_weight_gpu.py",reviewTests:"ml/ai-painter/tests/test_review_stage4_detail_weight_cpu.py",packageChain:"scripts/lib/ai-painter-mvp256-dry-detail-weight-package-chain-v1.mjs",cpuAcceptance:"scripts/run-ai-painter-mvp256-dry-detail-weight-cpu-acceptance.mjs",integrationTests:"scripts/tests/ai-painter-mvp256-dry-detail-weight-integration.test.mjs"}
   for(const [role,file]of Object.entries(roles))result[role]=bind(root,file)
   return result
 }

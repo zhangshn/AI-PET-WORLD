@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -37,12 +38,6 @@ const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: shaFile(value) })
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-const writeTextAtomic = (target, content) => {
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-  const descriptor = fs.openSync(temp, "wx")
-  try { fs.writeFileSync(descriptor, content, "utf8"); fs.fsyncSync(descriptor) } finally { fs.closeSync(descriptor) }
-  fs.renameSync(temp, target)
-}
 
 const authorizationArg = arg("--authorization")
 const authorizationSha256 = arg("--authorization-sha256")
@@ -239,7 +234,7 @@ const anchor = "### 3.2 当前尚未完成的业务门"
 assert.equal(planText.includes(anchor), true, "unique_plan_anchor_missing")
 const bullet = "- Stage4实质模型结构CPU只读审查已完成：当前23通道在level0、level1、middle、up1、up0五个尺度进入主干，每个类型专家还直接读取全部条件及自身通道，未发现条件未接入；56份train/validation条件表示和最终RGB均无精确碰撞，冻结Autoencoder已通过64份、256个样本—类别语义保留审计。当前所有类型贡献最终汇入同一12通道潜变量输出，但没有只改变融合、只改变容量或只改变输出瓶颈且保持训练条件一致的受控证据，因此唯一裁决D：尚不能严谨选择新结构，不生成架构合同。下一步只允许设计有界受控结构判别合同，不得自由调参、实现模型或训练。\n"
 if (!planText.includes(bullet.trim())) planText = planText.replace(anchor, `${bullet}\n${anchor}`)
-writeTextAtomic(planPath, planText)
+publishFileAtomic(planPath, planText, { createParent: false })
 writeJsonAtomic(files.planSync, {
   schemaVersion: "stage4-substantive-model-structure-review-plan-sync-v1",
   status: "unique_plan_synchronized",

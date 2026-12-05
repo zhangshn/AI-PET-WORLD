@@ -4,10 +4,11 @@ from argparse import ArgumentParser
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import torch
+
+from painter_json_publication import read_json, write_synced_report as write_json_atomic
 
 from ai_painter.complete_world import build_complete_world_system
 
@@ -31,21 +32,6 @@ def utc_now() -> str:
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_json_atomic(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
 
 
 def tensor_status(value: torch.Tensor | None) -> dict:

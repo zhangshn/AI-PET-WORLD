@@ -106,13 +106,19 @@ class IntegratedCoverageIdentityTests(coverage.StorageCoverageTests):
         with self.assertRaisesRegex(ValueError,'sample identity'):
             storage._identity(f.mapping,f.ticket_binding,f.plan_binding,context,f.output)
 
-if __name__=='__main__':
+def load_tests(loader, standard_tests, pattern):
+    """Run the same metadata-only cases through discovery and the formal script."""
     suite=unittest.TestSuite()
-    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(ActualMetadataTests))
+    suite.addTests(loader.loadTestsFromTestCase(ActualMetadataTests))
     for name in ('test_bad_count_epoch_position_index_sample_and_boolean_rejected',
                  'test_full_identity_rejects_missing_and_wrong_loader_ordinal',
                  'test_first_boundary_and_final_schedule_identities'):
         suite.addTest(IntegratedCoverageIdentityTests(name))
+    return suite
+
+
+if __name__=='__main__':
+    suite=load_tests(unittest.defaultTestLoader, None, None)
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     print(json.dumps(dict(testsRun=result.testsRun,passed=result.wasSuccessful(),actual031MetadataOnly=True,
         historicalTensorLoads=0,realModelForwards=0,autogradCalls=0,optimizerUpdates=0,cudaInitialized=torch.cuda.is_initialized(),metadataBindings=READS)))

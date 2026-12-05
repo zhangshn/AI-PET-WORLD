@@ -3,9 +3,10 @@ import ast
 import hashlib
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).absolute().parents[3]
 SCRIPTS = ROOT / "ml/ai-painter/scripts"
@@ -26,6 +27,9 @@ def canonical(value):
 
 
 def functions(path, names, namespace):
+    with patch.object(sys, "path", [str(ROOT / "ml/ai-painter/src"), *sys.path]):
+        from ai_painter.complete_world import decode1_entry_weight_quality_checkpoint_v1 as checkpoint
+    namespace["checkpoint"] = checkpoint
     tree = ast.parse(path.read_text(encoding="utf-8"))
     body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert {node.name for node in body} == set(names)
@@ -84,7 +88,7 @@ def fixture(*, policy_weight=1, configuration_weight=1, policy_model=MODEL, wron
     review_spec = reader.put("review-spec", b"11.12")
     policy = reader.put("policy-v8", {"candidate": NEW, "modelCapability": policy_model,
         "sourceCandidate": parent_candidate if wrong_source else candidate, "objectSupportStructureWeight": policy_weight})
-    route = SimpleNamespace(specification=specification, execution_policy=policy)
+    route = SimpleNamespace(specification=specification, execution_policy=policy, model_capability=MODEL)
     reproduce = Mock(side_effect=lambda metadata, binding: metadata.json(binding))
     namespace = {"require": require, "hashlib": hashlib, "decode": json.loads,
         "exact_binding": lambda binding: require(set(binding) == {"path", "sha256"}, "exact binding required"),
@@ -152,7 +156,7 @@ class ReviewIdentityTests(unittest.TestCase):
                 specification = reader.put("spec-without-15.6", b"15.5.1")
                 plan["formalSpecification"] = specification
                 namespace["auth"].execution_route = lambda capability: SimpleNamespace(
-                    specification=specification, execution_policy=plan["executionPolicy"])
+                    specification=specification, execution_policy=plan["executionPolicy"], model_capability=MODEL)
             else:
                 reader.files[plan["formalSpecification"]["path"]] += b"changed"
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "specification differs|source SHA differs"):

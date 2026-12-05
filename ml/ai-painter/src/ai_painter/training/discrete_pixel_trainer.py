@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import time
 
+from .metrics_log import append_ascii_metric as append_json
 from .checkpoint import save_checkpoint
 from .discrete_pixel_dataset import DiscretePixelDataset
 from .discrete_pixel_model import build_discrete_pixel_unet
@@ -101,8 +102,3 @@ def evaluate(model, loader, device, torch, use_amp):
             total_correct += int((logits.argmax(dim=1) == target).sum().detach().cpu())
             total_pixels += target.numel()
     return total_loss / len(loader), total_correct / max(1, total_pixels)
-
-
-def append_json(path: Path, value: dict[str, object]) -> None:
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(value) + "\n")

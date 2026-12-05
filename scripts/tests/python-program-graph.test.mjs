@@ -223,3 +223,25 @@ test('ordinary module attributes remain attributes, not fabricated source depend
   assert(paths(graph).includes(sources + 'values.py'))
   assert(!graph.externalModules.some(name => name.includes('CONSTANT')))
 })
+
+test('a regular parent package owns its children across Python search directories', t => {
+  const f = fixture(t, {
+    [scripts + 'entry.py']: 'import terrain.channel',
+    [scripts + 'terrain/channel.py']: 'source = "namespace"',
+    [sources + 'terrain/__init__.py']: '',
+    [sources + 'terrain/channel.py']: 'source = "regular package"',
+  })
+  const actual = paths(f.build())
+  assert(actual.includes(sources + 'terrain/__init__.py'))
+  assert(actual.includes(sources + 'terrain/channel.py'))
+  assert(!actual.includes(scripts + 'terrain/channel.py'))
+})
+
+test('a top-level module prevents a lower-priority directory supplying its children', t => {
+  const f = fixture(t, {
+    [scripts + 'entry.py']: 'import terrain.channel',
+    [scripts + 'terrain.py']: 'source = "module"',
+    [sources + 'terrain/channel.py']: 'source = "other root"',
+  })
+  assert.throws(() => f.build(), /local Python import is missing.*terrain\.channel/u)
+})

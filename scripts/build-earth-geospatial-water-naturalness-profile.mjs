@@ -1,3 +1,4 @@
+import { writeImmutableBytes } from "./lib/geospatial-source-bytes.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -345,18 +346,6 @@ function expandBounds(bounds, paddingDegrees) {
     east: bounds.east + paddingDegrees,
     north: bounds.north + paddingDegrees,
   }
-}
-
-function writeImmutableBytes(filePath, bytes) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  if (fs.existsSync(filePath)) {
-    const existing = fs.readFileSync(filePath)
-    if (!existing.equals(bytes)) {
-      throw new Error(`immutable source differs: ${projectPath(filePath)}`)
-    }
-    return
-  }
-  fs.writeFileSync(filePath, bytes)
 }
 
 function indexFile(filePath, artifactRunId) {

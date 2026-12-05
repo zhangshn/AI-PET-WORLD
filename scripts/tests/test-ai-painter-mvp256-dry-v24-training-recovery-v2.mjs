@@ -21,13 +21,24 @@ test("recovery binds the real zero-step predecessor and does not reuse its claim
   assert.equal(result.policy.reviewThresholdChangesAllowed, false)
 })
 
-test("CPU-only preflight requires the last terminal to be the bound failed run", async () => {
-  const result = await preflight()
+test("CPU-only preflight accepts the recovery policy's bound predecessor", async () => {
+  const bytes = fs.readFileSync(path.join(ROOT, RECOVERY_POLICY))
+  const { predecessorFailure } = verifyRecoveryBoundary(ROOT, { path: RECOVERY_POLICY, sha256: digest(bytes) })
+  const registry = { read: async () => ({ ok: true, registry: { activeExecution: null, latestTrainingTerminal: predecessorFailure } }) }
+  const result = await preflight({ registry })
+  assert.deepEqual(result.predecessorFailure, predecessorFailure)
   assert.equal(result.workerPreflight.trainingStarted, false)
   assert.equal(result.workerPreflight.gpuInitialized, false)
   assert.equal(result.workerPreflight.optimizerCreated, false)
-  assert.equal(result.predecessorFailure.path,
-    result.recoveryPolicy && verifyRecoveryBoundary(ROOT, result.recoveryPolicy).predecessorFailure.path)
+})
+
+test("CPU-only preflight refuses a different latest terminal before invoking the worker", async () => {
+  const latestTrainingTerminal = { path: "private/another-terminal.json", sha256: digest("another terminal") }
+  const registry = { read: async () => ({ ok: true, registry: { activeExecution: null, latestTrainingTerminal } }) }
+  let workerCalls = 0
+  await assert.rejects(preflight({ registry, command: async () => { workerCalls++ } }),
+    /latest terminal is not the bound zero-step failure/u)
+  assert.equal(workerCalls, 0)
 })
 
 test("recovery heartbeat retries a real transient Windows read lock without changing the old bytes first",

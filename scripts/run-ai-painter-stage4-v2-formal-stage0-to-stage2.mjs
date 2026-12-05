@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -383,10 +384,11 @@ async function runNodeStage({ root, stage, input, parent, onSupervisionUpdate })
       }, budget.terminationGraceMs)
     }
     const update = () => {
-      if (settled) return
+      if (settled || terminationReason === "supervision_persistence_failed") return
       lastSupervisorHeartbeatAtUtc = new Date().toISOString()
       try { onSupervisionUpdate?.(supervision()) }
       catch (error) {
+        clearInterval(heartbeatTimer)
         supervisionError = String(error.message ?? error)
         interrupt("supervision_persistence_failed")
       }
@@ -482,11 +484,19 @@ function hashFile(file) {
   } finally { fs.closeSync(fd) }
 }
 function writeJsonAtomic(file, value) {
-  const temp = file + "." + process.pid + "." + crypto.randomUUID() + ".tmp"
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { encoding: "utf8", flag: "wx" })
-  const fd = fs.openSync(temp, "r+")
-  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
-  fs.renameSync(temp, file)
+  const bytes = JSON.stringify(value, null, 2) + "\n"
+  for (let attempt = 1; ; attempt++) {
+    try {
+      publishFileAtomic(file, bytes, { createParent: false })
+      return
+    } catch (error) {
+      // A Windows reader may temporarily prevent replacing the existing state file.
+      // Retry only that rename. Each attempt publishes the same complete snapshot.
+      const sharingViolation = process.platform === "win32" && error?.syscall === "rename"
+        && error.dest === file && ["EPERM", "EACCES", "EBUSY"].includes(error.code)
+      if (!sharingViolation || attempt >= 3) throw error
+    }
+  }
 }
 function parseArg(name) { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 function readStageInputs() { const file = parseArg("--stage-inputs"); return file ? readJson(file) : [] }

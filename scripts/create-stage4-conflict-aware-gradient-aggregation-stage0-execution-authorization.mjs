@@ -1,9 +1,10 @@
+import { parseAuthorizationOptions } from "./lib/command-line-options.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import crypto from "node:crypto"
 
 const ROOT = process.cwd()
-const args = parseArgs(process.argv.slice(2))
+const args = parseAuthorizationOptions(process.argv.slice(2))
 if (!/^[0-9]{8}-[0-9]{9}$/.test(args.runId ?? "")) throw new Error("--run-id is required")
 for (const name of ["cpuReport", "implementationRoot", "registeredRequest", "registeredRequestSha256"]) if (!args[name]) throw new Error(`--${name} is required`)
 const requestId = `owner-authorized-stage4-conflict-aware-gradient-stage0-execution-${args.runId}`
@@ -68,7 +69,6 @@ const authorizationPath=path.join(output,"execution-authorization.json")
 writeImmutable(authorizationPath,authorization)
 console.log(JSON.stringify({status:"created_unconsumed",authorization:bind(authorizationPath)},null,2))
 
-function parseArgs(values){const out={};for(let i=0;i<values.length;i+=2){const key=values[i];if(!key?.startsWith("--")||i+1>=values.length)throw new Error("invalid arguments");out[key.slice(2).replaceAll("-","_").replace(/_([a-z])/g,(_,c)=>c.toUpperCase())]=values[i+1]}return out}
 function read(file){return JSON.parse(fs.readFileSync(path.resolve(ROOT,file),"utf8"))}
 function writeImmutable(file,value){const h=fs.openSync(file,"wx");try{fs.writeFileSync(h,`${JSON.stringify(value,null,2)}\n`,"utf8");fs.fsyncSync(h)}finally{fs.closeSync(h)}}
 function sha(file){return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")}

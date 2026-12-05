@@ -1,3 +1,5 @@
+import { verifyStage4EvidenceBinding } from "./lib/stage4-evidence-paths.mjs"
+import { writeOrVerifyJsonFile } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -419,12 +421,7 @@ function bind(logicalPath) {
 }
 
 function verifyFileBinding(binding, role) {
-  assert.ok(binding && typeof binding === "object", `${role} binding missing`)
-  assert.match(binding.sha256 ?? "", /^[a-f0-9]{64}$/u, `${role} SHA-256 invalid`)
-  const absolute = inside(binding.path)
-  assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`)
-  assert.equal(sha256File(absolute), binding.sha256, `${role} SHA-256 mismatch`)
-  return absolute
+  return verifyStage4EvidenceBinding(ROOT, binding, role)
 }
 
 function readBoundJson(binding, role) {
@@ -433,12 +430,5 @@ function readBoundJson(binding, role) {
 }
 
 function writeOrVerifyJson(logicalPath, value) {
-  const absolute = inside(logicalPath)
-  const content = `${JSON.stringify(value, null, 2)}\n`
-  fs.mkdirSync(path.dirname(absolute), { recursive: true })
-  if (fs.existsSync(absolute)) {
-    assert.equal(fs.readFileSync(absolute, "utf8"), content, `${logicalPath} differs`)
-    return
-  }
-  fs.writeFileSync(absolute, content, { encoding: "utf8", flag: "wx" })
+  writeOrVerifyJsonFile(inside(logicalPath), value, { differenceMessage: logicalPath + " differs" })
 }

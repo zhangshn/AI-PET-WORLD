@@ -1,3 +1,4 @@
+import {selectSmokePython} from './ai-painter-stage4-smoke-process.mjs'
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -23,6 +24,7 @@ import {
   consumeStage4V2SmokeTicket,
   validateStage4V2SmokeTicket,
 } from "./ai-painter-stage4-v2-controlled-smoke-ticket-v1.mjs";
+import { readBoundProjectJson } from "./ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
 import { runResourcePreflight } from "../run-ai-painter-stage4-v2-readonly-gpu-qualification.mjs";
 
 const TRAINING_TIMEOUT_MS = 4 * 60 * 60 * 1000;
@@ -527,44 +529,20 @@ export async function stage4V2SmokeFinalize(context) {
       projectRoot: context.projectRoot,
     });
     const trainingManifestPath = path.join(outputRoot, "manifest.json");
-    validateTrainingManifest({
-      projectRoot: context.projectRoot, payload: loaded.payload,
-      manifestPath: trainingManifestPath,
+    const trainingManifest = validateTrainingManifestSnapshot({
+      projectRoot: context.projectRoot, payload: loaded.payload, manifestPath: trainingManifestPath,
     });
-    const passed = adjudication.decision === "controlled_smoke_qualified";
-    const finalization = {
-      schemaVersion: "ai-painter-stage4-v2-controlled-smoke-finalization-v1",
-      executionState: passed ? "completed" : "failed_closed",
-      status: passed ? "stage4_v2_controlled_smoke_passed" : "stage4_v2_controlled_smoke_real_visual_failure",
-      packageId: loaded.payload.packageId,
-      runId: loaded.payload.runId,
-      capabilityVersion: STAGE4_V2_CAPABILITY,
-      trainingManifest: bindAbsolute(context.projectRoot, trainingManifestPath),
-      machineReview: adjudication.sourceMachineReview,
-      reviewExecutionBinding: adjudication.sourceReviewExecutionBinding,
-      reviewPhaseEvidence: adjudication.sourceReviewPhaseEvidence,
-      causalAdjudication: adjudicationBinding,
-      adjudicationPhaseEvidence: adjudicationPhase.binding,
-      resourceTelemetry: readJsonObject(trainingManifestPath).resourceTelemetry,
-      checkpointPromotable: false,
-      automaticRetryStarted: false,
-      stage0Started: false,
-      nextMachineAction: null,
-      completedAtUtc: new Date().toISOString(),
-    };
     const target = path.join(outputRoot, "smoke-finalization.json");
-    const recovered = recoverFinalizationOutput({
+    const inputs = {
       projectRoot: context.projectRoot, payload: loaded.payload, target,
-      trainingManifestPath, adjudication, adjudicationBinding,
-      adjudicationPhaseBinding: adjudicationPhase.binding,
-    });
+      trainingManifestPath, expectedManifestSha256: trainingManifest.binding.sha256,
+      adjudication, adjudicationBinding, adjudicationPhaseBinding: adjudicationPhase.binding,
+    };
+    const recovered = recoverFinalizationOutput(inputs);
     if (recovered) return recovered;
+    const finalization = buildSmokeFinalization(inputs, trainingManifest, new Date().toISOString());
     writeExclusiveJson(target, finalization);
-    return recoverFinalizationOutput({
-      projectRoot: context.projectRoot, payload: loaded.payload, target,
-      trainingManifestPath, adjudication, adjudicationBinding,
-      adjudicationPhaseBinding: adjudicationPhase.binding,
-    });
+    return recoverFinalizationOutput(inputs);
   } catch (error) { return failed("program", "stage4_v2_smoke_finalization_failed", error); }
 }
 
@@ -690,15 +668,11 @@ export function recoverAdjudicationOutput({
   };
 }
 
-export function recoverFinalizationOutput({
-  projectRoot, payload, target, trainingManifestPath, adjudication,
-  adjudicationBinding, adjudicationPhaseBinding,
-}) {
-  const existing = readExistingJson(target, "Smoke finalization");
-  if (!existing) return null;
-  assertValidIsoTimestamp(existing.value.completedAtUtc, "Smoke finalization");
+function buildSmokeFinalization({
+  payload, adjudication, adjudicationBinding, adjudicationPhaseBinding,
+}, trainingManifest, completedAtUtc) {
   const passed = adjudication.decision === "controlled_smoke_qualified";
-  const expected = {
+  return {
     schemaVersion: "ai-painter-stage4-v2-controlled-smoke-finalization-v1",
     executionState: passed ? "completed" : "failed_closed",
     status: passed
@@ -707,26 +681,39 @@ export function recoverFinalizationOutput({
     packageId: payload.packageId,
     runId: payload.runId,
     capabilityVersion: STAGE4_V2_CAPABILITY,
-    trainingManifest: bindAbsolute(projectRoot, trainingManifestPath),
+    trainingManifest: trainingManifest.binding,
     machineReview: adjudication.sourceMachineReview,
     reviewExecutionBinding: adjudication.sourceReviewExecutionBinding,
     reviewPhaseEvidence: adjudication.sourceReviewPhaseEvidence,
     causalAdjudication: adjudicationBinding,
     adjudicationPhaseEvidence: adjudicationPhaseBinding,
-    resourceTelemetry: readJsonObject(trainingManifestPath).resourceTelemetry,
+    resourceTelemetry: trainingManifest.value.resourceTelemetry,
     checkpointPromotable: false,
     automaticRetryStarted: false,
     stage0Started: false,
     nextMachineAction: null,
-    completedAtUtc: existing.value.completedAtUtc,
+    completedAtUtc,
   };
+}
+
+export function recoverFinalizationOutput(inputs) {
+  const { projectRoot, target, trainingManifestPath, expectedManifestSha256, adjudication } = inputs;
+  const existing = readExistingJson(target, "Smoke finalization");
+  if (!existing) return null;
+  assertValidIsoTimestamp(existing.value.completedAtUtc, "Smoke finalization");
+  const manifest = readBoundProjectJson(
+    projectRoot, projectLogicalPath(projectRoot, trainingManifestPath), expectedManifestSha256,
+  );
+  const expected = buildSmokeFinalization(inputs, manifest, existing.value.completedAtUtc);
   assert.deepEqual(existing.value, expected,
     "persisted Smoke finalization differs from its adjudication evidence chain");
   const output = {
-    finalization: bindAbsolute(projectRoot, target),
+    finalization: Object.freeze({
+      path: projectLogicalPath(projectRoot, target), sha256: existing.sha256, byteSize: existing.byteSize,
+    }),
     decision: adjudication.decision,
   };
-  if (passed) return { status: "passed", ...output };
+  if (expected.executionState === "completed") return { status: "passed", ...output };
   return {
     status: "failed", failureKind: "visual",
     failureCode: adjudication.failureCode, ...output,
@@ -896,7 +883,7 @@ function readExistingJson(target, label) {
   catch (error) { throw new Error(`${label} is not valid JSON: ${error.message}`); }
   assert.ok(value && typeof value === "object" && !Array.isArray(value),
     `${label} root is invalid`);
-  return { value, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+  return { value, sha256: crypto.createHash("sha256").update(bytes).digest("hex"), byteSize: bytes.length };
 }
 
 function assertValidIsoTimestamp(value, label) {
@@ -952,8 +939,13 @@ export function readPassedPhaseResult(context, phase) {
   };
 }
 
-export function validateTrainingManifest({ projectRoot, payload, manifestPath }) {
-  const manifest = readJsonObject(manifestPath);
+export function validateTrainingManifest(options) {
+  return validateTrainingManifestSnapshot(options).value;
+}
+
+function validateTrainingManifestSnapshot({ projectRoot, payload, manifestPath }) {
+  const snapshot = readBoundProjectJson(projectRoot, projectLogicalPath(projectRoot, manifestPath));
+  const manifest = snapshot.value;
   assert.equal(manifest.schemaVersion, "ai-painter-stage4-v2-controlled-smoke-training-manifest-v1");
   assert.equal(manifest.status, "training_completed");
   assert.equal(manifest.packageId, payload.packageId);
@@ -1112,7 +1104,7 @@ export function validateTrainingManifest({ projectRoot, payload, manifestPath })
   if (bestPreview) assert.equal(bestPreview.modelStateSha256,
     metadata.denoiserStateSha256,
   "best-Epoch preview model-state identity differs from Checkpoint metadata");
-  return manifest;
+  return snapshot;
 }
 
 function validateFixedEpochPreviewReproduction({
@@ -2054,21 +2046,7 @@ function verifyBinding(root, binding, label) {
 }
 
 function resolveProjectPython(root) {
-  const configured = process.env.AI_PAINTER_PYTHON?.trim();
-  const candidates = configured
-    ? [configured]
-    : process.platform === "win32"
-      ? ["ml/ai-painter/.venv/Scripts/python.exe", "python"]
-      : ["ml/ai-painter/.venv/bin/python", "python3", "python"];
-  for (const candidate of candidates) {
-    if (candidate === "python" || candidate === "python3") return candidate;
-    try {
-      return resolveProjectPath(root, candidate, { mustExist: true, kind: "file" });
-    } catch {
-      // Try the next interpreter available on this host.
-    }
-  }
-  throw new Error("ai_painter_python_runtime_unavailable_for_host");
+  return selectSmokePython(root, resolveProjectPath)
 }
 
 function bindingCore(binding) {

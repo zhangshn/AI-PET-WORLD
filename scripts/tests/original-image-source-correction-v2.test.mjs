@@ -14,7 +14,7 @@ import { verifyCurrentSourceCorrection, buildSourceCorrectionDatasetCandidate } 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex")
 
-test("v2 recognizes current source provenance without historical approval; v1 behavior remains", async t => {
+test("current intake validates v2 provenance and recognizes historical provenance only for reading", async t => {
   const f = await fixture(t)
   assert.deepEqual(validateOriginalImageIntakeRequest(f.request), [])
   assert(isCurrentPolicyAiAssistedColdStartSource(f.request))
@@ -23,7 +23,7 @@ test("v2 recognizes current source provenance without historical approval; v1 be
   old.schemaVersion = "original-image-intake-request-v1"
   old.aiAssistedColdStart = { policyVersion: "owner-authorized-ai-assisted-cold-start-v1", ownerAuthorizationRef: "conversation-owner-authorization-2026-07-13",
     trainingLane: "ai_assisted_cold_start", generatorProvider: "openai", generatorSystem: "built_in", promptEvidencePath: "data/prompt.json" }
-  assert.deepEqual(validateOriginalImageIntakeRequest(old), [])
+  assert(validateOriginalImageIntakeRequest(old).includes("historical_ai_cold_start_intake_retired"))
   assert(isOwnerAuthorizedAiAssistedColdStartSource(old))
   old.schemaVersion = "original-image-intake-request-v2"
   assert(validateOriginalImageIntakeRequest(old).includes("current_intake_legacy_approval_field_forbidden"))
@@ -95,7 +95,7 @@ test("actual pixels must match normalization even if caller supplies consistent 
   await assert.rejects(verifyCurrentSourceCorrection({ root: f.root, request: f.request }), /actual target pixels/)
 })
 
-test("legacy v1 intake CLI retains its historical record shape without current qualification", async t => {
+test("an old AI authorization cannot create an original record through the live intake CLI", async t => {
   const f = await fixture(t)
   f.request.schemaVersion = "original-image-intake-request-v1"
   delete f.request.sourceCorrection
@@ -103,13 +103,23 @@ test("legacy v1 intake CLI retains its historical record shape without current q
     ownerAuthorizationRef: "conversation-owner-authorization-2026-07-13", trainingLane: "ai_assisted_cold_start",
     generatorProvider: "openai", generatorSystem: "built_in", promptEvidencePath: "data/prompt.json" }
   const run = runIntake(f)
+  assert.notEqual(run.status, 0)
+  assert.match(run.stderr, /historical_ai_cold_start_intake_retired/)
+  const directory = path.join(f.root, "data/world-samples/original-image-library/natural-home-v1/complete-maps", f.request.recordId)
+  assert.equal(fs.existsSync(path.join(directory, "record.json")), false)
+})
+
+test("ordinary creator-owned v1 originals can still enter the existing library", async t => {
+  const f = await fixture(t)
+  f.request.schemaVersion = "original-image-intake-request-v1"
+  delete f.request.sourceCorrection
+  delete f.request.aiAssistedColdStart
+  Object.assign(f.request.source, {sourceType:"owner_created", thirdPartyGenerativeModelUsed:false})
+  const run = runIntake(f)
   assert.equal(run.status, 0, run.stderr)
   const record = JSON.parse(fs.readFileSync(path.join(f.root, JSON.parse(run.stdout).recordPath)))
-  assert.equal(record.schemaVersion, "original-image-record-v1")
-  assert.equal(record.status, "ai_assisted_cold_start_intake")
-  assert.equal(record.reviews.ownerReviewStatus, "pending_review")
-  assert.equal(record.aiAssistedColdStartEligible, false)
-  assert.equal(Object.hasOwn(record, "sourceCorrection"), false)
+  assert.equal(record.status, "intake")
+  assert.equal(record.independentTrainingEligible, false)
 })
 
 test("existing intake CLI writes an indexed unqualified v1 record with no Owner wait state; exact repeat is read-only", async t => {

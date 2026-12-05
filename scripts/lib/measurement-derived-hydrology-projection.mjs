@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { NATURAL_WATER_CENTERLINE_POINT_COUNT, buildNaturalWaterHalfWidths, auditAnonymousWaterNaturalness,
   buildNaturalAnonymousWaterCenterline, auditAnonymousWaterCorridorShape } from "./anonymous-water-naturalness.mjs";
-import { buildVariableWidthCorridorPolygons, replacementPathOriginWithinContract, describeMeasuredWaterDerivation } from "../build-earth-geospatial-complete-map-conditions.mjs";
+import { buildVariableWidthCorridorPolygons, replacementPathOriginWithinContract, describeMeasuredWaterDerivation } from "./natural-world-geospatial-generator.mjs";
 import { buildCompleteMapStructuralIdentities, canonicalSha256 } from "./real-earth-region-governance.mjs";
 import { rasterizePolygons, rasterizeFootprints } from "./current-world-condition-raster.mjs";
 import { extractHistoricalGeometry } from "./ai-painter-stage4-historical-geometry.mjs";

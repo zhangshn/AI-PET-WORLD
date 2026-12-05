@@ -81,16 +81,14 @@ async function qualityFixture(t, decode1 = false, configurationSchema = null) {
   await f.sync();return f;
 }
 
-test('joint v3 publication policy retains the existing live ABI and cannot refresh stale progress',async t=>{
+test('object support quality publication retains the existing live ABI and cannot refresh stale progress',async t=>{
   const reg=await import('../lib/ai-painter-object-support-structure-quality-registration-v1.mjs');
   const f=await qualityFixture(t);
   for(const value of [f.id,f.plan,f.envelope,f.observation,f.lock,f.heartbeat,f.progress,f.registry,f.registry.activeExecution,f.terminal])
-    value.capabilityVersion=reg.JOINT_CAPABILITY;
+    value.capabilityVersion=reg.CAPABILITY;
   const candidate=JSON.parse(await fs.readFile(path.join(process.cwd(),reg.CANDIDATE.path),'utf8'));
-  const previewBytes=await fs.readFile(path.join(process.cwd(),reg.JOINT_PROFILE.previewPath));
   f.plan.schema='object-support-structure-quality-plan-v1';
-  f.plan.configuration=reg.deriveConfiguration(candidate,{capabilityVersion:reg.JOINT_CAPABILITY,
-    trainingPreviewPolicy:{path:reg.JOINT_PROFILE.previewPath,sha256:hash(previewBytes)}});
+  f.plan.configuration=reg.deriveConfiguration(candidate);
   f.observation.trainingPlan={epochs:24,generatorOptimizerSteps:1152,discriminatorOptimizerSteps:1152,
     checkpointSelection:{...f.plan.configuration.checkpointSelection}};
   f.observation.resourceBudget={...f.plan.configuration.executionCeiling};
@@ -462,14 +460,9 @@ test('reads preserve all fixture bytes and refresh real progress without caching
   f.progress.optimizerStepsGenerator=102;await f.put(`${f.outputRoot}/progress.json`,f.progress);const b=await f.read();
   assert.equal(b.currentMetrics.optimizationStep,102);assert.notEqual(b.currentMetrics.sourceSha256,a.currentMetrics.sourceSha256);
 });
-test('verified production registry and capsule keep terminal and container SHA identities separate',async()=>{
-  const root=process.cwd(),verified=await readCurrentExecutionRegistry(root);
-  assert.equal(verified.ok,true);
-  const registry=verified.registry,capsule=verified.taskCapsule,terminal=verified.currentTaskTerminal;
-  const container=capsule.evidence.find(b=>b.kind==='execution_package');assert.ok(container);
+async function assertTrainingPackagePresentation(root,registry,terminal,container,p) {
   assert.equal(registry.packageSha256,registry.terminalEvidence.sha256);
   assert.notEqual(registry.packageSha256,container.sha256);
-  const p=await readBoundTrainingPresentation(root,registry,capsule,terminal);
   assert.equal(p.availability,'available');assert.equal(p.packageSha256,container.sha256);
   const envelope=JSON.parse(await fs.readFile(path.join(root,container.path),'utf8'));
   const plans=envelope.inputEvidence.filter(b=>['ecology-plan.json','failure-capture-plan.json','quality-plan.json']
@@ -490,4 +483,31 @@ test('verified production registry and capsule keep terminal and container SHA i
     assert.equal(p.completedEpochs,worker.completedEpochs??null);
     assert.deepEqual(p.actualOptimizerSteps,{generator:worker.optimizerStepsGenerator,critic:worker.optimizerStepsDiscriminator});
   }
+}
+
+test('active training presents its execution container and observed worker independently of terminal evidence',async t=>{
+  const f=await fixture(t);
+  await assertTrainingPackagePresentation(f.root,f.registry,f.terminal,f.envelopeBinding,await f.read());
+});
+
+test('verified production registry presents only the training data bound to its current task',async()=>{
+  const root=process.cwd(),verified=await readCurrentExecutionRegistry(root);
+  assert.equal(verified.ok,true);
+  const {registry,taskCapsule:capsule,currentTaskTerminal:terminal}=verified;
+  const p=await readBoundTrainingPresentation(root,registry,capsule,terminal);
+  const container=capsule.evidence.find(binding=>binding.kind==='execution_package');
+  if (container) {
+    await assertTrainingPackagePresentation(root,registry,terminal,container,p);
+    return;
+  }
+  assert.equal(registry.taskKind,'readonly_post_training_visual_review');
+  assert.equal(registry.activeExecution,null);
+  assert.equal(registry.packageSha256,registry.terminalEvidence.sha256);
+  const review=await fs.readFile(path.join(root,terminal.executionPackage.path));
+  assert.equal(hash(review),terminal.executionPackage.sha256);
+  assert.notEqual(hash(review),registry.packageSha256);
+  assert.equal(JSON.parse(review).schemaVersion,'ai-painter-replay-retention-review-package-v1');
+  assert.equal(p.runId,registry.runId);
+  assert.equal(p.availability,'unavailable');
+  assert.equal(p.reasonCode,'training_package_schema_unsupported');
 });

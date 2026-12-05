@@ -145,6 +145,11 @@ for(const currentInterface of [false,true])test((currentInterface?'registered-in
  function fixture(change=()=>{}){
   const runId='same-call-private-run-0000',packageId='same-call-private-package-0000',output=route.OUTPUT_ROOT+'/'+runId,store=new Map();
   const put=(logical,value)=>{const raw=Buffer.from(JSON.stringify(value));store.set(path.resolve(root,logical),raw);return{path:logical,sha256:crypto.createHash('sha256').update(raw).digest('hex')};};
+  if (currentInterface) {
+   const baseline = fs.readFileSync('data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.129-ccc7c0d6.txt');
+   assert.equal(digest(baseline), route.SPECIFICATION.sha256);
+   store.set(path.resolve(root, route.SPECIFICATION.path), baseline);
+  }
   const python=Buffer.from('private inert interpreter'),qualifier=Buffer.from('private inert qualifier');
   const executable=path.resolve(root,'private-same-call-python.exe'),qualifierPath='private-same-call-qualifier.py';
   store.set(executable,python);store.set(path.resolve(root,qualifierPath),qualifier);
@@ -160,6 +165,12 @@ for(const currentInterface of [false,true])test((currentInterface?'registered-in
    options:{root,executable,args:['-B',path.resolve(root,qualifierPath),'--package',pkg.path,'--sha256',pkg.sha256],now,reader:p=>store.get(path.resolve(p))??fs.readFileSync(p)}};
  }
  const f=fixture(),actual=resolveNativeTiming(f.timing,f.options);assert.equal(actual.phase,'qualification');assert.equal(Object.hasOwn(actual,'deadlineUnixMs'),false);
+ if (currentInterface) {
+  const specPath = path.resolve(root, route.SPECIFICATION.path);
+  const currentBytes = fs.readFileSync(specPath);
+  const differentBytes = digest(currentBytes) === route.SPECIFICATION.sha256 ? Buffer.concat([currentBytes, Buffer.from(' ')]) : currentBytes;
+  assert.throws(() => resolveNativeTiming(f.timing, {...f.options, reader: file => path.resolve(file) === specPath ? differentBytes : f.options.reader(file)}), /immutable bytes differ/);
+ }
  for(const change of [p=>p.capabilityVersion=registration.COMPLETION_V2_CAPABILITY,p=>p.configuration.gpuAdmissionSeconds=720,
   p=>p.configuration.gpuAdmissionWallMode='finite',p=>p.trainingRestartAllowed=true]){const changed=fixture(change);assert.throws(()=>resolveNativeTiming(changed.timing,changed.options));}
  assert.throws(()=>resolveNativeTiming({...f.timing,startupDeadlineUnixMs:now+720001},f.options));
@@ -981,7 +992,27 @@ test('zero or missing worker exit cannot manufacture an execution failure or byp
 const readPolicy=()=>JSON.parse(fs.readFileSync(registration.EXECUTION_POLICY.path));
 const freshConfiguration=()=>registration.deriveConfiguration(candidate,{trainingPreviewPolicy:binding(registration.PROFILE.previewPath)});
 
-test('historical identity keeps its original pins; numeric successor binds changed bytes without reusing old source qualification',()=>{
+// Immutable past policies describe past sources. A current CPU regression must
+// bind the actual current closure and reject a superseded digest, rather than
+// require that a mutable working path still contains a historical version.
+const currentEntryClosureCache = new Map();
+function verifyCurrentSourceAndRejectSuperseded(logical, historicalSha256, capabilityVersion) {
+ if (!currentEntryClosureCache.has(capabilityVersion)) currentEntryClosureCache.set(capabilityVersion,
+  candidateChain.finalProgramBindings(process.cwd(), {capabilityVersion}));
+ const current = Object.values(currentEntryClosureCache.get(capabilityVersion)).find(b=>b.path===logical);
+ assert.ok(current, 'live dependency must remain in the complete execution closure');
+ assert.equal(digest(fs.readFileSync(logical)), current.sha256);
+ assert.match(historicalSha256, /^[a-f0-9]{64}$/u);
+ if (historicalSha256 !== current.sha256) {
+  assert.throws(()=>collectActualExecutionSources({root:process.cwd(), required:{pastSource:logical},
+   capabilityVersion, python:path.resolve('ml/ai-painter/.venv/Scripts/python.exe'),
+   bind:relative=>relative===logical?{path:logical,sha256:historicalSha256}:binding(relative)}),
+  /source changed during collection/, 'past qualification cannot authenticate changed current bytes');
+ }
+ return current;
+}
+
+test('historical policy pins stay immutable; the current numeric route binds live bytes and rejects superseded source qualification',()=>{
  const p=readPolicy();assert.equal(candidateChain.verifyExecutionPolicy(p,freshConfiguration()),p);
  assert.equal(digest(fs.readFileSync(registration.EXECUTION_POLICY.path)),registration.EXECUTION_POLICY.sha256);
  assert.equal(digest(fs.readFileSync('data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.96-f33115ca.txt')),registration.SPECIFICATION.sha256);
@@ -996,7 +1027,8 @@ test('historical identity keeps its original pins; numeric successor binds chang
  for(const b of p.modelBoundary.frozenCpuSources){
   assert.match(b.sha256,/^[a-f0-9]{64}$/u);
   const updated=current.modelBoundary.frozenCpuSources.find(v=>v.path===b.path);
-  assert.ok(updated);assert.notEqual(updated.sha256,b.sha256);assert.equal(digest(fs.readFileSync(b.path)),updated.sha256);
+  assert.ok(updated);assert.notEqual(updated.sha256,b.sha256);
+  verifyCurrentSourceAndRejectSuperseded(b.path,updated.sha256,numeric.CAPABILITY);
  }
  assert.equal(current.modelBoundary.numericOperatorsChanged,true);
  assert.equal(current.modelBoundary.changedTargetIndex,90);
@@ -1199,8 +1231,9 @@ test(accountingLabel+' progress and heartbeat keep their existing atomic rescan 
  }
 });
 
-test(accountingLabel+' accounting historical shared IO qualification retains its frozen source identity',()=>{
- assert.equal(digest(fs.readFileSync('scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs')),'a2d71e05d98800d389bd4ed2c8b8c57a6a929f0584b7cacf8340d6819b86969c');
+test(accountingLabel+' current shared IO binds actual bytes and rejects the superseded historical qualification',()=>{
+ verifyCurrentSourceAndRejectSuperseded('scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs',
+  'a2d71e05d98800d389bd4ed2c8b8c57a6a929f0584b7cacf8340d6819b86969c',capabilityVersion);
 });
 
 // Historical qualification and current behavior are separate results: a stale

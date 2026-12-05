@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -45,17 +46,6 @@ const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: shaFile(value) })
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-const writeTextAtomic = (target, content) => {
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-  const descriptor = fs.openSync(temp, "wx")
-  try {
-    fs.writeFileSync(descriptor, content, "utf8")
-    fs.fsyncSync(descriptor)
-  } finally {
-    fs.closeSync(descriptor)
-  }
-  fs.renameSync(temp, target)
-}
 
 const authorizationArg = arg("--authorization")
 const authorizationSha256 = arg("--authorization-sha256")
@@ -259,7 +249,7 @@ planText = planText.replace(
   oldStatusLine,
   "- Stage4冲突感知现有梯度聚合已完成只读GPU资格、30 Epoch Smoke、后期稳定资格及全新256×192、40 Epoch Stage 0。40 Epoch与5760次优化完整，冲突处理全程激活，Epoch 40道路、水体和vegetation通过，但footprints、tree、rock仍为reference_semantic_mismatch，亮度相关性为0.0488/-0.0862/0.0614，六个固定审核点0/6通过。CPU只读因果裁决唯一选择A：该训练范式有效改善部分对象但仍不足，最佳Epoch 30与终态Epoch 40差异不能解释终态三类失败；当前范式退出，不得重跑、复用失败Checkpoint或继续叠加同类Loss，下一步仅可做实质模型结构审查。",
 )
-writeTextAtomic(planPath, planText)
+publishFileAtomic(planPath, planText, { createParent: false })
 writeJsonAtomic(files.planSync, {
   schemaVersion: "stage4-conflict-aware-stage0-residual-semantic-plan-sync-v1",
   status: "unique_plan_synchronized",

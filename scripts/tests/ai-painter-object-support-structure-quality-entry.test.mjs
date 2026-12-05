@@ -15,6 +15,12 @@ import {validateCpuRegistryFixtureLeaseRequest,primaryErrorBeforeNativeFinalizat
 import * as registry from '../../src/server/ai-painter-current-execution-registry.mjs';
 const {readCurrentExecutionRegistry} = registry;
 
+test('support execution rejects the retired joint identity before model or source reads', () => {
+  assert.equal(registration.executionRoute().CAPABILITY, registration.CAPABILITY);
+  assert.equal(registration.sourceFileCountMaximum(registration.CAPABILITY), 256);
+  assert.throws(() => registration.executionRoute('stage4_mvp256_dry_joint_object_priority_quality24_v1'), /unknown execution identity/u);
+});
+
 const digest = raw => crypto.createHash('sha256').update(raw).digest('hex');
 const binding = logical => ({path:logical,sha256:'1'.repeat(64)});
 const candidate = JSON.parse(fs.readFileSync(registration.CANDIDATE.path,'utf8'));
@@ -122,7 +128,7 @@ function fixtureOutputRoot(){
   const logical=process.env.TD_TRAIN_ENTRY_CPU_OUTPUT_ROOT
     ?? process.env.T_Q4_FAILURE_CAPTURE_CPU_OUTPUT_ROOT
     ?? registration.OUTPUT_ROOT+'/js-sqlite-'+crypto.randomUUID()+'/cpu-entry';
-  const prefix=[registration.OUTPUT_ROOT,registration.FINAL_RGB_PROFILE.OUTPUT_ROOT,registration.JOINT_PROFILE.OUTPUT_ROOT].find(root=>logical.startsWith(root+'/'));
+  const prefix=(logical.startsWith(registration.OUTPUT_ROOT+'/') ? registration.OUTPUT_ROOT : undefined);
   assert.ok(prefix&&logical.endsWith('/cpu-entry'),'exact current CPU fixture budget root');
   assert.match(logical.slice(prefix.length+1),/^[a-z0-9][a-z0-9-]{7,127}\/cpu-entry$/u);
   if(process.env.T_Q4_FAILURE_CAPTURE_CPU_OUTPUT_ROOT)

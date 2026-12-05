@@ -164,3 +164,59 @@ for (const [name, query, moduleName] of [
     });
   }
 }
+
+test('decode reports the complete deficit only after verifying all counted sources', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'decode-source-deficit-'));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()));
+    assert.match(path.basename(root), /^decode-source-deficit-/u);
+    fs.rmSync(root, {recursive: true});
+  });
+  const paths = Array.from({length: 257}, (_, index) => index + '.json');
+  for (const name of paths) fs.writeFileSync(path.join(root, name), '{}');
+  const bind = name => ({path: name, sha256: digest(fs.readFileSync(path.join(root, name)))});
+  const collect = (names, binder = bind) => collectActualExecutionSources({
+    root, required: {}, dynamicPaths: names, bind: binder,
+  });
+  assert.equal(Object.keys(collect(paths.slice(0, 256))).length, 256);
+  assert.throws(() => collect(paths), error => {
+    assert.equal(error.boundSourceCount, 257);
+    assert.equal(error.maximumEntries, 256);
+    assert.equal(error.deficit, 1);
+    assert.equal(error.collectedBytes, 514);
+    assert.deepEqual(error.sourcePaths, paths);
+    return true;
+  });
+  assert.equal(sourceCollectionReport(), null);
+  assert.throws(() => collect(paths, name => {
+    if (name === paths.at(-1)) fs.writeFileSync(path.join(root, paths[0]), '[]');
+    return bind(name);
+  }), /source changed before closure commit/u);
+  assert.equal(sourceCollectionReport(), null);
+});
+
+test('decode rejects a final source read that finishes after the collection deadline', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'decode-source-deadline-'));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(os.tmpdir()));
+    assert.match(path.basename(root), /^decode-source-deadline-/u);
+    fs.rmSync(root, {recursive: true});
+  });
+  const entry = path.join(root, 'entry.json');
+  fs.writeFileSync(entry, '{}');
+  const sha256 = digest(fs.readFileSync(entry));
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const read = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', function (file, ...options) {
+    const bytes = read.call(this, file, ...options);
+    if (file === entry && ++reads === 2) now += 15000;
+    return bytes;
+  });
+  assert.throws(() => collectActualExecutionSources({
+    root, required: {entry: 'entry.json'}, bind: name => ({path: name, sha256}),
+  }), /read-only source collection deadline/u);
+  assert.equal(reads, 2);
+  assert.equal(sourceCollectionReport(), null);
+});

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuRngStateCase
 from torch.nn import functional as F
 from ai_painter.complete_world import detail_weight_reduction_precision as precision
 
@@ -31,15 +32,8 @@ def dense_reference(x, g):
     return result.float()
 
 
-class DetailWeightTests(unittest.TestCase):
-    def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
+class DetailWeightTests(CpuRngStateCase):
 
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
-        self.assertFalse(torch.cuda.is_initialized())
-        torch.set_num_threads(self.threads)
 
     def test_native_forward_full_actual_masks_input_bias_bytes_and_dense_weight_reference(self):
         native = torch.ops.aten.convolution_backward.default

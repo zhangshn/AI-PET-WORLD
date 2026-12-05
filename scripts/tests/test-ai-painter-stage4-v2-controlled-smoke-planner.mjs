@@ -27,6 +27,7 @@ import {
   readTicketCount,
   mutateValidBytes,
   assertZeroPlannerWrites,
+  writeQualifiedLifecycle,
 } from "./helpers/controlled-smoke-planner-fixture.mjs";
 
 const positive = fixture();
@@ -277,7 +278,7 @@ try {
     "tampered materialization prefix registered a ticket");
 } finally { tamperedPrefix.cleanup(); }
 
-for (const [name, mutate, pattern] of [
+const preMaterializationCases = [
   ["qualification_terminal", (f) => {
     f.current.currentTaskTerminal.status = "stage4_v2_readonly_gpu_qualification_failed";
   }, /qualification_passed/u],
@@ -316,6 +317,11 @@ for (const [name, mutate, pattern] of [
       ".runtime/ai-painter/stage4-v2-readonly-gpu-qualification-packages",
       "ticket-consumption.json"), " ", "utf8");
   }, /SHA-256|hash|differs/u],
+  ["lifecycle_evidence_reformatted_after_registration", (f) => {
+    const state = JSON.parse(fs.readFileSync(f.lifecycleStatePath, "utf8"));
+    const evidencePath = path.join(path.dirname(f.lifecycleStatePath), state.latestEvidence.path);
+    fs.appendFileSync(evidencePath, "\n");
+  }, /SHA-256 mismatch/u],
   ["lifecycle", (f) => {
     f.current.registry.lifecycleStage = "cpu_contract_verified";
   }, /snapshot content mismatch|readonly_gpu_qualified/u],
@@ -361,7 +367,8 @@ for (const [name, mutate, pattern] of [
     manifest.packagePayload = binding(f.root, qualificationPayloadPath);
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   }, /SHA-256|hash|mismatch|differs/u],
-]) {
+];
+for (const [name, mutate, pattern] of preMaterializationCases) {
   const negative = fixture();
   try {
     mutate(negative);
@@ -377,7 +384,7 @@ for (const [name, mutate, pattern] of [
   } finally { negative.cleanup(); }
 }
 
-process.stdout.write(`Stage4 V2 Smoke real planner: 3 positive (including real qualification-planner to Smoke-planner handoff) + ${prefixCrashHooks.length} pre-terminal crash recoveries + 23 pre-materialization negative cases + 5 post-materialization program-graph substitutions passed.\n`);
+process.stdout.write(`Stage4 V2 Smoke real planner: 3 positive (including real qualification-planner to Smoke-planner handoff) + ${prefixCrashHooks.length} pre-terminal crash recoveries + ${preMaterializationCases.length} pre-materialization negative cases + 5 post-materialization program-graph substitutions passed.\n`);
 
 async function testRealQualificationPlannerToSmokePlanner() {
   const value = fixture();
@@ -560,16 +567,7 @@ async function testRealQualificationPlannerToSmokePlanner() {
       taskCapsule: qualificationCapsule,
       terminalEvidence: passedTerminal,
     });
-    const lifecycleRoot = `.runtime/ai-painter/capability-lifecycle/${CAPABILITY}`;
-    write(root, `${lifecycleRoot}/readonly-evidence-real-chain.json`, {
-      schemaVersion: "ai-painter-capability-stage-evidence-v1",
-      bindings: [passedTerminal],
-    });
-    write(root, `${lifecycleRoot}/state.json`, {
-      schemaVersion: "ai-painter-capability-lifecycle-state-v1",
-      state: "readonly_gpu_qualified",
-      latestEvidence: { path: "readonly-evidence-real-chain.json" },
-    });
+    writeQualifiedLifecycle(root, passedTerminal);
     const smoke = await materializeStage4V2ControlledSmoke({
       projectRoot: root,
       now: new Date("2026-09-01T00:20:00.000Z"),

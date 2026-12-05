@@ -9,8 +9,7 @@ const files = {
   chartGrid: path.join(root, "src/app/ziwei/_components/ziwei-chart-grid.tsx"),
   moduleRegistry: path.join(root, "src/app/ziwei/_lib/ziwei-module-registry.ts"),
   styles: path.join(root, "src/app/ziwei/_styles/ziwei-page.module.css"),
-  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md"),
-  executionTable: path.join(root, "data/ziwei/legacy-execution-verification-baseline-v1.txt")
+  pageStructure: path.join(root, "docs/ziwei/PAGE_ACCEPTANCE.md")
 }
 
 function fail(message) {
@@ -88,13 +87,8 @@ requireIncludes(
 )
 requireIncludes(
   texts.pageStructure,
-  ["盘面分析弹层", "InterpretationModal", "dictionaryBodySingle"],
+  ["数据字典是数据字典，当前盘解释是当前盘解释，两者必须分开"],
   "PAGE_ACCEPTANCE.md"
-)
-requireIncludes(
-  texts.executionTable,
-  ["盘面分析弹层", "check-interpretation-modal.mjs"],
-  "EXECUTION_TABLE.md"
 )
 
 console.log("[check-interpretation-modal] ok")

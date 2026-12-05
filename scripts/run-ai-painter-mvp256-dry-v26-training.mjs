@@ -3,19 +3,17 @@ import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
+import { BOUNDED_SUPERVISOR_PROGRAMS, createSupervisorCommand } from "./lib/mvp256-bounded-supervisor.mjs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { advanceCurrentExecutionRegistry, readCurrentExecutionRegistry } from
   "../src/server/ai-painter-current-execution-registry.mjs"
-import { bind, boundJson, inside, processIdentity, readBound, writeExclusive } from
-  "./run-ai-painter-mvp256-dry-v24-training.mjs"
+import { bind, boundJson, inside, readBound, writeExclusive } from "./lib/ai-painter-mvp256-dry-v24-execution-evidence.mjs"
+import { processIdentity } from "./lib/windows-process-identity.mjs"
 import { BUDGET, CAPABILITY, PLAN, validateActivationChain,
   validateBasePackage } from "./lib/ai-painter-mvp256-dry-v26-package-chain-v1.mjs"
-import { replaceHeartbeatFile } from "./lib/training-heartbeat-publication.mjs"
+import { writeOwnedHeartbeat, heartbeatFailureEvidence } from "./lib/training-heartbeat-publication.mjs"
 
-const execFileAsync = promisify(execFile)
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const POLICY_PATH = "data/ai-painter/system-governance/stage4-mvp256-dry-v26-context-isolation-execution-policy-v1.json"
 export const PROPOSAL_PATH = ".runtime/ai-painter/stage4-mvp256-dry-v25-executions/mvp256-dry-v25-7369b2cbb9bf36a2bead6a828c0391795fa60ddfca5a7af2/dry-review/object-expression-conclusion.json"
@@ -26,6 +24,8 @@ const OUTPUT_PARENT = ".runtime/ai-painter/stage4-mvp256-dry-v26-executions"
 const CLAIM_PATH = `${OUTPUT_PARENT}/single-training-attempt-claim.json`
 const MODEL_CPU_PATH = ".runtime/ai-painter/stage4-mvp256-dry-v26-cpu/report.json"
 export const PROGRAMS = {
+  ...BOUNDED_SUPERVISOR_PROGRAMS,
+  processIdentity: "scripts/lib/windows-process-identity.mjs",
   supervisor: "scripts/run-ai-painter-mvp256-dry-v26-training.mjs",
   supervisorTests: "scripts/tests/test-ai-painter-mvp256-dry-v26-training.mjs",
   worker: WORKER,
@@ -195,12 +195,7 @@ const productionRegistry = {
   read: root => readCurrentExecutionRegistry(root),
   advance: options => advanceCurrentExecutionRegistry(options),
 }
-const productionCommand = async ({ file, args, root, timeout, signal }) =>
-  execFileAsync(file, args, { cwd: root, windowsHide: true, timeout, signal,
-    maxBuffer: 16 * 1024 * 1024, encoding: "utf8",
-    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1",
-      PYTHONDONTWRITEBYTECODE: "1", OMP_NUM_THREADS: "2", MKL_NUM_THREADS: "2",
-      PYTHONPATH: path.join(root, "ml/ai-painter/src") } })
+const productionCommand = createSupervisorCommand(16 * 1024 * 1024, { includeScriptsDirectory: false })
 
 export async function preflight({ projectRoot = ROOT, registry = productionRegistry,
   command = productionCommand } = {}) {
@@ -283,33 +278,10 @@ async function advance(registry, root, { runId, packageId, outputRoot,
 }
 
 export function updateHeartbeat(root, outputRoot, identity, publicationOptions) {
-  const target = inside(root, `${outputRoot}/heartbeat.json`)
-  const heartbeat = JSON.parse(fs.readFileSync(target, "utf8"))
-  assert.equal(heartbeat.runId, identity.runId)
-  assert.equal(heartbeat.processId, identity.processId)
-  heartbeat.heartbeatAtUtc = now()
-  const temporary = `${target}.staged-${process.pid}-${crypto.randomBytes(6).toString("hex")}`
-  const descriptor = fs.openSync(temporary, "wx")
-  try { fs.writeFileSync(descriptor, `${JSON.stringify(heartbeat, null, 2)}\n`)
-    fs.fsyncSync(descriptor) }
-  finally { fs.closeSync(descriptor) }
-  return replaceHeartbeatFile(temporary, target, publicationOptions)
+  return writeOwnedHeartbeat(inside(root, `${outputRoot}/heartbeat.json`), identity, publicationOptions)
 }
 
-export function heartbeatFailureEvidence(reason) {
-  if (!reason) return null
-  return {
-    name: reason.name ?? null,
-    message: String(reason.message ?? reason),
-    stack: String(reason.stack ?? reason),
-    code: reason.code ?? null,
-    errno: reason.errno ?? null,
-    syscall: reason.syscall ?? null,
-    path: reason.path ?? null,
-    dest: reason.dest ?? null,
-    heartbeatPublication: reason.heartbeatPublication ?? null,
-  }
-}
+export { heartbeatFailureEvidence }
 
 export async function runReviewPipeline({ root, terminalBinding, command,
   registry = productionRegistry, programBindings, outputRoot, runId, packageId }) {

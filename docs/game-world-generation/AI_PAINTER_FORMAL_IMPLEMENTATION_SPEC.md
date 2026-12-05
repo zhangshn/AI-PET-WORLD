@@ -1,14 +1,14 @@
 # AI Painter 正式主体规格
 
-更新时间：2026-11-03 06:48:01 +08:00
+更新时间：2026-12-05 19:04:39 +08:00
 
 状态：active-long-term-module-specification
 
-文档版本：`AI-PAINTER-SPEC-1.161`
+文档版本：`AI-PAINTER-SPEC-1.167`
 
-生效日期：`2026-11-03`
+生效日期：`2026-12-05`
 
-替代版本：`AI-PAINTER-SPEC-1.160`
+替代版本：`AI-PAINTER-SPEC-1.166`
 
 文档状态：`active_normative_target`
 
@@ -137,7 +137,7 @@ modelCapabilityVersion
 
 **AP-COND-004**：任何尺寸变化都必须保持相同样本、相同通道身份和相同空间语义，不得通过重采样改变事实。23 通道的顺序、类型、数值语义、重采样或缺失值规则发生变化时，属于重大能力版本变更。
 
-`complete-world-ai-assisted-cold-start-v7.json`仅是未发布旧实现的历史迁移输入，保留用于旧运行复核；它不再是条件权威，不得被当前检查器、编译器、训练器或入口解析器用作默认值，也不得从其中继承Owner字段、旧门禁或程序血缘。当前条件包只允许由现行条件合同和正式当前条件包注册表建立身份；注册表不存在时必须报告`no_current_condition_package_registered`并失败关闭需要条件数据的后续动作，禁止回退到目录`latest.json`。未来替换通道定义时必须建立新的条件合同版本和能力身份，旧版本不得原地改写。
+`complete-world-ai-assisted-cold-start-v7.json`仅是未发布旧实现的历史迁移输入，原件由仓外冷归档按原路径和完整 SHA-256 供旧运行复核。现行控制台从本任务的登记及运行记录识别模型，从独立的正式条件合同读取通道。已物化的历史 token 台账按运行身份和清单摘要读取；它不再是条件权威，不得被当前检查器、编译器、训练器或入口解析器用作默认值，也不得从其中继承Owner字段、旧门禁或程序血缘。当前条件包只允许由现行条件合同和正式当前条件包注册表建立身份；注册表不存在时必须报告`no_current_condition_package_registered`并失败关闭需要条件数据的后续动作，禁止回退到目录`latest.json`。未来替换通道定义时必须建立新的条件合同版本和能力身份，旧版本不得原地改写。
 
 ## 5. 正式输出合同
 
@@ -464,7 +464,7 @@ B训练worker上限1800秒，C上限900秒；准备各300秒。显存比例0.7�
 
 只读审核覆盖48份train及8份已曝光开发validation，至多56次候选CPU前向、CPU两线程、worker600秒、审核总900秒及128MiB输出，自动重试0。父模型和A已有评估只有在Checkpoint、样本、条件、指标及程序身份可核验时复用；父图可沿原绝对审核组件补算图像指标，但不重新训练或借用未匹配结果。绝对画质标准保持；目标149改善、其他47图保持、开发validation变化分别裁决。相对数值容差必须在新结果产生前独立冻结，明确其仅为实验诊断，不替代对象可读性、条件控制、正式Stage或发布门。缺失、常量及不适用区域与异常分别记录；未知不能记为通过。“比A退步少”不等于“已保住父能力”，回放有效也不等于低分辨率画质合格。
 
-本地程序保存逐图前后指标、变化分布、最差项、原绝对失败码与新增失败、Checkpoint及代码绑定，并形成有限的后继诊断建议。尚未验证的回放策略不得登记为通用修复能力，未知问题或预算耗尽安全停止。高分辨率、正式能力发布和Runtime仍按各自合同另行取得资格。原1.146字节保存于[冻结快照](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.146-68b2a695.txt)。
+本地程序保存逐图前后指标、变化分布、最差项、原绝对失败码与新增失败、Checkpoint及代码绑定，并形成有限的后继诊断建议。尚未验证的回放策略不得登记为通用修复能力，未知问题或预算耗尽安全停止。高分辨率、正式能力发布和Runtime仍按各自合同另行取得资格。1.146原文保存在项目外冷归档。
 
 ### 9.21 已完成权重的动态证据读取恢复审核
 
@@ -482,7 +482,7 @@ B训练worker上限1800秒，C上限900秒；准备各300秒。显存比例0.7�
 
 成功训练由既有本地入口连续触发56图CPU审核，复用原绝对组件、相对容差、核心／支撑口径、数据身份和原父／A的可验证评估。除原149、其他47及开发validation8分组外，增加48train等权宏平均、逐图最差变化、道路新增失败和对象区域变化的描述性汇总；均值改善不能覆盖任何原采用门。149仍保留原单图改善检查，不因新安排降低原门。审核保持56次候选前向、112项绝对图像审核、worker600秒／总900秒／128MiB及零优化更新；动态控制文件只使用第9.21节限定的瞬时读取恢复，缺失、身份错误和过期仍失败。审核、投递与终态由本地程序完成，失败留证，不自动重复训练。
 
-已终态旧实验的源码原字节可以归档并绑定后继续演进当前实现。归档仅用于核对历史绑定，不可替代当前执行实际加载源码的核验；每个新包必须重新冻结实际程序闭包，历史输入、失败、政策、权重和阈值保持不可变。均衡候选仍是诊断路线，不预先授予画质、模型发布、高分辨率、Stage或Runtime资格。原1.148字节保存在[冻结快照](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.148-044ac6d7.txt)。
+已终态旧实验的源码原字节可以归档并绑定后继续演进当前实现。归档仅用于核对历史绑定，不可替代当前执行实际加载源码的核验；每个新包必须重新冻结实际程序闭包，历史输入、失败、政策、权重和阈值保持不可变。均衡候选仍是诊断路线，不预先授予画质、模型发布、高分辨率、Stage或Runtime资格。1.148原文保存在项目外冷归档。
 
 ### 9.23 道路退化的零更新归因诊断
 
@@ -494,7 +494,7 @@ B训练worker上限1800秒，C上限900秒；准备各300秒。显存比例0.7�
 
 同前向保存图像并调用原条件审核，完整八例至多八项条件审核，不追加模型推理、不运行另一次56图审核。保留原失败码、覆盖、分布、中心与边界信号，历史CPU图与本次GPU图差异如实记录。每例验证参数、buffer、grad、对象身份、模式、requires_grad、RNG、后端及临时hook／函数委托的前后状态；原门失败或状态异常立即停止，保留主错误与清理错误。梯度dot／norm／cosine只能说明当前局部方向，不能冒充历史AdamW步或唯一因果结论。
 
-准备最多300秒，八例共享一个600秒worker预算，控制器检查、准备及执行共900秒；采用显式worker600秒看门狗，不继承其他路径额外30秒。同步OS／CUDA调用和终止清理可能超过软期限，必须记录实际耗时，不宣称硬实时。CPU两线程、显存比例0.7、空闲显存和磁盘各2048MiB、温度低于85℃、输出128MiB、自动重试0。缺少运行时间不得自动扩容。新执行单独冻结实际源码闭包；旧源码归档只用于历史身份验证，不能替代当前程序。任何成功、失败或中断均不得更新最近训练终态，不授予模型、高分辨率、Stage、Runtime或MVP资格。原1.149字节保存在[冻结快照](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.149-fb715376.txt)。
+准备最多300秒，八例共享一个600秒worker预算，控制器检查、准备及执行共900秒；采用显式worker600秒看门狗，不继承其他路径额外30秒。同步OS／CUDA调用和终止清理可能超过软期限，必须记录实际耗时，不宣称硬实时。CPU两线程、显存比例0.7、空闲显存和磁盘各2048MiB、温度低于85℃、输出128MiB、自动重试0。缺少运行时间不得自动扩容。新执行单独冻结实际源码闭包；旧源码归档只用于历史身份验证，不能替代当前程序。任何成功、失败或中断均不得更新最近训练终态，不授予模型、高分辨率、Stage、Runtime或MVP资格。1.149原文保存在项目外冷归档。
 
 ### 9.24 均衡多图的边界参考监督单变量候选
 
@@ -506,7 +506,7 @@ B训练worker上限1800秒，C上限900秒；准备各300秒。显存比例0.7�
 
 复用原观测协议，每次已提交更新记录真实sampleId、计数和新增boundaryPathRgbWeighted标量，原值由固定系数0.01还原；观测149号的全局第200步不代表149训练200次。全部实际源码及48份输入在新包重新冻结；历史字节单独保留。CPU准备300秒、worker1800秒（含自身准入、训练及重载）、CPU两线程、显存比例0.7、空闲显存及磁盘各2048MiB、温度低于85℃、输出128MiB、自动重试0。原控制器受管清理与真实计时保留，不扩容。
 
-完成后沿原自动56图CPU审核，48train及8开发验证，原112项父／候选绝对审核与逐图保持门不变，审核worker600秒、总900秒。复用精确父和D已存证据比较道路边界、分布、对象及逐图退化；RGB损失下降本身不是通过。如果代理项改善仍未恢复道路，或出现原门不接受的对象／其他图退化，候选拒绝采用；不自动增加系数、轮数或反复调参。本项不授予正式原生1024×768、Stage、Runtime或MVP资格；自然世界正式闭环仍须业务第3.2节的真实生成、适用审核、存档及重入证据。原1.150快照见[冻结原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.150-736992b6.txt)。
+完成后沿原自动56图CPU审核，48train及8开发验证，原112项父／候选绝对审核与逐图保持门不变，审核worker600秒、总900秒。复用精确父和D已存证据比较道路边界、分布、对象及逐图退化；RGB损失下降本身不是通过。如果代理项改善仍未恢复道路，或出现原门不接受的对象／其他图退化，候选拒绝采用；不自动增加系数、轮数或反复调参。本项不授予正式原生1024×768、Stage、Runtime或MVP资格；自然世界正式闭环仍须业务第3.2节的真实生成、适用审核、存档及重入证据。1.150原文保存在项目外冷归档。
 
 ### 9.25 现有生态模型的原生阶段几何适配
 
@@ -806,7 +806,7 @@ PNG和身份记录须通过既有输出计量与原子写入保存，由原历�
 
 最多保留一个原始暂存文件，阻塞期间不反复生成文件或覆盖其字节；继续展示最后一次成功快照及其原时间，不伪报实时。120秒上限从已发布数据的实际采集时间计算，重试、延后成功或重新调用不得重置；执行原截止时间更早时以其为准。超时、权限或未知错误、身份／路径变化、输出预算不足均失败关闭，保留首错、后续错误链和暂存字节。现有单次短重试仍至多5次、250毫秒；后续调用只能复用原进度回调，不新建后台、无限循环或训练重试。
 
-采用前必须在新程序／执行版本中完成实际发布调用、原输出计量、固定截止时间及既有查询语义的接入验证；原64KiB进度读取界限和全部原执行上限保持。联合优先路线的接入由[`ai-painter-joint-object-priority-quality-execution-policy-v3.json`](../../data/ai-painter/system-governance/ai-painter-joint-object-priority-quality-execution-policy-v3.json)独立登记：绑定组件政策与实际程序，不接受调用方布尔开关；仅该版本采用有界容错，其他旧路线保留原规则。模型、四项Loss及权重、数据、审核、优化器、轮次、GPU准入和训练预算均不变，旧CPU／GPU资格不得继承。首次失败规则只对已确认的进度共享占用作本条范围内的延后处理，其他失败照旧关闭。组件、实际入口CPU接入、同包执行资格、真实训练和画质分别验收；不得把历史占用者未定位改写为已定位，也不得据CPU通过自动恢复或重放旧运行。
+采用前必须在新程序／执行版本中完成实际发布调用、原输出计量、固定截止时间及既有查询语义的接入验证；原64KiB进度读取界限和全部原执行上限保持。联合优先 v3 的历史接入已结束。后继执行路线按自身登记的进度发布策略核验。模型、四项Loss及权重、数据、审核、优化器、轮次、GPU准入和训练预算均不变，旧CPU／GPU资格不得继承。首次失败规则只对已确认的进度共享占用作本条范围内的延后处理，其他失败照旧关闭。组件、实际入口CPU接入、同包执行资格、真实训练和画质分别验收；不得把历史占用者未定位改写为已定位，也不得据CPU通过自动恢复或重放旧运行。
 
 ### 15.4 训练接口的候选登记与冻结解析
 
@@ -1036,7 +1036,7 @@ Node与Python认证必须分别逐字段验证`parameter0-training-call-coverage
 
 版本采用只改变观察覆盖的执行身份与血缘，沿用第15.19节按算子metadata格式和第15.17节有界规范摘要缓存，缓存激活仅为`authenticated_live_v6_reader_run_package_only`。源码闭包仍绑定全部实际可达文件；仅延续经过精确源码与被选CPU测试分支证明不可达的同一旧预览导入例外，不增加排除面、不提高256项上限。控制台和预览按自身真实Run、包、政策投影，不把历史选择改为当前任务。
 
-新Run先完成自身受管CPU及完整48份零更新GPU准入，再连续执行原24轮训练、严格Checkpoint重载、固定8份validation与审核。每个真实阶段一次，首错留证关闭，不追加重试、局部参考或训练后诊断。模型数学、精度设置及恢复、数据和顺序、Loss、优化器、原校验门与容差、固定参数投影、完成量、全部配额及启动／清理时限保持，不新增训练总时长限制。取证完整、原位置未复现或执行完成均不单独证明数值修复、画质、Stage4或Runtime资格。[主体1.128原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.128-10b96741.txt)保留。
+新Run先完成自身受管CPU及完整48份零更新GPU准入，再连续执行原24轮训练、严格Checkpoint重载、固定8份validation与审核。每个真实阶段一次，首错留证关闭，不追加重试、局部参考或训练后诊断。模型数学、精度设置及恢复、数据和顺序、Loss、优化器、原校验门与容差、固定参数投影、完成量、全部配额及启动／清理时限保持，不新增训练总时长限制。取证完整、原位置未复现或执行完成均不单独证明数值修复、画质、Stage4或Runtime资格。1.128原文保存在项目外冷归档。
 
 ## 16. 验收标准
 
@@ -1093,13 +1093,7 @@ decode_1入口精度模型的单样本零更新耗时诊断由[`ai-painter-decod
 
 进度发布共享占用容错的独立CPU候选采用[`ai-painter-progress-publication-cpu-policy-v1.json`](../../data/ai-painter/system-governance/ai-painter-progress-publication-cpu-policy-v1.json)，行为与采用边界见第15.3节；该候选没有生产、GPU或训练执行资格，不替代现有训练政策或冻结发布器。
 
-联合优先规则的有界GPU／训练接入采用[`ai-painter-joint-object-priority-quality-execution-policy-v2.json`](../../data/ai-painter/system-governance/ai-painter-joint-object-priority-quality-execution-policy-v2.json)，复用原[`scripts/run-ai-painter-object-support-structure-quality-v1.mjs`](../../scripts/run-ai-painter-object-support-structure-quality-v1.mjs)及本地control-v2入口的明确新候选选择项。它只将已验联合优先CPU算术接入现有训练生命周期：真实finalRGB父模型、原四项Loss及权重、108个参数张量、非对象头实际总梯度、原数值门和优化器保持。GPU取得五组独立真实G梯度后，经同身份完整参数CPU算术载体应用冻结联合规则；不得伪造载体身份或把旧support投影当成联合规则。新配置与严格Checkpoint必须绑定独立候选及联合规则，不改写旧政策、源码、消费或终态。
-
-本路线独立登记48份train、固定8份validation、24轮、G／D各至多1152次优化更新、CPU准备240秒、GPU准入720秒、训练8400秒及审核120秒；720秒是本路线的明确上限，不是旧资格继承。v2仅将本候选的实际源码与验证依赖登记上限由256项改为260项；单项1MiB、合计16MiB、两CPU线程、显存比例0.70、85℃、空闲显存／磁盘各2048MiB、128MiB总输出及原故障／终态保留空间不变。260项例外必须由本候选的受信政策与执行包绑定决定，不接受调用方自报上限；准备、配置、Checkpoint及停止核验必须一致，其他候选仍遵守其原256项上限。[v1政策](../../data/ai-painter/system-governance/ai-painter-joint-object-priority-quality-execution-policy-v1.json)及[主体1.83原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.83-30b8b7d6.txt)保留用于历史复核，不恢复旧运行。原64份及48／8／4／4用途不变，不读challenge／regression内容，不增建筑、人物、水体或分辨率范围。
-
-当前程序须完成自身组件和实际源码闭包CPU准备，再以同一不可变执行包逐份完成48份train的零更新GPU检查（每份1次G前向、5组G梯度及1组D梯度），完整状态与RNG不变、原门和清理通过后，连续执行有界训练、Checkpoint严格重载、固定验证、机器审核、裁决与终态。CPU支持记录仅证明其明确范围，不重跑已消费任务、不继承旧GPU资格、不载入旧或失败权重。仅第24轮Checkpoint参与既定选择，第12轮为原只读观察；提前失败只交付已实际产生的证据和未执行项，不为补齐产物续跑。首次失败、身份冲突或预算耗尽即关闭，不自动重试、扩层或降低门限。
-
-训练预览采用[`ai-painter-training-preview-observation-policy-v5.json`](../../data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v5.json)，仅对本候选的260项源码核验进行存储与读取版本兼容；[v4政策](../../data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v4.json)原字节和历史查询保留，旧版本不得继承260项例外。沿用原G前向和每轮至多1张、合计24张／4MiB及原失败引用规则，不额外推理，不更改记录与Manifest的ABI。当前登记、SQLite、受管Job／guard、后台、认证、停止和控制台查询仍是原唯一实现，不新建接口或执行器。训练完成、视觉审核、Stage4、发布和Runtime资格分别裁决，本路线不自动签发后四者。[主体1.82原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.82-60f303ea.txt)及此前全部CPU和训练证据保留，仅作对应历史复核，不恢复旧执行。
+联合优先 v3 的有界执行已在参数48梯度身份核验失败后终止，一次执行额度已消费。现行本地控制、准备、GPU准入和训练入口均不接收该候选。后继 decode1 策略绑定其原策略摘要以核对沿用的四项损失、联合计算规则、数据、优化器、审核和生命周期。后继使用自身的程序、预算及资格。历史运行、预览、CPU／GPU准入及失败原件按登记位置只读核验。
 
 联合优先规则的真实模型CPU核验采用[`ai-painter-joint-object-priority-real-cpu-policy-v2.json`](../../data/ai-painter/system-governance/ai-painter-joint-object-priority-real-cpu-policy-v2.json)，唯一入口为[`scripts/check-ai-painter-joint-object-priority-real-cpu-v2.mjs`](../../scripts/check-ai-painter-joint-object-priority-real-cpu-v2.mjs)。该独立核验只接通既有样本读取、真实父模型、原Loss及联合优先梯度接口：固定首个train样本，从原源码和种子新建模型，最多一次生成器前向及五组独立G梯度，判别器仅按原Loss冻结参与计算，不进行D参数求导、优化器构造或权重更新。原梯度一致性与投影舍入门保持；不得把合成CPU通过当作本项通过。
 
@@ -1111,13 +1105,13 @@ v2仅修正CPU启动资源初始化：从进程当前允许的CPU集合选取至
 
 本候选仅允许合成CPU公式、参数身份及反例验证；可从源码建立参数图并对合成标量求导，不读取真实样本内容，不执行生成器或判别器前向、旧权重装载、优化器构造、权重更新、CUDA、图像或Checkpoint保存，不接入生产路由或写入当前执行登记。联合向量不分别保证颜色和结构目标改善，也不保证AdamW实际步或画质改善；验收须覆盖冲突、抵消、小向量、原求和顺序、其他参数不变及禁止副作用。CPU通过不授予真实模型诊断、GPU、训练、视觉、Stage或发布资格。候选使用独立学习规则身份，保持真实父模型身份；旧更新规则与合同原字节不变。[主体1.79规范快照](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.79-318e7078.txt)仅供对应历史运行复核，不恢复旧任务或继承旧资格。
 
-最终RGB基础卷积精度候选的有界GPU／训练后继采用[`ai-painter-final-rgb-base-weight-quality-execution-policy-v3.json`](../../data/ai-painter/system-governance/ai-painter-final-rgb-base-weight-quality-execution-policy-v3.json)。它只接入已验单层数值候选，不增加数值修复层、数据、Loss、优化器、审核阈值或业务范围。模型、算子及CPU桥的已验原字节必须保持；新device桥只适配原设备梯度及原CPU算术规则，任何父模型载体保留真实原身份并逐参数核验，不得冒充新模型。严格Checkpoint、配置、执行包及输出使用后继身份，旧状态和资格不可继承。
+最终RGB基础卷积精度候选的独立执行路线已退役。其原策略、版本专属程序和夹具按原路径、字节大小和摘要在项目外冷归档。当前训练、版本选择和控制台不再提供该路线。仍被已登记候选实际调用的模型与算子按各自身份、完整源码及数值合同核验。
 
 v3仅将本候选零更新GPU准入阶段的上限由600秒调整为720秒，并形成新的规范、政策与执行包绑定。48份train、每份一次G前向／五组G梯度／一组D梯度、零优化器与零权重更新、全部原数值门和最终状态不变门保持。CPU准备240秒、审核120秒、训练8400秒、两CPU线程、显存比例0.70、85℃温度上限、原空闲资源门槛、输出与受管清理上限均不变；其他候选不继承720秒。新上限不授予资格，不延长旧运行，不恢复已消费任务，不允许自动重试。
 
 沿用v2的有界耗时观察，不新增字段或测量调用。初始认证、数据加载、新建模型与设备设置、既有前向／五组G梯度／一组D梯度、资源检查及梯度后处理以主机单调时钟记录；样本计数和attempt／completed事件来自原执行回调，不从心跳或GPU利用率推断。不得为计时增加模型前向、autograd、优化器、CUDA事件或同步。资源检查自身包含GPU等待，嵌套主机耗时不能相加后冒充独立GPU内核时间；梯度后处理包括搬运、CPU算术与其余证明，未进一步测量时不得拆分归因。
 
-观察只在已认证的新候选Run输出根内原子更新`gpu-qualification-timing.json`，Schema为`ai-painter-gpu-qualification-timing-v1`；仅保存累计计时、最后操作和实际样本／调用计数，不保存张量、RGB或无限事件列表。文件及同目录替换暂存各不超过32768字节，二者均计入原16MiB阶段及128MiB整次执行上限，不新增额度或后台、API和UI。初始认证完成前仅在内存计时，不用未认证路径写文件；观察写失败须关闭当前动作，已有主错误时保留首错并单列观察错误。观察不是GPU门或训练资格，超时前未提交的计数不能补造，旧Run不补写。按本版720秒及其余不变规则取得同包准入成功后，才可按原有界训练流程接续；登记的qualify-only模式仍在训练前停止。旧执行政策v1／v2及[主体1.77原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.77-288a8e38.txt)、[主体1.78原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.78-c3e55a2e.txt)只供各自运行复核，按其原600秒解释，不启动或重放旧包，也不追溯修改旧回执。
+观察只在已认证的新候选Run输出根内原子更新`gpu-qualification-timing.json`，Schema为`ai-painter-gpu-qualification-timing-v1`；仅保存累计计时、最后操作和实际样本／调用计数，不保存张量、RGB或无限事件列表。文件及同目录替换暂存各不超过32768字节，二者均计入原16MiB阶段及128MiB整次执行上限，不新增额度或后台、API和UI。初始认证完成前仅在内存计时，不用未认证路径写文件；观察写失败须关闭当前动作，已有主错误时保留首错并单列观察错误。观察不是GPU门或训练资格，超时前未提交的计数不能补造，旧Run不补写。按本版720秒及其余不变规则取得同包准入成功后，才可按原有界训练流程接续；登记的qualify-only模式仍在训练前停止。旧执行政策v1／v2及[主体1.77原字节](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.77-288a8e38.txt)、项目外冷归档中的主体1.78原文只供各自运行复核，按其原600秒解释，不启动或重放旧包，也不追溯修改旧回执。
 
 既有本地start、受管准备、六阶段执行、资源保护、唯一登记、SQLite、停止及查询接口继续复用。已完成的单样本CPU支持只在精确源码范围内复用，不重跑已消费检查；新的训练、device、Checkpoint及执行适配须完成自身行为回归和同包CPU准备。GPU准入只使用政策规定的48份train、原前向及五组G／一组D梯度，零优化更新；同包通过后最多24轮训练及固定验证、严格重载、机器审核、裁决与终态连续完成。完整资源、次数及失败规则由该执行政策固定，失败不自动重试，不以Codex在线或新的Owner握手作为已迁移内部步骤的前置。
 
@@ -1207,7 +1201,7 @@ decode_1入口精度候选的24轮完整执行接入由[`ai-painter-decode1-entr
 
 执行接入政策v3将本地生命周期技术边界与外部单次工作范围分离：同包CPU准备、零更新GPU准入、有界训练、审核及终态沿用既定顺序与原预算；GPU准入不构造优化器、不更新权重，训练必须取得同包GPU资格后另行进入训练模式。临时外部任务范围只记录于本次工作记录，不能写成限制本地系统后续合法阶段的常驻合同，也不授予技术资格。版本化`qualify-only`入口完成自身预检及GPU准入后必须停止，不进入训练、Checkpoint或训练终态。政策内登记可执行阶段不等于任何阶段已通过；旧政策、包及规范保持原字节，不继承旧准入或重放旧任务。
 
-原[`执行政策v1`](../../data/ai-painter/system-governance/ai-painter-object-support-structure-quality-execution-policy-v1.json)与[`执行政策v2`](../../data/ai-painter/system-governance/ai-painter-object-support-structure-quality-execution-policy-v2.json)仅供对应历史复核；1.70及1.71原字节分别保存于[`1.70规范快照`](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.70-b74d1834.txt)和[`1.71规范快照`](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.71-d050fbc0.txt)。
+原仓外冷归档原件`ai-painter-object-support-structure-quality-execution-policy-v1.json`与[`执行政策v2`](../../data/ai-painter/system-governance/ai-painter-object-support-structure-quality-execution-policy-v2.json)保留各自历史身份。v2原字节也是现行对象支撑执行策略所核对的直接前序摘要输入；1.70规范原件 `ai-painter-spec-1.70-b74d1834.txt` 由仓外冷归档按原路径和v1策略绑定的完整 SHA-256 提供；v2策略对应的1.71原字节保存在[`1.71规范快照`](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.71-d050fbc0.txt)。
 
 该候选的CPU配置来源保持1.69原字节，固定快照为[`ai-painter-spec-1.69-792bf647.txt`](../../data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.69-792bf647.txt)，只用于核验既有配置和历史证据，不作执行准入回退。当前新执行必须核验本版正式规格及新执行政策；前述非活动实现政策、已消费CPU检查和旧候选程序保持原字节。继续共用既有后台、唯一执行登记、SQLite、资源guard、Windows Job及控制台观察合同，不增加平行服务或人工逐步审批。
 
@@ -1232,7 +1226,7 @@ v3仅登记诊断器设备摘要兼容修正后的同范围独立观测，数学
 | 资格与资源 | 当前源码及同包CPU／GPU准入重新验证；CPU准备240秒、GPU准入600秒、审核120秒、显存0.70、85℃、CPU线程2、剩余显存和磁盘各2048MiB及原输出限保持 |
 | 结果与发布 | 原审核器、阈值及基线裁决不变；训练完成、观察改善、视觉审核与发布分别判定。复用既有后台、唯一登记、SQLite、guard及观察接口，不另建执行器 |
 
-第12轮观察及第24轮终态必须绑定同一Run、数据、源码、模型、轮数和实际优化计数，记录不可用或失败，不伪造中途图像；validation内容不用于权重更新，challenge及regression内容不读。新版本不得继承旧GPU资格或重置旧尝试。原[`execution-policy-v2`](../../data/ai-painter/system-governance/ai-painter-terrain-detail-weight-quality-execution-policy-v2.json)的12轮、576次更新及4200秒限制和绑定主体规格1.68的原字节保持；更早[`execution-policy-v1`](../../data/ai-painter/system-governance/ai-painter-terrain-detail-weight-quality-execution-policy-v1.json)及1.67原字节同样只作历史复核。旧Checkpoint解码须按其精确历史配置区分，不允许改名为新身份、恢复旧执行或绕过当前资格。
+第12轮观察及第24轮终态必须绑定同一Run、数据、源码、模型、轮数和实际优化计数，记录不可用或失败，不伪造中途图像；validation内容不用于权重更新，challenge及regression内容不读。新版本不得继承旧GPU资格或重置旧尝试。原仓外冷归档原件`ai-painter-terrain-detail-weight-quality-execution-policy-v2.json`的12轮、576次更新及4200秒限制和绑定主体规格1.68的原字节保持；更早仓外冷归档原件`ai-painter-terrain-detail-weight-quality-execution-policy-v1.json`及1.67原字节同样只作历史复核。旧Checkpoint解码须按其精确历史配置区分，不允许改名为新身份、恢复旧执行或绕过当前资格。
 
 | 合同角色 | 唯一路径 | 权威层级 |
 |---|---|---|
@@ -1240,8 +1234,9 @@ v3仅登记诊断器设备摘要兼容修正后的同范围独立观测，数学
 | 64 份地图语义拓扑差异合同 | [`data/ai-painter/system-governance/complete-map-semantic-topology-diversity-contract-v1.json`](../../data/ai-painter/system-governance/complete-map-semantic-topology-diversity-contract-v1.json) | 数据发布机器合同 |
 | 现行完整地图23通道条件合同 | [`ai-painter-complete-map-condition-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json) | 当前条件顺序、类型、存储、归一化、重采样、身份血缘与缺失策略的唯一机器权威；不包含训练或能力发布资格 |
 | Stage4 V2 64份数据发布合同 | [`ai-painter-stage4-v2-mvp64-dataset-release-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json) | 原64份父数据身份；固定从116条来源索引选择64条、48/8/4/4。单条train纠错后的不可变发布采用来源规格第8.3节，不覆盖本合同，不授予模型、GPU或执行资格 |
-| V7迁移期23通道顺序、类型和缩放快照 | [`ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json`](../../ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json) | 已退役未发布实现的历史复核输入；现行条件合同已独立物化，当前程序不得再读取本文件建立条件、训练或运行身份 |
+| V7迁移期23通道顺序、类型和缩放快照 | 仓外冷归档，原逻辑路径 `ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json` | 已退役未发布实现的历史复核输入；现行条件合同已独立物化，当前程序不得再读取本文件建立条件、训练或运行身份 |
 | Stage4全分辨率类型化语义传输与RGB责任后继合同 | [`stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json`](../../data/ai-painter/system-governance/stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json) | `cpu_supported_inactive`后继能力父合同；以`declared_shared_substrate`登记共享底座和七个隔离责任命名空间，并冻结条件、数据、Loss、审核、基础资产及CPU验收前置门；不表示GPU资格、训练通过或能力发布 |
+| Stage4 V2 现行 CPU 独立验收 | [现行 CPU 登记](../../data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v1.json) | 保留父能力的 `cpu_supported_inactive` 状态。现行源码以独立身份核验五项前置、父模型 CPU 回归及三个组件各自固定的训练和验证样本。核验按完整文件摘要、配置及实际图像与条件张量读回；冻结版本按原合同复核。CPU 验收保持 GPU、训练、发布门关闭。 |
 | Stage4 V2 Trainer与正式Loss支持合同 | [`stage4-semantic-transport-v2-trainer-loss-support-contract-v1.json`](../../data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v1.json) | 逐项登记正式V6复合Loss的公式、权重、形状、遮罩、归一化、实现和测试血缘；V2只复用已登记目标，不增加加权Loss，也不把审核阈值或失败像素作为训练目标 |
 | Stage4 V2机器审核阈值合同 | [`ai-painter-stage4-v2-machine-review-threshold-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-machine-review-threshold-contract-v1.json) | 登记专业画面、道路、水文、岸线和四类对象的正式阈值、适用条件、比较符、聚合和失败码；审核边界必须从真实不可变文件与执行包血缘重算，不接受调用方自报身份 |
 | Stage4 V2项目基础Autoencoder谱系合同 | [`ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1.json) | 只把指定项目资产登记为跨候选冻结基础能力；CPU阶段仅校验路径、文件SHA、结构与加载程序，不反序列化权重；未来加载、训练前和训练后必须补齐相同状态SHA及优化器排除证据 |

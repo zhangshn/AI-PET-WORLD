@@ -1,3 +1,4 @@
+import { historicalProofFixture } from "./helpers/historical-training-proof.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -7,14 +8,32 @@ import { spawn, spawnSync } from "node:child_process"
 import test from "node:test"
 
 import { bind, boundJson } from "../run-ai-painter-mvp256-dry-v24-training.mjs"
-import { buildBasePackage, preflight, validatePolicy, updateHeartbeat,
+import { PROGRAMS, buildBasePackage, preflight, validatePolicy, updateHeartbeat,
   heartbeatFailureEvidence, run, validateRecoveryBoundary } from
   "../run-ai-painter-mvp256-dry-v25-training.mjs"
 
 const root = path.resolve(import.meta.dirname, "../..")
 const policyPath = "data/ai-painter/system-governance/stage4-mvp256-dry-v25-head-dropout-execution-policy-v2.json"
 
-test("V25 fixed policy binds CPU acceptance and cannot borrow V24 qualification", () => {
+function recoveryProject(t, ready = recordedRecoveryInputs(), extraInputs = []) {
+  const { policy } = ready
+  const cpu = boundJson(root, policy.cpuAcceptance)
+  const recovery = policy.recovery
+  const failed = boundJson(root, recovery.predecessorFailure)
+  const consumed = boundJson(root, recovery.predecessorTicketConsumption)
+  const spec = { path: ".runtime/ai-painter/stage4-mvp256-dry-v26-cpu/frozen-formal-spec-1.33.md",
+    sha256: policy.formalSpecification.sha256 }
+  const project = historicalProofFixture(t, root, [ready.policyBinding, policy.cpuProposal,
+    policy.predecessorCandidate, policy.cpuAcceptance, cpu.tests, cpu.programs, ready.programBindings,
+    ready.parent.frozenBindings, recovery, failed.progress, failed.executionPackage, consumed.trainingTicket, spec, extraInputs])
+  const specification = path.join(project, policy.formalSpecification.path)
+  fs.mkdirSync(path.dirname(specification), { recursive: true })
+  fs.copyFileSync(path.join(project, spec.path), specification, fs.constants.COPYFILE_EXCL)
+  return { ...ready, root: project }
+}
+
+test("V25 fixed policy binds CPU acceptance and cannot borrow V24 qualification", t => {
+  const { root } = recoveryProject(t)
   const policyBinding = bind(root, policyPath)
   const policy = boundJson(root, policyBinding)
   const parent = boundJson(root, policy.predecessorCandidate)
@@ -40,16 +59,58 @@ test("V25 fixed policy binds CPU acceptance and cannot borrow V24 qualification"
     policyBinding, parent, proposal }))
 })
 
-test("V25 managed preflight stays CPU-only", async () => {
-  const claimPath = path.join(root,
-    ".runtime/ai-painter/stage4-mvp256-dry-v25-executions/single-training-attempt-claim.json")
-  const before = fs.existsSync(claimPath) ? fs.readFileSync(claimPath) : null
-  const result = await preflight({ projectRoot: root })
-  assert.equal(result.policy.capabilityVersion,
-    "stage4_mvp256_dry_object_head_train_dropout_v25_v1")
+test("V25 managed preflight stays CPU-only against its committed registry revision", async t => {
+  const ready = recordedRecoveryInputs()
+  const proposal = boundJson(root, ready.policy.cpuProposal)
+  const archive = ".runtime/ai-painter/stage4-mvp-v25-successor-binding/frozen-v24-1.31"
+  const historicalPaths = new Set(Object.values(ready.programBindings).map(record => record.path))
+  const currentHostInputs = Object.values(PROGRAMS).filter(logical => !historicalPaths.has(logical))
+    .map(logical => bind(root, logical))
+  const project = recoveryProject(t, ready, [proposal.predecessor, proposal.candidateProgram, currentHostInputs,
+    fs.readdirSync(path.join(root, archive)).map(name => bind(root, archive + "/" + name))])
+  const transaction = boundJson(root, {
+    path: ".runtime/ai-painter/current-execution-registry/transactions/" +
+      "current-execution-registry-advance-20261003015626-cd193fca-6671-432b-b030-9062aca7fb83/transaction.json",
+    sha256: "7966b5b3f4c7d673c36c06dd0736bafa3c85346919404d17afa1cdcb319163cd",
+  })
+  const snapshot = boundJson(root, transaction.currentStaged)
+  const event = boundJson(root, transaction.registryEventStaged)
+  assert.equal(transaction.status, "committed")
+  assert.equal(snapshot.registryRevision, 358)
+  assert.equal(event.transactionId, snapshot.transactionId)
+  assert.equal(event.currentSha256, transaction.currentStaged.sha256)
+  const claim = project.policy.recovery.predecessorClaim
+  const seen = []
+  const result = await preflight({ projectRoot: project.root,
+    registry: { read: async requested => {
+      assert.equal(requested, fs.realpathSync(project.root))
+      return { ok: true, registry: snapshot, registrySha256: event.currentSha256 }
+    } },
+    command: ({ args, timeout }) => {
+      const role = seen.length === 0 ? "worker" : "gpuQualifier"
+      const program = project.programBindings[role]
+      assert.deepEqual(args, ["-B", path.join(project.root, program.path),
+        ...(role === "worker" ? ["--cpu-preflight"] : [])])
+      assert.deepEqual(bind(root, program.path), program)
+      seen.push(role)
+      const child = spawnSync(path.join(root, "ml/ai-painter/.venv/Scripts/python.exe"),
+        ["-B", path.join(root, program.path), ...args.slice(2)], { cwd: project.root, timeout,
+          encoding: "utf8", windowsHide: true, env: { ...process.env, CUDA_VISIBLE_DEVICES: "",
+            PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: path.join(root, "ml/ai-painter/src") } })
+      assert.equal(child.status, 0, child.stderr)
+      return { stdout: child.stdout }
+    },
+  })
+  for (const input of currentHostInputs) {
+    assert.deepEqual(bind(project.root, input.path), input)
+    assert.ok(Object.values(result.programBindings).some(record => record.path === input.path && record.sha256 === input.sha256))
+  }
+  assert.deepEqual(seen, ["worker", "gpuQualifier"])
+  assert.equal(result.registryRevision, 358)
+  assert.equal(result.policy.capabilityVersion, "stage4_mvp256_dry_object_head_train_dropout_v25_v1")
   assert.equal(result.policy.activation.trainingAllowed, false)
-  const after = fs.existsSync(claimPath) ? fs.readFileSync(claimPath) : null
-  assert.deepEqual(after, before, "CPU preflight must preserve an already consumed claim")
+  assert.deepEqual(bind(project.root, claim.path), claim)
+  assert.deepEqual(bind(root, claim.path), claim)
 })
 
 test("V25 consumed production claim cannot be restarted after the heartbeat repair", async context => {
@@ -59,10 +120,18 @@ test("V25 consumed production claim cannot be restarted after the heartbeat repa
   const before = fs.readFileSync(claimPath)
   const registryPath = path.join(root, ".runtime/ai-painter/current-execution-registry/current.json")
   const registryBefore = fs.readFileSync(registryPath)
-  const ready = await preflight({ projectRoot: root })
-  await assert.rejects(run({ execute: true, preflightReady: ready,
-    command: async () => assert.fail("no GPU or training command after consumed claim") }),
-  { code: "EEXIST" })
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aip-v25-consumed-"))
+  context.after(() => {
+    assert.equal(path.dirname(fixtureRoot), os.tmpdir())
+    fs.rmSync(fixtureRoot, { recursive: true })
+  })
+  const privateClaim = path.join(fixtureRoot, path.relative(root, claimPath))
+  fs.mkdirSync(path.dirname(privateClaim), { recursive: true })
+  fs.writeFileSync(privateClaim, before, { flag: "wx" })
+  const forbidden = () => assert.fail("consumed claim must stop before dispatch or registry access")
+  await assert.rejects(run({ projectRoot: fixtureRoot, execute: true,
+    registry: { read: forbidden, advance: forbidden }, command: forbidden }), { code: "EEXIST" })
+  assert.deepEqual(fs.readFileSync(privateClaim), before)
   assert.deepEqual(fs.readFileSync(claimPath), before)
   assert.deepEqual(fs.readFileSync(registryPath), registryBefore)
 })
@@ -85,8 +154,21 @@ test("V25 recovery refuses changed budgets, checkpoints, predecessor identities 
   }
 })
 
+// Replay the package that reached the recovery boundary in a private registry.
+function recordedRecoveryInputs() {
+  const runId = "mvp256-dry-v25-7369b2cbb9bf36a2bead6a828c0391795fa60ddfca5a7af2"
+  const recorded = boundJson(root, {
+    path: `.runtime/ai-painter/stage4-mvp256-dry-v25-executions/${runId}/execution-package.json`,
+    sha256: "70f969345ab5ffb024b26cdcec9fce5e07c87b5f2a93624874ecde64d58e36a0",
+  })
+  assert.equal(recorded.runId, runId)
+  assert.equal(recorded.candidateContract.path, policyPath)
+  return { policyBinding: recorded.candidateContract, policy: boundJson(root, recorded.candidateContract),
+    parent: boundJson(root, recorded.sourceDataCandidate), programBindings: recorded.programBindings }
+}
+
 test("V25 recovery claim is single-use and cannot start a command twice", async () => {
-  const ready = await preflight({ projectRoot: root })
+  const ready = recordedRecoveryInputs()
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aip-v25-recovery-claim-"))
   const directory = path.join(fixtureRoot, ".runtime/ai-painter/stage4-mvp256-dry-v25-executions")
   fs.mkdirSync(directory, { recursive: true })
@@ -130,7 +212,7 @@ test("V25 heartbeat identity mismatch cannot replace or stage another run's hear
 })
 
 test("V25 preserves the original heartbeat publication failure through child cancellation", async () => {
-  const ready = await preflight({ projectRoot: root })
+  const ready = recordedRecoveryInputs()
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aip-v25-heartbeat-cancel-"))
   const original = Object.assign(new Error("heartbeat destination locked"), {
     code: "EPERM", syscall: "rename", path: "same.staged", dest: "heartbeat.json",
@@ -226,14 +308,14 @@ for (const { lockMs, recovers } of [{ lockMs: 800, recovers: true },
     })
 }
 
-test("V25 base package is accepted by the Python qualifier without GPU", async () => {
-  const ready = await preflight({ projectRoot: root })
-  const parent = path.join(root, ".runtime/ai-painter/stage4-mvp256-dry-v25-executions")
+test("V25 base package is accepted by the Python qualifier without GPU", t => {
+  const ready = recoveryProject(t)
+  const parent = path.join(ready.root, ".runtime/ai-painter/stage4-mvp256-dry-v25-executions")
   fs.mkdirSync(parent, { recursive: true })
   const directory = fs.mkdtempSync(path.join(parent, "package-"))
   assert.ok(path.resolve(directory).startsWith(`${path.resolve(parent)}${path.sep}`))
   try {
-    const outputRoot = path.relative(root, directory).replaceAll("\\", "/")
+    const outputRoot = path.relative(ready.root, directory).replaceAll("\\", "/")
     const base = buildBasePackage({ policy: ready.policy, parent: ready.parent,
       policyBinding: ready.policyBinding, runId: "v25-cpu-package-check",
       packageId: "v25-cpu-package-check-id", outputRoot,
@@ -241,10 +323,10 @@ test("V25 base package is accepted by the Python qualifier without GPU", async (
     const logical = `${outputRoot}/execution-package.json`
     const bytes = Buffer.from(`${JSON.stringify(base, null, 2)}\n`)
     fs.writeFileSync(path.join(directory, "execution-package.json"), bytes, { flag: "wx" })
-    const code = "import sys;sys.path.insert(0,'ml/ai-painter/scripts');import qualify_stage4_mvp256_dry_v25_gpu as q;q.check_package({'path':sys.argv[1],'sha256':sys.argv[2]},check_registry=False);print('v25_package_cpu_valid')"
+    const code = "import sys;from pathlib import Path;sys.path.insert(0,'ml/ai-painter/scripts');import qualify_stage4_mvp256_dry_v25_gpu as q;q.check_package({'path':sys.argv[1],'sha256':sys.argv[2]},root=Path(sys.argv[3]),check_registry=False);print('v25_package_cpu_valid')"
     const result = spawnSync(path.join(root, "ml/ai-painter/.venv/Scripts/python.exe"),
       ["-B", "-c", code, logical,
-        crypto.createHash("sha256").update(bytes).digest("hex")], {
+        crypto.createHash("sha256").update(bytes).digest("hex"), ready.root], {
         cwd: root, encoding: "utf8", timeout: 120_000, windowsHide: true,
         env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1",
           PYTHONPATH: path.join(root, "ml/ai-painter/src") },
@@ -256,14 +338,14 @@ test("V25 base package is accepted by the Python qualifier without GPU", async (
   }
 })
 
-test("V25 Python worker checks a full single-use ticket chain without CUDA", async () => {
-  const ready = await preflight({ projectRoot: root })
-  const parent = path.join(root, ".runtime/ai-painter/stage4-mvp256-dry-v25-executions")
+test("V25 Python worker checks a full single-use ticket chain without CUDA", t => {
+  const ready = recoveryProject(t)
+  const parent = path.join(ready.root, ".runtime/ai-painter/stage4-mvp256-dry-v25-executions")
   fs.mkdirSync(parent, { recursive: true })
   const directory = fs.mkdtempSync(path.join(parent, "ticket-cpu-fixture-"))
   assert.ok(path.resolve(directory).startsWith(`${path.resolve(parent)}${path.sep}`))
   try {
-    const outputRoot = path.relative(root, directory).replaceAll("\\", "/")
+    const outputRoot = path.relative(ready.root, directory).replaceAll("\\", "/")
     const runId = "v25-cpu-ticket-fixture"
     const packageId = "v25-cpu-ticket-fixture-package"
     const save = (name, value) => {
@@ -276,7 +358,7 @@ test("V25 Python worker checks a full single-use ticket chain without CUDA", asy
       policyBinding: ready.policyBinding, runId, packageId, outputRoot,
       programBindings: ready.programBindings })
     const baseBinding = save("execution-package.json", base)
-    const trainIds = boundJson(root, ready.parent.frozenBindings.trainSplit).sampleIds
+    const trainIds = boundJson(ready.root, ready.parent.frozenBindings.trainSplit).sampleIds
     const state = { Model: "1".repeat(64), Critic: "2".repeat(64) }
     const gpu = {
       schemaVersion: "ai-painter-stage4-mvp256-dry-v25-zero-update-gpu-gate-v1",
@@ -323,9 +405,9 @@ test("V25 Python worker checks a full single-use ticket chain without CUDA", asy
       formalStage4QualificationAllowed: false,
       runtimePublicationAllowed: false,
     })
-    const code = "import sys,torch;sys.path.insert(0,'ml/ai-painter/scripts');import painter_stage4_v25_dry_single_world_checkpoint_worker as w;g=w.authenticate_training_gate({'path':sys.argv[1],'sha256':sys.argv[2]},check_process=False);assert g.run_id==sys.argv[3];assert not torch.cuda.is_initialized();print('v25_ticket_cpu_valid')"
+    const code = "import sys,torch;from pathlib import Path;sys.path.insert(0,'ml/ai-painter/scripts');import painter_stage4_v25_dry_single_world_checkpoint_worker as w;g=w.authenticate_training_gate({'path':sys.argv[1],'sha256':sys.argv[2]},root=Path(sys.argv[4]),check_process=False);assert g.run_id==sys.argv[3];assert not torch.cuda.is_initialized();print('v25_ticket_cpu_valid')"
     const result = spawnSync(path.join(root, "ml/ai-painter/.venv/Scripts/python.exe"),
-      ["-B", "-c", code, ticket.path, ticket.sha256, runId], {
+      ["-B", "-c", code, ticket.path, ticket.sha256, runId, ready.root], {
         cwd: root, encoding: "utf8", timeout: 120_000, windowsHide: true,
         env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1",
           PYTHONPATH: path.join(root, "ml/ai-painter/src") },
@@ -336,3 +418,60 @@ test("V25 Python worker checks a full single-use ticket chain without CUDA", asy
     fs.rmSync(directory, { recursive: true })
   }
 })
+
+for (const operation of ["writeFileSync", "fsyncSync"]) {
+  test("V25 heartbeat retains both " + operation + " and close failures", t => {
+    const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aip-v25-heartbeat-errors-"))
+    t.after(() => {
+      assert.equal(path.dirname(fixtureRoot), path.resolve(os.tmpdir()))
+      fs.rmSync(fixtureRoot, { recursive: true })
+    })
+    const directory = path.join(fixtureRoot, "run")
+    fs.mkdirSync(directory)
+    const target = path.join(directory, "heartbeat.json")
+    const identity = { runId: "fixture-run", processId: 123 }
+    const previous = JSON.stringify(identity)
+    fs.writeFileSync(target, previous)
+
+    let descriptor, staged, closeCalls = 0
+    const primary = Object.assign(new Error("heartbeat stage failed"), { code: "ENOSPC", syscall: operation })
+    const secondary = Object.assign(new Error("heartbeat close failed"), { code: "EIO", syscall: "close" })
+    const open = fs.openSync, perform = fs[operation], close = fs.closeSync
+    t.mock.method(fs, "openSync", function (file, flags, ...args) {
+      const fd = open.call(fs, file, flags, ...args)
+      if (flags === "wx" && typeof file === "string" && file.startsWith(target + ".staged-")) {
+        descriptor = fd
+        staged = file
+      }
+      return fd
+    })
+    t.mock.method(fs, operation, function (fd, ...args) {
+      if (fd === descriptor) throw primary
+      return perform.call(fs, fd, ...args)
+    })
+    t.mock.method(fs, "closeSync", function (fd) {
+      close.call(fs, fd)
+      if (fd === descriptor) {
+        closeCalls++
+        throw secondary
+      }
+    })
+    assert.throws(() => updateHeartbeat(fixtureRoot, "run", identity), error => {
+      assert.equal(error.cause, primary)
+      assert.deepEqual(error.errors, [primary, secondary])
+      const recorded = heartbeatFailureEvidence(error)
+      assert.equal(recorded.code, primary.code)
+      assert.equal(recorded.syscall, operation)
+      assert.equal(recorded.secondaryErrors.length, 1)
+      assert.equal(recorded.secondaryErrors[0].code, secondary.code)
+      assert.equal(recorded.secondaryErrors[0].syscall, "close")
+      return true
+    })
+    t.mock.restoreAll()
+    assert.equal(closeCalls, 1)
+    assert.equal(fs.readFileSync(target, "utf8"), previous)
+    const stagedBytes = fs.readFileSync(staged, "utf8")
+    if (operation === "writeFileSync") assert.equal(stagedBytes, "")
+    else assert.equal(JSON.parse(stagedBytes).runId, identity.runId)
+  })
+}

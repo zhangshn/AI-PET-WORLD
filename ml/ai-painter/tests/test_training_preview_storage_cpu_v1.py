@@ -33,11 +33,11 @@ class StorageCpuTests(unittest.TestCase):
         self.mapping = storage.files.RuntimeMap.current(self.root)
         self.run_id, self.package_id = "synthetic-preview-run", "synthetic-preview-package"
         version = getattr(self, "preview_policy_version", 2)
-        paths = {2: storage.POLICY_PATH, 3: storage.POLICY_V3_PATH, 4: storage.POLICY_V4_PATH, 5: storage.POLICY_V5_PATH}
+        paths = {2: storage.POLICY_PATH, 4: storage.POLICY_V4_PATH, 5: storage.POLICY_V5_PATH}
         self.policy_path = paths[version]
-        self.capability = "synthetic-capability" if version == 2 else storage.JOINT_CAPABILITY if version >= 4 else storage.FINAL_RGB_CAPABILITY
+        self.capability = "synthetic-capability" if version == 2 else storage.JOINT_CAPABILITY
         self.model_capability = "synthetic-model" if version == 2 else storage.FINAL_RGB_MODEL_CAPABILITY
-        self.run = (storage.RUN_PREFIX if version == 2 else storage.JOINT_RUN_PREFIX if version >= 4 else storage.FINAL_RGB_RUN_PREFIX) + self.run_id
+        self.run = (storage.RUN_PREFIX if version == 2 else storage.JOINT_RUN_PREFIX) + self.run_id
         self.policy_programs = {
             "component": self.put(storage.COMPONENT_PATH, Path(memory.__file__).read_bytes()),
             "storage": self.put(storage.STORAGE_PATH, Path(storage.__file__).read_bytes()),
@@ -434,24 +434,10 @@ class StorageCpuTests(unittest.TestCase):
         self.assertFalse((sink.directory / "manifest.json").exists())
         self.assertLessEqual(sink.measured_bytes()[0] + memory.TERMINAL_RESERVED_BYTES, sink.maximum)
 
-    def test_v3_exact_policy_root_and_real_candidate_identity(self):
-        case = StorageCpuTests("test_normal_record_progress_entry_and_once_terminal_manifest")
-        case.preview_policy_version = 3
-        case.setUp()
-        try:
-            sink = case.sink()
-            entry = case.capture(sink)
-            self.assertIsNotNone(entry)
-            record = case.read(entry["record"])
-            self.assertEqual(record["capabilityVersion"], storage.FINAL_RGB_CAPABILITY)
-            self.assertTrue(entry["image"]["path"].startswith(storage.FINAL_RGB_RUN_PREFIX))
-            self.assertEqual(record["policy"]["path"], storage.POLICY_V3_PATH)
-            case.plan["capabilityVersion"] = "synthetic-capability"
-            case.rebind()
-            with self.assertRaisesRegex(ValueError, "v3 exact final RGB"):
-                case.sink()
-        finally:
-            case.doCleanups()
+    def test_retired_preview_policy_is_rejected(self):
+        self.policy_binding = self.put("data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v3.json", self.policy)
+        with self.assertRaises(ValueError):
+            self.sink()
 
     def test_v5_joint_260_and_261_rejection_preserve_record_and_budget_abi(self):
         for count in (260, 261):
@@ -477,7 +463,7 @@ class StorageCpuTests(unittest.TestCase):
                 case.doCleanups()
 
     def test_old_preview_versions_still_reject_257(self):
-        for version in (2, 3, 4):
+        for version in (2, 4):
             case = StorageCpuTests("test_normal_record_progress_entry_and_once_terminal_manifest")
             case.preview_policy_version = version
             case.source_binding_count = 257
@@ -510,19 +496,19 @@ class StorageCpuTests(unittest.TestCase):
         finally:
             case.doCleanups()
 
-    def test_v3_cannot_cross_into_old_run_root_or_use_v2_schema(self):
+    def test_joint_preview_cannot_cross_into_other_run_root_or_use_v2_schema(self):
         case = StorageCpuTests("test_normal_record_progress_entry_and_once_terminal_manifest")
-        case.preview_policy_version = 3
+        case.preview_policy_version = 4
         case.setUp()
         try:
             case.policy["schemaVersion"] = storage.POLICY_SCHEMA
-            case.policy_binding = case.put(storage.POLICY_V3_PATH, case.policy)
+            case.policy_binding = case.put(storage.POLICY_V4_PATH, case.policy)
             case.plan["trainingPreviewPolicy"] = case.plan["configuration"]["trainingPreviewPolicy"] = case.policy_binding
             case.rebind()
             with self.assertRaisesRegex(ValueError, "schema"):
                 case.sink()
-            case.policy["schemaVersion"] = "ai-painter-training-preview-observation-policy-v3"
-            case.policy_binding = case.put(storage.POLICY_V3_PATH, case.policy)
+            case.policy["schemaVersion"] = "ai-painter-training-preview-observation-policy-v4"
+            case.policy_binding = case.put(storage.POLICY_V4_PATH, case.policy)
             case.plan["trainingPreviewPolicy"] = case.plan["configuration"]["trainingPreviewPolicy"] = case.policy_binding
             case.plan["outputRoot"] = storage.RUN_PREFIX + case.run_id
             case.rebind()

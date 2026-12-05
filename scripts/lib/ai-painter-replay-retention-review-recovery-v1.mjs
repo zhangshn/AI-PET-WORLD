@@ -3,13 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {spawn,spawnSync} from 'node:child_process'
-import sharp from 'sharp'
-import {readCurrentExecutionRegistry,advanceCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs'
-import {auditAiAssistedConditionAlignment} from './ai-assisted-condition-alignment.mjs'
-import {auditMvp256DetailSufficiency} from './ai-painter-mvp-detail-sufficiency-v1.mjs'
-import {auditProfessionalAestheticFromFrozenContract} from './ai-painter-stage4-v2-machine-review-execution-v1.mjs'
-import {REPLAY_REVIEW_POLICY,REPLAY_REVIEW_POLICY_SHA,MAX_REVIEW_JSON_BYTES,TARGET,validateReviewPolicy,validateReviewSource,selectCurrentSource,createReviewOutput,expandInferenceManifest,reviewRowShard,classifyReplayRetention} from './ai-painter-replay-retention-review-v1.mjs'
+import {spawnSync} from 'node:child_process'
+import {readCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs'
+import {REPLAY_REVIEW_POLICY,REPLAY_REVIEW_POLICY_SHA,MAX_REVIEW_JSON_BYTES,TARGET,validateReviewPolicy,validateReviewSource,selectCurrentSource,startReplayReviewWorker,observeReplayReviewWorker,saveReviewWorkerStreams,createReviewOutput,createReplayReviewCommit,throwReplayReviewFailure,expandInferenceManifest,auditReplayComparisonRows,reviewRowShard,classifyReplayRetention} from './ai-painter-replay-retention-review-v1.mjs'
 
 export const RECOVERY_POLICY='data/ai-painter/system-governance/ai-painter-replay-retention-review-recovery-policy-v1.json'
 export const REPLAY_REVIEW_WORKER='ml/ai-painter/scripts/painter_replay_retention_review_recovery_v1.py'
@@ -98,51 +94,33 @@ async function runRecoveryReview({projectRoot=process.cwd(),sourceTerminal:expli
  let registered=false,child=null,childClosed=false,timer=null,heartbeatError=null,heartbeatBusy=false,cleanupPromise=null
  const requestStop=error=>{heartbeatError??=error;if(child&&!childClosed&&!cleanupPromise)cleanupPromise=stopReviewWorker(child,{closed:childClosed}).catch(e=>{heartbeatError.cleanupError=String(e.stack??e)})}
  const heartbeat=()=>put(outputRoot+'/heartbeat.json',{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'reviewing',heartbeatAtUtc:new Date().toISOString(),ttlSeconds:120},fs.existsSync(absolute(outputRoot+'/heartbeat.json')))
- const commit=async(evidence,state,activity,active=null)=>{const current=await readCurrentExecutionRegistry(root);assert(current.ok);assert(registered?current.registry.runId===reviewId:current.registrySha256===previous.registrySha256,'registry changed');const capsule=put(outputRoot+(active?'/active-capsule.json':'/terminal-capsule-'+evidence.sha256.slice(0,12)+'.json'),{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:reviewId,integrity:{status:'verified'},evidence:[packageBinding,evidence].map(b=>({...b,kind:'replay_retention_review',sha256Verified:true}))});const changed=await advanceCurrentExecutionRegistry({projectRoot:root,...identity,taskId:reviewId,taskKind:'readonly_post_training_visual_review',taskGoal:'56-image relative retention and unchanged absolute audits; no training or qualification',queueStatus:active?'running':state==='failed_closed'?'failed_closed':'completed',nextMachineAction:null,lifecycleStage:'isolated_implementation',executionState:state,activity,taskCapsulePath:capsule.path,terminalEvidencePath:evidence.path,activeExecution:active,expectedPreviousRegistryRevision:current.registry.registryRevision,expectedPreviousRegistrySha256:current.registrySha256});assert(changed.ok,changed.errorCode);return changed}
+ const commit=createReplayReviewCommit({root,identity,previous,outputRoot,packageBinding,put})
  try{
   heartbeat();budget()
   const ready=put(outputRoot+'/ready.json',{executionState:'completed',status:'replay_review_recovery_inputs_verified',recovery:recoveryBinding,sourceTerminal,recordedAtUtc:new Date().toISOString(),...flags})
   const active={schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'reviewing',programLineage:{controller:bind(SELF),worker:bind(REPLAY_REVIEW_WORKER)},lock,heartbeat:{path:outputRoot+'/heartbeat.json',ttlSeconds:120}}
   const activeCommit=await commit(ready,'reviewing','replay_retention_review_running',active);registered=true
   timer=setInterval(()=>{if(heartbeatBusy)return;heartbeatBusy=true;try{heartbeat();budget()}catch(error){requestStop(error)}finally{heartbeatBusy=false}},5000)
-  let stdout='',stderr=''
-  const exitCode=await new Promise((resolve,reject)=>{
-   child=spawn(path.join(root,'ml/ai-painter/.venv/Scripts/python.exe'),['-B',absolute(REPLAY_REVIEW_WORKER),packageBinding.path,packageBinding.sha256],{cwd:root,windowsHide:true,env:{...process.env,CUDA_VISIBLE_DEVICES:'-1',OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',PYTHONIOENCODING:'utf-8',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']})
-   assert(Number.isInteger(child.pid));put(outputRoot+'/worker-lease.json',{reviewId,controllerPid:process.pid,launcherPid:child.pid,controllerStartIdentity:identity.processStartIdentity,registryRevision:activeCommit.registry.registryRevision})
-   const stream=(which,b)=>{if(which==='out')stdout+=b.toString();else stderr+=b.toString();if(Buffer.byteLength(stdout)+Buffer.byteLength(stderr)>policy.resources.maximumStreamMiB*1024**2)requestStop(new Error('review stream limit'))}
-   child.stdout.on('data',b=>stream('out',b));child.stderr.on('data',b=>stream('err',b));child.once('error',reject);child.once('close',code=>{childClosed=true;resolve(code)})
+  child = startReplayReviewWorker(root, absolute(REPLAY_REVIEW_WORKER), packageBinding)
+  const streams = await observeReplayReviewWorker(child, {
+    maximumBytes: policy.resources.maximumStreamMiB * 1024 ** 2,
+    recordLease: launcherPid => put(outputRoot+'/worker-lease.json', {reviewId,controllerPid:process.pid,launcherPid,controllerStartIdentity:identity.processStartIdentity,registryRevision:activeCommit.registry.registryRevision}),
+    requestStop,
+    onClose: () => { childClosed = true },
   })
   if(cleanupPromise)await cleanupPromise
-  put(outputRoot+'/worker-streams.json',{exitCode,stdout,stderr});assert.ifError(heartbeatError);assert.equal(exitCode,0,'review inference failed');budget()
-  const inferenceBinding=JSON.parse(stdout.trim());assert.equal(inferenceBinding.path,outputRoot+'/inference.json');const inference=readNew(inferenceBinding)
+  saveReviewWorkerStreams(streams,{put,outputRoot,budget});assert.ifError(heartbeatError);assert.equal(streams.exitCode,0,'review inference failed');budget()
+  const inferenceBinding=JSON.parse(streams.stdout.trim());assert.equal(inferenceBinding.path,outputRoot+'/inference.json');const inference=readNew(inferenceBinding)
   assert.deepEqual(inference.executionPackage,packageBinding);assert.equal(inference.reviewId,reviewId);assert.deepEqual(inference.actualCalls,{generatorForwards:56,criticForwards:0,optimizerAttempts:0,autogradAttempts:0,cudaAttempts:0});assert.deepEqual(inference.stateBefore,inference.stateAfter);assert.equal(inference.gpuInitialized,false);assert.equal(inference.final149CrossDeviceComparison?.scope,'cross_device_observation_not_same_device_reload_gate');assert.equal(inference.historicalPixelReproductions.length,20)
   assert.equal(inference.optimizerUpdates,0);assert.deepEqual(inference.sourceCheckpoint,checkpoint);assert.deepEqual(inference.recovery,recoveryBinding);assert(inference.dynamicReadAudit&&inference.dynamicReadAudit.overflow===false)
   assert.deepEqual(inference.trainingNamedStateBefore,result.finalStateHashes);assert.deepEqual(inference.trainingNamedStateAfter,result.finalStateHashes)
   assert.deepEqual(inference.parentStateVerification.named091,result.parentStateHashes);assert.equal(inference.parentStateVerification.generatorForwards,0)
   for(const arm of ['parent','A'])assert.equal(new Set(inference.historicalPixelReproductions.filter(r=>r.arm===arm).map(r=>r.sampleId)).size,10)
   const expanded=expandInferenceManifest(inference,{pkg:{...payload,reviewId,outputRoot},packageBinding,read:readNew})
-  assert.deepEqual(expanded.observations.map(r=>r.sampleId),[...train,...validation]);sharp.concurrency(2)
-  const rows=[];let imageAudits=0
-  const audit=async(observation,prediction,prefix)=>{
-   budget();heartbeat();const id=observation.identity
-   for(const b of [prediction,id.image,id.conditionPack,...id.channels])verify({path:b.path,sha256:b.sha256})
-   const projection=put(outputRoot+'/'+prefix+'-projection.png',await sharp(absolute(prediction.path)).resize(1024,768,{kernel:'nearest'}).png().toBuffer())
-   const detail=await auditMvp256DetailSufficiency({candidatePath:absolute(prediction.path),referencePath:absolute(id.image.path),contract:detailContract})
-   const aesthetic=await auditProfessionalAestheticFromFrozenContract({imagePath:absolute(prediction.path),thresholdContract:thresholds,styleFingerprintPath:absolute(thresholds.styleFingerprint.path),expectedStyleFingerprintSha256:thresholds.styleFingerprint.sha256})
-   const alignment=await auditAiAssistedConditionAlignment({record:{recordId:reviewId+'-'+prefix,conditionBinding:{conditionPackPath:id.conditionPack.path,worldId:id.worldId,tick:id.tick},classification:{monsoonSeason:observation.monsoonSeason,regionalLandscapeType:null}},imagePath:projection.path,referenceImagePath:id.image.path})
-   const issueCodes=[...new Set([...detail.issueCodes,...aesthetic.issues.map(i=>i.code),...alignment.issues.map(i=>i.code)])]
-   const passed=detail.passed&&aesthetic.passed&&alignment.passed;assert.equal(passed,issueCodes.length===0);imageAudits++;assert(imageAudits<=112)
-   const evidence=put(outputRoot+'/'+prefix+'-audit.json',{sampleId:observation.sampleId,split:observation.split,prediction,reference:id.image,condition:id.conditionPack,projection,nativePredictionDimensions:observation.nativePredictionDimensions,referenceNativeDimensions:observation.referenceNativeDimensions,projectionDimensions:{width:1024,height:768,kernel:'nearest'},projectionIsModelOutput:false,detail,aesthetic,alignment,...flags})
-   return {passed,issueCodes,evidence}
-  }
-  for(let n=0;n<56;n++){
-   const observation=expanded.observations[n],parentRow=parentRows[n],aRow=single.rows[n]
-   assert.deepEqual(observation.identity,parentRow.identity);assert.deepEqual(aRow.identity,parentRow.identity)
-   verify(aRow.afterPrediction)
-   assert.equal(observation.split,n<48?'train':'validation')
-   const parentAbsolute=await audit(observation,parentRow.prediction,'parent-'+n),candidateAbsolute=await audit(observation,observation.prediction,'candidate-'+n)
-   rows.push({...observation,parentMetrics:parentRow.metrics,aMetrics:aRow.afterMetrics,parentPrediction:parentRow.prediction,aPrediction:aRow.afterPrediction,parentAbsolute,candidateAbsolute})
-  }
+  const {rows,imageAudits} = await auditReplayComparisonRows({
+    observations: expanded.observations, parentRows, singleRows: single.rows, train, validation, reviewId,
+    outputRoot, verify, absolute, put, budget, heartbeat, detailContract, thresholds,
+  });
   const decision=classifyReplayRetention(rows,policy)
   const aComparison=classifyReplayRetention(rows.map(r=>({...r,metrics:r.aMetrics,parentAbsolute:null,candidateAbsolute:null})),policy)
   const candidateToA=classifyReplayRetention(rows.map(r=>({...r,parentMetrics:r.aMetrics,parentAbsolute:null,candidateAbsolute:null})),policy)
@@ -160,7 +138,7 @@ async function runRecoveryReview({projectRoot=process.cwd(),sourceTerminal:expli
   if(timer)clearInterval(timer);timer=null;let cleanupError=null
   try{if(cleanupPromise)await cleanupPromise;else await stopReviewWorker(child,{closed:childClosed})}catch(e){cleanupError=String(e.stack??e)}
   const failure=put(outputRoot+'/failure.json',{schemaVersion:'ai-painter-replay-retention-review-terminal-v1',status:'replay_retention_review_execution_failed',executionState:'failed_closed',runId:reviewId,packageId:reviewId,executionPackage:packageBinding,sourceRunId:terminal.runId,sourceTerminal,recovery:recoveryBinding,visualOutcome:'unknown',relativeOutcome:'unknown',recordedAtUtc:new Date().toISOString(),error:String(error.stack??error),heartbeatPublication:error.heartbeatPublication??heartbeatError?.heartbeatPublication??null,cleanupError,...flags})
-  if(registered)await commit(failure,'failed_closed','replay_retention_review_execution_failed');error.reviewFailureEvidence=failure;throw error
+  return throwReplayReviewFailure(error, failure, registered ? commit : null)
  }finally{if(timer)clearInterval(timer)}
 }
 

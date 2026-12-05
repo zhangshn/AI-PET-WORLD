@@ -1,7 +1,7 @@
+import { readStage4TrainingResources } from "./lib/training-hardware-snapshot.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs"
@@ -768,18 +768,7 @@ async function reviewPreviews() {
 }
 
 function resourceSnapshot(requireIdle = true) {
-  const gpu = spawnSync("nvidia-smi", ["--query-gpu=name,utilization.gpu,memory.used,memory.free", "--format=csv,noheader,nounits"], { encoding: "utf8", windowsHide: true })
-  const parts = gpu.stdout.trim().split(",").map((value) => value.trim())
-  const disk = fs.statfsSync(ROOT); const freeDisk = Number(disk.bavail) * Number(disk.bsize)
-  const processCheck = spawnSync("nvidia-smi", ["--query-compute-apps=pid,process_name", "--format=csv,noheader,nounits"], { encoding: "utf8", windowsHide: true })
-  const python = processCheck.stdout.split(/\r?\n/).filter((row) => /python/i.test(row))
-  const blockers = []
-  if (gpu.status !== 0) blockers.push("cuda_unavailable")
-  if (requireIdle && Number(parts[1]) > 10) blockers.push("gpu_not_idle")
-  if (requireIdle && python.length) blockers.push("python_gpu_process_active")
-  if (Number(parts[3]) < 4096 && requireIdle) blockers.push("gpu_memory_insufficient")
-  if (freeDisk < 4 * 1024 ** 3) blockers.push("disk_insufficient")
-  return { schemaVersion: `${PROFILE.schemaStem}-resource-snapshot-v1`, passed: blockers.length === 0, blockers, cpuLogicalProcessors: os.cpus().length, memoryFreeBytes: os.freemem(), diskFreeBytes: freeDisk, gpu: { name: parts[0], utilizationPercent: Number(parts[1]), memoryUsedMiB: Number(parts[2]), memoryFreeMiB: Number(parts[3]), pythonComputeProcesses: python }, recordedAtUtc: new Date().toISOString() }
+  return readStage4TrainingResources(ROOT, `${PROFILE.schemaStem}-resource-snapshot-v1`, { requireIdle })
 }
 
 function closeFailure(code, detail) {

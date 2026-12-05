@@ -1,3 +1,4 @@
+import { NATURAL_WORLD_PRODUCER_FILES } from "./natural-world-producer-files.mjs"
 import { createHash } from 'node:crypto'
 
 export const BASELINE_PRODUCER = 'natural-world-baseline-program-v1'
@@ -13,24 +14,32 @@ export const BASELINE_CONTRACT = Object.freeze({
   path: 'data/ai-painter/system-governance/ai-painter-natural-world-bootstrap-contract-v2.json',
   sha256: 'ec419bcd0adf167fdfed2004a44a6d6ae300e18829e547423708b12681887206',
 })
-export const BASELINE_CODE_FILES = Object.freeze([
+// Transaction 157 predates the separate file I/O module. Keep the published
+// producer order for both generations so each release verifies its own bytes.
+const baselinePrograms = [
   'scripts/run-natural-world-baseline.mjs', 'scripts/lib/natural-world-baseline.mjs',
   'scripts/lib/natural-world-baseline-proof.mjs', 'scripts/lib/natural-world-baseline-ts-loader.mjs',
   'src/world/runtime/natural-world-bootstrap.ts', 'src/world/runtime/world-runtime-schema.ts',
-  'src/world/runtime/world-runtime-record-validation.ts', 'src/world/runtime/world-runtime-store-adapter.ts',
-  'src/world/runtime/world-runtime-store.ts', 'src/world/runtime/world-runtime-production-store.ts', 'src/world/runtime/world-runtime-file-io.ts',
-  'src/world/runtime/runtime-path-security.ts',
-])
-export const BASELINE_SOURCE_PRODUCERS = Object.freeze([
+]
+const sourcePrograms = [
   'scripts/build-earth-geospatial-complete-map-conditions.mjs', 'scripts/lib/real-earth-region-governance.mjs',
   'scripts/build-current-world-visual-fact-manifest.mjs', 'scripts/build-current-world-visual-generation-task-package.mjs',
   'scripts/compile-current-world-visual-conditions.mjs', 'src/world/runtime/natural-world-bootstrap.ts',
   'scripts/lib/anonymous-route-naturalness.mjs', 'scripts/lib/anonymous-water-naturalness.mjs',
   'scripts/lib/measurement-driven-anonymous-topology.mjs', 'scripts/lib/measurement-derived-coarse-hydrology.mjs',
-  'scripts/lib/world-visual-dictionary-contract.mjs', 'src/world/runtime/world-runtime-record-validation.ts',
-  'src/world/runtime/world-runtime-store-adapter.ts', 'src/world/runtime/world-runtime-store.ts',
-  'src/world/runtime/world-runtime-production-store.ts', 'src/world/runtime/world-runtime-file-io.ts', 'src/world/runtime/runtime-path-security.ts',
-])
+  'scripts/lib/world-visual-dictionary-contract.mjs',
+]
+const storePrograms = [
+  'src/world/runtime/world-runtime-record-validation.ts', 'src/world/runtime/world-runtime-store-adapter.ts',
+  'src/world/runtime/world-runtime-store.ts', 'src/world/runtime/world-runtime-production-store.ts',
+]
+const pathGuard = 'src/world/runtime/runtime-path-security.ts'
+const fileIo = 'src/world/runtime/world-runtime-file-io.ts'
+export const TRANSACTION_157_CODE_FILES = Object.freeze([...baselinePrograms, ...storePrograms, pathGuard])
+export const TRANSACTION_157_PRODUCERS = Object.freeze([...sourcePrograms, ...storePrograms, pathGuard])
+export const TRANSACTION_157_GENERATION_SHA = 'd1031ad4b310e38b276b10e5f4b942085bf7f802f49fb3f45737738eaea3ee24'
+export const BASELINE_CODE_FILES = Object.freeze([...baselinePrograms, ...storePrograms, fileIo, pathGuard])
+export const BASELINE_SOURCE_PRODUCERS = NATURAL_WORLD_PRODUCER_FILES
 const ID_KEYS = Object.keys(BASELINE_IDENTITY)
 const HASH = /^[a-f0-9]{64}$/
 const RUN = /^baseline-[a-f0-9]{32}$/
@@ -273,13 +282,17 @@ function verifyEvidence({ selection, read }, context) {
       bytes.readUInt32BE(16) === 1024 && bytes.readUInt32BE(20) === 768, 'channel_png_header')
     storedRole('condition_channel_' + c.id, ref)
   }
+  const generation157 = context.identityScope === 'local_mvp_delivery_namespace' &&
+    selection.proofRef.sha256 === TRANSACTION_157_GENERATION_SHA
+  const requiredPrograms = generation157 ? TRANSACTION_157_CODE_FILES : BASELINE_CODE_FILES
+  const requiredProducers = generation157 ? TRANSACTION_157_PRODUCERS : BASELINE_SOURCE_PRODUCERS
   const codeMap = new Map(p.codeBindings.map(x => [x.path, x]))
-  baselineNeed(codeMap.size === p.codeBindings.length && codeMap.size <= 128 && BASELINE_CODE_FILES.every(f => codeMap.has(f)), 'code_bindings')
+  baselineNeed(codeMap.size === p.codeBindings.length && codeMap.size <= 128 && requiredPrograms.every(f => codeMap.has(f)), 'code_bindings')
   for (const ref of codeMap.values()) { baselineNeed(/^(?:src\/|scripts\/)/.test(ref.path), 'code_location'); bound(ref) }
-  baselineNeed(Array.isArray(release.producerBindings) && release.producerBindings.length === BASELINE_SOURCE_PRODUCERS.length, 'producer_set')
-  for (let i = 0; i < BASELINE_SOURCE_PRODUCERS.length; i++) {
+  baselineNeed(Array.isArray(release.producerBindings) && release.producerBindings.length === requiredProducers.length, 'producer_set')
+  for (let i = 0; i < requiredProducers.length; i++) {
     const ref = release.producerBindings[i]
-    baselineNeed(ref.path === BASELINE_SOURCE_PRODUCERS[i] && codeMap.get(ref.path)?.sha256 === ref.sha256, 'producer_binding')
+    baselineNeed(ref.path === requiredProducers[i] && codeMap.get(ref.path)?.sha256 === ref.sha256, 'producer_binding')
   }
   const counts = { terrainRegionCount: record.worldFacts.payload.terrainRegions.length, objectCount: record.worldFacts.payload.objectFootprints.length,
     walkableRegionCount: record.worldFacts.payload.walkableRegions.length, collisionRegionCount: record.worldFacts.payload.collisionRegions.length, conditionChannelCount: 23 }

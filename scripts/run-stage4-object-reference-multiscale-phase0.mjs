@@ -1,3 +1,4 @@
+import { createImmutableJsonWriter } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -96,12 +97,7 @@ const runPython = (args, cpuOnly = false) => spawnSync(PYTHON, ["-B", ...args], 
     ...(cpuOnly ? { CUDA_VISIBLE_DEVICES: "" } : { CUBLAS_WORKSPACE_CONFIG: ":4096:8" }),
   },
 })
-const writeExclusive = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  assert.equal(fs.existsSync(file), false, `immutable_file_exists:${relative(file)}`)
-  const handle = fs.openSync(file, "wx")
-  try { fs.writeFileSync(handle, `${JSON.stringify(value, null, 2)}\n`, "utf8"); fs.fsyncSync(handle) } finally { fs.closeSync(handle) }
-}
+const writeExclusive = createImmutableJsonWriter({ describeExisting: relative })
 
 function validateImplementation(authorization, consumption) {
   assert.equal(authorization.schemaVersion, "ai-painter-owner-stage4-object-reference-multiscale-phase0-execution-entry-implementation-v1")

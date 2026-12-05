@@ -1,22 +1,6 @@
+import { makeThreeComponentSmokeFailureFixture as fixture } from "./tests/helpers/three-component-smoke-failure-fixture.mjs"
 import {readRetiredSource} from './lib/ai-painter-retired-source.mjs';
 import { adjudicateThreeComponentSmokeFailure } from "./lib/ai-painter-stage4-three-component-smoke-failure-boundary-adjudication.mjs";
-
-function manifest(roleId, outputHash, predecessor = null) {
-  return {
-    status: "component_smoke_training_completed", roleId, epochCount: 30,
-    metrics: Array.from({ length: 30 }, (_, index) => ({ trainingCompositeLoss: 10 - index / 10 })),
-    modelStateHashes: { weightsChanged: true }, outputIdentity: { sha256: outputHash }, predecessorConsumption: predecessor,
-  };
-}
-function review() {
-  return { reviews: [1, 5, 10, 20, 30].map((epoch) => ({ epoch, professionalAesthetic: { passed: true }, conditionAlignment: { passed: false }, issueCodes: ["condition_terrain_water_spatial_distribution_mismatch", "condition_terrain_path_ground_coverage_mismatch", ...["footprints", "tree", "rock", "vegetation"].map((name) => `condition_object_${name}_reference_semantic_mismatch`)] })) };
-}
-function fixture() {
-  const terrain = manifest("terrain_route_hydrology_spatial_realization", "terrain");
-  const object = manifest("per_class_object_semantic_realization", "object", { roleId: terrain.roleId, outputIdentitySha256: "terrain" });
-  const final = manifest("global_visual_harmonization_and_native_complete_rgb_decode", "final", { roleId: object.roleId, outputIdentitySha256: "object" });
-  return { manifests: [terrain, object, final], review: review() };
-}
 
 const runnerSource = readRetiredSource(process.cwd(), "scripts/run-stage4-three-component-smoke-failure-boundary-adjudication-v2.mjs").bytes.toString("utf8");
 const positive = [

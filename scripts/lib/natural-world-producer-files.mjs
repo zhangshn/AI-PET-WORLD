@@ -1,0 +1,18 @@
+export const NATURAL_WORLD_PRODUCER_FILES = Object.freeze([
+  "scripts/lib/natural-world-geospatial-generator.mjs",
+  "scripts/lib/natural-world-geometry.mjs",
+  "scripts/lib/natural-world-producer-files.mjs",
+  "scripts/lib/natural-world-hydrology.mjs",
+  "scripts/lib/natural-world-composition.mjs",
+  "scripts/lib/natural-world-visual-manifest.mjs",
+  "scripts/lib/natural-world-visual-task.mjs",
+  "scripts/lib/natural-world-condition-compiler.mjs",
+  "scripts/lib/real-earth-region-governance.mjs",
+  "scripts/build-current-world-visual-fact-manifest.mjs", "scripts/build-current-world-visual-generation-task-package.mjs",
+  "scripts/compile-current-world-visual-conditions.mjs", "src/world/runtime/natural-world-bootstrap.ts",
+  "scripts/lib/anonymous-route-naturalness.mjs", "scripts/lib/anonymous-water-naturalness.mjs",
+  "scripts/lib/measurement-driven-anonymous-topology.mjs", "scripts/lib/measurement-derived-coarse-hydrology.mjs",
+  "scripts/lib/world-visual-dictionary-contract.mjs",
+  "src/world/runtime/world-runtime-record-validation.ts", "src/world/runtime/world-runtime-store-adapter.ts",
+  "src/world/runtime/world-runtime-store.ts", "src/world/runtime/world-runtime-production-store.ts", "src/world/runtime/world-runtime-file-io.ts", "src/world/runtime/runtime-path-security.ts",
+]);

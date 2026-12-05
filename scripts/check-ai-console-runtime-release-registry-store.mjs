@@ -59,7 +59,6 @@ let actualActivationCount = null
 let actualCandidateCount = null
 let actualPublicationCount = null
 let actualRegistryRevision = null
-if (runtimeModule && !existsSync(storePath)) runtimeModule.initializeAiConsoleRuntimeReleaseRegistryStore()
 if (!existsSync(storePath)) failures.push("runtime_release_registry_not_initialized")
 else {
   const database = new DatabaseSync(storePath, { open: true, readOnly: true })

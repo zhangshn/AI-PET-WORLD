@@ -6,6 +6,9 @@ import {BASELINE_IDENTITY,baselineDigest,baselineJson,baselineSha256} from './na
 import {createEvolutionInputReader} from './natural-world-evolution-input.mjs'
 import {verifyWeatherDatasetRelease} from './world-weather-dataset-release.mjs'
 import {verifyWeatherRegression} from './world-weather-regression.mjs'
+import {coldRunsRoot} from './ai-pet-world-storage.mjs'
+import {readDescriptorSha256,sameFileRevision} from './streamed-file-sha256.mjs'
+import {withReadHandle} from '../../src/server/read-handle.mjs'
 
 export const SCHEDULED_WEATHER_DOMAIN_POLICY_PATH='data/ai-painter/system-governance/mvp-natural-world-weather-policy-v5.json'
 export const SCHEDULED_WEATHER_DOMAIN_BINDING_ROLES=Object.freeze(['datasetRelease','modelArtifact','reviewContract','runtimeInterfaceContract','conditionContract'])
@@ -39,7 +42,21 @@ function normalizePolicy(p,b){
   }
   return normalized
 }
-function compareContracts(r,t,formal,policy){
+function verifyArchivedBuilder(binding){
+  assert.equal(binding.path,'scripts/lib/ai-painter-owned-worker-native-v1.mjs')
+  assert.equal(binding.bytes,4205)
+  assert.match(binding.sha256,/^[a-f0-9]{64}$/u)
+  const file=path.join(coldRunsRoot,version,'historical-sources',binding.sha256+'.bin')
+  assert.equal(fs.realpathSync(file),file)
+  withReadHandle(file,fd=>{
+    const stat=fs.fstatSync(fd,{bigint:true})
+    assert(stat.isFile()&&stat.nlink===1n&&stat.size===BigInt(binding.bytes))
+    assert.equal(readDescriptorSha256(fd,stat.size,()=>new Error('incomplete archived weather source')),binding.sha256)
+    assert(sameFileRevision(stat,fs.lstatSync(file,{bigint:true}))&&fs.realpathSync(file)===file)
+  })
+}
+
+function compareContracts(r,t,formal,policy,historicalDisplay){
   assert.equal(t.qualification.budget.path,q+'/budget.json');assert.equal(t.qualification.policy.path,q+'/policy.json')
   const small=r.get(t.qualification.budget),isolatedPolicy=r.get(t.qualification.policy)
   assert.deepEqual(formal,{...small,policyPath:policyRef.path,maximumNewSteps:27,maximumBatchIssues:14,
@@ -57,7 +74,9 @@ function compareContracts(r,t,formal,policy){
   assert.deepEqual(formal.workerLimits,original.resources);assert.deepEqual(formal.clock,original.timePolicy)
   assert.deepEqual(formal.model,original.checkpoint);assert.deepEqual(formal.interpreter,original.interpreter)
   assert.equal(formal.workerLimits.gpu,false);assert.equal(formal.workerLimits.trainingUpdates,0)
-  for(const role of ['supervisor','nativeOwner','nativeBuilder','worker'])r.bytes(original[role])
+  for(const role of ['supervisor','nativeOwner','worker'])r.bytes(original[role])
+  if(historicalDisplay)verifyArchivedBuilder(original.nativeBuilder)
+  else r.bytes(original.nativeBuilder)
   assert.deepEqual(policy.inputSchemaRef,ref(formal.historyReader));assert.equal(policy.scopeId,'world_evolution')
   r.bytes(formal.qualification);return original
 }
@@ -172,8 +191,16 @@ function verifyStep(r,cfg,t,original,stages,slot,step,inputRows,file,event,batch
 }
 
 export function verifyScheduledWeatherReleaseDomain(root=process.cwd()){
+  return verifyDomain(root,false)
+}
+
+export function verifyArchivedScheduledWeatherDomain(root){
+  return verifyDomain(root,true)
+}
+
+function verifyDomain(root,historicalDisplay){
   const r=reader(root),policy=r.get(policyRef),cfg=r.get(budgetRef),t=r.get(trialRef),anchor=r.get(originRef)
-  const original=compareContracts(r,t,cfg,policy),stages=verifyServers(r,t,cfg),{slots,batches,ledger}=verifyLedger(root,r,t)
+  const original=compareContracts(r,t,cfg,policy,historicalDisplay),stages=verifyServers(r,t,cfg),{slots,batches,ledger}=verifyLedger(root,r,t)
   const initial=r.json(q+'/initial-input.json');assert.deepEqual({...initial,scope:'production'},anchor)
   assert.deepEqual(t.formalWorld,anchor.before);assert.deepEqual(anchor.identity,BASELINE_IDENTITY)
   assert.deepEqual(cfg.origin,{tick:3,stateVersion:4,eventCursor:4,fileSha256:anchor.before.fileSha256,...anchor.head,historyValueSha256:anchor.historyValueSha256})

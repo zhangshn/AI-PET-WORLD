@@ -8,6 +8,7 @@ import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
   projectLogicalPath,
+  readBoundProjectJson,
   readJsonObject,
   resolveProjectPath,
   sha256File,
@@ -159,10 +160,9 @@ export function smokePackageDirectory(packageId) {
 
 export function readSmokePayload(projectRoot, packageId) {
   const relative = `${smokePackageDirectory(packageId)}/package-payload.json`;
-  const absolute = resolveProjectPath(projectRoot, relative, { mustExist: true, kind: "file" });
-  const value = readJsonObject(absolute);
+  const { value, binding } = readBoundProjectJson(projectRoot, relative);
   validateStage4V2SmokePackagePayload(value, { projectRoot, verifyEvidence: true });
-  return Object.freeze({ value, binding: bindAbsolute(projectRoot, absolute) });
+  return Object.freeze({ value, binding });
 }
 
 export function bindAbsolute(projectRoot, absolutePath) {
@@ -175,8 +175,7 @@ export function bindAbsolute(projectRoot, absolutePath) {
 
 export function readBoundJson(projectRoot, binding) {
   validateBinding(binding, "binding");
-  bindProjectFile(projectRoot, binding.path, binding.sha256);
-  return readJsonObject(resolveProjectPath(projectRoot, binding.path));
+  return readBoundProjectJson(projectRoot, binding.path, binding.sha256).value;
 }
 
 // Execution safety check, not a new capability or data qualification. Historical

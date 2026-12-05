@@ -16,6 +16,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from ai_painter.blueprint.channels import CANVAS_HEIGHT, CANVAS_WIDTH, V1_CONDITION_CHANNELS
 from ai_painter.inference import run_inference
 
+from natural_home_sample_index import write_json
+
 
 @dataclass(frozen=True)
 class ConstructionSceneSpec:
@@ -413,11 +415,6 @@ def read_active_channels(mask_dir: Path) -> list[str]:
             if image.convert("L").getbbox() is not None:
                 active.append(name)
     return active
-
-
-def write_json(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def in_water(point: tuple[int, int], polygons: list[list[tuple[int, int]]]) -> bool:

@@ -1,9 +1,10 @@
-import {createPreparationFailureClassifier} from './lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
+import {createCheckpointValidator, createQualificationOnlyPhase, createObjectSupportPreflight, prepareAcceptedCpuPackage, saveQualificationOnlyTerminal, createObjectSupportReviewPhases, readObjectSupportGpuOutcome, readObjectSupportPreflight} from './lib/ai-painter-review-runner.mjs';
+import {createPreparationFailureClassifier, createPreparationFailureRecorder} from './lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
 // Existing closed-loop six-phase exports. No separate service or fixture CLI.
 import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';
 import {advanceCurrentExecutionRegistry,readCurrentExecutionRegistry} from '../src/server/ai-painter-current-execution-registry.mjs';
 import {processIdentity} from "./lib/windows-process-identity.mjs";
-import {replaceHeartbeatFile} from "./lib/training-heartbeat-publication.mjs";
+import {writePhaseHeartbeat} from "./lib/training-heartbeat-publication.mjs";
 import {createPresentation,createActiveIdentity,validateTrainingFailureTerminal,gpuAdmissionSeconds as admissionSeconds,registeredTrainingInterfaces} from './lib/ai-painter-decode1-entry-weight-quality-registration-v1.mjs';
 import {finalizeCpuAcceptance,runNative,cleanupForCurrentCall,hasLiveOwnedProof,validateNativeReceipt,requireLiveOwnedReceipt,withNativeOrdinaryBudget,withNativeReceiptBudget,persistNativeFailureEvidence,boundedNativeFailureMetadata,currentNativeFailureScope} from './lib/ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs';
 import {nativeOwnerSourceIdentity,validateCompletionNativeTimingProof} from './lib/ai-painter-decode1-entry-completion-native-owner-v1.mjs';
@@ -12,17 +13,8 @@ import {fileURLToPath} from 'node:url';import path from 'node:path';
 import {prepareCpuRequest,preparePlan,makeInternalCandidate,ROLES,runtimeIdentity} from './lib/ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs';
 import {materializeAutonomousClosedLoopPackage} from './lib/ai-painter-autonomous-package-materializer-v1.mjs';
 
-export function verifyGpuOutcome(ready,binding){
- const {root,plan,packageBinding}=ready,gate=json(root,binding);
- assert.equal(binding.path,plan.outputRoot+'/gpu-gate.json');assert.equal(gate.schema,'object-support-structure-quality-all-train-gpu-gate-v1');
- assert.equal(gate.status,'passed');assert.equal(gate.capabilityVersion,plan.capabilityVersion);assert.equal(gate.executionProfile,executionRoute(plan.capabilityVersion).EXECUTION_PROFILE);
- assert.equal(gate.runId,plan.runId);assert.equal(gate.packageId,plan.packageId);assert.deepEqual(gate.executionPackage,packageBinding);
- assert.deepEqual(gate.programBindings,plan.programBindings);assert.deepEqual(gate.actualCounts,{forwardAttempted:48,forwardCompleted:48,generatorAttempted:240,generatorCompleted:240,discriminatorAttempted:48,discriminatorCompleted:48});
- assert.equal(gate.optimizerSteps,0);assert.equal(gate.checkpointLoaded,false);assert.equal(gate.checkpointWritten,false);
- assert.equal(gate.deviceIdentity?.ordinal,0);assert.match(gate.deviceIdentity.uuid,/^GPU-/u);
- for(const row of gate.cases){assert.deepEqual(row.proof.callCounts,{generatorForwards:1,generatorForwardCompleted:1,generatorAutograd:5,discriminatorAutograd:1});assert.equal(row.proof.optimizerCreated,false);assert.equal(row.proof.optimizerUpdates,0);}
- assert.deepEqual(gate.cases.map(r=>r.sampleId),json(root,plan.trainSplit).sampleIds);assert.equal(gate.cases.length,48);assert.ok(gate.cases.every(r=>r.passed===true));
- assert.deepEqual(gate.initialState,gate.finalState);assert.deepEqual(gate.initialCpuState,json(root,plan.modelBinding).initialState);return gate;
+export function verifyGpuOutcome(ready, binding) {
+  return readObjectSupportGpuOutcome(ready, binding, {json, executionRoute})
 }
 // A stored receipt authorizes no cleanup. Recompute its complete call binding;
 // the verified registry must still point to this same qualification terminal.
@@ -86,30 +78,9 @@ export function verifyStoredGpuAcceptance(ready,admissionBinding,registryResult,
   protocolError:receipt.protocolError,stdoutBytes:receipt.streamBytes.stdout,stderrBytes:receipt.streamBytes.stderr}),true);
  return admission;
 }
-function verifyStoredPreflight(ready,preflightBinding,dependencies={}){
- const io={json,read,bind,inside,nativeOwnerSourceIdentity,...dependencies},digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),{root,plan,packageBinding}=ready;
- assert.equal(preflightBinding.path,plan.outputRoot+'/preflight.json');const body=io.json(root,preflightBinding);
- assert.equal(body.schema,'object-support-structure-quality-owned-preflight-v1');assert.equal(body.status,'passed');assert.equal(body.gpuInitialized,false);
- assert.deepEqual(body.executionPackage,packageBinding);assert.deepEqual(body.programBindings,plan.programBindings);assert.deepEqual(body.modelBinding,plan.modelBinding);
- const receipt=io.json(root,body.ownedReceipt);assert.equal(receipt.phase,'cpu');assert.equal(receipt.cleanupConfirmed,true);assert.equal(receipt.processCleanupConfirmed,true);
- assert.equal(receipt.budget.timeoutMs,240000);assert.equal(receipt.budget.outputBytes,8388608);assert.equal(receipt.proof.exitCode,0);
- assert.equal(receipt.guard.state,'released_after_live_empty_job');assert.equal(receipt.stopReason,null);
- const encoded=receipt.proof.bindingBase64,bytes=Buffer.from(encoded,'base64');assert.equal(bytes.toString('base64'),encoded);assert.ok(bytes.length<=65536);
- const descriptor=JSON.parse(bytes),guard=descriptor.guard;assert.equal(descriptor.scope,path.resolve(root));assert.equal(guard.identity,receipt.guard.identity);
- assert.deepEqual(guard.nativeOwnerSource,io.nativeOwnerSourceIdentity());assert.equal(guard.helperSha256,plan.programBindings.nativeRunner.sha256);
- assert.equal(guard.executableSha256,plan.runtimeIdentity.python.sha256);assert.equal(path.resolve(guard.executable),path.resolve(plan.runtimeIdentity.python.absolutePath));
- assert.equal(guard.commandSha256,digest(JSON.stringify(['-B',io.inside(root,ROLES.worker),'--preflight','--package',packageBinding.path,'--sha256',packageBinding.sha256])));
- assert.equal(descriptor.guardSha256,digest(JSON.stringify(guard)));
- const expected=digest(plan.outputRoot).slice(0,32),namespace=[expected.slice(0,8),expected.slice(8,12),expected.slice(12,16),expected.slice(16,20),expected.slice(20)].join('-');
- assert.equal(receipt.guard.nativeEvidenceRoot,'.runtime/ai-painter/owned-worker-guards/'+namespace);
- const started=receipt.guard.nativeEvidenceRoot+'/'+guard.identity+'-started.json';assert.equal(guard.startedEvidence,io.inside(root,started));
- assert.deepEqual(io.json(root,io.bind(root,started)),{...guard,ownerPid:receipt.ownerIdentity.pid,commandBinding:encoded});assert.deepEqual(descriptor.nativeBuild,receipt.nativeBuild);
- const buildRoot=receipt.guard.nativeEvidenceRoot+'/'+guard.identity+'-native';
- for(const [name,file,shaKey]of [['snapshot','owner.cs',null],['binary','owner.exe','binarySha256']]){
-  assert.equal(descriptor.nativeBuild[name],io.inside(root,buildRoot+'/'+file));assert.equal(digest(io.read(root,io.bind(root,buildRoot+'/'+file))),shaKey?descriptor.nativeBuild[shaKey]:guard.nativeOwnerSource.sha256);
- }
- assert.equal(validateNativeReceipt({proof:receipt.proof,ownerPid:receipt.ownerIdentity.pid,bindingBase64:encoded,ownerClosed:receipt.ownerClosed,
-  protocolError:receipt.protocolError,stdoutBytes:receipt.streamBytes.stdout,stderrBytes:receipt.streamBytes.stderr}),true);return body;
+function verifyStoredPreflight(ready, binding, dependencies = {}) {
+  const io = {json, read, bind, inside, nativeOwnerSourceIdentity, ...dependencies}
+  return readObjectSupportPreflight(ready, binding, io, ROLES.worker, validateNativeReceipt)
 }
 function boundedDispatchFailureMetadata(error){
  const text=(value,maximum)=>{
@@ -158,24 +129,11 @@ function createPhaseAdapters(dependencies={}){
   assert.equal(result.ok,true);return result;
  }
  function heartbeat(context,ready,identity,qualificationOnly=false){
-  context.heartbeat();const file=deps.inside(ready.root,ready.plan.outputRoot+(qualificationOnly?'/qualification-heartbeat.json':'/heartbeat.json')),value=JSON.parse(fs.readFileSync(file,'utf8'));
-  for(const [key,v]of Object.entries(identity))assert.equal(value[key],v);
-  value.heartbeatAtUtc=new Date().toISOString();const staged=file+'.staged-'+crypto.randomUUID();fs.writeFileSync(staged,JSON.stringify(value),{flag:'wx'});replaceHeartbeatFile(staged,file);
+   context.heartbeat()
+   const target = deps.inside(ready.root, ready.plan.outputRoot + (qualificationOnly ? "/qualification-heartbeat.json" : "/heartbeat.json"))
+   writePhaseHeartbeat(target, identity)
  }
- async function preflight(context){
-  const ready=deps.loadContext(context),{root,plan,packageBinding}=ready;
-  if(deps.hasOwnPreflight(ready)){const b=deps.bind(root,plan.outputRoot+'/preflight.json');deps.verifyStoredPreflight(ready,b);return {status:'passed',preflight:b,reusedExactOwnPreflight:true};}
-  deps.write(root,plan.outputRoot+'/preflight-consumed.json',{executionPackage:packageBinding,attempt:1,automaticRetries:0});
-  deps.write(root,plan.outputRoot+'/package.json',deps.createPresentation(ready.input));
-  const result=await deps.runNative({root,outputRoot:plan.outputRoot,phase:'cpu',executionPlan:plan,
-   executable:deps.inside(root,'ml/ai-painter/.venv/Scripts/python.exe'),
-   args:['-B',deps.inside(root,plan.programBindings.worker.path),'--preflight','--package',packageBinding.path,'--sha256',packageBinding.sha256],onHeartbeat:context.heartbeat});
-  assert.ok(deps.hasLiveOwnedProof(result.ownedReceipt));assert.equal(JSON.parse(result.stdout).status,'own_quality_entry_preflight_passed_not_gpu_qualified');
-  assert.equal(JSON.parse(result.stdout).gpuInitialized,false);
-  return deps.withNativeOrdinaryBudget(root,result.ownedReceipt,()=>({status:'passed',preflight:deps.write(root,plan.outputRoot+'/preflight.json',
-   {schema:'object-support-structure-quality-owned-preflight-v1',status:'passed',executionPackage:packageBinding,ownedReceipt:result.receiptBinding,
-    programBindings:plan.programBindings,modelBinding:plan.modelBinding,gpuQualified:false,gpuInitialized:false})}));
- }
+ const preflight = createObjectSupportPreflight(deps);
  async function executeBounded(context,{qualificationOnly=false}={}){
   const ready=deps.loadContext(context),{root,plan,packageBinding}=ready,current=await deps.readRegistry(root);
   assert.equal(current.ok,true);assert.equal(current.registry.activeExecution,null,'concurrent active execution refused');
@@ -206,11 +164,7 @@ function createPhaseAdapters(dependencies={}){
    admission=await deps.withNativeOrdinaryBudget(root,lastReceipt,()=>deps.write(root,plan.outputRoot+'/gpu-acceptance.json',{
     schema:'object-support-structure-quality-owned-gpu-acceptance-v1',status:'passed',executionPackage:packageBinding,programBindings:plan.programBindings,report,ownedReceipt:gpu.receiptBinding}));}
    if(qualificationOnly){
-    const terminal=await deps.withNativeReceiptBudget(root,lastReceipt,()=>deps.write(root,plan.outputRoot+'/qualification-only-terminal.json',{
-     schema:'object-support-structure-quality-pretraining-terminal-v1',status:'qualification_completed_training_not_started',executionState:'completed',
-     capabilityVersion:plan.capabilityVersion,runId:plan.runId,packageId:plan.packageId,executionPackage:packageBinding,gpuAcceptance:admission,
-     optimizerStepsGenerator:0,optimizerStepsDiscriminator:0,trainingStarted:false,checkpointWritten:false,automaticRetries:0,
-     formalStage4QualificationAllowed:false,runtimePublicationAllowed:false}));
+    const terminal = await saveQualificationOnlyTerminal(ready, lastReceipt, admission, deps);
     await deps.withNativeReceiptBudget(root,lastReceipt,()=>advance(ready,{activeExecution:null,evidence:terminal,state:'completed',activity:'qualification_completed_training_not_started',qualificationOnly}));
     return {status:'passed',qualification:admission,terminal,trainingStarted:false,optimizerSteps:0};
    }
@@ -271,95 +225,10 @@ function createPhaseAdapters(dependencies={}){
    throw error;
   }
  }
- async function validate(context){
-  const ready=deps.loadContext(context),terminal=deps.bind(ready.root,ready.plan.outputRoot+'/worker-terminal.json')
-  const body=deps.json(ready.root,terminal);deps.validateTerminal(body,ready.packageBinding,ready.plan);assert.equal(body.status,'training_completed_review_pending')
-  for(const record of body.checkpoints)deps.read(ready.root,record.checkpoint)
-  for(const observation of body.epochObservations){
-   const saved=deps.json(ready.root,observation.artifact),expected=structuredClone(observation);delete expected.artifact
-   assert.deepEqual(saved,expected,'midpoint observation bytes/content differ from terminal')
-   assert.deepEqual(saved.planBinding,ready.planBinding??ready.input.planBinding,'midpoint observation plan binding differs')
-  }
-  return {status:'passed',workerTerminal:terminal}
- }
- async function review(context){
-  const ready=deps.loadContext(context),{root,plan,packageBinding}=ready
-  const terminal=deps.bind(root,plan.outputRoot+'/worker-terminal.json')
-  let result=null
-  try{
-   // Node is the one retained root; its Python child and JS audits share the
-   // same 120-second private Job and output accounting, not a second runner.
-   result=await deps.runNative({root,outputRoot:plan.outputRoot+'/dry-review-owned',phase:'review',executionPlan:plan,executable:process.execPath,
-    args:[deps.inside(root,plan.programBindings.reviewDriver.path),'--package',packageBinding.path,'--sha256',packageBinding.sha256,
-     '--terminal',terminal.path,'--terminal-sha256',terminal.sha256],onHeartbeat:context.heartbeat})
-   const coreBinding=JSON.parse(result.stdout),core=deps.json(root,coreBinding)
-   assert.equal(coreBinding.path,plan.outputRoot+'/dry-review/machine-audit-core.json')
-   assert.equal(core.schema,'object-support-structure-machine-audit-core-v1');assert.equal(core.capabilityVersion,plan.capabilityVersion)
-   assert.deepEqual(core.executionPackage,packageBinding);assert.equal(core.runId,plan.runId)
-   assert.equal(core.formalStage4QualificationGranted,false);assert.equal(core.runtimePublicationGranted,false)
-   return await deps.withNativeReceiptBudget(root,result.ownedReceipt,async()=>{
-    const audit=deps.write(root,plan.outputRoot+'/dry-review/machine-audit.json',{schema:'object-support-structure-machine-audit-v1',
-     status:core.status,runId:plan.runId,packageId:plan.packageId,capabilityVersion:plan.capabilityVersion,executionPackage:packageBinding,
-     core:coreBinding,input:core.input,selectedCheckpoint:core.selectedCheckpoint,nativeOwnedReceipt:result.receiptBinding,
-     formalStage4QualificationGranted:false,runtimePublicationGranted:false})
-    return {status:'passed',reviewOutcome:core.status==='dry_single_world_review_failed_closed'?'machine_reviews_failed':'machine_reviews_completed',audit}
-   })
-  }catch(error){
-   if(deps.cleanupForCurrentCall(error,result?.ownedReceipt)){
-    const owned=error.ownedReceipt??result.ownedReceipt
-    const capsuleLogical=plan.outputRoot+'/capsule-'+crypto.randomUUID()+'.json'
-    try{await deps.withNativeReceiptBudget(root,owned,async()=>{
-     const failure=deps.write(root,plan.outputRoot+'/dry-review-owned/review-failure.json',{
-      schema:'object-support-structure-review-failure-v1',runId:plan.runId,packageId:plan.packageId,capabilityVersion:plan.capabilityVersion,
-      executionPackage:packageBinding,workerTerminal:terminal,status:'review_execution_failed_closed',executionState:'failed_closed',
-      error:String(error),nativeOwnedReceipt:error.receiptBinding??result?.receiptBinding??null,automaticRetries:0,
-      formalStage4QualificationGranted:false,runtimePublicationGranted:false})
-     await advance(ready,{activeExecution:null,evidence:failure,state:'failed_closed',activity:'review_execution_failed_closed',capsuleLogical})
-    },[capsuleLogical])}catch(secondary){error.secondaryEvidenceError=String(secondary)}
-   }
-   throw error
-  }
- }
- async function adjudicate(context){
-  const ready=deps.loadContext(context),audit=deps.bind(ready.root,ready.plan.outputRoot+'/dry-review/machine-audit.json')
-  const body=deps.json(ready.root,audit)
-  assert.equal(body.schema,'object-support-structure-machine-audit-v1');assert.deepEqual(body.executionPackage,ready.packageBinding)
-  assert.equal(body.formalStage4QualificationGranted,false);assert.equal(body.runtimePublicationGranted,false)
-  const core=deps.json(ready.root,body.core)
-  assert.equal(core.schema,'object-support-structure-machine-audit-core-v1');assert.equal(core.status,body.status)
-  for(const key of ['runId','packageId','capabilityVersion','executionPackage','input','selectedCheckpoint',
-   'formalStage4QualificationGranted','runtimePublicationGranted'])assert.deepEqual(body[key],core[key])
-  deps.read(ready.root,body.nativeOwnedReceipt)
-  return {status:'passed',audit,decision:body.status}
- }
- async function finalize(context){
-  await adjudicate(context) // Rehash core and wrapper before committing a terminal.
-  const ready=deps.loadContext(context),auditBinding=deps.bind(ready.root,ready.plan.outputRoot+'/dry-review/machine-audit.json')
-  const audit=deps.json(ready.root,auditBinding),receipt=deps.requireLiveOwnedReceipt(ready.root,audit.nativeOwnedReceipt)
-  assert.equal(receipt.phase,'review');assert.equal(receipt.cleanupConfirmed,true)
-  assert.equal(receipt.proof.activeProcessesAfterCleanup,0)
-  assert.ok(receipt.outputAccountingRoots.includes(ready.plan.outputRoot+'/dry-review-owned'))
-  assert.ok(receipt.outputAccountingRoots.includes(ready.plan.outputRoot+'/dry-review'))
-  const completed=audit.status==='dry_single_world_numeric_passed_visual_approval_pending'
-  assert.ok(completed||audit.status==='dry_single_world_review_failed_closed','unknown machine review state')
-  const finalLogical=ready.plan.outputRoot+'/finalization.json',capsuleLogical=ready.plan.outputRoot+'/capsule-'+crypto.randomUUID()+'.json'
-  return deps.withNativeReceiptBudget(ready.root,receipt,async()=>{
-   const finalization=deps.write(ready.root,finalLogical,{
-    schema:'object-support-structure-quality-review-terminal-v1',status:audit.status,executionState:completed?'completed':'failed_closed',
-    runId:ready.plan.runId,packageId:ready.plan.packageId,capabilityVersion:ready.plan.capabilityVersion,executionPackage:ready.packageBinding,
-    workerTerminal:deps.bind(ready.root,ready.plan.outputRoot+'/worker-terminal.json'),audit:auditBinding,reviewReport:audit.input,
-    automaticRetries:0,formalStage4QualificationGranted:false,runtimePublicationGranted:false})
-   await advance(ready,{activeExecution:null,evidence:finalization,state:completed?'completed':'failed_closed',activity:audit.status,capsuleLogical})
-   return completed?{status:'passed',finalization}:{status:'failed',failureKind:'visual',failureCode:'dry_review_failed',
-    summaryZh:'原审核器拒绝当前场景；本路线结束，不续训、不授予资格。',finalization}
-  },[finalLogical,capsuleLogical])
- }
+ const validate = createCheckpointValidator(deps, {requireMidpoint: true});
+ const {review, adjudicate, finalize} = createObjectSupportReviewPhases(deps, advance);
  const execute=context=>executeBounded(context);
- const qualifyOnly=async context=>{
-  const ready=deps.loadContext(context),current=await deps.readRegistry(ready.root);assert.equal(current.ok,true);assert.equal(current.registry.activeExecution,null,'concurrent active execution refused');
-  assert.equal(deps.hasGpuAcceptance(ready),false,'GPU qualification cannot be consumed twice');assert.equal(deps.hasConsumedQualification(ready),false,'consumed qualification cannot retry');
-  await preflight(context);return executeBounded(context,{qualificationOnly:true});
- };
+ const qualifyOnly = createQualificationOnlyPhase(deps, preflight, executeBounded);
  return {preflight,qualifyOnly,execute,validate,review,adjudicate,finalize}
 }
 
@@ -386,15 +255,7 @@ function preparationAdapters(dependencies={}){
    abortReason:()=>timedOut?'decode1_cpu_preparation_deadline':null});}finally{clearTimeout(timer);}
   assert.ok(Date.now()-started<240000&&!timedOut,'CPU preparation deadline');
   const acceptance=await deps.finalizeCpuAcceptance({root,requestBinding,result});
-  return deps.withNativeOrdinaryBudget(root,result.ownedReceipt,async()=>{
-   const plan=deps.preparePlan({root,requestBinding,finalCpuAcceptance:acceptance});
-   const beforePackage=await deps.readRegistry(root);assert.equal(beforePackage.ok,true);assert.equal(beforePackage.registry.activeExecution,null);
-   const candidate=deps.makeInternalCandidate(root,plan),materialized=deps.materialize(candidate,{root,recoverExistingExact:false});
-   assert.ok(Date.now()-started<240000,'CPU preparation deadline');
-   return {schema:'object-support-structure-quality-preparation-v1',status:'prepared_training_not_started',plan,
-    executionPackage:{path:materialized.packagePath,sha256:materialized.packageSha256},cpuAcceptance:acceptance,
-    trainingStarted:false,gpuStarted:false,checkpointWritten:false,automaticRetries:0};
-  });
+  return prepareAcceptedCpuPackage({root, requestBinding, acceptance, receipt: result.ownedReceipt, started}, deps);
  }};
 }
 export const prepareOnly=options=>preparationAdapters().prepareOnly(options);
@@ -411,16 +272,9 @@ export function parsePreparationArguments(args){
  return {mode,values};
 }
 export const classifyPreparationFailure = createPreparationFailureClassifier(boundedNativeFailureMetadata);
-export async function preservePreparationCliFailure({request,error,root=process.cwd()}){
- const failure=classifyPreparationFailure(error,request?.mode==='qualify-only'?'qualification':request?.mode==='prepare-only'?'preparation':'arguments');
- const refused={schema:'object-support-structure-quality-entry-refusal-v1',status:'failed_closed',...failure,automaticRetries:0};
- if(!request?.mode)return refused;
- try{
-  const receipt=error?.ownedReceipt,scope=currentNativeFailureScope(root,receipt);
-  const evidence=await persistNativeFailureEvidence(root,receipt,error,request.mode==='qualify-only'?'qualification':'preparation');
-  return {...refused,runId:scope.runId,evidence,evidenceStatus:'preserved_from_current_call'};
- }catch(secondary){return {...refused,evidenceStatus:'failed_to_preserve',secondaryEvidenceFailure:boundedNativeFailureMetadata(secondary)};}
-}
+export const preservePreparationCliFailure = createPreparationFailureRecorder({
+ classifyPreparationFailure, currentNativeFailureScope, persistNativeFailureEvidence, boundedNativeFailureMetadata,
+});
 // The v2 entry awaits this adapter through the closed loop. Loading that entry
 // here would create a top-level-await cycle; its configuration helper belongs
 // only to this adapter's direct CLI invocation, not the imported phase exports.

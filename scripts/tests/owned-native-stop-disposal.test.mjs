@@ -1,86 +1,111 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import {runInNewContext} from 'node:vm';
-import ts from 'typescript';
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import ts from 'typescript'
+import {startOwnedStopPolling} from '../lib/ai-painter-owned-stop-native-control-v1.mjs'
 
-// Run the actual bounded cleanup callbacks with private state and fake timers.
-// No owner, child process, registry or GPU is started.
-const names=['decode1-entry-weight','ecology-decode1','ecology','ecology-terrain-detail','object-support-structure'];
-function callbacks(name){
-  const url=new URL('../lib/ai-painter-'+name+'-quality-owned-native-v1.mjs',import.meta.url);
-  const source=fs.readFileSync(url,'utf8'),tree=ts.createSourceFile(url.pathname,source,ts.ScriptTarget.Latest,true);
-  const found={};
-  function visit(node){
-    if(ts.isBinaryExpression(node)&&node.left.getText(tree)==='stopPrepareDeadline'&&ts.isCallExpression(node.right)){
-      assert.equal(node.right.expression.getText(tree),'setTimeout');assert.equal(node.right.arguments[1].getText(tree),'2000');
-      assert.equal(found.deadline,undefined);found.deadline=node.right.arguments[0].getText(tree);
-    }
-    if(ts.isCallExpression(node)&&node.expression.getText(tree)==='child.once'&&node.arguments[0]?.text==='close'){
-      assert.equal(found.close,undefined);found.close=node.arguments[1].getText(tree);
-    }
-    if(ts.isExpressionStatement(node)&&node.expression.getText(tree).startsWith('Promise.resolve().then(()=>stopControl.preparePending())')){
-      assert.equal(found.prepare,undefined);found.prepare=node.expression.getText(tree);
-    }
-    ts.forEachChild(node,visit);
-  }
-  visit(tree);assert.equal(typeof found.deadline,'string');assert.equal(typeof found.close,'string');assert.equal(typeof found.prepare,'string');return found;
-}
-function invoke(source,thrown,shouldThrow){
-  const calls=[],primary=new Error('existing primary failure');
-  const context={
-    stopControl:{dispose(){calls.push('dispose');if(shouldThrow)throw thrown;}},
-    operatorStopControl:{available:true,status:'same_retained_call_control_active',callId:'fixture-call'},
-    primaryError:primary,stopFastTimer:'fast',stopSlowTimer:'slow',stopPrepareDeadline:'prepare',
-    clearInterval:id=>calls.push('interval:'+id),clearTimeout:id=>calls.push('timeout:'+id),
-    closed:false,pending:'',settled:false,cpuInputs:null,finish:()=>calls.push('finish')
-  };
-  runInNewContext('('+source+')()',context);
-  assert.equal(context.primaryError,primary);assert.equal(context.operatorStopControl.callId,'fixture-call');
-  assert.equal(calls.filter(c=>c==='dispose').length,1);
-  assert(calls.includes('interval:fast'));assert(calls.includes('interval:slow'));
-  return {context,calls};
-}
-for(const name of names){
-  const real=callbacks(name);
-  test(name+' async stop preparation records original rejection and always releases preparation state',async()=>{
-    for(const thrown of [new Error('x'.repeat(600)),'string failure',null,undefined]){
-      const cleared=[],primary=new Error('existing execution failure');
-      const context={stopControl:{preparePending:async()=>{throw thrown;}},
-        operatorStopControl:{available:true,status:'same_retained_call_control_active',callId:'fixture-call'},
-        primaryError:primary,stopPreparing:true,stopPrepareDeadline:'prepare',
-        clearTimeout:id=>cleared.push(id)};
-      await runInNewContext(real.prepare,context);
-      assert.equal(context.operatorStopControl.lastPrepareError,String(thrown?.message??thrown).slice(0,256));
-      assert.equal(context.operatorStopControl.callId,'fixture-call');
-      assert.equal(context.operatorStopControl.available,true);
-      assert.equal(context.primaryError,primary);assert.equal(context.stopPreparing,false);
-      assert.deepEqual(cleared,['prepare']);
-    }
-    const cleared=[],context={stopControl:{preparePending:async()=>({ok:true})},
-      operatorStopControl:{available:true,status:'same_retained_call_control_active'},
-      stopPreparing:true,stopPrepareDeadline:'prepare',clearTimeout:id=>cleared.push(id)};
-    await runInNewContext(real.prepare,context);
-    assert.equal(Object.hasOwn(context.operatorStopControl,'lastPrepareError'),false);
-    assert.equal(context.stopPreparing,false);assert.deepEqual(cleared,['prepare']);
-  });
-  for(const kind of ['deadline','close']){
-    test(name+' '+kind+' successful disposal keeps normal termination behavior',()=>{
-      const {context,calls}=invoke(real[kind],null,false);
-      assert.equal(Object.hasOwn(context.operatorStopControl,'disposeError'),false);
-      if(kind==='deadline'){
-        assert.equal(context.operatorStopControl.available,false);assert.equal(context.operatorStopControl.status,'unavailable_prepare_deadline');
-        assert(!calls.includes('finish'));
-      }else{assert.equal(context.closed,true);assert(calls.includes('timeout:prepare'));assert(calls.includes('finish'));}
-    });
-    test(name+' '+kind+' records bounded cleanup failures including non-Error values and still stops timers',()=>{
-      for(const thrown of [new Error('x'.repeat(600)),'string failure',null,undefined]){
-        const {context,calls}=invoke(real[kind],thrown,true);
-        assert.equal(context.operatorStopControl.disposeError,String(thrown?.message??thrown).slice(0,256));
-        if(kind==='deadline'){
-          assert.equal(context.operatorStopControl.available,false);assert.equal(context.operatorStopControl.status,'unavailable_prepare_deadline');
-        }else{assert.equal(context.closed,true);assert(calls.includes('finish'));}
+function ownerCallbacks(name) {
+  const url = new URL('../lib/ai-painter-' + name + '-quality-owned-native-v1.mjs', import.meta.url)
+  const tree = ts.createSourceFile(url.pathname, fs.readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true)
+  const found = {}
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      if (node.expression.getText(tree) === 'startOwnedStopPolling') {
+        assert.equal(found.start, undefined)
+        found.start = node.getText(tree)
       }
-    });
+      if (node.expression.getText(tree) === 'child.once' && node.arguments[0]?.text === 'close') {
+        assert.equal(found.close, undefined)
+        found.close = node.arguments[1].getText(tree)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  assert(found.start && found.close)
+  return found
+}
+
+function fixture(real, {dispose, preparePending} = {}) {
+  const active = new Map(), cancelled = [], calls = []
+  const clock = {
+    setInterval(fn, ms) { active.set(ms, fn); return ms },
+    clearInterval(id) { cancelled.push(id); active.delete(id) },
+    setTimeout(fn, ms) { active.set(ms, fn); return ms },
+    clearTimeout(id) { cancelled.push(id); active.delete(id) },
+  }
+  const primary = new Error('existing failure')
+  const context = {
+    stopControl: {
+      abortReason: () => null, preparePending: preparePending ?? (() => {}),
+      dispose() { calls.push('dispose'); dispose?.() },
+    },
+    startOwnedStopPolling: options => startOwnedStopPolling(options, clock),
+    stop(reason) { calls.push(reason) },
+    operatorStopControl: {available: true, status: 'same_retained_call_control_active', callId: 'fixture-call'},
+    primaryError: primary, closed: false, pending: '', settled: false, cpuInputs: null,
+    finish() { calls.push('finish') },
+  }
+  context.stopPolling = runInNewContext(real.start, context)
+  assert(active.has(100) && active.has(500))
+  return {context, primary, calls, active, cancelled}
+}
+
+for (const name of ['decode1-entry-weight', 'ecology-decode1', 'ecology', 'ecology-terrain-detail', 'object-support-structure']) {
+  const callbacks = ownerCallbacks(name)
+  test(name + ' stop preparation preserves rejection and releases its deadline', async () => {
+    for (const rejected of [Error('x'.repeat(600)), 'string failure', null, undefined]) {
+      let attempts = 0
+      const f = fixture(callbacks, {preparePending() { attempts++; throw rejected }})
+      f.active.get(500)()
+      f.active.get(500)()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(attempts, 1)
+      assert.equal(f.context.operatorStopControl.lastPrepareError, String(rejected?.message ?? rejected).slice(0, 256))
+      assert.equal(f.context.operatorStopControl.callId, 'fixture-call')
+      assert.equal(f.context.operatorStopControl.available, true)
+      assert.equal(f.context.primaryError, f.primary)
+      assert(!f.active.has(2000))
+      f.active.get(500)()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(attempts, 2)
+    }
+    const f = fixture(callbacks)
+    f.active.get(500)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert(!f.active.has(2000))
+    assert(!Object.hasOwn(f.context.operatorStopControl, 'lastPrepareError'))
+  })
+  for (const event of ['deadline', 'close']) {
+    function trigger(f) {
+      f.active.get(500)()
+      if (event === 'deadline') f.active.get(2000)()
+      else runInNewContext('(' + callbacks.close + ')()', f.context)
+      assert.equal(f.context.primaryError, f.primary)
+      assert.equal(f.context.operatorStopControl.callId, 'fixture-call')
+      assert.equal(f.calls.filter(call => call === 'dispose').length, 1)
+      assert(!f.active.has(100) && !f.active.has(500))
+      if (event === 'deadline') {
+        assert.equal(f.context.operatorStopControl.available, false)
+        assert.equal(f.context.operatorStopControl.status, 'unavailable_prepare_deadline')
+        assert(!f.calls.includes('finish'))
+      } else {
+        assert.equal(f.context.closed, true)
+        assert(f.calls.includes('finish') && !f.active.has(2000))
+      }
+    }
+    test(name + ' ' + event + ' disposes normally', () => {
+      const f = fixture(callbacks)
+      trigger(f)
+      assert(!Object.hasOwn(f.context.operatorStopControl, 'disposeError'))
+    })
+    test(name + ' ' + event + ' retains bounded secondary failure and stops both timers', () => {
+      for (const thrown of [Error('x'.repeat(600)), 'string failure', null, undefined]) {
+        const f = fixture(callbacks, {dispose() { throw thrown }})
+        trigger(f)
+        assert.equal(f.context.operatorStopControl.disposeError, String(thrown?.message ?? thrown).slice(0, 256))
+      }
+    })
   }
 }

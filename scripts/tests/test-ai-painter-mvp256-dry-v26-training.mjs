@@ -1,3 +1,4 @@
+import { verifyInactiveV26Base, v26PreflightFixture, verifyReviewCommandSequence } from "./helpers/dry-training-review-fixture.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
@@ -10,13 +11,6 @@ import { boundJson, writeExclusive } from "../run-ai-painter-mvp256-dry-v24-trai
 const root = path.resolve(import.meta.dirname, "../..")
 const parent = JSON.parse(fs.readFileSync(path.join(root,
   "data/ai-painter/system-governance/stage4-mvp256-dry-v24-closed-loop-candidate-v1.json")))
-const fake = name => ({ path: `fixture/${name}`, sha256: "a".repeat(64) })
-function ready(directory) {
-  return { root: directory, registryRevision: 1, registrySha256: "b".repeat(64),
-    parent, policyBinding: fake("policy"), policy: { predecessorCandidate: fake("parent"),
-      cpuAcceptance: fake("cpu"), predecessorReviewTerminal: fake("prior-review") },
-    programBindings: Object.fromEntries(Object.keys(PROGRAMS).map(role => [role, fake(role)])) }
-}
 function temporary(body) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aip-v26-cpu-"))
   return Promise.resolve().then(() => body(directory)).finally(() => {
@@ -26,14 +20,7 @@ function temporary(body) {
 }
 
 test("V26 acyclic base remains inactive with all review components bound", () => {
-  const value = ready(root)
-  const base = buildBasePackage({ policy: value.policy, parent,
-    policyBinding: value.policyBinding, runId: "v26-fixture-run", packageId: "v26-fixture-package",
-    outputRoot: ".runtime/ai-painter/stage4-mvp256-dry-v26-executions/fixture",
-    programBindings: value.programBindings })
-  assert.equal(base.trainingAllowed, false)
-  assert.equal("trainingTicket" in base, false)
-  assert.ok(base.programBindings.reconciliation)
+  verifyInactiveV26Base({root, parent, programs: PROGRAMS, buildBasePackage, version: "v26"})
 })
 
 test("duplicate V26 claim cannot launch any command", () => temporary(async directory => {
@@ -42,7 +29,7 @@ test("duplicate V26 claim cannot launch any command", () => temporary(async dire
   const file = path.join(output, "single-training-attempt-claim.json")
   fs.writeFileSync(file, '{"fixture":"consumed"}\n', { flag: "wx" })
   const before = fs.readFileSync(file)
-  await assert.rejects(run({ execute: true, preflightReady: ready(directory),
+  await assert.rejects(run({ execute: true, preflightReady: v26PreflightFixture(directory, parent, PROGRAMS),
     registry: { read: async () => ({ ok: true, registry: { activeExecution: null, registryRevision: 1 },
       registrySha256: "b".repeat(64) }), advance: async () => assert.fail("duplicate changed registry") },
     command: async () => assert.fail("duplicate launched command") }), { code: "EEXIST" })
@@ -57,7 +44,7 @@ test("persistent heartbeat error closes GPU preflight without retry or training"
     advance: async options => { state = { ...state, ...options,
       registryRevision: state.registryRevision + 1 }; return { ok: true } },
   }
-  const result = await run({ execute: true, preflightReady: ready(directory), registry,
+  const result = await run({ execute: true, preflightReady: v26PreflightFixture(directory, parent, PROGRAMS), registry,
     processIdentityReader: () => "fixture-identity",
     intervalFactory: value => { callback = value; return 1 }, intervalClear: () => {},
     heartbeatUpdater: () => { throw original },
@@ -75,28 +62,9 @@ test("persistent heartbeat error closes GPU preflight without retry or training"
 }))
 
 test("review pipeline orders CPU comparison, audit, reconciliation without a GPU command", () =>
-  temporary(async directory => {
-    fs.mkdirSync(path.join(directory, "run"))
-    const terminalBinding = writeExclusive(directory, "run/training.json", { fixture: true })
-    const compared = writeExclusive(directory, "run/comparison.json", { fixture: true })
-    const audit = writeExclusive(directory, "run/audit.json", { fixture: true })
-    const end = writeExclusive(directory, "run/end.json", { fixture: true })
-    const calls = []
-    const result = await runReviewPipeline({ root: directory, terminalBinding,
-      outputRoot: "run", runId: "v26-fixture", packageId: "v26-package", programBindings: {},
-      command: async ({ args }) => {
-        calls.push(args)
-        if (calls.length === 1) return { stdout: JSON.stringify(compared) }
-        if (calls.length === 2) return { stdout: JSON.stringify({ report: audit }) }
-        return { stdout: JSON.stringify({ status: "dry_single_world_review_failed_closed", terminal: end }) }
-      } })
-    assert.equal(result.status, "dry_single_world_review_failed_closed")
-    assert.equal(calls.length, 3)
-    assert.ok(calls[0][1].replaceAll("\\", "/").endsWith(PROGRAMS.cpuReview))
-    assert.ok(calls[1][0].replaceAll("\\", "/").endsWith(PROGRAMS.independentAudit))
-    assert.ok(calls[2][0].replaceAll("\\", "/").endsWith(PROGRAMS.reconciliation))
-    assert.ok(calls.every(args => !args.includes("--run") && !args.includes("--package")))
-  }))
+  temporary(directory => verifyReviewCommandSequence(
+    directory, runReviewPipeline, PROGRAMS, "v26-fixture", "v26-package",
+  )))
 
 test("review failure preserves successful training identity and terminates once", () =>
   temporary(async directory => {

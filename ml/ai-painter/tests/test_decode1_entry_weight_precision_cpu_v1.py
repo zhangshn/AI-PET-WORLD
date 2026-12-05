@@ -41,14 +41,17 @@ def setUpModule():
     if not allowed:
         raise AssertionError("empty CPU affinity")
     selected = allowed[:2]
+    unittest.addModuleCleanup(process.cpu_affinity, allowed)
     process.cpu_affinity(selected)
     _AFFINITY = process.cpu_affinity()
     assert set(_AFFINITY) == set(selected) and 1 <= len(_AFFINITY) <= 2
+    unittest.addModuleCleanup(torch.set_num_threads, torch.get_num_threads())
     torch.set_num_threads(2)
     if torch.get_num_interop_threads() != 2:
         torch.set_num_interop_threads(2)
     assert not torch.cuda.is_initialized()
     _GUARDS = ExitStack()
+    unittest.addModuleCleanup(_GUARDS.close)
     for owner, name in ((torch.cuda, "_lazy_init"), (torch.optim.Optimizer, "__init__"), (torch, "load"), (torch, "save")):
         _GUARDS.enter_context(patch.object(owner, name, side_effect=AssertionError("synthetic CPU prohibited operation")))
     # Construction and strict reload are allowed; a full renderer is not.

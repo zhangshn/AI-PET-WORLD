@@ -1,9 +1,10 @@
+import {runSmokeCommand} from './lib/ai-painter-stage4-smoke-process.mjs'
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { pathToFileURL } from "node:url"
 
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs"
@@ -1669,18 +1670,7 @@ function sealRuntimeProjectionFiles(paths, terminal) {
 }
 
 function runChecked(command, args, timeout, allowFailure = false) {
-  const result = spawnSync(command, args, {
-    cwd: ROOT,
-    env: pythonEnv(),
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-    timeout,
-  })
-  if (!allowFailure && (result.error || result.status !== 0)) {
-    throw result.error ?? new Error(`${command} exited ${result.status}: ${result.stderr || result.stdout}`)
-  }
-  return result
+  return runSmokeCommand(ROOT, pythonEnv(), command, args, timeout, allowFailure)
 }
 
 function runJson(command, args, timeout) {

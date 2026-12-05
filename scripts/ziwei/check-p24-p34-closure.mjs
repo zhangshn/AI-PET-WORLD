@@ -95,29 +95,10 @@ assert(
   `docs/ziwei file list mismatch: ${actualDocs.join(", ")}`
 )
 
-const executionTable = readWorkspaceFile("data/ziwei/legacy-execution-verification-baseline-v1.txt")
-for (const stage of expectedStages) {
-  assertContains(executionTable, `| ${stage} |`, "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-}
-assertContains(executionTable, "| P35-A | 全网资料采集入口设计 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P35-B | 来源元信息与可存储边界分级 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P35-C | 资料清洗、去重、归类 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P35-D | 星曜宫位格局四化主题映射 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P35-E | 可用资料筛选与入库 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P35-F | 分析模型与页面使用接入 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P36-0 | 数据字典总规划重整 | 已完成 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P36-A | 真实资料来源登记与索引扩充 | 进行中 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-assertContains(executionTable, "| P36-F | P0 | 当前盘综合解释资料化 |", "data/ziwei/legacy-execution-verification-baseline-v1.txt")
-
-const roadmap = readWorkspaceFile("data/ziwei/legacy-roadmap-verification-baseline-v1.txt")
-for (const stage of expectedStages) {
-  assertContains(roadmap, `| ${stage} |`, "data/ziwei/legacy-roadmap-verification-baseline-v1.txt")
-}
-assertContains(roadmap, "P24-P34 已闭合", "data/ziwei/legacy-roadmap-verification-baseline-v1.txt")
-
 const readme = readWorkspaceFile("docs/ziwei/README.md")
 assertContains(readme, "不是当前项目计划表", "docs/ziwei/README.md")
 assertContains(readme, "长期验收标准", "docs/ziwei/README.md")
+assertContains(readme, "../game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md", "docs/ziwei/README.md")
 
 const dictionary = readWorkspaceFile("docs/ziwei/CONTENT_DATA_DICTIONARY.md")
 for (const stage of expectedStages) {
@@ -133,10 +114,6 @@ assertContains(dictionaryArchitecture, "当前盘调用层", "docs/ziwei/DATA_DI
 const dictionaryFields = readWorkspaceFile("docs/ziwei/DATA_DICTIONARY_FIELDS.md")
 assertContains(dictionaryFields, "星曜入宫字段", "docs/ziwei/DATA_DICTIONARY_FIELDS.md")
 assertContains(dictionaryFields, "当前盘输出字段", "docs/ziwei/DATA_DICTIONARY_FIELDS.md")
-
-const dictionaryCoverage = readWorkspaceFile("data/ziwei/legacy-data-dictionary-coverage-baseline-v1.txt")
-assertContains(dictionaryCoverage, "P36-0", "data/ziwei/legacy-data-dictionary-coverage-baseline-v1.txt")
-assertContains(dictionaryCoverage, "星曜入十二宫解释深挖", "data/ziwei/legacy-data-dictionary-coverage-baseline-v1.txt")
 
 const dictionaryFlow = readWorkspaceFile("docs/ziwei/DATA_DICTIONARY_ANALYSIS_FLOW.md")
 assertContains(dictionaryFlow, "读盘调用链", "docs/ziwei/DATA_DICTIONARY_ANALYSIS_FLOW.md")

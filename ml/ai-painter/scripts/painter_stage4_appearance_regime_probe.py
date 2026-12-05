@@ -116,9 +116,13 @@ def fresh_networks(order):
 
 
 @contextmanager
-def generator_fp32_scope(device):
-    with generator_full_fp32_backend(), torch.autocast(device.type, enabled=False):
+def _generator_precision(device, backend):
+    with backend(), torch.autocast(device.type, enabled=False):
         yield
+
+
+def generator_fp32_scope(device):
+    return _generator_precision(device, generator_full_fp32_backend)
 
 
 def sample_forward(model, sample, return_evidence=False):
@@ -172,13 +176,35 @@ def _diagnostic_append(container, key, value, primary):
         except BaseException: pass
 
 
-def _generator_candidate(model, critic, sample, order, prediction):
-    with generator_fp32_scope(next(model.parameters()).device):
-        total, parts = train_object_core_fidelity_candidate_objective(critic, prediction, sample, sample["objectInstanceTable"], order)
-        candidate, facts = compute_generator_candidate_gradients(model=model, critic=critic, sample=sample,
-            actual_total=total, structured_objective=parts["v21UnchangedTotal"],
-            whole_frame_fidelity=parts["wholeFrameFidelity"], object_core_rgb=parts["objectCoreRgbWeighted"])
+def _generator_step_events(resource, raw, event):
+    def emit(stage, kind, gradients=None):
+        if stage == "attempt":
+            resource()
+        if gradients is not None and kind == "generator":
+            raw.append(gradients)
+        if event is not None:
+            event(stage, kind, gradients)
+        if stage == "complete":
+            resource()
+    return emit
+
+
+def _compute_generator_candidate(model, critic, sample, order, prediction, *, precision, objective, gradients):
+    with precision(next(model.parameters()).device):
+        total, parts = objective(critic, prediction, sample, sample["objectInstanceTable"], order)
+        candidate, facts = gradients(
+            model=model, critic=critic, sample=sample, actual_total=total,
+            structured_objective=parts["v21UnchangedTotal"], whole_frame_fidelity=parts["wholeFrameFidelity"],
+            object_core_rgb=parts["objectCoreRgbWeighted"],
+        )
     return total, candidate, facts
+
+
+def _generator_candidate(model, critic, sample, order, prediction):
+    return _compute_generator_candidate(
+        model, critic, sample, order, prediction, precision=generator_fp32_scope,
+        objective=train_object_core_fidelity_candidate_objective, gradients=compute_generator_candidate_gradients,
+    )
 
 
 def _d_objective(critic, prediction, sample, device):
@@ -245,11 +271,7 @@ def zero_update_probe(model, critic, sample, order, resource, forward=None, *, e
     rng = torch.random.get_rng_state().clone(); python_rng = random.getstate(); numpy_rng = np.random.get_state()
     cuda_rng = _cuda_rng_snapshot(device); backend = _backend_snapshot()
     primary = None; raw = []
-    def emit(stage, kind, gradients=None):
-        if stage == "attempt": resource()
-        if gradients is not None and kind == "generator": raw.append(gradients)
-        if event is not None: event(stage, kind, gradients)
-        if stage == "complete": resource()
+    emit = _generator_step_events(resource, raw, event)
     def observe(stage, label, gradients): emit(stage, "generator", gradients)
     try:
         emit("attempt", "forward")

@@ -27,7 +27,9 @@ ORDER = tuple("terrain_grass terrain_water terrain_path_ground terrain_shoreline
 
 class ByteReader:
     def __init__(self):
-        self.files = {path: (ROOT / path).read_bytes() for path in (codec.CANDIDATE_PATH, codec.SPEC_PATH)}
+        snapshot = ROOT / "data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.60-a88d9351.txt"
+        self.files = {codec.CANDIDATE_PATH: (ROOT / codec.CANDIDATE_PATH).read_bytes(),
+                      codec.SPEC_PATH: snapshot.read_bytes()}
         self.observed = {}
         self.unchanged_calls = 0
 
@@ -72,7 +74,7 @@ def serialize(payload):
 
 
 class ConfigurationTests(unittest.TestCase):
-    def test_current_authority_bytes_and_original_candidate_validator(self):
+    def test_frozen_authority_bytes_and_original_candidate_validator(self):
         reader = ByteReader()
         with patch.object(stage4_v24_candidate_contract, "validate_candidate_contract",
                           wraps=stage4_v24_candidate_contract.validate_candidate_contract) as validator:
@@ -355,6 +357,32 @@ class CheckpointTests(unittest.TestCase):
             self.unchanged(before)
         finally:
             handle.remove()
+
+    def test_late_failure_restores_nonpersistent_buffer_and_checkpoint_membership(self):
+        cache = torch.tensor([37, 42], dtype=torch.int32)
+        self.critic.register_buffer("scratch", cache, persistent=False)
+        self.critic.register_buffer("scratch_alias", cache, persistent=False)
+        self.critic.register_buffer("broadcast_cache", cache.expand(4, -1), persistent=False)
+        before = self.snapshot()
+        storage = codec._storage_identity(cache)
+        primary = RuntimeError("late mutation of scratch buffer")
+
+        def mutate_buffer(module, incompatible):
+            cache[0] = -9
+            module._non_persistent_buffers_set.clear()
+            raise primary
+
+        handle = self.critic.register_load_state_dict_post_hook(mutate_buffer)
+        self.addCleanup(handle.remove)
+        with self.assertRaises(RuntimeError) as caught:
+            self.load(self.changed_payload())
+        self.assertIs(caught.exception, primary)
+        self.assertFalse(getattr(primary, "secondary_checkpoint_restore_errors", []))
+        self.assertIs(self.critic.scratch, cache)
+        self.assertIs(self.critic.scratch_alias, cache)
+        self.assertEqual(codec._storage_identity(cache), storage)
+        self.assertEqual(cache.tolist(), [37, 42])
+        self.unchanged(before)
 
     def test_noop_and_partial_loaders_cannot_report_success(self):
         payload = self.changed_payload()

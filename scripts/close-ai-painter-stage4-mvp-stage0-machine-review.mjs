@@ -1,3 +1,4 @@
+import { parseReviewOptions } from "./lib/command-line-options.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -17,7 +18,7 @@ const V11_CAPABILITY = "stage4_mvp_native_complete_rgb_object_context_renderer_v
 const V12_CAPABILITY = "stage4_mvp_native_complete_rgb_local_texture_renderer_v12"
 const V9_CAPABILITY = "stage4_mvp_native_complete_rgb_detail_recovery_renderer_v9"
 
-const args = parseArgs(process.argv.slice(2))
+const args = parseReviewOptions(process.argv.slice(2))
 const reportBinding = {
   path: required(args, "machine-review").replaceAll("\\", "/"),
   sha256: required(args, "machine-review-sha256"),
@@ -209,17 +210,6 @@ process.stdout.write(`${JSON.stringify({
   nextMachineAction: advanced.registry.nextMachineAction,
 }, null, 2)}\n`)
 
-
-function parseArgs(values) {
-  const parsed = new Map()
-  for (let index = 0; index < values.length; index += 2) {
-    assert.ok(values[index]?.startsWith("--"), "invalid argument")
-    assert.ok(values[index + 1] && !values[index + 1].startsWith("--"),
-      `missing value for ${values[index]}`)
-    parsed.set(values[index].slice(2), values[index + 1])
-  }
-  return parsed
-}
 
 function required(values, name) {
   const value = values.get(name)

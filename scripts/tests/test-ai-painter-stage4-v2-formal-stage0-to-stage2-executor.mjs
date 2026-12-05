@@ -411,28 +411,48 @@ test("resource budget is revalidated at stage consumption, preserving the succes
   assert.equal(r.completedStages.length, 1)
 })
 
-test("native supervisor persistence failure terminates its child and still records a failed terminal", async (t) => {
-  const f = fixture(t)
-  nativeRunner(f, "setInterval(() => {}, 1000);\n")
-  const write = fs.writeFileSync
-  let injected = false
-  fs.writeFileSync = function (file, data, ...args) {
-    if (!injected && String(file).includes("execution-state.json.") && typeof data === "string"
-      && JSON.parse(data).processResult?.supervision?.spawned) {
-      injected = true
-      throw new Error("fixture heartbeat storage failure")
-    }
-    return write.call(this, file, data, ...args)
-  }
-  let r
-  try { r = await f.execute({ commandRunner: undefined }) } finally { fs.writeFileSync = write }
-  assert.equal(injected, true)
-  assert.equal(r.processResult.terminationReason, "supervision_persistence_failed")
-  assert.equal(r.processResult.supervision.processExitObserved, true)
-  assert.match(r.processResult.supervision.supervisionError, /heartbeat storage failure/)
-  assert.deepEqual(r.processResult.executionPackage, f.inputs[0].executionPackage)
-  storedFailure(f, r)
-})
+for (const scenario of [
+  { name: "temporary sharing violation", code: "EPERM", persistent: false, windowsOnly: true },
+  { name: "persistent sharing violation", code: "EBUSY", persistent: true, windowsOnly: true },
+  { name: "permanent storage failure", code: "EIO", persistent: true, windowsOnly: false },
+]) {
+  test("native supervisor handles " + scenario.name + " during heartbeat publication",
+    { skip: scenario.windowsOnly && process.platform !== "win32" }, async t => {
+      const f = fixture(t)
+      nativeRunner(f, scenario.persistent ? "setInterval(() => {}, 1000)" : "setTimeout(() => {}, 350)")
+      const rename = fs.renameSync
+      let failures = 0
+      t.mock.method(fs, "renameSync", (from, to) => {
+        if (path.basename(to) === "execution-state.json" && (scenario.persistent || failures === 0)) {
+          const state = JSON.parse(fs.readFileSync(from, "utf8"))
+          if (state.executionState === "executing" && state.processResult?.supervision?.spawned) {
+            failures++
+            throw Object.assign(new Error("fixture heartbeat storage failure"), {
+              code: scenario.code, syscall: "rename", path: from, dest: to,
+            })
+          }
+        }
+        return rename(from, to)
+      })
+      const r = await f.execute({ commandRunner: undefined })
+      const folder = path.join(f.root, path.posix.dirname(r.terminalPath))
+      assert.deepEqual(fs.readdirSync(folder).filter(name => name.endsWith(".tmp")), [])
+      if (scenario.persistent) {
+        assert.ok(failures >= 1)
+        if (scenario.code === "EIO") assert.equal(failures, 1)
+        else assert.equal(failures, 3)
+        assert.equal(r.processResult.terminationReason, "supervision_persistence_failed")
+        assert.equal(r.processResult.supervision.processExitObserved, true)
+        assert.match(r.processResult.supervision.supervisionError, /heartbeat storage failure/u)
+        assert.deepEqual(r.processResult.executionPackage, f.inputs[0].executionPackage)
+      } else {
+        assert.equal(failures, 1)
+        assert.equal(r.processResult.exitCode, 0)
+        assert.equal(r.processResult.terminationReason, null)
+      }
+      storedFailure(f, r)
+    })
+}
 test("duplicate stage inputs are rejected", async (t) => {
   const f = fixture(t)
   const r = await f.execute({ stageInputs: [f.inputs[0], f.inputs[0]] })

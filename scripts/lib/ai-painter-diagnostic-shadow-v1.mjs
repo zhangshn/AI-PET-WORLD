@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DIAGNOSTIC_PHASES as PHASES, diagnosticPhasePath as phaseFile,
+  createDiagnosticEvidenceReview,
   loadDiagnosticPhase as loadPhase } from "./diagnostic-phase-ledger.mjs";
 export { loadPhase };
 import { readCurrentExecutionRegistry, prepareCurrentExecutionRegistryAdvance, finalizePreparedCurrentExecutionRegistryAdvance } from "../../src/server/ai-painter-current-execution-registry.mjs";
@@ -266,12 +267,7 @@ export const validate = context => phase(context, async request => {
   return { status: "passed", artifact: persist(context.projectRoot, phaseFile(context, "validate"), summary) };
 });
 
-export const review = context => phase(context, async () => {
-  const summary = loadPhase(context, "validate");
-  return { status: "passed", artifact: persist(context.projectRoot, phaseFile(context, "review"), {
-    scope: "diagnostic_evidence_review_not_visual_judge", summary, visualQualification: "not_assessed",
-    automaticRepairAllowed: false, originalImagesRetained: true }) };
-});
+export const review = createDiagnosticEvidenceReview(phase, loadPhase);
 
 export function decideDiagnostic(summary, evidence) {
   assert.equal(summary?.rows?.length, 6, "six verified measurements required");

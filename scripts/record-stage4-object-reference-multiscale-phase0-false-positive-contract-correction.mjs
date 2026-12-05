@@ -1,3 +1,4 @@
+import { createImmutableJsonWriter } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -84,7 +85,7 @@ const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const sha = (value) => crypto.createHash("sha256").update(fs.readFileSync(value)).digest("hex")
 const read = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const bind = (value) => ({ path: relative(value), sha256: sha(value) })
-const writeExclusive = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); assert.equal(fs.existsSync(file), false, `immutable_file_exists:${relative(file)}`); const handle = fs.openSync(file, "wx"); try { fs.writeFileSync(handle, `${JSON.stringify(value, null, 2)}\n`, "utf8"); fs.fsyncSync(handle) } finally { fs.closeSync(handle) } }
+const writeExclusive = createImmutableJsonWriter({ describeExisting: relative })
 
 const authorizationPath = projectFile(arg("--authorization"))
 const consumptionPath = projectFile(arg("--consumption"))

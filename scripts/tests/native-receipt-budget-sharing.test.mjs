@@ -12,8 +12,6 @@ import * as terrain from '../lib/ai-painter-ecology-terrain-detail-quality-owned
 
 const names = ['ecology-decode1-quality', 'ecology-failure-capture', 'ecology-quality', 'ecology-terrain-detail-quality']
 const parse = file => ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-const tree = parse('scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs')
-const factorySource = tree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'createNativeReceiptBudget').getText(tree).replace('export function', 'function')
 // The initializer is evaluated with the actual adapter's dependency names below.
 const modes = ['normal', 'fallback', 'cpu', 'cpu-fallback', 'foreign-scope', 'no-streams', 'no-guard', 'missing-file', 'clamped', 'stale-cleanup', 'negative-stream', 'fractional-stream', 'too-many-roots', 'too-many-files', 'directory-file', 'link-file', 'stat-failure', 'sidecar-failure', 'inside-failure', 'directory-failure', 'budget-failure', 'action-failure']
 
@@ -54,9 +52,10 @@ for (const name of names) {
   assert(declaration)
   const parameters = ['cpuScopes', 'hasLiveCpuFixtureCleanup', 'CPU_LINK_RESERVE_BYTES', 'OUTER_TERMINAL_BYTES', 'inside', 'directoryBytes', 'withOutputBudget']
   const bind = new Function('createNativeReceiptBudget', ...parameters, 'return ' + declaration.initializer.getText(t))
-  for (const mode of modes) test(`${name}: receipt accounting ${mode}`, async () => {
-    const f = fixture(mode), factory = new Function('fs', 'assert', factorySource + ';return createNativeReceiptBudget')(f.io, assert)
-    const run = bind(factory, ...parameters.map(k => f.deps[k])), invoke = () => run(f.root, f.receipt, f.action, f.files)
+  for (const mode of modes) test(`${name}: receipt accounting ${mode}`, async t => {
+    const f = fixture(mode)
+    for (const [method, implementation] of Object.entries(f.io)) t.mock.method(fs, method, implementation)
+    const run = bind(createNativeReceiptBudget, ...parameters.map(k => f.deps[k])), invoke = () => run(f.root, f.receipt, f.action, f.files)
     const rejected = modes.indexOf(mode) >= modes.indexOf('stale-cleanup')
     if (rejected) {
       await assert.rejects(invoke, error => mode.endsWith('failure') ? error === f.failure : error instanceof assert.AssertionError)

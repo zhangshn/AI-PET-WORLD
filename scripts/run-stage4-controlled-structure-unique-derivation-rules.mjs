@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -37,12 +38,6 @@ const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: shaFile(value) })
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-const writeTextAtomic = (target, content) => {
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-  const descriptor = fs.openSync(temp, "wx")
-  try { fs.writeFileSync(descriptor, content, "utf8"); fs.fsyncSync(descriptor) } finally { fs.closeSync(descriptor) }
-  fs.renameSync(temp, target)
-}
 
 const authorizationArg = arg("--authorization")
 const authorizationSha256 = arg("--authorization-sha256")
@@ -199,7 +194,7 @@ const anchor = "### 3.2 当前尚未完成的业务门"
 assert.equal(planText.includes(anchor), true, "unique_plan_anchor_missing")
 const bullet = "- Stage4三臂结构对照唯一派生规则已完成CPU未激活合同：基线零变化；条件融合臂只新增一个23→64→12的最终条件残差分支（两层3×3卷积、中间单个SiLU、一次最终残差相加），精确新增20236个分支参数；容量臂只把基础宽度64提升为既有level1宽度128，并派生128→256→512层级，保持现有条件融合、层数及12通道输出不变。合同可物化但未激活，下一步只允许CPU未激活模型工厂与配置支持及精确参数形状隔离审计。\n"
 if (!planText.includes(bullet.trim())) planText = planText.replace(anchor, `${bullet}\n${anchor}`)
-writeTextAtomic(planPath, planText)
+publishFileAtomic(planPath, planText, { createParent: false })
 writeJsonAtomic(files.planSync, { schemaVersion: "stage4-controlled-structure-unique-derivation-rules-plan-sync-v1", status: "unique_plan_synchronized", planPath: relative(planPath), beforeSha256: before, afterSha256: shaFile(planPath), fixedTotalProgress: { completedStages: 3, totalStages: 5, percent: 60 } })
 writeJsonAtomic(files.terminal, {
   schemaVersion: "stage4-controlled-structure-unique-derivation-rules-terminal-v1",

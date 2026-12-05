@@ -39,3 +39,71 @@ test('missing original service-account identity cannot be hidden by a previously
  const bad=await read(grant,input);spy.mock.restore();assert(observed>0);assert.equal(bad.status,'unavailable');assert.equal(bad.daysRemaining,null)
  assert.equal((await read(grant,input)).status,'exhausted')
 })
+
+test('read-only replay verifies 14 sealed weather commands after relocation and preserves the live identity check', async () => {
+ const {readArchivedProjectCommandReceipt,validateProjectCommandBackgroundReceipt}=await import('../../scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs')
+ const {preMigrationWeatherCommand}=await import('../../scripts/lib/natural-world-store-relocation.mjs')
+ const root='.runtime/ai-painter/world-weather-service/'+record.worldId+'/launches'
+ const commit=record.worldState.payload.environment.evolution.commit
+ const marker=fs.readFileSync(file+'.evolution/'+commit.businessKey+'.'+commit.eventSha256+'.commit.json')
+ const digest=createHash('sha256').update(marker).digest('hex')
+ for(let i=1;i<=14;i++){
+   const launchIdentity='scheduled-weather-v5-production-'+i
+   const receipt=JSON.parse(fs.readFileSync(root+'/'+launchIdentity+'/launch-receipt.json'))
+   const options={launchIdentity,runnerPath:receipt.runnerPath,runnerArgs:['--serve',String(i)],receiptRoot:root,receipt}
+   const archive=preMigrationWeatherCommand(file,record.tick,digest,i)
+   assert.deepEqual(readArchivedProjectCommandReceipt(options,archive),{launchIdentity,status:'verified_historical_exit'})
+   assert.throws(()=>validateProjectCommandBackgroundReceipt(options),/namespace identity changed/)
+   assert.throws(()=>readArchivedProjectCommandReceipt(options,{...archive,receiptAndTerminalSha256:'0'.repeat(64)}),/archived command bytes differ/)
+   assert.throws(()=>readArchivedProjectCommandReceipt(options,{...archive,recordedProjectRoot:process.cwd()}),/namespace identity changed/)
+ }
+ assert.equal(preMigrationWeatherCommand(file,record.tick,'0'.repeat(64),1),null)
+ assert.equal(preMigrationWeatherCommand(file,record.tick,digest,15),null)
+ assert.equal(preMigrationWeatherCommand('other-world',record.tick,digest,1),null)
+})
+
+test('archived progress fails closed on missing or changed source bytes and grants no live release',async t=>{
+ const {scheduledAuthority,scheduledPlayerAuthority}=await import('../../scripts/lib/natural-world-scheduled-head.mjs')
+ const {createEvolutionInputReader}=await import('../../scripts/lib/natural-world-evolution-input.mjs')
+ const {readArchivedScheduledWeatherRelease}=await import('../../scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs')
+ const root=process.cwd(),reader=createEvolutionInputReader(root)
+ const evidence=(logical,max)=>{const bytes=reader.read(logical,max);return {bytes,sha256:createHash('sha256').update(bytes).digest('hex')}}
+ assert.throws(()=>scheduledAuthority(root,evidence),/ai-painter-owned-worker-native-v1/)
+ assert.throws(()=>scheduledPlayerAuthority(root,evidence,'0'.repeat(64)),/ai-painter-owned-worker-native-v1/)
+ const archived=readArchivedScheduledWeatherRelease(root)
+ assert.equal(archived.verificationStatus,'verified_historical_weather_display')
+ assert(!Object.hasOwn(archived,'ticketIssuer'))
+ const fileName='b2925ccdf6e5f3571c868bfaceb3fa5631267d3ab686a8b4e74bb28e0c4cce4c.bin'
+ const open=fs.openSync,readBytes=fs.readSync,close=fs.closeSync
+ let missing=true,descriptor=null,changed=false
+ t.mock.method(fs,'openSync',function(p,...args){
+   if(!String(p).endsWith(fileName))return open.call(this,p,...args)
+   if(missing)throw Object.assign(Error('missing historical weather source'),{code:'ENOENT'})
+   descriptor=open.call(this,p,...args);return descriptor
+ })
+ t.mock.method(fs,'readSync',function(fd,buffer,offset,...args){
+   const count=readBytes.call(this,fd,buffer,offset,...args)
+   if(fd===descriptor&&count>0){buffer[offset]^=1;changed=true}
+   return count
+ })
+ t.mock.method(fs,'closeSync',function(fd){if(fd===descriptor)descriptor=null;return close.call(this,fd)})
+ assert.equal((await read(grant,input)).status,'unavailable')
+ missing=false
+ assert.equal((await read(grant,input)).status,'unavailable');assert(changed)
+ t.mock.restoreAll()
+ assert.equal((await read(grant,input)).day,30)
+})
+
+test('only the registered relocated Store can read the sealed pre-migration transaction location', async () => {
+  const {isRelocatedCommittedWorldPath} = await import('../../scripts/lib/natural-world-store-relocation.mjs')
+  const {businessKey, eventSha256} = record.worldState.payload.environment.evolution.commit
+  const marker = fs.readFileSync(file + '.evolution/' + businessKey + '.' + eventSha256 + '.commit.json')
+  const journal = JSON.parse(marker)
+  const digest = createHash('sha256').update(marker).digest('hex')
+  const destination = 'D:/AI-PET-WORLD/workspace/' + file
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick, digest), true)
+  assert.equal(isRelocatedCommittedWorldPath(destination + '.copy', journal.recordPath, record.tick, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, destination, record.tick, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick - 1, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick, '0'.repeat(64)), false)
+})

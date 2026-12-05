@@ -1,3 +1,4 @@
+import { formatShanghaiTimestamp as formatShanghai } from "./world-timestamps.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -152,18 +153,6 @@ function normalizePath(value) {
   return value.replaceAll("\\", "/")
 }
 
-function formatShanghai(iso) {
-  return `${new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(iso)).replace(" ", "T")}+08:00`
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)

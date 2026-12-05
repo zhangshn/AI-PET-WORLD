@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import torch
+from cpu_test_state import set_class_threads
 
 TESTS = Path(__file__).resolve().parent
 for directory in (TESTS, TESTS.parent / "scripts"):
@@ -38,12 +39,7 @@ class FullSyntheticDataset(SyntheticDataset):
 class FormalSplitEpochTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.previous_threads = torch.get_num_threads()
-        torch.set_num_threads(1)
-
-    @classmethod
-    def tearDownClass(cls):
-        torch.set_num_threads(cls.previous_threads)
+        set_class_threads(cls, 1)
 
     def setUp(self):
         torch.manual_seed(20263722)
@@ -294,12 +290,7 @@ class FormalParentFileTests(unittest.TestCase):
     """
     @classmethod
     def setUpClass(cls):
-        cls.previous_threads = torch.get_num_threads()
-        torch.set_num_threads(1)
-
-    @classmethod
-    def tearDownClass(cls):
-        torch.set_num_threads(cls.previous_threads)
+        set_class_threads(cls, 1)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="stage4-parent-file-test-")

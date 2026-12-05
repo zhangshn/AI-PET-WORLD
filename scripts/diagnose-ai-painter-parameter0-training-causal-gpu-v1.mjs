@@ -1,4 +1,8 @@
-import {environment,emptyRegistry,gpuObservation,processIdentity,publishDiagnosticRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {resolveProjectPythonModule} from "./lib/project-python-module-resolution.mjs";
+import {
+  diagnosticByteBinding as byteBinding, isDiagnosticSha256,
+  bindDiagnosticPolicy, environment, emptyRegistry, gpuObservation, processIdentity, publishDiagnosticRegistry,
+} from "./lib/owned-diagnostic-host.mjs";
 import {createPolicyDiagnosticOutput} from "./lib/owned-diagnostic-output.mjs";
 import {createDiagnosticAccounting,directoryBytes} from "./lib/owned-diagnostic-accounting.mjs";
 // One authenticated zero-update diagnostic; no training, repair or retry.
@@ -16,12 +20,9 @@ import {readCurrentExecutionRegistry} from "../src/server/ai-painter-current-exe
 const SELF=fileURLToPath(import.meta.url);
 const ROOT=path.resolve(path.dirname(SELF),"..");
 export let POLICY=Object.freeze({path:"data/ai-painter/system-governance/ai-painter-parameter0-training-causal-gpu-policy-v1.json",sha256:null});
-export function bindPolicy(binding){
-  assert.equal(binding?.path,"data/ai-painter/system-governance/ai-painter-parameter0-training-causal-gpu-policy-v1.json","registered policy path required");
-  assert(/^[a-f0-9]{64}$/.test(binding.sha256),"explicit policy SHA required");
-  if(POLICY.sha256!==null)assert.equal(binding.path,POLICY.path,"policy route cannot change");
-  if(POLICY.sha256!==null)assert.equal(binding.sha256,POLICY.sha256,"policy binding cannot change");
-  POLICY=Object.freeze({path:binding.path,sha256:binding.sha256}); return POLICY;
+export function bindPolicy(binding) {
+  POLICY = bindDiagnosticPolicy(POLICY, binding);
+  return POLICY;
 }
 const digest=b=>crypto.createHash("sha256").update(b).digest("hex");
 export const CAPABILITY="parameter0_training_causal_zero_update_v1";
@@ -45,6 +46,8 @@ export const OWN=Object.freeze([
   "ml/ai-painter/src/ai_painter/complete_world/parameter60_causal_restore_v1.py",
   "scripts/tests/ai-painter-parameter0-training-causal-gpu-v1.test.mjs",
   "scripts/lib/ai-painter-decode1-entry-weight-quality-source-closure-v1.mjs",
+  "scripts/lib/project-python-module-resolution.mjs",
+  "scripts/lib/owned-diagnostic-host.mjs",
 ]);
 const RESERVE=65536;
 export function validateGpuPolicy(p){
@@ -53,7 +56,7 @@ export function validateGpuPolicy(p){
   assert.equal(p.formalSpecification.path,"docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md");
   assert.equal(p.formalSpecification.version,"AI-PAINTER-SPEC-1.122");
   assert.equal(p.formalSpecification.clause,"15.14");
-  assert(/^[a-f0-9]{64}$/.test(p.formalSpecification.sha256));
+  assert(isDiagnosticSha256(p.formalSpecification.sha256));
   assert.equal(p.scope.failureSampleId,SOURCE_SAMPLE);
   assert.equal(p.scope.sampleSplit,"train"); assert.equal(p.scope.sampleCount,1);
   assert.deepEqual(p.scope.resolution,[256,192]);
@@ -84,7 +87,7 @@ export function validateGpuPolicy(p){
   assert.equal(p.comparison.atol,1e-6); assert.equal(p.comparison.rtol,1e-5);
   assert.equal(p.comparison.originalGateKept,true);
   assert.deepEqual(p.metadataCanonicalProgram,{path:"scripts/lib/real-earth-region-governance.mjs",sha256:"c4ae942c1f44a60fad1650f02c9dccb0f780472638693e7146fbbe9a2dc85af1"});
-  assert.equal(typeof p.nodeInterpreter?.path,"string");assert(/^[a-f0-9]{64}$/.test(p.nodeInterpreter.sha256));
+  assert.equal(typeof p.nodeInterpreter?.path,"string");assert(isDiagnosticSha256(p.nodeInterpreter.sha256));
   assert.equal(p.comparison.originalGradientValuesKept,true);
   assert.equal(p.sourceStateUse.archivedGradientsInstalled,false);assert.equal(p.sourceStateUse.archivedRngRestored,false);
   assert.equal(p.captureRestrictions.persistSecondFullModelOrGlobalGradientSnapshot,false);
@@ -118,10 +121,7 @@ export function validateCoordinateNarrative(policy){
   'policy channel narrative conflicts with bound target');
 }
 export function requireDeadline(deadline,now=Date.now()){assert(now<deadline,"diagnostic total wall budget exhausted");}
-export function byteBinding(binding){
-  assert(binding&&typeof binding.path==="string"&&/^[a-f0-9]{64}$/.test(binding.sha256),"byte binding required");
-  return {path:binding.path,sha256:binding.sha256};
-}
+export {byteBinding};
 
 export function createOwnedAccounting(root,absolute,policy){
   return createDiagnosticAccounting({directoryBytes,phaseSharedNames:absolute=>path.basename(absolute).startsWith("parameter0-training-cpu-current-")
@@ -212,15 +212,6 @@ json.dump(result,sys.stdout,separators=(',',':'))`;
     ['ml/ai-painter/src/ai_painter/complete_world/parameter0_training_causal_restore_v1.py',new Map([['_fresh_networks','importlib.import_module(path.stem)']])],
     ['ml/ai-painter/scripts/diagnose_parameter0_training_causal_gpu_v1.py',new Map([['_profile','importlib.import_module(path.stem)'],['run_cpu_component_tests','importlib.import_module(Path(logical).stem)']])]
   ]);
-  function resolve(importer,specifier){
-    const dots=specifier.match(/^[.]+/)?.[0].length??0,parts=specifier.replace(/^[.]+/,"").split(".");
-    let bases;
-    if(dots){let base=path.posix.dirname(importer);for(let n=1;n<dots;n++)base=path.posix.dirname(base);bases=[path.posix.join(base,...parts)];}
-    else bases=[path.posix.join("ml/ai-painter/scripts",...parts),path.posix.join("ml/ai-painter/src",...parts)];
-    for(const base of bases)for(const candidate of [base+".py",base+"/__init__.py"])
-      if(fs.existsSync(path.join(root,candidate)))return candidate;
-    return null;
-  }
   while(pending.length){
     requireDeadline(deadline);const logical=pending.shift();if(seen.has(logical))continue;seen.add(logical);
     assert(seen.size<=256,"Python import closure count limit");
@@ -241,7 +232,7 @@ json.dump(result,sys.stdout,separators=(',',':'))`;
         assert.equal(dynamic.get(logical)?.get(imported.scope),imported.expression,
           'unregistered dynamic Python import: '+logical+':'+imported.scope);continue;
       }
-      assert.equal(imported.kind,"python_static");const target=resolve(logical,imported.specifier);if(!target)continue;
+      assert.equal(imported.kind,"python_static");const target=resolveProjectPythonModule(root,logical,imported.specifier).file;if(!target)continue;
       if(!importOrigins.has(target))importOrigins.set(target,logical);pending.push(target);
       let folder=path.posix.dirname(target);
       while(folder.startsWith("ml/ai-painter/src/")){
@@ -270,7 +261,7 @@ export function collectNodeClosure(root,reader,roots,deadline){
   return {bindings:[...seen.values()],edges};
 }
 export function resolvePolicy(root,deadline=Date.now()+120000){
-  assert(/^[a-f0-9]{64}$/.test(POLICY.sha256??""),"policy must be explicitly bound");
+  assert(isDiagnosticSha256(POLICY.sha256),"policy must be explicitly bound");
   const reader=createReader(root),policy=reader.bound(POLICY);validateGpuPolicy(policy);validateCoordinateNarrative(policy);
   reader.bytes(policy.formalSpecification.path,policy.formalSpecification.sha256);
   reader.bytes(policy.designBinding.path,policy.designBinding.sha256);

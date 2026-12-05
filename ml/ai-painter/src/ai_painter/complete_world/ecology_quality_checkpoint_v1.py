@@ -8,6 +8,10 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+from ai_painter.complete_world.ecology_quality_configuration import (
+    build_quality_configuration, build_quality_metadata,
+    validate_quality_configuration, validate_quality_selection,
+)
 from ai_painter.complete_world.checkpoint_metadata import (
     exact_binding, _json_bytes, _same_json, configuration_digest,
     checkpoint_parameter_graph as _graph,
@@ -38,32 +42,10 @@ def components():
 
 
 def expected_configuration(candidate_binding):
-    from ai_painter.complete_world import stage4_v24_candidate_contract as original
-    import painter_stage4_v21_full_train_exposure_probe as training_source
-    exact_binding(candidate_binding)
-    require(candidate_binding == {"path": CANDIDATE_PATH,
-        "sha256": "ec33965acc69ca6f2e2463a6552d6a560489a8e8d2d21c7de77a7153c7d04566"},
-        "quality source candidate differs")
-    return {
-        "schema": CONFIGURATION_SCHEMA, "capabilityVersion": CAPABILITY,
-        "sourceCandidate": dict(candidate_binding), "formalSpecification": {"path": SPEC_PATH, "sha256": SPEC_SHA},
-        "executionCeiling": {**original.RESOURCE_CEILING, "epochs": 12,
-            "generatorOptimizerSteps": 576, "discriminatorOptimizerSteps": 576},
-        "checkpointSelection": {**original.SELECTION_CONTRACT, "eligibleEpochs": [12]},
-        "scope": {"resolution": [256, 192], "worldCount": 1,
-            "subjectSampleId": original.SUBJECT_ID, "subjectSplit": "validation",
-            "waterFactPresent": False, "buildingsRequired": False,
-            "artificialRoadNetworkRequired": False, "personalityRequired": False,
-            "formalStage4Qualification": False, "runtimePublication": False,
-            "purpose": "single_bounded_quality_validation"},
-        "dataUse": {"train": 48, "validation": 8, "challenge": 4, "regression": 4,
-            "weightUpdatesFrom": ["train"], "checkpointSelectionFrom": ["validation"],
-            "challengeAndRegressionContentRead": False, "sourceImageOrSplitMutation": False},
-        "seed": 20260929, "gpuAdmissionSeconds": 600, "freshInitializationOnly": True,
-        "historicalCheckpointMayInitialize": False, "automaticResumeAllowed": False,
-        "optimizer": deepcopy(training_source.TRAINING["optimizer"]),
-        "captureMiB": 64, "captureMetadataReserveBytes": 1048576, "terminalReserveBytes": 65536,
-    }
+    return build_quality_configuration(
+        candidate_binding, schema=CONFIGURATION_SCHEMA, capability=CAPABILITY,
+        candidate_path=CANDIDATE_PATH, specification_path=SPEC_PATH, specification_sha=SPEC_SHA,
+    )
 
 
 def derive_configuration(reader, candidate_binding, specification_binding):
@@ -83,92 +65,49 @@ def derive_configuration(reader, candidate_binding, specification_binding):
 
 
 def validate_configuration(configuration):
-    require(type(configuration) is dict and "sourceCandidate" in configuration, "quality configuration required")
-    require(_same_json(configuration, expected_configuration(configuration["sourceCandidate"])),
-        "normative quality configuration differs")
+    validate_quality_configuration(configuration, expected_configuration)
 
 
 def validate_selection(configuration, run_id, epoch, selection, counts):
     import ecology_quality_ranking_v1 as original
     validate_configuration(configuration)
-    require(type(selection) is dict and set(selection) == {
-        "epoch", "worstApplicableObjectCorrelation", "meanValidationRgbMae", "applicableImageCounts",
-        "rank", "qualificationGranted", "checkpointPromotionEligible",
-    }, "complete checkpoint selection fields differ")
-    original._validated_rank(selection, eligible_epochs=(12,))
-    require(type(epoch) is int and epoch == 12
-            and type(selection["epoch"]) is int and selection["epoch"] == epoch
-            and _same_json(selection["rank"], [selection["worstApplicableObjectCorrelation"],
-                                               -selection["meanValidationRgbMae"], -epoch])
-            and type(counts) is dict and set(counts) == {"generator", "discriminator"}
-            and all(type(value) is int for value in counts.values())
-            and counts == {"generator": epoch * 48, "discriminator": epoch * 48}
-            and type(run_id) is str and bool(run_id.strip()),
-            "normative epoch/rank/actual counts/Run differs")
+    validate_quality_selection(run_id, epoch, selection, counts, original._validated_rank)
 
 
 def _references(model, critic):
-    torch, _, validate, _, _ = components()
+    _, strict, validate, _, _ = components()
     from ai_painter.complete_world.object_ecology_regime_conditioned import (
         build_fresh_object_ecology_regime_conditioned,
     )
     from ai_painter.complete_world.native_rgb_conditional_texture_cpu import (
         build_conditional_texture_discriminator,
     )
-    validate(model)
-    # Recompute the canonical full graph; caller flags and stored graph claims
-    # cannot establish identity. Factories restore CPU RNG and never run forward.
-    with torch.device("cpu"), torch.random.fork_rng(devices=[]):
-        fresh = build_fresh_object_ecology_regime_conditioned(
-            condition_channel_order=model.condition_channel_order)
-        fresh_critic = build_conditional_texture_discriminator()
-    require(_graph(model) == _graph(fresh), "generator full graph differs")
-    require(type(critic) is type(fresh_critic) and _graph(critic) == _graph(fresh_critic),
-            "discriminator full graph differs")
-    return fresh.state_dict(), fresh_critic.state_dict()
+    return strict.ecology_reference_states(
+        model, critic, validate=validate, graph=_graph,
+        generator_factory=build_fresh_object_ecology_regime_conditioned,
+        critic_factory=build_conditional_texture_discriminator,
+    )
 
 
 def _state(state, reference, label):
-    torch, strict, _, _, _ = components()
-    result = strict._state(state, reference, label)
-    require(all(type(value) is torch.Tensor and value.is_contiguous() for value in state.values()),
-            label + " contiguous state required")
-    return result
+    _, strict, _, _, _ = components()
+    return strict.contiguous_checkpoint_state(state, reference, label)
 
 
 def _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding):
     _, _, _, architecture, numeric = components()
     validate_selection(configuration, run_id, epoch, selection, counts)
-    exact_binding(package_binding)
-    exact_binding(dataset_binding)
-    exact_binding(plan_binding)
-    require(plan_binding["path"].endswith("/quality-plan.json"), "quality plan identity required")
-    require(type(program_bindings) is dict and 1 <= len(program_bindings) <= 256, "quality source roles required")
-    for binding in program_bindings.values():
-        exact_binding(binding)
-    return {
-        "schema": SCHEMA, "capabilityVersion": CAPABILITY, "architecture": architecture, "numericRule": numeric,
-        "configuration": deepcopy(configuration), "configurationSha256": configuration_digest(configuration),
-        "runId": run_id, "executionPackage": dict(package_binding), "datasetManifest": dict(dataset_binding),
-        "epoch": epoch, "selection": deepcopy(selection), "counts": dict(counts),
-        "programBindings": deepcopy(program_bindings), "planBinding": dict(plan_binding),
-        "automaticResumeAllowed": False, "checkpointQualified": False,
-    }
+    return build_quality_metadata(
+        configuration, run_id, package_binding, dataset_binding, epoch, selection, counts,
+        program_bindings, plan_binding, schema=SCHEMA, capability=CAPABILITY,
+        architecture=architecture, numeric_rule=numeric,
+    )
 
 
 def encode(model, critic, *, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding):
-    torch, _, _, _, _ = components()
+    _, strict, _, _, _ = components()
     payload = _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding)
-    g_reference, d_reference = _references(model, critic)
-    gs = {n: v.detach().cpu().clone() for n, v in model.state_dict().items()}
-    ds = {n: v.detach().cpu().clone() for n, v in critic.state_dict().items()}
-    payload.update(graph={"generator": _graph(model), "discriminator": _graph(critic)},
-                   generator=_state(gs, g_reference, "generator"),
-                   discriminator=_state(ds, d_reference, "discriminator"))
-    buffer = io.BytesIO()
-    torch.save(payload, buffer)
-    require(buffer.tell() <= MAX_BYTES, "checkpoint byte budget exhausted")
-    return buffer.getvalue()
+    return strict.encode_network_pair(payload, model, critic, _references(model, critic), _graph, MAX_BYTES)
 
 
 def reload(raw, *, model, critic, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding):
@@ -189,30 +128,5 @@ def reload(raw, *, model, critic, configuration, run_id, package_binding, datase
             "checkpoint graph differs")
     gs = _state(payload["generator"], g_reference, "generator")
     ds = _state(payload["discriminator"], d_reference, "discriminator")
-    # Capture original storage before invoking any loader. Recovery never calls
-    # load_state_dict again, including when a post-load hook raises after writes.
-    targets = [dict(network.state_dict()) for network in (model, critic)]
-    saved = [{name: value.detach().clone() for name, value in state.items()} for state in targets]
-    try:
-        model.load_state_dict(gs, strict=True)
-        critic.load_state_dict(ds, strict=True)
-        validate(model)
-        strict._require_installed_state(model, gs, "generator")
-        strict._require_installed_state(critic, ds, "discriminator")
-    except BaseException as primary:
-        errors = []
-        for label, network, target, previous in zip(("generator", "discriminator"), (model, critic), targets, saved):
-            try:
-                with torch.no_grad():
-                    for name, value in target.items():
-                        value.copy_(previous[name])
-                require(all(torch.equal(value.reshape(-1).view(torch.uint8),
-                                        previous[name].reshape(-1).view(torch.uint8))
-                            for name, value in target.items()), label + " rollback bytes differ")
-                strict._require_installed_state(network, previous, label + " rollback")
-            except BaseException as secondary:
-                errors.append(label + ": " + str(secondary))
-        if errors:
-            primary.secondary_checkpoint_restore_errors = errors
-        raise
+    strict.install_network_pair(model, critic, gs, ds, validate)
     return {"modelStateLoaded": True, "automaticResumeAllowed": False, "checkpointQualified": False}

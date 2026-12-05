@@ -1,12 +1,12 @@
 # AI控制台数据字典与API合同
 
-更新时间：2026-11-11 22:33:00 +08:00
+更新时间：2026-12-05 04:31:49 +08:00
 
 状态：active-normative-target
 
-文档版本：`AI-CONSOLE-DATA-API-1.36`
+文档版本：`AI-CONSOLE-DATA-API-1.38`
 
-替代版本：`AI-CONSOLE-DATA-API-1.35`
+替代版本：`AI-CONSOLE-DATA-API-1.37`
 
 治理依据：[执行治理](../../AGENTS.md)、[主体职责与权威顺序](../DOCUMENT_AUTHORITY_INDEX.md#gov-owner-001owner不进入本地ai正常运行状态机)（`GOV-OWNER-001`）。
 
@@ -16,7 +16,7 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 
 本文定义AI控制台统一字段语义、连接状态、只读页面查询合同、错误语义和未来业务投影接入要求。
 
-1.25及1.26原始字节分别保留于[1.25快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.25-ba06d31d.txt)和[1.26快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.26-bbf615ce.txt)，仅供对应历史复核；当前接口以本版合同为准，不回退历史规范建立执行资格。
+1.25及1.26原始字节保存在项目外冷归档，供对应历史复核。现行接口依本版合同确定执行资格。
 
 1.27原始字节保留于[1.27快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.27-d43d4143.txt)，冻结运行仍按原字节复核。
 
@@ -218,7 +218,7 @@ trainingPresentation
 
 审核图的原生模型分辨率和审计用1024最近邻投影必须明确区分。图像时间取各自实际推理／保存区间，审核终态elapsed取该审核程序单调时钟；没有独立结束字段时保持未知，不以recordedAt补造endedAt。受信审计投影可以标明用途查询，但不能称为高分辨率模型输出。固定链接、刷新、逐图URL、旧训练兼容、错误SHA／跨Run／缺片／超限拒绝及GET无写入分别验收。
 
-1.28原始字节保留于[冻结快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.28-abe5148d.txt)，当前新增协议不改变旧运行身份。
+1.28原文保存在项目外冷归档，新增协议保留旧运行身份。
 
 ### 3.2.3 V22训练历史与精确制品查询
 
@@ -249,13 +249,13 @@ GET /api/ai-console/training/history/{runId}/artifacts/{artifactId}
 
 预览继续沿本节既有历史详情、分页和制品接口返回，不新增训练Run专用API。采用主体规格第15.2及17.1节登记的预览v2至v9政策：终态`trainingPreviewManifest`绑定`training-preview-diagnostic-manifest-v1`，`entries`至多24项，每项包含`record`和`image`路径／SHA绑定；活动进度可通过同Run受信`latestTrainingPreview`绑定单项。两种来源独立核验，不扫描目录发现预览，不把历史或资源占用当作当前训练身份。
 
-版本兼容仅接受`ai-painter-training-preview-observation-policy-v2.json`、`ai-painter-training-preview-observation-policy-v3.json`、`ai-painter-training-preview-observation-policy-v4.json`、`ai-painter-training-preview-observation-policy-v5.json`、`ai-painter-training-preview-observation-policy-v6.json`、`ai-painter-training-preview-observation-policy-v7.json`、`ai-painter-training-preview-observation-policy-v8.json`或`ai-painter-training-preview-observation-policy-v9.json`与各自对应Schema。各政策均位于`data/ai-painter/system-governance/`；v3及v4仅增加各自政策限定的新能力身份和输出根，v4对应联合优先候选；v5仅对应原联合优先候选260项源码核验兼容及其真实存储源码版本。v6对应decode_1入口精度24轮候选，v7对应主体1.98登记的同模型完成量训练身份及其版本感知生产／存储源码，v8对应主体1.99登记的GPU准入及训练均按完成量结束的执行身份，v9对应主体1.105登记的参数90同次取证执行身份；v6至v9源码上限均为256项，不继承v5例外。v9仍使用原预览记录、清单、捕获时点和未审核用途，独立绑定其能力、模型、政策及输出根，不改变数量、字节、新鲜度或读取权限。各版本不将旧资格带入新候选。读取器从同一计划与配置的精确政策绑定定位包输入，要求唯一匹配并重算字节，不扫描所有政策或放开任意路径。保留旧v2至v8查询，未知版本、跨版本替换及路径／Schema／语义冲突拒绝；不改变轮询、分页或图像用途。1.24原字节见[历史规范快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.24-f0e3d58c.txt)，1.23原字节见[历史规范快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.23-d581e573.txt)，1.22及此前版本原字节亦保留。
+版本兼容仅接受`ai-painter-training-preview-observation-policy-v2.json`、`ai-painter-training-preview-observation-policy-v4.json`、`ai-painter-training-preview-observation-policy-v5.json`、`ai-painter-training-preview-observation-policy-v6.json`、`ai-painter-training-preview-observation-policy-v7.json`、`ai-painter-training-preview-observation-policy-v8.json`或`ai-painter-training-preview-observation-policy-v9.json`与各自对应Schema。各政策均位于`data/ai-painter/system-governance/`；v4限定联合优先候选的身份和输出根；v5仅对应原联合优先候选260项源码核验兼容及其真实存储源码版本。v6对应decode_1入口精度24轮候选，v7对应主体1.98登记的同模型完成量训练身份及其版本感知生产／存储源码，v8对应主体1.99登记的GPU准入及训练均按完成量结束的执行身份，v9对应主体1.105登记的参数90同次取证执行身份；v6至v9源码上限均为256项，不继承v5例外。v9仍使用原预览记录、清单、捕获时点和未审核用途，独立绑定其能力、模型、政策及输出根，不改变数量、字节、新鲜度或读取权限。各版本不将旧资格带入新候选。读取器从同一计划与配置的精确政策绑定定位包输入，要求唯一匹配并重算字节，不扫描所有政策或放开任意路径。保留v2及v4至v8的登记查询，退役v3记录在外部归档审计，未知版本、跨版本替换及路径／Schema／语义冲突拒绝；不改变轮询、分页或图像用途。1.23和1.24原文保存在项目外冷归档，1.22及此前版本原始记录继续保留。
 
 记录采用`training-preview-diagnostic-record-v1`，绑定Run／package／能力／模型、政策／计划／执行包／数据清单、配置／程序摘要、train样本、原图／条件／世界事实、worldId／tick、Epoch／实际G与D步数／前向序号，以及`after_discriminator_update_before_generator_update`捕获时点。模型绑定只表示已核验身份元数据，不是当步权重快照。读取端须与既有包、计划、样本用途及真实文件字节交叉验证；未知格式、错误用途、路径／SHA冲突或跨Run记录不得成为可查看图片。
 
 核验通过的图片使用现有`role=image`、`evidenceKind=training_diagnostic_preview`和明确的未审核用途标签。`purpose=not_reviewed_diagnostic_only`，`formalOutput`、`checkpointSelectionEligible`、`qualificationEvidence`、`runtimePublicationEligible`均为false；即使外部数据带有`passed=true`也不得显示审核通过。预览不进入Checkpoint选优、正式审核结果、发布或Runtime链。
 
-仅在PNG和对应身份记录均已原子提交、重新读取核验后发布绑定。尚未捕获、捕获失败、已有文件但未提交、哈希冲突及来源未登记分别返回真实缺口；不得统一称为未训练或未保存。一个预览条目失败不能抹去原训练首错、终态、计数或其他合格图像。预览可见不改变整体历史覆盖声明；2秒轮询、分页、历史选择及既有安全限额保持。旧1.17原字节见[历史规范快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.17-1ccaca00.txt)，不作现行执行回退。
+仅在PNG和对应身份记录均已原子提交、重新读取核验后发布绑定。尚未捕获、捕获失败、已有文件但未提交、哈希冲突及来源未登记分别返回真实缺口；不得统一称为未训练或未保存。一个预览条目失败不能抹去原训练首错、终态、计数或其他合格图像。预览可见不改变整体历史覆盖声明；2秒轮询、分页、历史选择及既有安全限额保持。1.17原文保存在项目外冷归档，供历史复核。
 
 #### 完成量训练与实际耗时
 
@@ -307,7 +307,7 @@ worker计时范围包含原认证、数据加载、模型准备、训练、Check
 
 故障附件继续采用`artifacts`及其`evidenceKind`：`gradientFailureManifest`显示为故障清单，`gradientFailurePrimary`显示为首错记录，按原绑定的SHA和既有JSON制品接口读取。没有对实际内容及完整性进行核验前，只能称已绑定，不能称完整现场已认证；二进制张量档案不作为PNG或可下载Checkpoint展示。无图像绑定表示没有已登记可查看的图像，不得从空列表推断磁盘文件不存在、未执行训练或训练已通过。失败记录时间与登记时间使用各自字段，均不得静默填入缺失的完成时间。以上呈现修正不改变2秒刷新、分页、历史选中身份、安全限额或正式资格。
 
-1.16原始字节保留于[`历史API规范快照`](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.16-d14a5a1c.txt)，只供对应历史复核，不作为当前接口回退来源。
+1.16原文保存在项目外冷归档，供对应历史复核。
 
 ### 3.2.5 兼容训练进度接口的日志观测
 
@@ -615,7 +615,7 @@ schemaVersion / recordSha256
 ## 7. 隔离规则
 
 1. `/api/ai-console/`不得导入或调用`/api/ai-painter/`。
-2. 不得读取已退役`/ai-painter-progress/`页面内容、页面状态、页面私有接口或历史页面资料；旧网址的永久重定向不构成数据来源。
+2. 当前控制台使用现行数据接口。退役页面、页面私有接口与外部历史资料均不参与当前状态解析。
 3. 不得通过目录扫描和修改时间推测当前Run、Checkpoint或任务。
 4. 后续业务投影必须验证登记修订、来源身份、写入器和不可变证据。
 5. 控制服务不得接受客户端角色、任意文件路径、任意执行器身份或未登记命令类型。
@@ -661,6 +661,6 @@ schemaVersion / recordSha256
 26. 无训练遥测登记时该通道显示未上报；有登记时必须复核SQLite、固定列集、Schema、sampleSequence、sampleId、recordSha256和心跳时效。当前摘要及AP-03还可按3.2.2.2独立核验当前登记绑定进度，但不得回填遥测库或改写原通道状态；未产生字段仍未知。
 27. 当前执行接口必须重新验证正式当前登记及其事务、事件、SQLite和证据绑定；返回的登记修订、任务、Run和机器审核计数必须与AP-01当前/活动、AP-03训练总览及AP-04当前/结果/证据一致。
 28. AP-03当前指标必须满足3.2.2.1的活动Run遥测匹配或3.2.2.2的绑定进度核验；首层与总览共用映射，缺失字段保持未知。GPU占用、进程探针、最近训练终态和历史Run均不能作为替代。
-29. 旧控制台根路径、已知子路径和任意深层子路径必须308永久重定向到`/ai-console`；重定向不得读取查询参数、证据、训练状态或旧API。
+29. 退役控制台的根路径、已知子路径和任意深层子路径均返回404。新控制台使用`/ai-console`及现行数据接口。
 
-1.29原始字节保留于[冻结快照](../../data/ai-painter/system-governance/document-baselines/ai-console-data-api-1.29-9145d5e2.txt)。balanced兼容仍使用现有GET、封套与分页，不新增训练或发布权限。
+1.29原文保存在项目外冷归档。balanced兼容仍使用现有GET、封套与分页，不新增训练或发布权限。

@@ -1,5 +1,5 @@
 """Pure timing consistency; never authenticates/adopts a policy or starts a Run."""
-import math
+from sys import float_info
 
 LEGACY_CAPABILITY = "stage4_mvp256_dry_decode1_entry_weight_quality24_v1"
 COMPLETION_CAPABILITY = "stage4_mvp256_dry_decode1_entry_weight_quality24_completion_v1"
@@ -10,8 +10,9 @@ def require(ok, message):
     if not ok: raise ValueError(message)
 
 
-def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+def _monotonic_value(value):
+    # Compare integers directly so an out-of-range clock is rejected without converting it to float.
+    return type(value) in (int, float) and 0 <= value <= float_info.max
 
 
 def validate_training_clock(capability_version, ceiling, contract=None):
@@ -46,15 +47,15 @@ def phase_maximum_seconds(phase, timing):
 
 
 def execution_deadline(started_seconds, timing):
-    require(_finite(started_seconds) and started_seconds >= 0, "finite actual start required")
+    require(_monotonic_value(started_seconds), "finite actual start required")
     seconds = phase_maximum_seconds("training", timing)
     return None if seconds is None else started_seconds + seconds
 
 
 def require_execution_time(now, deadline):
-    require(_finite(now) and now >= 0, "finite monotonic observation required")
+    require(_monotonic_value(now), "finite monotonic observation required")
     if deadline is not None:
-        require(_finite(deadline) and deadline >= 0, "finite deadline or explicit null required")
+        require(_monotonic_value(deadline), "finite deadline or explicit null required")
         require(now < deadline, "training wall deadline exhausted")
 
 
@@ -64,7 +65,7 @@ def publication_deadline(now, deadline):
 
 
 def observed_elapsed_seconds(started, ended):
-    require(_finite(started) and started >= 0, "actual monotonic start required")
+    require(_monotonic_value(started), "actual monotonic start required")
     if ended is None: return None
-    require(_finite(ended) and ended >= started, "actual monotonic end required")
+    require(_monotonic_value(ended) and ended >= started, "actual monotonic end required")
     return ended - started

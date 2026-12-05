@@ -255,11 +255,14 @@ try {
     stage0Started: false, nextMachineAction: null, completedAtUtc: timestamp,
   };
   write(finalizationPath, finalization);
-  assert.equal(recoverFinalizationOutput({
+  const recovery = {
     projectRoot: root, payload, target: finalizationPath,
-    trainingManifestPath: manifestPath, adjudication, adjudicationBinding,
-    adjudicationPhaseBinding,
-  }).status, "passed");
+    trainingManifestPath: manifestPath, adjudication, adjudicationBinding, adjudicationPhaseBinding,
+    expectedManifestSha256: finalization.trainingManifest.sha256,
+  };
+  const recovered = recoverFinalizationOutput(recovery);
+  assert.equal(recovered.status, "passed");
+  assert.deepEqual(recovered.finalization, bindAbsolute(root, finalizationPath));
   const badFinalizationPath = path.join(output, "bad-smoke-finalization.json");
   write(badFinalizationPath, { ...finalization, stage0Started: true });
   assert.throws(() => recoverFinalizationOutput({
@@ -267,8 +270,10 @@ try {
     trainingManifestPath: manifestPath, adjudication, adjudicationBinding,
     adjudicationPhaseBinding,
   }), /differs from its adjudication evidence chain/u);
+  fs.appendFileSync(manifestPath, "\n");
+  assert.throws(() => recoverFinalizationOutput(recovery), /SHA-256 mismatch/u);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-process.stdout.write("Stage4 V2 Smoke phase-output recovery/review derivation: 6 recovery windows + 13 conflict/forgery negatives passed.\n");
+process.stdout.write("Stage4 V2 Smoke phase-output recovery/review derivation: 6 recovery windows + 13 conflict/forgery negatives and a changed training manifest rejected.\n");

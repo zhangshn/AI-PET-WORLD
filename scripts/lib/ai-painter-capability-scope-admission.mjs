@@ -123,6 +123,28 @@ export function readImmutableJson(projectRoot, relativePath, field, expectedSha2
   return { ...evidence, value };
 }
 
+export function validateProgramLineage(lineage) {
+  invariant(lineage && typeof lineage === "object" && !Array.isArray(lineage), "programLineage must be an object");
+  invariant(Object.keys(lineage).length > 0, "programLineage must not be empty");
+  for (const [role, digest] of Object.entries(lineage)) {
+    validateSafeId(role, "programLineage role");
+    validateSha256(digest, `programLineage.${role}`);
+  }
+}
+
+export function validateEvidence(inputEvidence) {
+  invariant(Array.isArray(inputEvidence) && inputEvidence.length > 0, "inputEvidence must be non-empty");
+  const identities = new Set();
+  for (const evidence of inputEvidence) {
+    invariant(evidence && typeof evidence === "object", "evidence entry must be an object");
+    validateProjectRelativePath(evidence.path, "evidence path");
+    validateSha256(evidence.sha256, "evidence sha256");
+    const identity = `${evidence.path}\u0000${evidence.sha256}`;
+    invariant(!identities.has(identity), "duplicate evidence identity");
+    identities.add(identity);
+  }
+}
+
 export function loadTrustedReleaseRegistry(projectRoot, trustedReleaseRegistryPath) {
   invariant(typeof projectRoot === "string" && projectRoot.length > 0, "projectRoot is required");
   invariant(trustedReleaseRegistryPath === TRUSTED_RELEASE_REGISTRY_PATH, "untrusted capability release registry path rejected");

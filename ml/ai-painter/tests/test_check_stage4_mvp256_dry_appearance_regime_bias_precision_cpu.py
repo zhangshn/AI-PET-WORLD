@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuBackendStateCase
 sys.path.insert(0,str(Path(__file__).absolute().parents[3]/"ml/ai-painter/scripts"))
 import check_stage4_mvp256_dry_appearance_regime_bias_precision_cpu as checker
 from test_object_appearance_regime_conditioned_cpu import ORDER,scene
@@ -49,13 +50,9 @@ def execute_small(output,**changes):
     options.update(changes); return checker.execute(**options)
 
 
-class SuccessorCheckerTests(unittest.TestCase):
-    def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone(); self.flags = checker.comparison.backend_state()
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng,torch.random.get_rng_state())); self.assertEqual(self.flags,checker.comparison.backend_state())
-        torch.set_num_threads(self.threads); self.assertFalse(torch.cuda.is_initialized())
+class SuccessorCheckerTests(CpuBackendStateCase):
+    def backend_state(self):
+        return checker.comparison.backend_state()
 
     def test_full_synthetic_four_regimes_original_losses_107_gate_heads_slices(self):
         with tempfile.TemporaryDirectory() as directory:

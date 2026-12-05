@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -15,12 +16,6 @@ const sha = (value) => crypto.createHash("sha256").update(fs.readFileSync(value)
 const read = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: sha(value) })
-const writeTextAtomic = (target, content) => {
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-  const descriptor = fs.openSync(temp, "wx")
-  try { fs.writeFileSync(descriptor, content, "utf8"); fs.fsyncSync(descriptor) } finally { fs.closeSync(descriptor) }
-  fs.renameSync(temp, target)
-}
 
 const authorizationPath = path.resolve(ROOT, AUTHORIZATION)
 const consumptionPath = path.resolve(ROOT, CONSUMPTION)
@@ -75,7 +70,7 @@ const planBefore = sha(planPath)
 let plan = fs.readFileSync(planPath, "utf8")
 plan = plan.replace(/^更新时间：.*$/m, `更新时间：${formatShanghai(now).replace("T", " ")}`)
 plan = plan.replace(/^状态：.*$/m, "状态：active-module-plan / AI Painter固定进度3/5（60%）；Stage4实质模型结构CPU审查执行因多样本条件可达性证据字段角色绑定错误失败关闭，未形成结构裁决；下一业务门为有界修正证据角色并使用全新一次性CPU授权重审")
-writeTextAtomic(planPath, plan)
+publishFileAtomic(planPath, plan, { createParent: false })
 writeJsonAtomic(files.planSync, { schemaVersion: "stage4-substantive-model-structure-review-failure-plan-sync-v1", status: "unique_plan_synchronized", planPath: relative(planPath), beforeSha256: planBefore, afterSha256: sha(planPath), fixedTotalProgress: { completedStages: 3, totalStages: 5, percent: 60 } })
 writeJsonAtomic(files.terminal, {
   schemaVersion: "stage4-substantive-model-structure-review-failure-terminal-v1",

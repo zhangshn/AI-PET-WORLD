@@ -1,9 +1,10 @@
+import {writeNativeJobStop} from '../lib/ai-painter-owned-worker-native-v1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {Writable} from 'node:stream';
 import {setImmediate as nextTurn} from 'node:timers/promises';
-import {consumeNativeOwnerChunk, deferCompletionParserUntilSpawn,
+import {consumeNativeOwnerChunk, parseNativeTerminalProof, deferCompletionParserUntilSpawn,
   createRetainedNativeStopSender, primaryErrorBeforeNativeFinalization} from '../lib/ai-painter-owned-worker-stream.mjs';
 
 test('fragmented frames are delivered once, in order; accounting runs once per completed block', () => {
@@ -126,3 +127,31 @@ for(const [name,consume] of [['ecology-decode1',ecologyDecode1Chunk],['terrain-d
   events.length=0;assert.equal(consume('x'.repeat(65536),Buffer.from('y'),callbacks),'');assert.deepEqual(events,[['overflow']]);
   const callbackError=new Error('error handler failed');assert.throws(()=>consume('',Buffer.from('bad\nlater\n'),{...callbacks,onError:()=>{throw callbackError;}}),error=>error===callbackError);
 });
+
+test('legacy stop protocol preserves UTF-8 and skips ended pipes, receipts and exited children', async () => {
+  const frames = [], errors = [];
+  const stdin = new Writable({write(chunk, _encoding, done) { frames.push(chunk.toString()); done(); }});
+  stdin.on('error', error => errors.push(error));
+  const child = {stdin, exitCode: null, signalCode: null};
+  assert.equal(writeNativeJobStop(child, 'unused', true), false);
+  assert.equal(writeNativeJobStop({...child, exitCode: 0}, 'unused', false), false);
+  assert.equal(writeNativeJobStop({...child, signalCode: 'SIGTERM'}, 'unused', false), false);
+  assert.equal(writeNativeJobStop(child, '主动停止', false), true);
+  stdin.end();
+  assert.equal(stdin.destroyed, false);
+  assert.equal(writeNativeJobStop(child, 'too late', false), false);
+  await nextTurn();
+  assert.deepEqual(frames, [Buffer.from('主动停止').toString('base64') + '\n']);
+  assert.deepEqual(errors, []);
+});
+
+test('terminal proof requires one JSON object within the decoded byte limit', () => {
+  const frame = value => 'R:' + Buffer.from(JSON.stringify(value)).toString('base64')
+  const proof = parseNativeTerminalProof(frame({}), null, 2)
+  assert.deepEqual(proof, {})
+  for (const value of [null, 'text', 0, false, []]) {
+    assert.throws(() => parseNativeTerminalProof(frame(value), null, 32), /native proof must be an object/)
+  }
+  assert.throws(() => parseNativeTerminalProof(frame({}), proof, 2), assert.AssertionError)
+  assert.throws(() => parseNativeTerminalProof(frame({}), null, 1), /native proof envelope exceeded/)
+})

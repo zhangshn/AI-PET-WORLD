@@ -523,3 +523,76 @@ export function createCpuRegistryFixtureKeeper({validateRequest, inside, nodeIde
   }
 }
 }
+
+
+export function createQualityKeeperRequestValidator({
+  json, read, inside, executionRoute, cpuNegativeInputLayout, nodeIdentity, finalProgramBindings, sourceFileCountMaximum,
+}) {
+  return function validateCpuRegistryKeeperRequest({root,entryRoot,requestBinding,declarationBinding,callIdentity,persist,measure,ceased,monitorEnded}) {
+    assert.equal(typeof persist,"function");assert.equal(typeof measure,"function")
+    assert.equal(typeof ceased,"function");assert.equal(typeof monitorEnded,"function")
+    const request=json(root,requestBinding),declaration=json(root,declarationBinding)
+    assert.match(callIdentity,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u)
+    assert.equal(declaration.callIdentity,callIdentity);assert.deepEqual(declaration.request,requestBinding)
+    const route=executionRoute(request.configuration.capabilityVersion)
+    assert.equal(request.outputRoot,entryRoot);assert.deepEqual(request.formalSpecification,route.SPECIFICATION)
+    assert.equal(request.schema,"object-support-structure-quality-cpu-request-v1")
+    assert.equal(entryRoot,route.OUTPUT_ROOT+"/"+request.runId+"/cpu-entry")
+    assert.equal(requestBinding.path,entryRoot.replace(/\/cpu-entry$/u,"")+"/cpu-request.json")
+    assert.equal(declaration.schema,"cpu-negative-input-declaration-v1")
+    assert.equal(declaration.runId,request.runId);assert.equal(declaration.packageId,request.packageId)
+    assert.equal(declarationBinding.path,entryRoot.replace(/\/cpu-entry$/u,"")+"/cpu-negative-inputs/input-declaration.json")
+    const inputOwner=entryRoot.replace(/\/cpu-entry$/u,"")
+    assert.deepEqual(declaration.layout,cpuNegativeInputLayout(inputOwner),"exact current CPU fixture layout")
+    const runtime=path.join(root,".runtime"),physicalRuntime=fs.realpathSync.native(runtime)
+    assert.deepEqual(declaration.formalMapping,{projectPhysical:fs.realpathSync.native(root),projectIdentity:nodeIdentity(fs.lstatSync(root,{bigint:true})),
+      runtimeIdentity:nodeIdentity(fs.lstatSync(runtime,{bigint:true})),physicalRuntime,
+      physicalRuntimeIdentity:nodeIdentity(fs.lstatSync(physicalRuntime,{bigint:true})),physicalInputRoot:inside(root,declaration.layout.root)},"actual CPU keeper formal mapping")
+    assert.deepEqual(declaration.programBindings,request.programBindings)
+    const currentPrograms=finalProgramBindings(root,{capabilityVersion:route.CAPABILITY})
+    assert.deepEqual(request.programBindings,currentPrograms,"current CPU registry source closure")
+    assert.equal(Object.keys(request.programBindings).length,Object.keys(currentPrograms).length)
+    assert.equal(new Set(Object.values(request.programBindings).map(b=>b.path)).size,
+      new Set(Object.values(currentPrograms).map(b=>b.path)).size)
+    assert.ok(Object.keys(currentPrograms).length<=sourceFileCountMaximum(route.CAPABILITY),"CPU registry source role ceiling")
+    const sourcePaths=new Set();let sourceBytes=0
+    for(const binding of Object.values(request.programBindings)){
+      const raw=read(root,binding)
+      assert.ok(raw.length<=1048576,"CPU registry source file byte ceiling")
+      if(!sourcePaths.has(binding.path)){sourcePaths.add(binding.path);sourceBytes+=raw.length}
+      assert.ok(sourceBytes<=16*1024**2,"CPU registry unique source byte ceiling")
+    }
+    const capabilityVersion=route.CAPABILITY
+    return {request, currentPrograms: root => finalProgramBindings(root, {capabilityVersion})}
+  }
+}
+
+export function recordLateCpuCleanup({confirmed, registryKeeper, scope, persist, maximum, failedReceipt}) {
+  if (confirmed) {
+    try {
+      const cleanup = registryKeeper.release()
+      persist(scope + '/late-cpu-registry-cleanup.json', cleanup, maximum())
+    } catch (error) {
+      registryKeeper.recordEvidenceError('late_cleanup', error)
+      try {
+        persist(scope + '/late-cpu-registry-cleanup-error.json', {
+          error: String(error).slice(0, 2048), lifecycle: registryKeeper.receipt(),
+        }, maximum())
+      } catch (secondary) {
+        registryKeeper.recordEvidenceError('late_cleanup_error_persistence', secondary)
+      }
+    }
+  } else {
+    registryKeeper.recordEvidenceError('closed_owner_terminal_unknown_cleanup',
+      'owner closed without a usable current empty-Job proof; handles and guard retained')
+    try {
+      persist(scope + '/cpu-registry-terminal-unknown.json', {
+        ownerClosed: true, processTreeCleanupConfirmed: false, observerEnded: true,
+        handlesRetained: true, qualificationGranted: false, lifecycle: registryKeeper.receipt(),
+      }, maximum())
+    } catch (error) {
+      registryKeeper.recordEvidenceError('terminal_unknown_evidence', error)
+    }
+  }
+  if (failedReceipt) failedReceipt.cpuRegistryFixtures = registryKeeper.receipt()
+}

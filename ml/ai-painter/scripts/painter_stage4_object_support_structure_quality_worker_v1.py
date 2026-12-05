@@ -408,7 +408,7 @@ class ResourceGuard:
     def __init__(self, binding, plan, *, root=ROOT, started=None, gpu_gate=False):
         self.binding, self.plan, self.root = binding, plan, Path(root)
         self.started = time.monotonic() if started is None else started
-        self.seconds = (720 if auth.execution_route(plan["capabilityVersion"]).capability in (auth.FINAL_RGB_CAPABILITY, auth.JOINT_CAPABILITY) else 600) if gpu_gate else 8400
+        self.seconds = 600 if gpu_gate else 8400
         if gpu_gate:
             require(type(plan["configuration"]["gpuAdmissionSeconds"]) is int
                 and plan["configuration"]["gpuAdmissionSeconds"] == self.seconds, "own GPU admission budget differs")
@@ -461,7 +461,7 @@ class ResourceGuard:
             self.last = time.monotonic()
 
 
-def _legacy_progress_publisher(reader, plan, guard):
+def progress_publisher(reader, plan, guard):
     from painter_stage4_detail_weight_capture_execution_worker import replace_progress_file
     last = [None]
     def publish(value, *, state="executing", force=False):
@@ -486,124 +486,6 @@ def _legacy_progress_publisher(reader, plan, guard):
         replace_progress_file(pending, path, deadline=guard.started + guard.seconds)
         reader.mapping.check()
         last[0] = time.monotonic()
-    return publish
-
-
-def _replace_joint_progress_file(pending, target, *, deadline):
-    """The frozen five-attempt replacement, without importing its whole worker."""
-    pending, target = Path(pending), Path(target)
-    require(pending.parent == target.parent and target.name == "progress.json"
-            and re.fullmatch(r"progress\.json\.staged-[a-f0-9]{16}", pending.name),
-            "exact same-directory staged progress publication required")
-
-    def regular(file, *, may_be_missing=False):
-        try:
-            info = file.lstat()
-        except FileNotFoundError:
-            if may_be_missing:
-                return
-            raise
-        require(stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode)
-                and not getattr(info, "st_file_attributes", 0)
-                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400),
-                "progress publication paths must be regular files")
-
-    regular(pending)
-    regular(target, may_be_missing=True)
-    operation_deadline = min(deadline, time.monotonic() + .250)
-    first_error = None
-    for attempt in range(5):
-        if time.monotonic() >= operation_deadline:
-            if first_error is not None:
-                raise first_error
-            raise TimeoutError("progress publication deadline exhausted")
-        try:
-            os.replace(pending, target)
-            return
-        except OSError as error:
-            if sys.platform != "win32" or getattr(error, "winerror", None) not in (5, 32, 33):
-                if first_error is not None:
-                    raise first_error from error
-                raise
-            if first_error is None:
-                first_error = error
-            if attempt == 4:
-                raise first_error
-            try:
-                regular(pending)
-                regular(target)
-            except (OSError, ValueError):
-                raise first_error
-            delay = .010 * (2 ** attempt)
-            if time.monotonic() + delay >= operation_deadline:
-                raise first_error
-            time.sleep(delay)
-
-
-def progress_publisher(reader, plan, guard):
-    if plan.get("capabilityVersion") != auth.JOINT_CAPABILITY:
-        return _legacy_progress_publisher(reader, plan, guard)
-    source = auth.verify_progress_publication(reader, plan)
-    from ai_painter.complete_world import bounded_progress_publication_cpu_v1 as component
-    require(Path(component.__file__).absolute() == reader.path(source["path"]).absolute()
-        and hashlib.sha256(Path(component.__file__).read_bytes()).hexdigest() == source["sha256"],
-        "actual imported progress component differs")
-    logical = plan["outputRoot"] + "/progress.json"
-    path = reader.path(logical)
-    parent_identity = capture._directory_identity(path.parent)
-    deadline = guard.started + guard.seconds
-    last = [None]
-
-    def check_budget(extra):
-        reader.mapping.check()
-        require(reader.path(logical) == path and capture._directory_identity(path.parent) == parent_identity,
-            "progress output mapping/parent changed")
-        roots = json.loads(os.environ.get("DETAIL_WEIGHT_OUTPUT_ROOTS", "[]")) or [plan["outputRoot"]]
-        require(type(roots) is list and 1 <= len(roots) <= 32 and len(roots) == len(set(roots))
-            and plan["outputRoot"] in roots, "progress owned accounting roots differ")
-        maximum = int(os.environ.get("DETAIL_WEIGHT_OUTPUT_MAX", capture.MAX_EXECUTION))
-        require(0 < maximum <= capture.MAX_EXECUTION, "progress output ceiling differs")
-        used = sum(capture.directory_bytes(reader.path(root)) for root in roots)
-        require(used + extra + 65536 <= maximum, "progress evidence reserve")
-
-    publisher = component.BoundedProgressPublisher(path, replace_snapshot=_replace_joint_progress_file,
-        check_budget=check_budget, clock=time.monotonic)
-
-    def publish(value, *, state="executing", force=False):
-        if guard.started + guard.seconds != deadline:
-            error = ValueError("original progress execution deadline changed")
-            publisher.closed = True
-            if publisher.first_error is not None:
-                raise publisher.first_error from error
-            raise error
-        now = time.monotonic()
-        if (not force and last[0] is not None and 0 <= now - last[0] < 5 and now < deadline
-                and publisher.last_published_capture is not None
-                and now < publisher.last_published_capture + component.FRESHNESS_SECONDS):
-            return
-        counts = value["optimizerSteps"]
-        record = {"schemaVersion": "ai-painter-current-training-progress-v1", "status": "bounded_training_progress_not_formal_qualified",
-            "capabilityVersion": plan["capabilityVersion"], "runId": plan["runId"], "packageId": plan["packageId"],
-            "actualEpoch": value["epoch"], "completedEpochs": value["completedEpochs"], "executionState": state,
-            "optimizerStepsGenerator": counts["generator"], "optimizerStepsDiscriminator": counts["discriminator"],
-            "selectedCheckpoint": value.get("selectedCheckpoint"), "updatedAtUtc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
-        if value.get("latestTrainingPreview") is not None:
-            record["latestTrainingPreview"] = value["latestTrainingPreview"]
-        raw = capture.json_bytes(record)
-        status = publisher.publish(raw, execution_deadline=deadline)
-        if force and status == "published_retained_snapshot":
-            status = publisher.publish(raw, execution_deadline=deadline)
-        if force and status != "published":
-            error = ValueError("current final progress snapshot was not published")
-            publisher.closed = True
-            if publisher.first_error is not None:
-                raise publisher.first_error from error
-            raise error
-        reader.mapping.check()
-        require(reader.path(logical) == path and capture._directory_identity(path.parent) == parent_identity,
-            "progress output mapping/parent changed")
-        last[0] = time.monotonic()
-        return status
     return publish
 
 
@@ -652,16 +534,10 @@ def verify_capture_terminal(reader, body, plan):
     return body
 
 
-def observed_pair(pair, model, *args, observation_profile=None, **kwargs):
+def observed_pair(pair, model, *args, **kwargs):
     """Retain only this pair's real VJP observations if a later commit fails."""
     from ai_painter.complete_world.object_support_structure_priority_update_device_v1 import (
         observe_generator_gradients, COMPONENTS_IN_ORDER)
-    if observation_profile is not None:
-        capability = getattr(observation_profile, "CAPABILITY", None)
-        require(capability in (auth.FINAL_RGB_CAPABILITY, auth.JOINT_CAPABILITY)
-            and observation_profile is auth.profile_components(capability), "exact registered observation profile required")
-        observe_generator_gradients=observation_profile.observe_generator_gradients
-        COMPONENTS_IN_ORDER=observation_profile.COMPONENTS_IN_ORDER
     raw = []
     def observed(stage, label, rows):
         if stage == "complete":
@@ -793,8 +669,6 @@ def training_pair_runner(profile, model, preview):
     def actual_pair(*args, **kwargs):
         if preview is not None:
             kwargs["prediction_observer"] = preview.observe
-        if getattr(profile,"CAPABILITY",CAPABILITY) in (auth.FINAL_RGB_CAPABILITY, auth.JOINT_CAPABILITY):
-            kwargs["observation_profile"]=profile
         return observed_pair(profile.perform_pair, model, *args, **kwargs)
     return actual_pair
 

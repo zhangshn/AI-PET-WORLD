@@ -9,7 +9,6 @@ import {
   CURRENT_ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION,
   directorySegmentsForRequest,
   isBlockedOriginalImageSource,
-  isOwnerAuthorizedAiAssistedColdStartSource,
   isCurrentPolicyAiAssistedColdStartSource,
   isSafeOriginalImageId,
   validateOriginalImageIntakeRequest,
@@ -84,11 +83,6 @@ assert(visualSnapshot.snapshotId === request.worldBinding.snapshotId, "visual sn
 assert(visualSnapshot.worldProfileId === request.worldBinding.worldProfileId, "visual snapshot worldProfileId does not match request")
 assert(visualSnapshot.biomeType === request.worldBinding.biomeType, "visual snapshot biomeType does not match request")
 assert(visualSnapshot.isFinal === request.worldBinding.snapshotIsFinal, "visual snapshot finality does not match request")
-if (isOwnerAuthorizedAiAssistedColdStartSource(request)) {
-  const promptEvidencePath = resolveProjectPath(request.aiAssistedColdStart.promptEvidencePath)
-  assert(fs.existsSync(promptEvidencePath) && fs.statSync(promptEvidencePath).isFile(), "AI cold-start prompt evidence does not exist")
-}
-
 const sourceImagePath = resolveProjectPath(request.imagePath)
 assert(fs.existsSync(sourceImagePath) && fs.statSync(sourceImagePath).isFile(), "source image does not exist")
 const imageBytes = fs.readFileSync(sourceImagePath)
@@ -170,7 +164,6 @@ fs.copyFileSync(requestPath, stagingRequestPath, fs.constants.COPYFILE_EXCL)
 
 const createdAtUtc = new Date().toISOString()
 const blocked = isBlockedOriginalImageSource(request)
-const aiAssistedColdStart = currentPolicyIntake || isOwnerAuthorizedAiAssistedColdStartSource(request)
 const currentEvidencePath = path.join(recordDirectory, "source-intake-evidence.json")
 let currentEvidenceBinding = null
 if (currentSourceVerification) {
@@ -184,7 +177,7 @@ const record = {
   collectionId: ORIGINAL_IMAGE_COLLECTION_ID,
   categoryId: request.categoryId,
   title: request.title.trim(),
-  status: blocked ? "blocked" : aiAssistedColdStart ? "ai_assisted_cold_start_intake" : "intake",
+  status: blocked ? "blocked" : currentPolicyIntake ? "ai_assisted_cold_start_intake" : "intake",
   blockReasons: blocked ? sourceBlockReasons(request) : [],
   originalImage: {
     path: projectRelativeTo(recordDirectory, storedImagePath),
@@ -206,7 +199,7 @@ const record = {
     machineReviewStatus: "not_started",
     ...(currentPolicyIntake ? {} : { ownerReviewStatus: "pending_review" }),
     ipReviewStatus: currentPolicyIntake ? "provenance_evidence_bound_review_pending"
-      : blocked ? "blocked_by_source" : aiAssistedColdStart ? "owner_authorized_ai_cold_start_pending_review" : "pending_review",
+      : blocked ? "blocked_by_source" : "pending_review",
   },
   ...(currentPolicyIntake ? { sourceCorrection: {
     schemaVersion: "source-correction-original-record-v1",
@@ -219,7 +212,7 @@ const record = {
   requestPath: projectPath(archivedRequestPath),
   recordPath: projectPath(recordPath),
   relativeDirectory: projectPath(recordDirectory),
-  trainingEligibility: aiAssistedColdStart ? "ai_assisted_cold_start_pending_review" : "not_yet_registered",
+  trainingEligibility: currentPolicyIntake ? "ai_assisted_cold_start_pending_review" : "not_yet_registered",
   independentTrainingEligible: false,
   aiAssistedColdStartEligible: false,
   registeredSampleId: null,

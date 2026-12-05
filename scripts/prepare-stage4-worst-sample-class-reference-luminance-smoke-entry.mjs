@@ -1,28 +1,12 @@
+import { physicalPathForLogical as resolveProject } from "./lib/ai-pet-world-storage.mjs"
+import { projectRelativeEvidencePath as projectPath } from "./lib/stage4-evidence-paths.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { createHash } from "node:crypto"
 
-const root = process.cwd()
 const runId = process.argv[2]
 if (!/^[0-9]{8}-[0-9]{9}$/.test(runId ?? "")) throw new Error("runId is required")
 
-const resolveProject = (value) => {
-  const normalized = String(value).replaceAll("\\", "/")
-  if (normalized === ".runtime" || normalized.startsWith(".runtime/")) {
-    const suffix = normalized === ".runtime" ? "" : normalized.slice(9)
-    return path.join("D:/AI-PET-WORLD-DATA/hot/runtime", suffix)
-  }
-  return path.resolve(root, value)
-}
-const projectPath = (value) => {
-  const absolute = path.resolve(value)
-  const hot = path.resolve("D:/AI-PET-WORLD-DATA/hot/runtime")
-  const relativeHot = path.relative(hot, absolute)
-  if (relativeHot === "" || (!relativeHot.startsWith("..") && !path.isAbsolute(relativeHot))) {
-    return relativeHot ? `.runtime/${relativeHot.replaceAll("\\", "/")}` : ".runtime"
-  }
-  return path.relative(root, absolute).replaceAll("\\", "/")
-}
 const hash = (value) => createHash("sha256").update(fs.readFileSync(resolveProject(value))).digest("hex")
 const read = (value) => JSON.parse(fs.readFileSync(resolveProject(value), "utf8"))
 const bind = (value) => ({ path: projectPath(resolveProject(value)), sha256: hash(value) })

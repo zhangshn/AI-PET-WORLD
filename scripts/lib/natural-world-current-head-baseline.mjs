@@ -1,3 +1,4 @@
+import {isPreMigrationWorldCommit} from './natural-world-store-relocation.mjs'
 import {resolveRuntimePath} from './runtime-working-directory.mjs'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -7,7 +8,7 @@ import {BASELINE_IDENTITY,BASELINE_SELECTION,baselineDigest as digest,baselineNe
 import {COMPAT_SCHEMA} from './natural-world-baseline-compatibility.mjs'
 import {createEvolutionInputReader} from './natural-world-evolution-input.mjs'
 import {readDisplayRelease,rollingAuthority,rollingBudgetStatus,summarizeWeatherDay,verifyRollingDays} from './natural-world-rolling-head.mjs'
-import {scheduledAuthority,projectScheduledHead} from './natural-world-scheduled-head.mjs'
+import {scheduledPlayerAuthority,projectScheduledHead} from './natural-world-scheduled-head.mjs'
 
 const store='data/world-runtime/'+BASELINE_IDENTITY.ownerId+'/'+BASELINE_IDENTITY.worldId+'.json'
 const genesisSha='93a6202c69b470ac79094ed1686889e7a85605a3554f5728be8df414ca569868'
@@ -30,7 +31,9 @@ export function readCommittedHeadBundle(file,projectRoot,logical,live,previousSh
   const {state,transactionId,...body}=marker
   const recordPath=logical.startsWith('.runtime/')?path.join(fs.realpathSync(path.join(projectRoot,'.runtime')),logical.slice(9)):resolveRuntimePath(projectRoot,logical)
   need(state==='committed'&&marker.schemaVersion==='world-runtime-transaction-v1'&&marker.protocolVersion==='world-evolution-transaction-v1'&&
-    marker.recordKind==='natural_world'&&marker.recordPath===recordPath&&marker.latestPath===null&&
+    marker.recordKind==='natural_world'&&
+    (marker.recordPath===recordPath||(isPreMigrationWorldCommit(logical,record.tick,sha(markerRef.bytes))))&&
+    marker.latestPath===null&&
     marker.worldId===BASELINE_IDENTITY.worldId&&equal(marker.identity,BASELINE_IDENTITY)&&marker.businessKey===key&&
     marker.eventSha256===eventSha&&marker.tick===record.tick&&marker.stateVersion===record.stateVersion&&transactionId===digest(body),'head_journal')
   function side(suffix,sidecar){
@@ -217,7 +220,7 @@ export function readBaselineAndCurrentHead(options,readOriginalBaseline){
       const authority=releasedForecastAuthority(options.projectRoot,file)
       need(releaseFile.sha256===authority.capabilityRef.sha256&&registry.sha256===authority.registrySha,'head_evolution_release')
       let predecessor=live
-      const scheduledRelease=record.tick>3?scheduledAuthority(options.projectRoot,file):null
+      const scheduledRelease=record.tick>3?scheduledPlayerAuthority(options.projectRoot,file,live.sha256):null
       if(scheduledRelease){
         const origin=scheduledRelease.cfg.origin
         need(record.tick<=scheduledRelease.cfg.validatedForecastDays,'head_scheduled_range')
@@ -239,7 +242,7 @@ export function readBaselineAndCurrentHead(options,readOriginalBaseline){
       const listed=registryContent.releaseRecords.some(r=>r.releasePath===rollingPath)
       need(!chain.length||listed,'head_rolling_unreleased')
       if(listed){
-        const a=rollingAuthority(options.projectRoot,file),result=verifyRollingDays(options.projectRoot,head,chain,a)
+        const a=rollingAuthority(options.projectRoot,file,scheduledRelease?.historicalDisplay),result=verifyRollingDays(options.projectRoot,head,chain,a)
         rolling=rollingBudgetStatus(options.projectRoot,a,result.head,result.days)
         days.push(...result.days);head=result.head
         need(readFresh(rollingPath,256*1024).sha256===a.release.sha256,'head_rolling_release_changed')

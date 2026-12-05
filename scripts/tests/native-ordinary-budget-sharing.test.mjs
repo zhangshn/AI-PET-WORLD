@@ -15,8 +15,6 @@ import * as object from '../lib/ai-painter-object-support-structure-quality-owne
 const names = ['ecology-decode1-quality', 'ecology-failure-capture', 'ecology-quality', 'ecology-terrain-detail-quality', 'decode1-entry-weight-quality', 'object-support-structure-quality']
 const modes = ['normal', 'ordinary-lower', 'ordinary-higher', 'ordinary-zero', 'missing-ordinary', 'null-ordinary', 'cpu', 'foreign-scope', 'no-streams', 'no-guard', 'guard-released', 'guard-missing', 'unsafe-stream', 'negative-stream', 'fractional-stream', 'too-many-roots', 'stale-cleanup', 'guard-stat-failure', 'sidecar-failure', 'budget-failure', 'action-failure']
 const parse = file => ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-const tree = parse('scripts/lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs')
-const source = ['createNativeOrdinaryBudget', 'createVerifiedNativeOrdinaryBudget'].map(name => tree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name).getText(tree).replace('export function', 'function')).join('\n')
 
 function fixture(mode, rejectIdentity = false) {
   const trace = [], failure = Error('fixture:' + mode), root = '/private-ordinary-fixture'
@@ -56,9 +54,12 @@ for (const [index, name] of names.entries()) {
   assert(declaration)
   const factoryName = verified ? 'createVerifiedNativeOrdinaryBudget' : 'createNativeOrdinaryBudget'
   const keys = ['cpuScopes', 'hasLiveCpuFixtureCleanup', 'CPU_LINK_RESERVE_BYTES', 'withOutputBudget', 'verifyLiveReceiptForBudget']
+  const factory = verified ? createVerifiedNativeOrdinaryBudget : createNativeOrdinaryBudget
   const bind = new Function(factoryName, ...keys, 'return ' + declaration.initializer.getText(t))
-  for (const mode of modes) test(`${name}: ordinary budget ${mode}`, async () => {
-    const f = fixture(mode), factory = new Function('fs', 'assert', source + ';return ' + factoryName)(f.io, assert), run = bind(factory, ...keys.map(k => f.deps[k]))
+  for (const mode of modes) test(`${name}: ordinary budget ${mode}`, async t => {
+    const f = fixture(mode)
+    for (const [method, implementation] of Object.entries(f.io)) t.mock.method(fs, method, implementation)
+    const run = bind(factory, ...keys.map(k => f.deps[k]))
     const rejected = mode === 'ordinary-zero' || modes.indexOf(mode) >= modes.indexOf('unsafe-stream')
     if (rejected) await assert.rejects(() => run(f.root, f.receipt, f.action), error => mode.endsWith('failure') ? error === f.failure : error instanceof assert.AssertionError)
     else {
@@ -72,8 +73,10 @@ for (const [index, name] of names.entries()) {
     assert.equal(f.trace.includes('verify'), verified)
     if (verified) assert.equal(f.trace[0], 'verify')
   })
-  if (verified) test(`${name}: identity failure prevents accounting`, async () => {
-    const f = fixture('normal', true), factory = new Function('fs', 'assert', source + ';return ' + factoryName)(f.io, assert), run = bind(factory, ...keys.map(k => f.deps[k]))
+  if (verified) test(`${name}: identity failure prevents accounting`, async t => {
+    const f = fixture('normal', true)
+    for (const [method, implementation] of Object.entries(f.io)) t.mock.method(fs, method, implementation)
+    const run = bind(factory, ...keys.map(k => f.deps[k]))
     await assert.rejects(() => run(f.root, f.receipt, f.action), error => error === f.failure)
     assert.deepEqual(f.trace, ['verify'])
   })

@@ -3,6 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuBackendStateCase
 from ai_painter.complete_world import object_appearance_regime_bias_precision_cpu as successor
 from ai_painter.complete_world.object_appearance_regime_conditioned_cpu import build_fresh_object_appearance_regime_conditioned_cpu as predecessor, seasonal_parameter as old_seasonal, _REGIME
 from ai_painter.complete_world.object_appearance_regime_input_cpu import SEASONS,encode_season
@@ -10,15 +11,11 @@ from test_object_appearance_regime_conditioned_cpu import ORDER,scene
 from test_rgb_bias_reduction_precision_cpu import small_values,same_bytes
 
 
-class SuccessorModelTests(unittest.TestCase):
-    def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
-        self.flags = (torch.are_deterministic_algorithms_enabled(),torch.is_deterministic_algorithms_warn_only_enabled())
+class SuccessorModelTests(CpuBackendStateCase):
     def tearDown(self):
         self.assertTrue(torch.equal(self.rng,torch.random.get_rng_state()))
         self.assertEqual(self.flags,(torch.are_deterministic_algorithms_enabled(),torch.is_deterministic_algorithms_warn_only_enabled()))
-        self.assertIsNone(_REGIME.get()); torch.set_num_threads(self.threads)
+        self.assertIsNone(_REGIME.get())
 
     def test_all_parameter_initialization_and_four_season_forward_bytes(self):
         old,new = predecessor(condition_channel_order=ORDER).eval(),successor.build_fresh_object_appearance_regime_bias_precision_cpu(condition_channel_order=ORDER).eval()

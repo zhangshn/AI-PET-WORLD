@@ -1,8 +1,9 @@
+import { processIdentity } from "./lib/windows-process-identity.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { execFile, execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { pathToFileURL } from "node:url"
 
@@ -251,6 +252,7 @@ export async function run({ projectRoot, datasetManifest, cpuQualification, gpuQ
     ...(capabilityVersion === V4_CAPABILITY ? V4_PROGRAMS : []),
     ...(capabilityVersion === V5_CAPABILITY ? V5_PROGRAMS : []),
   ])
+    .concat("scripts/lib/windows-process-identity.mjs")
     .map(value => bind(root, value))
   const resourceBudget = (capabilityVersion === V11_CAPABILITY || capabilityVersion === V12_CAPABILITY) ? V11_RESOURCE_BUDGET
     : (capabilityVersion === V9_CAPABILITY || capabilityVersion === V10_CAPABILITY) ? V9_RESOURCE_BUDGET
@@ -601,13 +603,6 @@ function updateHeartbeat(root, outputRoot, runId) {
   writeJsonAtomic(target, value)
 }
 
-
-function processIdentity(pid) {
-  const command = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if($null -eq $p){exit 3}; [string]$p.ProcessId+':'+$p.CreationDate.ToUniversalTime().ToString('o')`
-  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
-    encoding: "utf8", windowsHide: true, timeout: 10_000,
-  }).trim()
-}
 
 
 function lifecycle(identity, status, executionState, extra = {}) {

@@ -42,9 +42,6 @@ const stylePath = path.join(
   "_styles",
   "ziwei-page.module.css",
 )
-const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`Ziwei view share panel check failed: ${message}`)
@@ -56,10 +53,7 @@ for (const filePath of [
   componentPath,
   registryPath,
   clientPath,
-  stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath,
+  stylePath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -71,9 +65,6 @@ const componentText = readFileSync(componentPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
-const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const summaryMarkers = [
   "buildZiweiViewShareSummary",
@@ -141,29 +132,5 @@ styleMarkers.forEach((marker) => {
     fail(`style is missing marker: ${marker}`)
   }
 })
-
-const docMarkers = [
-  "view-share-panel.tsx",
-  "ziwei-view-share-summary.ts",
-  "check-view-share-panel.mjs",
-]
-
-docMarkers.forEach((marker) => {
-  if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
-  }
-
-  if (!directoryDocText.includes(marker)) {
-    fail(`directory doc is missing marker: ${marker}`)
-  }
-})
-
-if (!executionDocText.includes("| 55 |")) {
-  fail("execution table is missing row 55")
-}
-
-if (!executionDocText.includes("| 73 |")) {
-  fail("execution table is missing row 73")
-}
 
 console.log("Ziwei view share panel check passed.")

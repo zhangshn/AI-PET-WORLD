@@ -183,38 +183,23 @@ def validate_selection(configuration, run_id, epoch, selection, counts, *, allow
 
 
 def _references(model, critic):
-    torch, _, validate, _, _ = components()
+    _, strict, validate, _, _ = components()
     from ai_painter.complete_world.object_ecology_terrain_detail_weight_precision_v1 import (
         build_fresh_object_ecology_terrain_detail_weight_precision,
     )
     from ai_painter.complete_world.native_rgb_conditional_texture_cpu import (
         build_conditional_texture_discriminator,
     )
-    validate(model)
-    # Recompute the canonical full graph; caller flags and stored graph claims
-    # cannot establish identity. Factories restore CPU RNG and never run forward.
-    with torch.device("cpu"), torch.random.fork_rng(devices=[]):
-        fresh = build_fresh_object_ecology_terrain_detail_weight_precision(
-            condition_channel_order=model.condition_channel_order)
-        fresh_critic = build_conditional_texture_discriminator()
-    require(_graph(model) == _graph(fresh), "generator full graph differs")
-    require(type(critic) is type(fresh_critic) and _graph(critic) == _graph(fresh_critic),
-            "discriminator full graph differs")
-    def modules(network):
-        keys = ("in_channels", "out_channels", "kernel_size", "stride", "padding", "dilation", "groups",
-                "padding_mode", "num_groups", "num_channels", "eps", "inplace", "negative_slope")
-        return tuple((name, type(module), tuple((key, getattr(module, key)) for key in keys if hasattr(module, key)))
-                     for name, module in network.named_modules(remove_duplicate=False))
-    require(modules(critic) == modules(fresh_critic), "discriminator module types/configuration differ")
-    return fresh.state_dict(), fresh_critic.state_dict()
+    return strict.ecology_reference_states(
+        model, critic, validate=validate, graph=_graph,
+        generator_factory=build_fresh_object_ecology_terrain_detail_weight_precision,
+        critic_factory=build_conditional_texture_discriminator,
+    )
 
 
 def _state(state, reference, label):
-    torch, strict, _, _, _ = components()
-    result = strict._state(state, reference, label)
-    require(all(type(value) is torch.Tensor and value.is_contiguous() for value in state.values()),
-            label + " contiguous state required")
-    return result
+    _, strict, _, _, _ = components()
+    return strict.contiguous_checkpoint_state(state, reference, label)
 
 
 def _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding, *, allow_legacy=False):
@@ -238,18 +223,9 @@ def _metadata(configuration, run_id, package_binding, dataset_binding, epoch, se
 
 
 def encode(model, critic, *, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding):
-    torch, _, _, _, _ = components()
+    _, strict, _, _, _ = components()
     payload = _metadata(configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding)
-    g_reference, d_reference = _references(model, critic)
-    gs = {n: v.detach().cpu().clone() for n, v in model.state_dict().items()}
-    ds = {n: v.detach().cpu().clone() for n, v in critic.state_dict().items()}
-    payload.update(graph={"generator": _graph(model), "discriminator": _graph(critic)},
-                   generator=_state(gs, g_reference, "generator"),
-                   discriminator=_state(ds, d_reference, "discriminator"))
-    buffer = io.BytesIO()
-    torch.save(payload, buffer)
-    require(buffer.tell() <= MAX_BYTES, "checkpoint byte budget exhausted")
-    return buffer.getvalue()
+    return strict.encode_network_pair(payload, model, critic, _references(model, critic), _graph, MAX_BYTES)
 
 
 def reload(raw, *, model, critic, configuration, run_id, package_binding, dataset_binding, epoch, selection, counts, program_bindings, plan_binding):
@@ -278,73 +254,25 @@ def reload(raw, *, model, critic, configuration, run_id, package_binding, datase
             "checkpoint graph differs")
     gs = _state(payload["generator"], g_reference, "generator")
     ds = _state(payload["discriminator"], d_reference, "discriminator")
-    # Capture original storage before invoking any loader. Recovery never calls
-    # load_state_dict again, including when a post-load hook raises after writes.
-    targets = [dict(network.state_dict()) for network in (model, critic)]
-    saved = [{name: value.detach().clone() for name, value in state.items()} for state in targets]
-    snapshots = [_installation_snapshot(network) for network in (model, critic)]
-    try:
-        model.load_state_dict(gs, strict=True)
-        critic.load_state_dict(ds, strict=True)
-        for network, snapshot in zip((model, critic), snapshots):
-            _require_original_storage(network, snapshot)
-        validate(model)
-        strict._require_installed_state(model, gs, "generator")
-        strict._require_installed_state(critic, ds, "discriminator")
-    except BaseException as primary:
-        errors = []
-        for label, network, target, previous, snapshot in zip(("generator", "discriminator"), (model, critic), targets, saved, snapshots):
-            try:
-                _restore_installation(network, snapshot)
-                with torch.no_grad():
-                    for name, value in target.items():
-                        value.copy_(previous[name])
-                require(all(torch.equal(value.reshape(-1).view(torch.uint8),
-                                        previous[name].reshape(-1).view(torch.uint8))
-                            for name, value in target.items()), label + " rollback bytes differ")
-                strict._require_installed_state(network, previous, label + " rollback")
-            except BaseException as secondary:
-                errors.append(label + ": " + str(secondary))
-        if errors:
-            primary.secondary_checkpoint_restore_errors = errors
-        raise
+    strict.install_network_pair(model, critic, gs, ds, validate)
     return {"modelStateLoaded": True, "automaticResumeAllowed": False, "checkpointQualified": False}
 
 
 def _storage_identity(value):
-    storage = value.untyped_storage()
-    return (storage._cdata, storage.data_ptr(), storage.nbytes(), value.storage_offset(), tuple(value.stride()))
+    from ai_painter.complete_world import detail_weight_checkpoint_codec as strict
+    return strict._storage_identity(value)
 
 
 def _installation_snapshot(network):
-    parameters, buffers = tuple(network.parameters()), tuple(network.buffers())
-    return {"parameters": parameters, "buffers": buffers,
-        "modules": [(module, module._modules.copy(), module._parameters.copy(), module._buffers.copy(), module.training)
-                    for module in network.modules()],
-        "data": [(value, value.detach(), _storage_identity(value)) for value in (*parameters, *buffers)],
-        "gradients": [(value, value.requires_grad, value.grad, None if value.grad is None else value.grad.detach().clone())
-                      for value in parameters]}
+    from ai_painter.complete_world import detail_weight_checkpoint_codec as strict
+    return strict._installation_snapshot(network)
 
 
 def _require_original_storage(network, snapshot):
-    require(tuple(network.parameters()) and len(tuple(network.parameters())) == len(snapshot["parameters"])
-        and all(left is right for left, right in zip(network.parameters(), snapshot["parameters"]))
-        and len(tuple(network.buffers())) == len(snapshot["buffers"])
-        and all(left is right for left, right in zip(network.buffers(), snapshot["buffers"])), "checkpoint replaced original G/D objects")
-    require(all(_storage_identity(value) == identity for value, original, identity in snapshot["data"]),
-            "checkpoint rebound original G/D storage")
+    from ai_painter.complete_world import detail_weight_checkpoint_codec as strict
+    return strict._require_original_storage(network, snapshot)
 
 
 def _restore_installation(network, snapshot):
-    torch, _, _, _, _ = components()
-    for module, children, parameters, buffers, training in snapshot["modules"]:
-        module._modules, module._parameters, module._buffers, module.training = children, parameters, buffers, training
-    with torch.no_grad():
-        for value, original, identity in snapshot["data"]:
-            value.data = original
-        for value, needed, gradient, previous in snapshot["gradients"]:
-            value.requires_grad_(needed)
-            value.grad = gradient
-            if gradient is not None:
-                gradient.copy_(previous)
-    _require_original_storage(network, snapshot)
+    from ai_painter.complete_world import detail_weight_checkpoint_codec as strict
+    return strict._restore_installation(network, snapshot)

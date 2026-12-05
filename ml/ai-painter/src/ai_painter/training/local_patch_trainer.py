@@ -5,18 +5,20 @@ import json
 from pathlib import Path
 import time
 
+from .metrics_log import append_ascii_metric as append_json
 from .checkpoint import save_checkpoint
-from .local_patch_dataset import LocalPatchDataset
+from .local_patch_dataset import LocalPatchDataset, validate_material_sources
 from .losses import build_image_loss
 from .model import build_tiny_unet
 from .torch_runtime import require_torch
 
 
 def train_local_patch(config: dict[str, object], *, dataset_root: Path, output_dir: Path) -> dict[str, object]:
-    torch = require_torch()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train_set = LocalPatchDataset(dataset_root, "train", config)
     validation_set = LocalPatchDataset(dataset_root, "validation", config)
+    validate_material_sources(train_set, validation_set)
+    torch = require_torch()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     batch_size = int(config.get("batchSize", 4))
     train_loader = torch.utils.data.DataLoader(train_set, batch_size=batch_size, shuffle=True, num_workers=0, pin_memory=device.type == "cuda")
     validation_loader = torch.utils.data.DataLoader(validation_set, batch_size=batch_size, shuffle=False, num_workers=0, pin_memory=device.type == "cuda")
@@ -63,8 +65,3 @@ def evaluate(model, loader, device, torch, use_amp, config):
                 loss, _ = build_image_loss(model(condition), target, torch, config, condition)
             total += float(loss.cpu())
     return total / len(loader)
-
-
-def append_json(path: Path, value) -> None:
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(value) + "\n")

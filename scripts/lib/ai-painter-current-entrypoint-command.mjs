@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 
-export function retiredEntrypointCommand(packageScript) {
-  assert.match(packageScript ?? '', /^[a-z][a-z0-9:-]{0,159}$/u, 'invalid retired package script');
-  return `node scripts/retired-ai-painter-entrypoint.mjs ${packageScript}`;
-}
-
 // This audits literal package-command references, not arbitrary shell programs.
 const normalizeCommand = command => command.replaceAll('\\', '/').replace(/["']/gu, '').toLowerCase();
 
 export function verifyRetiredCommandExposure(scripts, retiredEntries) {
   assert.ok(scripts && typeof scripts === 'object' && !Array.isArray(scripts));
   assert.ok(Array.isArray(retiredEntries));
+  for (const entry of retiredEntries) {
+    for (const name of [entry.packageScript, 'pre' + entry.packageScript, 'post' + entry.packageScript]) {
+      assert(!Object.hasOwn(scripts, name), `retired npm entry still present: ${name}`);
+    }
+  }
   for (const [commandName, command] of Object.entries(scripts)) {
     assert.equal(typeof command, 'string');
     const normalized = normalizeCommand(command);

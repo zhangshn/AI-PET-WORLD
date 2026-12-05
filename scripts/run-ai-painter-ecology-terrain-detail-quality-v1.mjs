@@ -1,9 +1,10 @@
+import {createCheckpointValidator, createQualificationOnlyPhase, recordQualityExecutionFailure, recordEcologyReviewFailure} from './lib/ai-painter-review-runner.mjs';
 import {createPreparationFailureClassifier} from './lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
 // Existing closed-loop six-phase exports. No separate service or fixture CLI.
 import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';
 import {advanceCurrentExecutionRegistry,readCurrentExecutionRegistry} from '../src/server/ai-painter-current-execution-registry.mjs';
 import {processIdentity} from "./lib/windows-process-identity.mjs";
-import {replaceHeartbeatFile} from "./lib/training-heartbeat-publication.mjs";
+import {writePhaseHeartbeat} from "./lib/training-heartbeat-publication.mjs";
 import {createPresentation,createActiveIdentity} from './lib/ai-painter-ecology-terrain-detail-quality-registration-v1.mjs';
 import {finalizeCpuAcceptance,runNative,cleanupForCurrentCall,hasLiveOwnedProof,validateNativeReceipt,withNativeOrdinaryBudget,withNativeReceiptBudget,persistNativeFailureEvidence,boundedNativeFailureMetadata,currentNativeFailureScope} from './lib/ai-painter-ecology-terrain-detail-quality-owned-native-v1.mjs';
 import {nativeOwnerSourceIdentity} from './lib/ai-painter-ecology-decode1-native-owner-v2.mjs';
@@ -120,9 +121,9 @@ function createPhaseAdapters(dependencies={}){
   assert.equal(result.ok,true);return result;
  }
  function heartbeat(context,ready,identity,qualificationOnly=false){
-  context.heartbeat();const file=deps.inside(ready.root,ready.plan.outputRoot+(qualificationOnly?'/qualification-heartbeat.json':'/heartbeat.json')),value=JSON.parse(fs.readFileSync(file,'utf8'));
-  for(const [key,v]of Object.entries(identity))assert.equal(value[key],v);
-  value.heartbeatAtUtc=new Date().toISOString();const staged=file+'.staged-'+crypto.randomUUID();fs.writeFileSync(staged,JSON.stringify(value),{flag:'wx'});replaceHeartbeatFile(staged,file);
+   context.heartbeat()
+   const target = deps.inside(ready.root, ready.plan.outputRoot + (qualificationOnly ? "/qualification-heartbeat.json" : "/heartbeat.json"))
+   writePhaseHeartbeat(target, identity)
  }
  async function preflight(context){
   const ready=deps.loadContext(context),{root,plan,packageBinding}=ready;
@@ -185,31 +186,16 @@ function createPhaseAdapters(dependencies={}){
   }catch(error){
    let terminal=null,body=null;
    try{terminal=deps.bind(root,plan.outputRoot+'/worker-terminal.json');body=deps.json(root,terminal);deps.validateTerminal(body,packageBinding,plan);}catch{terminal=null;body=null;}
-   const persist=async()=>{
-    const failure=deps.write(root,plan.outputRoot+(qualificationOnly?'/qualification-failure.json':'/execution-failure.json'),{status:'failed_closed',executionState:'failed_closed',phase,
-     runId:plan.runId,packageId:plan.packageId,capabilityVersion:CAPABILITY,executionPackage:packageBinding,workerTerminal:terminal,
-     optimizerStepsGenerator:body?.optimizerStepsGenerator??null,optimizerStepsDiscriminator:body?.optimizerStepsDiscriminator??null,
-     captureStatus:body?.captureStatus??'capture_incomplete',originalError:body?.originalError??null,error:String(error),automaticRetries:0,
-     cleanupConfirmed:deps.cleanupForCurrentCall(error,lastReceipt),formalStage4QualificationAllowed:false,runtimePublicationAllowed:false});
-    if(deps.cleanupForCurrentCall(error,lastReceipt))await advance(ready,{activeExecution:null,evidence:failure,state:'failed_closed',activity:'diagnostic_failed_closed',qualificationOnly,...(terminal&&!qualificationOnly?{latestTrainingTerminal:{runId:plan.runId,...terminal,status:body.status}}:{})});
-   };
+   const persist = () => recordQualityExecutionFailure(ready, {
+    capabilityVersion: CAPABILITY, phase, terminal, body, error, lastReceipt, qualificationOnly,
+   }, deps, advance);
    const receipt=Object.hasOwn(error,'ownedReceipt')?error.ownedReceipt:lastReceipt;
    try{if(receipt)error.nativeFailureEvidence=await deps.persistNativeFailureEvidence(root,receipt,error,phase);}catch(secondary){error.failureEvidenceError=boundedNativeFailureMetadata(secondary);}
    try{if(receipt?.outputAccountingRoots)await deps.withNativeReceiptBudget(root,receipt,persist);else await persist();}catch(secondary){error.secondaryEvidenceError=boundedNativeFailureMetadata(secondary);}
    throw error;
   }
  }
- async function validate(context){
-  const ready=deps.loadContext(context),terminal=deps.bind(ready.root,ready.plan.outputRoot+'/worker-terminal.json')
-  const body=deps.json(ready.root,terminal);deps.validateTerminal(body,ready.packageBinding,ready.plan);assert.equal(body.status,'training_completed_review_pending')
-  for(const record of body.checkpoints)deps.read(ready.root,record.checkpoint)
-  for(const observation of body.epochObservations){
-   const saved=deps.json(ready.root,observation.artifact),expected=structuredClone(observation);delete expected.artifact
-   assert.deepEqual(saved,expected,'midpoint observation bytes/content differ from terminal')
-   assert.deepEqual(saved.planBinding,ready.planBinding??ready.input.planBinding,'midpoint observation plan binding differs')
-  }
-  return {status:'passed',workerTerminal:terminal}
- }
+ const validate = createCheckpointValidator(deps, {requireMidpoint: true});
  async function review(context){
   const ready=deps.loadContext(context),{root,plan,packageBinding}=ready
   const terminal=deps.bind(root,plan.outputRoot+'/worker-terminal.json')
@@ -236,14 +222,9 @@ function createPhaseAdapters(dependencies={}){
    if(deps.cleanupForCurrentCall(error,result?.ownedReceipt)){
     const owned=error.ownedReceipt??result.ownedReceipt
     const capsuleLogical=plan.outputRoot+'/capsule-'+crypto.randomUUID()+'.json'
-    try{await deps.withNativeReceiptBudget(root,owned,async()=>{
-     const failure=deps.write(root,plan.outputRoot+'/dry-review-owned/review-failure.json',{
-      schema:'ecology-decode1-weight-review-failure-v1',runId:plan.runId,packageId:plan.packageId,capabilityVersion:CAPABILITY,
-      executionPackage:packageBinding,workerTerminal:terminal,status:'review_execution_failed_closed',executionState:'failed_closed',
-      error:String(error),nativeOwnedReceipt:error.receiptBinding??result?.receiptBinding??null,automaticRetries:0,
-      formalStage4QualificationGranted:false,runtimePublicationGranted:false})
-     await advance(ready,{activeExecution:null,evidence:failure,state:'failed_closed',activity:'review_execution_failed_closed',capsuleLogical})
-    },[capsuleLogical])}catch(secondary){error.secondaryEvidenceError=String(secondary)}
+    try{await recordEcologyReviewFailure(ready, {
+     capabilityVersion: CAPABILITY, terminal, error, result, owned, capsuleLogical,
+    }, deps, advance)}catch(secondary){error.secondaryEvidenceError=String(secondary)}
    }
    throw error
   }
@@ -283,11 +264,7 @@ function createPhaseAdapters(dependencies={}){
   },[finalLogical,capsuleLogical])
  }
  const execute=context=>executeBounded(context);
- const qualifyOnly=async context=>{
-  const ready=deps.loadContext(context),current=await deps.readRegistry(ready.root);assert.equal(current.ok,true);assert.equal(current.registry.activeExecution,null,'concurrent active execution refused');
-  assert.equal(deps.hasGpuAcceptance(ready),false,'GPU qualification cannot be consumed twice');assert.equal(deps.hasConsumedQualification(ready),false,'consumed qualification cannot retry');
-  await preflight(context);return executeBounded(context,{qualificationOnly:true});
- };
+ const qualifyOnly = createQualificationOnlyPhase(deps, preflight, executeBounded);
  return {preflight,qualifyOnly,execute,validate,review,adjudicate,finalize}
 }
 

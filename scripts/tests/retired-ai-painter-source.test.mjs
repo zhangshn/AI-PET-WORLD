@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {readRetiredSource, readRetiredSourceIndex, retiredSourceManifestPath, retiredSourceStub} from '../lib/ai-painter-retired-source.mjs';
+import {readRetiredSource, readRetiredSourceIndex, retiredSourceManifestPath} from '../lib/ai-painter-retired-source.mjs';
 
 const root = process.cwd();
 const registryPath = 'data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json';
@@ -14,7 +14,7 @@ const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function fixture() {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'retired-source-audit-'));
   const {index, sha256} = readRetiredSourceIndex(root);
-  for (const relative of [registryPath, indexPath, retiredSourceManifestPath, ...index.retiredEntrypoints.map(entry => entry.entryFile)]) {
+  for (const relative of [registryPath, indexPath, retiredSourceManifestPath]) {
     const destination = path.join(temporary, relative);
     fs.mkdirSync(path.dirname(destination), {recursive: true});
     fs.copyFileSync(path.join(root, relative), destination);
@@ -35,12 +35,7 @@ test('all retired originals remain SHA-verifiable and direct entrypoints refuse 
     const source = readRetiredSource(root, entry.entryFile);
     assert.equal(sha(source.bytes), entry.sourceSha256);
     assert.notEqual(source.origin, 'original_worktree');
-    assert.equal(fs.readFileSync(entry.entryFile, 'utf8'), retiredSourceStub(entry));
-    const result = spawnSync(process.execPath, [entry.entryFile], {cwd: root, windowsHide: true, encoding: 'utf8', timeout: 10000});
-    assert.equal(result.error, undefined);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /ERR_RETIRED_ENTRYPOINT/u);
-    assert.equal(result.stdout, '');
+    assert.equal(fs.lstatSync(entry.entryFile, {throwIfNoEntry: false}), undefined);
   }
 });
 
@@ -54,9 +49,10 @@ test('modified working source, damaged archive and forged manifest fail closed',
     fs.mkdirSync(path.dirname(archive), {recursive: true});
     fs.writeFileSync(archive, original);
     assert.equal(read().origin, 'cold_archive');
-    fs.appendFileSync(working, '\n// unexpected change');
-    assert.throws(read, /neither original nor exact/u);
-    fs.writeFileSync(working, retiredSourceStub(entry));
+    fs.mkdirSync(path.dirname(working), {recursive: true});
+    fs.writeFileSync(working, original);
+    assert.throws(read, /absent from the active tree/u);
+    fs.unlinkSync(working);
     fs.writeFileSync(archive, 'corrupt');
     assert.throws(read, /archived source SHA mismatch/u);
     fs.writeFileSync(archive, original);

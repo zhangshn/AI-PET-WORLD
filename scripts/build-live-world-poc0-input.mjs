@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hashPocSourceInput } from "./lib/live-world-visual-input.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -32,27 +32,6 @@ function setPath(grid, points, value) {
   for (const [x, y] of points) {
     grid[y][x] = value;
   }
-}
-
-function stableStringify(value) {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-      .join(",")}}`;
-  }
-
-  return JSON.stringify(value);
-}
-
-function hashPayload(input) {
-  const clone = structuredClone(input);
-  clone.inputPayloadHash = "";
-  return createHash("sha256").update(stableStringify(clone)).digest("hex");
 }
 
 const terrainMask = makeGrid("grass");
@@ -335,7 +314,7 @@ const input = {
   },
 };
 
-input.inputPayloadHash = hashPayload(input);
+input.inputPayloadHash = hashPocSourceInput(input);
 
 mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
 writeFileSync(OUTPUT_PATH, `${JSON.stringify(input, null, 2)}\n`, "utf8");

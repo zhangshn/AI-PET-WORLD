@@ -13,6 +13,7 @@ import {
 } from "../lib/ai-painter-program-graph-manifest-v1.mjs";
 import {
   bindProjectFile,
+  readJsonFromBinding,
 } from "../lib/ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
 
 const results = [];
@@ -68,7 +69,7 @@ await test("static, literal-dynamic, declared non-literal and Python closures ar
     assert.equal(first.imports.some((item) => item.from === "scripts/dep.mjs"
       && item.to === "scripts/root.mjs"), true,
     "cyclic local import was not represented");
-    const binding = persistManifest(fixture, first);
+    const binding = persistFixtureJson(fixture, first);
     validate(fixture, binding);
   } finally {
     fixture.cleanup();
@@ -78,7 +79,7 @@ await test("static, literal-dynamic, declared non-literal and Python closures ar
 await test("transitive dependency byte replacement invalidates persisted graph", () => {
   const fixture = createFixture();
   try {
-    const binding = persistManifest(fixture, build(fixture));
+    const binding = persistFixtureJson(fixture, build(fixture));
     fs.appendFileSync(path.join(fixture.root, "scripts", "dep.mjs"), "// replacement\n");
     assert.throws(() => validate(fixture, binding),
       /program graph manifest differs/u);
@@ -90,7 +91,7 @@ await test("transitive dependency byte replacement invalidates persisted graph",
 await test("new local import invalidates persisted graph", () => {
   const fixture = createFixture();
   try {
-    const binding = persistManifest(fixture, build(fixture));
+    const binding = persistFixtureJson(fixture, build(fixture));
     write(fixture.root, "scripts/added.mjs", "export const added = true;\n");
     fs.appendFileSync(path.join(fixture.root, "scripts", "root.mjs"),
       "import './added.mjs';\n");
@@ -104,7 +105,7 @@ await test("new local import invalidates persisted graph", () => {
 await test("removed local import invalidates persisted graph", () => {
   const fixture = createFixture();
   try {
-    const binding = persistManifest(fixture, build(fixture));
+    const binding = persistFixtureJson(fixture, build(fixture));
     write(fixture.root, "scripts/root.mjs",
       "export async function load() { return import('./dynamic.mjs'); }\n");
     assert.throws(() => validate(fixture, binding),
@@ -151,7 +152,7 @@ await test("declared non-literal target set cannot be substituted", () => {
     const forged = structuredClone(manifest);
     forged.nonLiteralDynamicDispatches[0].targets.pop();
     forged.graphContentSha256 = canonicalSha256(stripGraphHash(forged));
-    const binding = persistManifest(fixture, forged);
+    const binding = persistFixtureJson(fixture, forged);
     assert.throws(() => validate(fixture, binding),
       /program graph manifest differs/u);
   } finally {
@@ -225,9 +226,12 @@ await test("existing qualification preflight routes to publication recovery with
   const fixture = createQualificationBoundaryFixture();
   try {
     fs.mkdirSync(fixture.preflightRoot, { recursive: true });
-    fs.writeFileSync(fixture.journalPath, "{\"state\":\"event_committed\",\"evidence\":{\"terminal\":{\"path\":\"evidence/terminal.json\"}}}\n");
-    fs.writeFileSync(path.join(fixture.root, "evidence/terminal.json"),
-      "{\"status\":\"stage4_v2_readonly_gpu_qualification_failed_closed\"}\n");
+    const terminal = persistFixtureJson(fixture, {
+      status: "stage4_v2_readonly_gpu_qualification_failed_closed",
+    }, "evidence/terminal.json");
+    fs.writeFileSync(fixture.journalPath, JSON.stringify({
+      state: "event_committed", evidence: { terminal },
+    }));
     fs.appendFileSync(path.join(fixture.root, "scripts/dep.mjs"), "// post-execution change\n");
     const before = fs.readFileSync(fixture.journalPath);
     const result = await fixture.run();
@@ -306,20 +310,24 @@ function createFixture() {
 
 function createQualificationBoundaryFixture() {
   const fixture = createFixture();
-  const binding = persistManifest(fixture, build(fixture));
+  const binding = persistFixtureJson(fixture, build(fixture));
   const calls = [];
   const payload = {
     preflightDirectory: "evidence/preflight",
     outputDirectory: "evidence/output",
     programGraphManifest: binding,
   };
-  const manifest = { programGraphManifest: binding };
+  const manifest = {
+    programGraphManifest: binding,
+    packagePayload: persistFixtureJson(fixture, payload, "evidence/payload.json"),
+    preReleaseQualificationTicket: persistFixtureJson(fixture, {}, "evidence/ticket.json"),
+  };
   const terminal = {
     schemaVersion: "ai-painter-stage4-v2-readonly-gpu-materialization-terminal-v1",
     status: "stage4_v2_readonly_gpu_qualification_package_materialized",
     executionState: "completed",
     ownerAuthorizationRequired: false,
-    manifest: {},
+    manifest: persistFixtureJson(fixture, manifest, "evidence/package-manifest.json"),
   };
   const preflightRoot = path.join(fixture.root, payload.preflightDirectory);
   const outputRoot = path.join(fixture.root, payload.outputDirectory);
@@ -342,12 +350,8 @@ function createQualificationBoundaryFixture() {
     recoverInterruptedQualification: forbidden,
     invokePythonQualification: forbidden,
     verifyMaterializedRegistry: () => {},
-    bindProjectFile: () => {},
-    readProjectJson: () => manifest,
+    readJsonFromBinding,
     verifyPackageManifest: () => {},
-    readBoundProjectJson: (_root, value) => value?.path === "evidence/terminal.json"
-      ? JSON.parse(fs.readFileSync(path.join(fixture.root, value.path), "utf8"))
-      : value === manifest.packagePayload ? payload : {},
     resolveProjectPath: (root, value) => path.join(root, value),
     readJsonObject: (target) => JSON.parse(fs.readFileSync(target, "utf8")),
     buildExecutionPaths: () => ({ outerJournal: journalPath }),
@@ -382,9 +386,6 @@ function createQualificationBoundaryFixture() {
     },
     stopActiveExecutionHeartbeat: () => {},
   };
-  // Distinct binding objects keep fixture payload and ticket reads unambiguous.
-  manifest.packagePayload = { path: "fixture-payload" };
-  manifest.preReleaseQualificationTicket = { path: "fixture-ticket" };
   const runner = new Function(...Object.keys(scope),
     `return (${source.slice(declaration.start, declaration.end)});`)(...Object.values(scope));
   return {
@@ -415,9 +416,9 @@ function validate(fixture, manifestBinding) {
   });
 }
 
-function persistManifest(fixture, manifest) {
-  const target = write(fixture.root, "evidence/program-graph-manifest.json",
-    `${JSON.stringify(manifest, null, 2)}\n`);
+function persistFixtureJson(fixture, value, logicalPath = "evidence/program-graph-manifest.json") {
+  const target = write(fixture.root, logicalPath,
+    `${JSON.stringify(value, null, 2)}\n`);
   return bindProjectFile(fixture.root,
     path.relative(fixture.root, target).replaceAll("\\", "/"));
 }

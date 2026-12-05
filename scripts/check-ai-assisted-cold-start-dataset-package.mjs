@@ -1,3 +1,4 @@
+import { listArtifactFiles } from "./lib/dataset-artifact-files.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -178,7 +179,7 @@ function validateSqlitePackageStorage(pointerValue, manifestValue) {
   try {
     const packageRoot = path.dirname(resolveProjectPath(pointerValue.manifestPath))
     const expectedFiles = [
-      ...collectFiles(packageRoot),
+      ...listArtifactFiles(packageRoot),
       resolveProjectPath("data/world-samples/ai-assisted-cold-start-dataset-packages/latest.json"),
     ]
     const artifactQuery = database.prepare(`
@@ -216,16 +217,6 @@ function validateSqlitePackageStorage(pointerValue, manifestValue) {
   } finally {
     database.close()
   }
-}
-
-function collectFiles(directory) {
-  const files = []
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const entryPath = path.join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...collectFiles(entryPath))
-    else if (entry.isFile()) files.push(entryPath)
-  }
-  return files
 }
 
 function validateHash(value, expected, message) {

@@ -5,7 +5,7 @@ No diagnostic import, checkpoint fallback or default routing. Lifecycle callers 
 supply their own resource supervisor and authenticated execution package.
 """
 from __future__ import annotations
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 import random
@@ -26,6 +26,12 @@ v24 = predecessor.v24
 core = predecessor.core
 from ai_painter.complete_world.object_ecology_regime_input_cpu import bound_ecology_regime, validate_ecology
 tensor_digest = predecessor.tensor_digest
+_phase = predecessor._phase
+_critic_state = predecessor._critic_state
+_cuda_rng_snapshot = predecessor._cuda_rng_snapshot
+_backend_snapshot = predecessor._backend_snapshot
+_diagnostic_update = predecessor._diagnostic_update
+_diagnostic_append = predecessor._diagnostic_append
 CAPABILITY = "stage4_mvp256_dry_factorized_ecology_terrain_detail_weight_precision_quality24_v1"
 
 def fresh_networks(order):
@@ -36,10 +42,8 @@ def fresh_networks(order):
     return model, critic
 
 
-@contextmanager
 def generator_fp32_scope(device):
-    with generator_full_fp32_backend(), torch.autocast(device.type, enabled=False):
-        yield
+    return predecessor._generator_precision(device, generator_full_fp32_backend)
 
 
 def sample_forward(model, sample, return_evidence=False):
@@ -50,20 +54,10 @@ def sample_forward(model, sample, return_evidence=False):
             appearance_regime=code, ecology_regime=sample["ecology_regime"], return_evidence=return_evidence)
 
 
-def _phase(critic, training):
-    critic.train(training).requires_grad_(training)
-    v24._require_critic_phase(critic, training=training, trainable=training)
-
-
 def _bound_device(model, sample):
     validate_sample_ecology(sample)[0]
     device = next(model.parameters()).device
     return {**sample, "conditions": sample["conditions"].detach().to(device), "image": sample["image"].detach().to(device)}
-
-
-def _critic_state(critic):
-    return (tuple((name, tensor_digest(value)) for name, value in critic.state_dict().items()),
-        tuple(None if p.grad is None else tensor_digest(p.grad) for p in critic.parameters()), v24._critic_tensor_versions(critic))
 
 
 def network_snapshot(network):
@@ -71,40 +65,44 @@ def network_snapshot(network):
     return (_critic_state(network), tuple((id(p), p.requires_grad, id(p.grad)) for p in network.parameters()))
 
 
-def _cuda_rng_snapshot(device):
-    # CPU paths must not touch CUDA RNG even in an already-initialized process.
-    return torch.cuda.get_rng_state(device).clone() if device.type == "cuda" else None
+class ProbeCleanup:
+    """Run every restoration and report failures on the first exception."""
 
+    def __init__(self):
+        self.errors = []
 
-def _backend_snapshot():
-    return (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled(),
-        torch.backends.mkldnn.enabled, torch.backends.mkldnn.deterministic,
-        torch.backends.cuda.matmul.fp32_precision, torch.backends.cudnn.conv.fp32_precision)
+    def attempt(self, action):
+        try:
+            action()
+        except BaseException as error:
+            self.errors.append(error)
 
-
-def _diagnostic_update(container, value, primary):
-    if container is None: return
-    try: container.update(value)
-    except BaseException as secondary:
-        try: primary.secondary_diagnostic_error = str(secondary)
-        except BaseException: pass
-
-
-def _diagnostic_append(container, key, value, primary):
-    if container is None: return
-    try: container.setdefault(key, []).append(value)
-    except BaseException as secondary:
-        try: primary.secondary_diagnostic_error = str(secondary)
-        except BaseException: pass
+    def finish(self, primary):
+        if not self.errors:
+            return
+        first = self.errors[0] if primary is None else primary
+        secondary = self.errors[1:] if primary is None else self.errors
+        messages = []
+        for error in secondary:
+            try:
+                messages.append(str(error)[:2048])
+            except BaseException:
+                messages.append(type(error).__name__)
+        if messages:
+            try:
+                first.secondary_probe_errors = [*getattr(first, "secondary_probe_errors", ()), *messages]
+            except BaseException:
+                for message in messages:
+                    BaseException.add_note(first, message)
+        if primary is None:
+            raise first
 
 
 def _generator_candidate(model, critic, sample, order, prediction):
-    with generator_fp32_scope(next(model.parameters()).device):
-        total, parts = train_object_core_fidelity_candidate_objective(critic, prediction, sample, sample["objectInstanceTable"], order)
-        candidate, facts = compute_generator_candidate_gradients(model=model, critic=critic, sample=sample,
-            actual_total=total, structured_objective=parts["v21UnchangedTotal"],
-            whole_frame_fidelity=parts["wholeFrameFidelity"], object_core_rgb=parts["objectCoreRgbWeighted"])
-    return total, candidate, facts
+    return predecessor._compute_generator_candidate(
+        model, critic, sample, order, prediction, precision=generator_fp32_scope,
+        objective=train_object_core_fidelity_candidate_objective, gradients=compute_generator_candidate_gradients,
+    )
 
 
 def _d_objective(critic, prediction, sample, device, *, geometry=None):
@@ -177,11 +175,7 @@ def zero_update_probe(model, critic, sample, order, resource, forward=None, *, e
     rng = torch.random.get_rng_state().clone(); python_rng = random.getstate(); numpy_rng = np.random.get_state()
     cuda_rng = _cuda_rng_snapshot(device); backend = _backend_snapshot()
     primary = None; raw = []
-    def emit(stage, kind, gradients=None):
-        if stage == "attempt": resource()
-        if gradients is not None and kind == "generator": raw.append(gradients)
-        if event is not None: event(stage, kind, gradients)
-        if stage == "complete": resource()
+    emit = predecessor._generator_step_events(resource, raw, event)
     def observe(stage, label, gradients): emit(stage, "generator", gradients)
     try:
         emit("attempt", "forward")

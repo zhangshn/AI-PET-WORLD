@@ -1,14 +1,14 @@
 # AI-PET-WORLD 本地自研AI能力演进、任务执行与Codex职能迁移主体架构
 
-更新时间：2026-10-29 12:39:14 +08:00
+更新时间：2026-12-05 09:46:12 +08:00
 
 状态：active-subsystem-architecture
 
-文档版本：`LOCAL-AI-CAPABILITY-MIGRATION-1.9`
+文档版本：`LOCAL-AI-CAPABILITY-MIGRATION-1.12`
 
-生效日期：`2026-10-29`
+生效日期：`2026-12-05`
 
-替代版本：`LOCAL-AI-CAPABILITY-MIGRATION-1.8`
+替代版本：`LOCAL-AI-CAPABILITY-MIGRATION-1.11`
 
 文档状态：`active_normative_target`
 
@@ -528,11 +528,13 @@ AI Painter的完整RGB只是世界视觉生产链的一项资产，不是动态�
 | 统一训练观察与控制 | [AI控制台文档入口](ai-console/README.md)中的AP-03、AP-04、AP-07、AP-08与AP-10合同 |
 | 本地自主闭环 | [REVIEW_AUTOMATION_AND_STORAGE_SPEC.md](game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md)及现行机器合同登记 |
 
-`docs/ai-painter-progress/`中的页面规格已经退役，只能用于复核历史页面设计；当前程序不得从该目录取得路由、状态、授权、任务选择或运行依赖。旧`/ai-painter-progress/*`只保留到`/ai-console`的永久兼容重定向。
+退役AI Painter页面规格在工作区外按原路径和摘要归档。控制台使用`/ai-console`，旧页面及其子路径返回404。程序只从现行机器合同取得状态、权限、任务选择和运行依赖。
+
+迁移职责登记列出14项职责及当前证据来源。候选状态与阶段进度由当前执行登记和各版本的机器记录提供。
 
 现有机器可读基础包括：
 
-- `data/ai-painter/system-governance/local-ai-capability-migration-registry-v1.json`
+- `data/ai-painter/system-governance/local-ai-capability-migration-registry-v2.json`
 - `data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json`
 - `data/ai-painter/system-governance/ai-painter-capability-runtime-autonomy-contract-v3.json`
 - `data/ai-painter/system-governance/ai-painter-capability-release-registry-v2.json`
@@ -541,7 +543,6 @@ AI Painter的完整RGB只是世界视觉生产链的一项资产，不是动态�
 - `data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json`
 
 上述机器合同、CPU自治核心、能力生命周期、闭环执行器、独立后台启动器、政策边界记录和现行入口解析器已经建立。未来AI Painter训练包必须通过现行入口注册表物化，按`预检 -> 执行 -> 验证 -> 机器审核 -> 确定性裁决 -> 终态`自动闭环，并在SQLite、事件账本、任务胶囊、`progress.json`与心跳中同步；关闭Codex不终止后台进程。候选专属模型、训练、审核和Runtime适配器仍须随对应能力版本提供并绑定SHA，但不能再生成Owner等待状态。旧V1/V2合同和未登记历史运行器只能复核历史运行，不得进入新任务。
-- `data/ai-painter/system-governance/ai-painter-current-training-dashboard-contract-v1.json`
 
 只有当现有文件无法承载一个经机器一致性检查确认的长期职责时，才建立新的下级实施规格。当前待补空白优先是：通用任务合同、软件工程执行器安全合同、构建测试证据合同、跨模块能力成熟度注册表和Codex退出验收合同。本文只定义架构，不代表这些实现已经完成。
 

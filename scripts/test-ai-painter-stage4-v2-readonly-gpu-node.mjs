@@ -150,6 +150,24 @@ function testRecoverableTicketConsumption(root) {
     },
   }), /injected_after_prepare_commit/u);
   assert.equal(fs.existsSync(path.join(root, afterPrepare.consumptionPath)), false);
+  // The ledger has committed its prepare. A partial disk write must remain retryable.
+  const writeFile = fs.writeFileSync;
+  try {
+    fs.writeFileSync = function (fd, data, ...options) {
+      if (typeof fd !== "number" || !String(data).includes(afterPrepare.ticket.ticketId)) {
+        return writeFile.call(this, fd, data, ...options);
+      }
+      writeFile.call(this, fd, "{");
+      throw new Error("interrupted consumption receipt write");
+    };
+    assert.throws(() => recoverStage4V2QualificationTicketConsumption({
+      projectRoot: root, ...afterPrepare, nowUtc: "2026-08-31T01:02:00.000Z",
+    }), /interrupted consumption receipt write/u);
+  } finally {
+    fs.writeFileSync = writeFile;
+  }
+  assert.equal(fs.existsSync(path.join(root, afterPrepare.consumptionPath)), false,
+    "interrupted write published a partial consumption receipt");
   const recoveredPrepare = recoverStage4V2QualificationTicketConsumption({
     projectRoot: root,
     ...afterPrepare,
@@ -198,6 +216,9 @@ function testRecoverableTicketConsumption(root) {
     ...conflicting,
     nowUtc: "2026-08-31T01:07:00.000Z",
   }), /conflicts|SHA-256/u);
+  const invalidOutput = path.join(root, "invalid-evidence.json");
+  assert.throws(() => writeExclusiveJson(invalidOutput, { value: 1n }), TypeError);
+  assert.equal(fs.existsSync(invalidOutput), false, "serialization failure reserved an immutable name");
 }
 
 function testClosedUnconsumedTicket(root) {

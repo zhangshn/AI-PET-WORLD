@@ -192,7 +192,7 @@ function buildReviewSnapshot() {
   const files = [
     "docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md",
     "scripts/check-current-world-visual-conditions.mjs",
-    "scripts/check-ai-painter-model-training-alignment.mjs",
+    "scripts/check-ai-painter-contract-semantic-alignment.mjs",
     "scripts/audit-complete-map-data-sufficiency.mjs",
   ]
   return {

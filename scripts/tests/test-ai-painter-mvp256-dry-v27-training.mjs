@@ -1,3 +1,5 @@
+import { verifyReviewCommandSequence } from "./helpers/dry-training-review-fixture.mjs"
+import { historicalProofFixture, stageHistoricalProofInputs } from "./helpers/historical-training-proof.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
@@ -13,7 +15,7 @@ import { buildBasePackage, run, runReviewPipeline, PROGRAMS, updateHeartbeat,
   HISTORICAL_REGISTRY_OBSERVATION, validateHistoricalRegistryRecords,
   readHistoricalRegistryObservation, readExecutionPredecessorProof, describePolicy, validatePolicy } from
   "../run-ai-painter-mvp256-dry-v27-training.mjs"
-import { bind, boundJson, writeExclusive, processIdentity } from "../run-ai-painter-mvp256-dry-v24-training.mjs"
+import { bind, boundJson, readBound, writeExclusive, processIdentity } from "../run-ai-painter-mvp256-dry-v24-training.mjs"
 import { initializeCurrentExecutionRegistry, advanceCurrentExecutionRegistry,
   readCurrentExecutionRegistry, CURRENT_EXECUTION_REGISTRY_PATH } from
   "../../src/server/ai-painter-current-execution-registry.mjs"
@@ -65,8 +67,21 @@ test("historical commit validator rejects changed revision, path, transaction, e
     assert.throws(() => validateHistoricalRegistryRecords(...records))
   }
 })
-test("numeric proof binds real CPU report, original data and exact historical specification", () => {
-  const proof = readNumericCpuProof(root, bind(root, NUMERIC_CPU), parent)
+test("numeric proof binds real CPU report, original data and exact historical specification", t => {
+  const binding = bind(root, NUMERIC_CPU)
+  const report = boundJson(root, binding)
+  const accepted = bind(root, ".runtime/ai-painter/stage4-mvp256-dry-v27-v3-cpu/controller-acceptance.json")
+  const acceptance = boundJson(root, accepted)
+  const history = HISTORICAL_REGISTRY_OBSERVATION
+  const project = historicalProofFixture(t, root, [binding, report, accepted, acceptance,
+    boundJson(root, acceptance.contract), boundJson(root, acceptance.claim), history], [
+    ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", acceptance.checkedFormalSpecificationSnapshot],
+    ["docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md", acceptance.checkedExecutionGuideSnapshot],
+    [history.observed.path, history.snapshot],
+  ])
+  const proof = readNumericCpuProof(project, binding, parent)
+  fs.appendFileSync(path.join(project, HISTORICAL_SPECIFICATION.path), "changed")
+  assert.throws(() => readNumericCpuProof(project, binding, parent), /bound evidence changed/)
   assert.equal(proof.realCallCounts.autogradGradCallsCompleted, 8)
   assert.equal(proof.boundary.optimizerSteps, 0)
   assert.equal(HISTORICAL_SPECIFICATION.sha256,
@@ -148,29 +163,42 @@ test("persistent heartbeat error closes GPU preflight without retry or training"
   assert.equal(state.activeExecution, null)
 }))
 
+test("V27 keeps the original failure when partial evidence is corrupt or belongs to another run", () => temporary(async directory => {
+  let state = { activeExecution: null, registryRevision: 1 }
+  const registry = {
+    read: async () => ({ ok: true, registry: state, registrySha256: "b".repeat(64) }),
+    advance: async options => {
+      state = { ...state, ...options, registryRevision: state.registryRevision + 1 }
+      return { ok: true }
+    },
+  }
+  const result = await run({ execute: true, preflightReady: ready(directory), registry,
+    processIdentityReader: () => "fixture-identity",
+    intervalFactory: () => 1, intervalClear: () => {},
+    command: async ({ args }) => {
+      const base = JSON.parse(fs.readFileSync(path.resolve(directory, args[args.indexOf("--package") + 1])))
+      fs.writeFileSync(path.join(directory, base.outputRoot, "progress.json"), "{", { flag: "wx" })
+      writeExclusive(directory, base.outputRoot + "/phase-terminal.json", {
+        runId: "other-run", packageId: base.packageId, capabilityVersion: CAPABILITY,
+        optimizerStepsGenerator: 99, optimizerStepsDiscriminator: 99,
+      })
+      throw new Error("original CPU admission failure")
+    } })
+  assert.equal(result.status, "failed_closed")
+  const failed = boundJson(directory, result.failure)
+  assert.match(failed.error, /original CPU admission failure/u)
+  assert.equal(failed.workerTerminal, null)
+  assert.equal(failed.progress, null)
+  assert.deepEqual(failed.diagnosticErrors.map(row => row.name).sort(), ["progress", "workerTerminal"])
+  assert.equal(failed.optimizerStepsGenerator, 0)
+  assert.equal(failed.trainingStarted, false)
+  assert.equal(state.activeExecution, null)
+}))
+
 test("review pipeline orders CPU comparison, audit, reconciliation without a GPU command", () =>
-  temporary(async directory => {
-    fs.mkdirSync(path.join(directory, "run"))
-    const terminalBinding = writeExclusive(directory, "run/training.json", { fixture: true })
-    const compared = writeExclusive(directory, "run/comparison.json", { fixture: true })
-    const audit = writeExclusive(directory, "run/audit.json", { fixture: true })
-    const end = writeExclusive(directory, "run/end.json", { fixture: true })
-    const calls = []
-    const result = await runReviewPipeline({ root: directory, terminalBinding,
-      outputRoot: "run", runId: "v27-fixture", packageId: "v27-package", programBindings: {},
-      command: async ({ args }) => {
-        calls.push(args)
-        if (calls.length === 1) return { stdout: JSON.stringify(compared) }
-        if (calls.length === 2) return { stdout: JSON.stringify({ report: audit }) }
-        return { stdout: JSON.stringify({ status: "dry_single_world_review_failed_closed", terminal: end }) }
-      } })
-    assert.equal(result.status, "dry_single_world_review_failed_closed")
-    assert.equal(calls.length, 3)
-    assert.ok(calls[0][1].replaceAll("\\", "/").endsWith(PROGRAMS.cpuReview))
-    assert.ok(calls[1][0].replaceAll("\\", "/").endsWith(PROGRAMS.independentAudit))
-    assert.ok(calls[2][0].replaceAll("\\", "/").endsWith(PROGRAMS.reconciliation))
-    assert.ok(calls.every(args => !args.includes("--run") && !args.includes("--package")))
-  }))
+  temporary(directory => verifyReviewCommandSequence(
+    directory, runReviewPipeline, PROGRAMS, "v27-fixture", "v27-package",
+  )))
 
 test("review failure preserves successful training identity and terminates once", () =>
   temporary(async directory => {
@@ -463,38 +491,16 @@ const realCommand = async ({ file, args, root: directory, timeout = 120000, sign
         exitCode: error.code, stdout: error.stdout, stderr: error.stderr }))
       throw error
     })
-function copyAdmissionEvidence(directory, bindings) {
+function copyAdmissionEvidence(directory) {
   const v1 = boundJson(root, PREDECESSOR_MANIFEST), v2 = boundJson(root, PREDECESSOR_V2_MANIFEST)
   const accepted = JSON.parse(fs.readFileSync(path.join(root,
     ".runtime/ai-painter/stage4-mvp256-dry-v27-v3-cpu/controller-acceptance.json")))
-  const mapped = new Map()
-  for (const row of [...v1.sources, ...v2.sources])
-    mapped.set(row.originalPath + ":" + row.snapshot.sha256, row.snapshot)
-  for (const [original, snapshot] of [
+  const substitutions = [...v1.sources, ...v2.sources].map(row => [row.originalPath, row.snapshot])
+  substitutions.push(
     ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", accepted.checkedFormalSpecificationSnapshot],
     ["docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md", accepted.checkedExecutionGuideSnapshot],
-  ]) mapped.set(original + ":" + snapshot.sha256, snapshot)
-  const copy = item => {
-    const observation = HISTORICAL_REGISTRY_OBSERVATION.observed
-    if (item.path === observation.path && item.sha256 === observation.sha256)
-      item = HISTORICAL_REGISTRY_OBSERVATION.snapshot
-    else item = mapped.get(item.path + ":" + item.sha256) ?? item
-    assert.deepEqual(bind(root, item.path), { path: item.path, sha256: item.sha256 }, item.path)
-    const target = path.join(directory, item.path)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.copyFileSync(path.join(root, item.path), target)
-  }
-  const walk = value => {
-    if (Array.isArray(value)) value.forEach(walk)
-    else if (value && typeof value === "object") {
-      if (typeof value.path === "string" && typeof value.sha256 === "string") copy(value)
-      Object.values(value).forEach(walk)
-    }
-  }
-  walk(bindings)
-  walk(HISTORICAL_REGISTRY_OBSERVATION)
-  const proof = readExecutionPredecessorProof(root)
-  walk(proof)
+    [HISTORICAL_REGISTRY_OBSERVATION.observed.path, HISTORICAL_REGISTRY_OBSERVATION.snapshot])
+  const inputs = [HISTORICAL_REGISTRY_OBSERVATION, PREDECESSOR_MANIFEST, PREDECESSOR_V2_MANIFEST, v1, v2, parent]
   const records = [
     { path: NUMERIC_CPU, sha256: bind(root, NUMERIC_CPU).sha256 },
     accepted.contract, accepted.claim,
@@ -505,38 +511,44 @@ function copyAdmissionEvidence(directory, bindings) {
   ]
   for (let index = 0; index < records.length; index++) {
     const item = records[index], record = boundJson(root, item)
-    copy(item); walk(record)
+    inputs.push(item, record)
     if (record.claim && [v1.predecessorCpuAcceptance.path, v2.predecessorCpuAcceptance.path].includes(item.path))
       records.push(record.claim)
     if (record.executionPackage && item.path === v2.predecessorFailure.path)
       records.push(record.executionPackage)
   }
-  walk(v1); walk(v2)
-  walk(parent)
-  return proof
+  stageHistoricalProofInputs(root, directory, inputs, substitutions)
+  return readExecutionPredecessorProof(directory)
 }
 let fixtureCpuPromise
-async function measuredFixtureCpu(bindings) {
+async function measuredFixtureCpu(directory, bindings) {
   fixtureCpuPromise ??= Promise.all([
-    realCommand({ file: path.join(root, "ml/ai-painter/.venv/Scripts/python.exe"), root,
+    realCommand({ file: path.join(root, "ml/ai-painter/.venv/Scripts/python.exe"), root: directory,
       args: ["-B", "-c", pythonTestRunnerSource(), JSON.stringify(["test_object_head_shared_hidden_priority_v27"]),
         JSON.stringify(Object.values(bindings).map(item => item.path).filter(logical => logical.endsWith(".py")))] }),
-    realCommand({ file: process.execPath, root,
+    realCommand({ file: process.execPath, root: directory,
       args: ["--test", "--test-reporter=tap", "scripts/tests/test-ai-painter-mvp256-dry-v27-package-chain-v1.mjs"] }),
   ]).then(([python, node]) => ({ python, node, counts: testCounts(JSON.parse(python.stdout.trim()), node.stdout) }))
   return fixtureCpuPromise
 }
 async function admissionReady(directory) {
   const value = await productionReady(directory)
-  const proof = copyAdmissionEvidence(directory, value.programBindings)
-  const measured = await measuredFixtureCpu(value.programBindings)
-  const formalSpecification = bind(root, "docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md")
-  const executionGuide = bind(root, "docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md")
-  for (const item of [formalSpecification, executionGuide]) {
-    fs.mkdirSync(path.dirname(path.join(directory, item.path)), { recursive: true })
-    fs.copyFileSync(path.join(root, item.path), path.join(directory, item.path))
+  const proof = copyAdmissionEvidence(directory)
+  const measured = await measuredFixtureCpu(directory, value.programBindings)
+  const originalPolicy = JSON.parse(fs.readFileSync(path.join(root,
+    "data/ai-painter/system-governance/stage4-mvp256-dry-v27-shared-hidden-execution-policy-v3.json")))
+  const { formalSpecification, executionGuide } = originalPolicy
+  const documents = ".runtime/ai-painter/stage4-mvp256-dry-v27-v3-executions/" +
+    "mvp256-dry-v27-v3-43ec72f180bd1a412baf3aa8de15a36de9730f65bebf8117/dry-review/diagnostics/" +
+    "generalization-034fbef2a60847e3e2b7d9ec6a7c830dee89e1c11a1e77fbf306fc86bae13e72/"
+  for (const [binding, name] of [[formalSpecification, "formal-spec-before-season-cpu.bin"],
+    [executionGuide, "execution-guide-at-diagnosis.bin"]]) {
+    const bytes = readBound(root, { path: documents + name, sha256: binding.sha256 })
+    const target = path.join(directory, binding.path)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, bytes, { flag: "wx" })
   }
-  const modelCpuEvidence = bind(root, NUMERIC_CPU), out = ".runtime/fixture/current-cpu"
+  const modelCpuEvidence = bind(directory, NUMERIC_CPU), out = ".runtime/fixture/current-cpu"
   const claim = writeExclusive(directory, out + "/claim.json", {
     schemaVersion: "ai-painter-mvp256-dry-v27-v3-lifecycle-cpu-claim-v1",
     capabilityVersion: CAPABILITY, programBindings: value.programBindings, modelCpuEvidence,
@@ -552,15 +564,12 @@ async function admissionReady(directory) {
     syntheticOptimizerSteps: JSON.parse(measured.python.stdout.trim()).syntheticOptimizerSteps,
     gpuInitialized: false, trainingStarted: false,
     executionScope: "isolated_admission_fixture_actual_bridge_and_role_tests_not_formal_acceptance" })
-  value.policy = describePolicy({ root, cpuAcceptance, programBindings: value.programBindings })
+  stageHistoricalProofInputs(root, directory, [originalPolicy.predecessorCandidate, originalPolicy.baseline])
+  value.policy = describePolicy({ root: directory, cpuAcceptance, programBindings: value.programBindings })
   value.policyBinding = writeExclusive(directory,
     "data/ai-painter/system-governance/stage4-mvp256-dry-v27-shared-hidden-execution-policy-v3.json", value.policy)
   // These are actual measured fixture tests and exact bound source/data bytes.
   // Formal acceptance of the entire lifecycle remains the controller's separate run.
-  for (const item of Object.values(value.policy.baseline)) {
-    fs.mkdirSync(path.dirname(path.join(directory, item.path)), { recursive: true })
-    fs.copyFileSync(path.join(root, item.path), path.join(directory, item.path))
-  }
   validatePolicy({ root: directory, policy: value.policy, policyBinding: value.policyBinding, parent })
   return value
 }
@@ -574,19 +583,17 @@ async function actualAdmission(options) {
   assert.equal(admission.historicalRegistryRevision, 366)
   return result
 }
-let closurePromise
 async function productionReady(directory) {
   const value = ready(directory)
-  closurePromise ??= collectProgramBindings(root)
-  value.programBindings = await closurePromise
+  const accepted = boundJson(root, { path: ".runtime/ai-painter/stage4-mvp256-dry-v27-v3-lifecycle-cpu/" +
+    "6029a250f5e64303ce06d4903b23f9a4/report.json",
+    sha256: "f4e32a349a29c3a39ea2f3aa3327e7c889dd2de2f9105c361c1db95d62f4ec56" })
+  stageHistoricalProofInputs(root, directory, accepted.programBindings)
+  value.programBindings = await collectProgramBindings(directory, opts =>
+    realCommand({ ...opts, file: path.join(root, "ml/ai-painter/.venv/Scripts/python.exe") }))
+  assert.deepEqual(value.programBindings, accepted.programBindings)
   assert.equal(Object.keys(value.programBindings).length, 133)
   assert.equal(new Set(Object.values(value.programBindings).map(item => item.path)).size, 110)
-  for (const item of Object.values(value.programBindings)) {
-    const target = path.join(directory, item.path)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, fs.readFileSync(path.join(root, item.path)))
-    assert.deepEqual(bind(directory, item.path), item)
-  }
   value.policy.programBindings = value.programBindings
   const initialized = await initializeProduction(directory)
   value.registryRevision = initialized.registry.registryRevision
@@ -740,15 +747,26 @@ test("real supervisor closes production registry after GPU boundary failure with
     assert.equal(current.registry.executionState, "failed_closed")
     assert.deepEqual(current.registry.latestTrainingTerminal.path, result.failure.path)
   }))
-test("frozen predecessor is a registration failure with G/D zero and cannot qualify current execution", () => {
-  const proof = readPredecessorProof(root)
-  const failure = boundJson(root, proof.predecessorRegistrationFailure)
+test("frozen predecessor is a registration failure with G/D zero and cannot qualify current execution", t => {
+  const manifest = boundJson(root, PREDECESSOR_MANIFEST)
+  const records = [manifest.predecessorPolicy, manifest.predecessorCpuAcceptance, manifest.predecessorClaim,
+    manifest.predecessorFailure, manifest.predecessorExecutionPackage].map(binding => boundJson(root, binding))
+  // Copy the whole archived run so a later GPU ticket or progress file could not be hidden by this fixture.
+  const runRoot = path.posix.dirname(manifest.predecessorExecutionPackage.path)
+  const contents = fs.readdirSync(path.join(root, runRoot), { withFileTypes: true }).map(entry => {
+    assert.ok(entry.isFile(), entry.name)
+    return bind(root, runRoot + "/" + entry.name)
+  })
+  const project = historicalProofFixture(t, root, [PREDECESSOR_MANIFEST, manifest, records, contents],
+    manifest.sources.map(row => [row.originalPath, row.snapshot]))
+  const proof = readPredecessorProof(project)
+  const failure = boundJson(project, proof.predecessorRegistrationFailure)
   assert.equal(failure.trainingStarted, false)
   assert.equal(failure.optimizerStepsGenerator, 0)
   assert.equal(failure.optimizerStepsDiscriminator, 0)
-  assert.equal(boundJson(root, proof.predecessorExecutionPolicy).capabilityVersion,
+  assert.equal(boundJson(project, proof.predecessorExecutionPolicy).capabilityVersion,
     "stage4_mvp256_dry_object_head_shared_hidden_v27")
-  assert.throws(() => readPredecessorProof(root, { ...PREDECESSOR_MANIFEST, sha256: "0".repeat(64) }))
+  assert.throws(() => readPredecessorProof(project, { ...PREDECESSOR_MANIFEST, sha256: "0".repeat(64) }))
 })
 test("isolated production registry tests preserve project registry, predecessor claim, policy and archive", () => {
   protectedPaths.forEach((logical, index) =>

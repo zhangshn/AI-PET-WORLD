@@ -1,9 +1,10 @@
 """Synthetic-only authentication and real legacy guard-to-four-VJP integration."""
-import ast, copy, hashlib, inspect, json, sys, tempfile, time, unittest
+import ast, copy, hashlib, inspect, json, os, sys, tempfile, time, unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuRngStateCase
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "ml/ai-painter/scripts"))
 import diagnose_stage4_detail_weight_precision_counterfactual_gpu as driver
@@ -62,17 +63,13 @@ class SyntheticGraphProfile:
         return mean, candidate, facts
 
 
-class ImportTests(unittest.TestCase):
+class ImportTests(CpuRngStateCase):
     def setUp(self):
-        torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
+        super().setUp()
         self.model = model_api.build_fresh_object_appearance_regime_detail_weight_precision(condition_channel_order=ORDER)
         self.critic = Critic()
         self.old = old.build_fresh_object_appearance_regime_bias_precision(condition_channel_order=ORDER)
         self.proof = authenticated_fixture(self.old, self.critic)
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
-        self.assertFalse(torch.cuda.is_initialized())
     def invoke(self, proof=None):
         with patch.object(model_api, "authenticate_diagnostic_capture", return_value=proof or self.proof):
             return model_api.import_diagnostic_failure_state(model=self.model, critic=self.critic, root=ROOT,
@@ -126,6 +123,17 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(before, self.digest())
 
     def test_fixed_failure_root_source_sha_reject_before_capture_load(self):
+        if not os.environ.get("AI_PAINTER_SNAPSHOT_JOB"):
+            with tempfile.TemporaryDirectory() as directory:
+                receipt = driver.safe.run_owned_process(
+                    [sys.executable, "-B", __file__, f"{type(self).__name__}.{self._testMethodName}"],
+                    cwd=ROOT, deadline=time.monotonic() + 60, evidence_root=Path(directory),
+                )
+            self.assertFalse(receipt["timedOut"])
+            self.assertTrue(receipt["assignedBeforeResume"])
+            self.assertTrue(receipt["cleanupConfirmed"])
+            self.assertEqual(receipt["exitCode"], 0)
+            return
         with patch.object(driver.safe, "load_capture", side_effect=AssertionError("capture load forbidden")):
             with self.assertRaisesRegex(ValueError, "root"):
                 model_api.authenticate_diagnostic_capture(root=ROOT.parent, terminal_binding={}, history_binding={}, deadline=time.monotonic()+10)
@@ -167,12 +175,7 @@ class ImportTests(unittest.TestCase):
                 reader.bound({"path": driver.CPU_JS_TEST, "sha256": driver.CPU_JS_TEST_SHA}, json_data=False)
 
 
-class IntegrationTests(unittest.TestCase):
-    def setUp(self):
-        torch.set_num_threads(2); self.rng = torch.random.get_rng_state().clone()
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
-        self.assertFalse(torch.cuda.is_initialized())
+class IntegrationTests(CpuRngStateCase):
     def run_graph(self, kind="pass"):
         model = model_api.build_fresh_object_appearance_regime_detail_weight_precision(condition_channel_order=ORDER)
         critic = Critic()
@@ -232,8 +235,9 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"bindings"):driver.preflight(ROOT,time.monotonic()+10,[])
 
     def test_owned_cpu_timeout_cleanup_and_output_budget(self):
-        output = driver.safe.logical_path(ROOT,driver.PARENT+"/synthetic-cpu/timeout-fixture")
-        output.mkdir(parents=True,exist_ok=False)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        output = Path(temporary.name)
         receipt=driver.safe.run_owned_process([sys.executable,"-B","-c","import time;time.sleep(10)"],
             cwd=ROOT,deadline=time.monotonic()+.5,evidence_root=output)
         self.assertTrue(receipt["timedOut"]);self.assertTrue(receipt["cleanupConfirmed"])

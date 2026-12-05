@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hashVisualInput, visualEntityFromWorldEntity } from "./lib/live-world-visual-input.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,38 +15,6 @@ const latestPath = path.join(root, "data/live-world/visual-generation-requests/l
 
 function projectPath(filePath) {
   return path.relative(root, filePath).replaceAll("\\", "/");
-}
-
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, entry]) => [key, canonicalize(entry)]),
-    );
-  }
-  return value;
-}
-
-function hashVisualInput(input) {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize({ ...input, inputPayloadHash: "" })))
-    .digest("hex");
-}
-
-function visualEntityFromWorldEntity(entity) {
-  return {
-    entityId: entity.entityId,
-    entityType: entity.entityType,
-    stage: entity.lifecycle.stage,
-    tileX: entity.tileX,
-    tileY: entity.tileY,
-    widthTiles: entity.widthTiles,
-    heightTiles: entity.heightTiles,
-    blocksMovement: entity.collision.blocksMovement,
-    sourceRuleId: entity.sourceRuleId,
-  };
 }
 
 function chunkKey(chunkX, chunkY) {

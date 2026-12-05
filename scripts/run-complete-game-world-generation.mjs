@@ -1,3 +1,4 @@
+import { formatShanghaiDisplayTime as formatShanghai } from "./lib/world-timestamps.mjs"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -44,7 +45,7 @@ const plan = [
   {
     id: "current_v7_dataset_binding",
     title: "Current V7 64-Map Dataset Binding Gate",
-    command: ["npm", ["run", "check:ai-painter-current-training-dashboard"]],
+    command: ["npm", ["run", "check:ai-assisted-v7-dataset-binding-gate"]],
   },
   {
     id: "conditional_rgb_sequence_guard",
@@ -132,16 +133,6 @@ const plan = [
     command: ["npm", ["run", "check:current-world-visual-conditions"]],
   },
   {
-    id: "project_owned_complete_world_model_contract",
-    title: "Project-Owned Complete-World Model Contract",
-    command: ["npm", ["run", "check:project-owned-complete-world-model"]],
-  },
-  {
-    id: "current_world_visual_inference",
-    title: "Project-Owned Current World Visual Inference",
-    command: ["npm", ["run", "run:current-world-visual-inference"]],
-  },
-  {
     id: "post_review_data_sufficiency_audit",
     title: "Post-Review Complete Map Data Sufficiency Audit",
     command: ["npm", ["run", "audit:complete-map-data-sufficiency"]],
@@ -159,7 +150,7 @@ const plan = [
   {
     id: "model_training_alignment",
     title: "Model Training Architecture Alignment",
-    command: ["npm", ["run", "check:ai-painter-model-training-alignment"]],
+    command: ["npm", ["run", "check:ai-painter-contract-semantic-alignment"]],
   },
   {
     id: "training_data_persistence",
@@ -168,8 +159,8 @@ const plan = [
   },
   {
     id: "admin_backend_automation",
-    title: "Admin Backend Automation",
-    command: ["npm", ["run", "check:ai-painter-admin-backend-automation"]],
+    title: "AI Console Control Service",
+    command: ["node", ["scripts/check-ai-console-control-service.mjs"]],
   },
   {
     id: "game_map_runtime_frame_contract",
@@ -191,7 +182,6 @@ const readOnlyCheckIds = new Set([
   "project_owned_training_data_ip_policy",
   "complete_map_dataset_package_contract",
   "world_visual_condition_contract",
-  "project_owned_complete_world_model_contract",
   "model_training_alignment",
   "training_data_persistence",
   "admin_backend_automation",
@@ -259,9 +249,9 @@ const worldProfileGate = readCurrentWorldProfileGate()
 const worldConnectivityGate = readWorldConnectivityGate()
 const pixelOutputGate = readPixelOutputGate()
 const generationPipeline = {
-  status: "implemented_blocked_until_project_owned_checkpoint",
+  status: "blocked_world_visual_runtime_release_required",
   passed: false,
-  reason: latestProjectOwnedInferenceFailure?.blockers?.[0] ?? "complete_world_visual_inference_not_implemented",
+  reason: "world_visual_runtime_release_required",
   taskPackage: latestTaskPackage
     ? {
         status: "implemented",
@@ -314,7 +304,7 @@ const generationPipeline = {
         failurePath: latestProjectOwnedInferenceFailure.failurePath,
       }
     : { status: "missing", blockers: ["project_owned_inference_failure_record_missing"] },
-  requiredNextArtifact: "project_owned_complete_world_checkpoint",
+  requiredNextArtifact: "qualified_world_visual_runtime_frame",
 }
 
 if (ownerGate.status !== "passed") blocked = true
@@ -555,7 +545,6 @@ function collectBlockers(steps, ownerGate, formalGate, dataGapReport, generation
     formalGate.status === "passed" ? null : `formal_gate_${formalGate.status}`,
     dataGapReport.status === "sufficient" ? null : `data_gap_${dataGapReport.status}`,
     generationPipeline.conditionCompiler.status === "implemented" ? null : "world_visual_condition_compiler_missing",
-    ...(generationPipeline.projectOwnedInferenceFailure.blockers ?? []),
     generationPipeline.status === "implemented" ? null : generationPipeline.reason,
     ...(worldProfileGate.blockers ?? []),
     ...(worldConnectivityGate.blockers ?? []),
@@ -731,15 +720,3 @@ function projectRelative(filePath) {
   return path.relative(ROOT, path.resolve(ROOT, filePath)).replace(/\\/g, "/")
 }
 
-function formatShanghai(isoTimestamp) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(isoTimestamp))
-}

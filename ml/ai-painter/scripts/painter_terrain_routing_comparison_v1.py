@@ -79,7 +79,8 @@ def source(reader,p,api):
  return plan,samples,identities,order,model,critic
 
 def project_sources():
- paths={b['path'] for b in common.project_sources()}|{SELF,TEST,'scripts/lib/ai-painter-two-map-experiment-v1.mjs','scripts/tests/test-ai-painter-two-map-experiment.mjs','scripts/lib/ai-painter-terrain-routing-comparison-v1.mjs','scripts/tests/test-ai-painter-terrain-routing-comparison.mjs','ml/ai-painter/scripts/painter_stage4_support_terrain_gradient_training_profile_v1.py','ml/ai-painter/src/ai_painter/complete_world/object_support_terrain_gradient_device_v1.py','ml/ai-painter/tests/test_object_support_terrain_gradient_device_v1.py'}
+ paths={b['path'] for b in common.project_sources()}|{SELF,TEST,'scripts/lib/ai-painter-two-map-experiment-v1.mjs','scripts/tests/test-ai-painter-two-map-experiment.mjs','scripts/lib/ai-painter-terrain-routing-comparison-v1.mjs','scripts/tests/test-ai-painter-terrain-routing-comparison.mjs','ml/ai-painter/scripts/painter_stage4_support_terrain_gradient_training_profile_v1.py','ml/ai-painter/src/ai_painter/complete_world/object_support_terrain_gradient_device_v1.py','ml/ai-painter/tests/test_object_support_terrain_gradient_device_v1.py',
+        'ml/ai-painter/tests/terrain_gradient_routing_checks.py'}
  need(len(paths)<=256,'source ceiling')
  return [binding(p) for p in sorted(paths)]
 

@@ -120,12 +120,73 @@ for item in json.load(sys.stdin):
 json.dump(result,sys.stdout)
 `;
 
+function sharpRuntimeRequest(template, sourcePath) {
+  assert.equal(process.platform, 'win32', 'only the registered Windows runtime is supported');
+  const platform = process.platform + '-' + process.arch;
+  let value = template.quasis[0].value.cooked;
+  for (const [index, part] of template.expressions.entries()) {
+    assert.ok(part.type === 'Identifier' && ['runtimePlatform', 'version'].includes(part.name),
+      'unrecognized Sharp runtime dependency in ' + sourcePath);
+    value += (part.name === 'version' ? '{version}' : platform) + template.quasis[index + 1].value.cooked;
+  }
+  const localBuild = value.startsWith('../src/build/Release/');
+  const allowed = localBuild
+    ? ['../src/build/Release/sharp-' + platform + '-{version}.node', '../src/build/Release/sharp-wasm32-{version}.node']
+    : ['@img/sharp-' + platform + '/versions', '@img/sharp-libvips-' + platform + '/versions', '@img/sharp-libvips-' + platform + '/package'];
+  assert.ok(allowed.includes(value), 'unrecognized Sharp runtime dependency in ' + sourcePath);
+  return localBuild ? {value, sharpLocalBuild: true} : {value};
+}
+
+// Expand the pinned CommonJS provider's platform requests without loading it.
+function legacySharpRequests(argument, sourcePath, tree) {
+  assert.equal(process.platform, 'win32', 'registered Windows image runtime required');
+  assert.ok(!process.env.npm_config_arch && !process.env.npm_config_platform && !process.env.npm_config_libc
+    && !process.env.CC?.endsWith('/emcc'), 'unregistered image build-platform override');
+  const platform = process.platform + '-' + process.arch;
+  const allowed = {
+    'node_modules/sharp/lib/sharp.js': ['../src/build/Release/sharp-' + platform + '.node',
+      '../src/build/Release/sharp-wasm32.node', '@img/sharp-' + platform + '/sharp.node',
+      '@img/sharp-wasm32/sharp.node', '@img/sharp-libvips-' + platform + '/package'],
+    'node_modules/sharp/lib/utility.js': ['@img/sharp-' + platform + '/versions', '@img/sharp-libvips-' + platform + '/versions'],
+    'node_modules/sharp/lib/libvips.js': ['@img/sharp-libvips-dev-' + platform + '/include',
+      '@img/sharp-libvips-dev-' + platform + '/lib', '@img/sharp-libvips-' + platform + '/lib'],
+  }[sourcePath];
+  const materialize = node => {
+    let value;
+    if (node.type === 'StringLiteral') value = node.value;
+    else {
+      assert.equal(node.type, 'TemplateLiteral', 'unknown image runtime request');
+      value = node.quasis[0].value.cooked;
+      for (const [index, part] of node.expressions.entries()) {
+        assert.ok((part.type === 'Identifier' && part.name === 'runtimePlatform')
+          || (sourcePath.endsWith('/libvips.js') && part.type === 'CallExpression'
+            && part.callee.type === 'Identifier' && part.callee.name === 'buildPlatformArch'
+            && part.arguments.length === 0), 'unknown image platform expression');
+        value += platform + node.quasis[index + 1].value.cooked;
+      }
+    }
+    assert.ok(allowed.includes(value), 'unknown CommonJS image runtime dependency');
+    return {value, sharpLegacyOptionalLocal: value.startsWith('../src/build/Release/')};
+  };
+  if (argument.type === 'Identifier' && argument.name === 'path' && sourcePath.endsWith('/sharp.js')) {
+    const arrays = tree.program.body.flatMap(n => n.type === 'VariableDeclaration' ? n.declarations : [])
+      .filter(n => n.id.type === 'Identifier' && n.id.name === 'paths');
+    assert.equal(arrays.length, 1, 'one native fallback array required');
+    assert.equal(arrays[0].init.type, 'ArrayExpression', 'native fallback array required');
+    assert.equal(arrays[0].init.elements.length, 4, 'complete native fallback array required');
+    return arrays[0].init.elements.map(materialize);
+  }
+  return [materialize(argument)];
+}
+
 export function nodeImports(source,{sourcePath=null,edges=false}={}){
   // The installed parser handles regular expressions, nested templates and TS
   // without evaluating any project source. Its own bytes join the closure.
   const tree=parse(source,{sourceType:'unambiguous',
     plugins:/\.(?:ts|tsx|mts|cts)$/u.test(sourcePath??'')?['typescript','jsx']:['jsx'],createImportExpressions:true});
   const imports=[];
+  const sharpLoader = /^node_modules\/sharp\/dist\/(?:utility|sharp)\.(?:mjs|cjs)$/u.test(sourcePath);
+  const legacySharpLoader = /^node_modules\/sharp\/lib\/(?:utility|sharp|libvips)\.js$/u.test(sourcePath);
   function visit(node,optional=false){
     if(!node || typeof node!=='object')return;
     // Node erases declaration-level type imports and exports. Inline type
@@ -147,6 +208,19 @@ export function nodeImports(source,{sourcePath=null,edges=false}={}){
     }
     if(['ImportDeclaration','ExportNamedDeclaration','ExportAllDeclaration','ImportExpression'].includes(node.type)
       && node.source?.type==='StringLiteral')imports.push({start:node.start,value:node.source.value,kind:'import',optional:false});
+    if (sharpLoader
+      && node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'require'
+      && node.arguments[0]?.type !== 'StringLiteral') {
+      assert.ok(node.arguments.length === 1 && node.arguments[0].type === 'TemplateLiteral',
+        'unrecognized Sharp runtime dependency in ' + sourcePath);
+      imports.push({start: node.start, kind: 'require', optional, ...sharpRuntimeRequest(node.arguments[0], sourcePath)});
+    }
+    if (legacySharpLoader && node.type === 'CallExpression' && node.callee?.type === 'Identifier'
+      && node.callee.name === 'require' && node.arguments[0]?.type !== 'StringLiteral') {
+      assert.equal(node.arguments.length, 1, 'one image runtime request required');
+      for (const request of legacySharpRequests(node.arguments[0], sourcePath, tree))
+        imports.push({start: node.start, kind: 'require', optional, ...request});
+    }
     if(node.type==='CallExpression' && node.callee?.type==='Identifier'
       && ['require','requireSource'].includes(node.callee.name) && node.arguments.length===1
       && node.arguments[0].type==='StringLiteral')imports.push({start:node.start,value:node.arguments[0].value,kind:'require',optional});
@@ -165,8 +239,20 @@ const resolveFromParent = 'process.stdout.write(import.meta.resolve(process.argv
 export function createNodeSourceCollector(root, deadline, add) {
   const packageTargets = new Map();
   return (edge, from) => {
-    const specifier = edge.value;
+    let specifier = edge.value;
+    if (edge.sharpLocalBuild) {
+      const manifest = 'node_modules/sharp/package.json';
+      add(manifest, null, from);
+      const provider = JSON.parse(fs.readFileSync(path.join(root, manifest), 'utf8'));
+      assert.equal(provider.name, 'sharp', 'unexpected native image provider');
+      assert.equal(typeof provider.version, 'string', 'invalid Sharp provider version');
+      assert.match(provider.version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/u, 'invalid Sharp provider version');
+      specifier = specifier.replace('{version}', provider.version);
+    }
     if (isBuiltin(specifier)) return;
+    const remaining = deadline - Date.now();
+    const deadlineMessage = `read-only source collection deadline while resolving ${specifier} in ${from}`;
+    if (remaining <= 0) throw new Error(deadlineMessage);
     const parent = path.join(root, from);
     let target;
     try {
@@ -181,7 +267,7 @@ export function createNodeSourceCollector(root, deadline, add) {
           const url = execFileSync(process.execPath, [
             '--experimental-import-meta-resolve', '--input-type=module',
             '--eval', resolveFromParent, '--', specifier, pathToFileURL(parent).href,
-          ], { encoding: 'utf8', timeout: Math.max(1, deadline - Date.now()),
+          ], { encoding: 'utf8', timeout: remaining,
             windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
           packageTargets.set(key, fileURLToPath(url));
         }
@@ -190,6 +276,9 @@ export function createNodeSourceCollector(root, deadline, add) {
       // ESM resolution can return a file URL for a missing relative path.
       if (!fs.statSync(target).isFile()) throw new Error('expected a file');
     } catch (error) {
+      if (error.code === 'ETIMEDOUT') throw new Error(deadlineMessage, { cause: error });
+      if ((edge.sharpLocalBuild || edge.sharpLegacyOptionalLocal) && edge.optional && ['MODULE_NOT_FOUND','ENOENT'].includes(error.code)
+        && !fs.lstatSync(path.resolve(path.dirname(parent), specifier), {throwIfNoEntry:false})) return;
       if (edge.optional && edge.kind === 'require' && !specifier.startsWith('.') && error.code === 'MODULE_NOT_FOUND') return;
       throw new Error('unresolved static execution dependency '+specifier+' in '+from, { cause: error });
     }

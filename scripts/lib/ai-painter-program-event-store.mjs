@@ -1,7 +1,9 @@
+import { formatShanghaiTimestamp as formatShanghai } from "./world-timestamps.mjs"
+export { formatShanghai }
 import { publishFileAtomic, fsyncDirectoryBestEffort } from "./atomic-file-publication.mjs"
 import fs from "node:fs"
 import path from "node:path"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { isDeepStrictEqual } from "node:util"
 import { enrichTrainingProcessLedgerEvent } from "./ai-painter-training-ledger-event-analysis.mjs"
@@ -90,8 +92,8 @@ export function writeImmutableProgramRun({ root, runId, fileName, record, latest
   const runRoot = path.resolve(ROOT, root, runId)
   const runPath = path.join(runRoot, fileName)
   if (fs.existsSync(runPath)) throw new Error(`immutable program run already exists: ${projectPath(runPath)}`)
-  publishFileAtomic(runPath, `${JSON.stringify(record, null, 2)}\n`, { exclusive: true })
-  writeJsonAtomic(path.resolve(ROOT, root, "latest.json"), {
+  writeIndexedJson(runId, runPath, record, { exclusive: true })
+  writeIndexedJson(runId, path.resolve(ROOT, root, "latest.json"), {
     schemaVersion: `${record.schemaVersion}-latest-pointer`,
     runId,
     status: record.status,
@@ -99,23 +101,9 @@ export function writeImmutableProgramRun({ root, runId, fileName, record, latest
     runPath: projectPath(runPath),
     ...latest,
   })
-  indexWrittenArtifact(runPath, runId)
-  indexWrittenArtifact(path.resolve(ROOT, root, "latest.json"), runId)
   return { runPath: projectPath(runPath), runRoot: projectPath(runRoot) }
 }
 
-export function formatShanghai(iso) {
-  return `${new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(iso)).replace(" ", "T")}+08:00`
-}
 
 export function projectPath(value) {
   return path.relative(ROOT, path.resolve(value)).replace(/\\/g, "/")
@@ -123,6 +111,12 @@ export function projectPath(value) {
 
 export function writeJsonAtomic(value, body) {
   publishFileAtomic(value, `${JSON.stringify(body, null, 2)}\n`)
+}
+
+export function writeIndexedJson(runId, filePath, body, { exclusive = false } = {}) {
+  const bytes = Buffer.from(`${JSON.stringify(body, null, 2)}\n`)
+  publishFileAtomic(filePath, bytes, { exclusive })
+  indexWrittenArtifact(filePath, runId, "hot", createHash("sha256").update(bytes).digest("hex"))
 }
 
 export function writeImmutableProjectJson(target, value) {

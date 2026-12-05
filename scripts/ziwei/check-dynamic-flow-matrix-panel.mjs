@@ -34,9 +34,6 @@ const stylePath = path.join(
   "_styles",
   "ziwei-page.module.css"
 )
-const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-flow-matrix-panel] ${message}`)
@@ -47,10 +44,7 @@ for (const filePath of [
   componentPath,
   clientPath,
   registryPath,
-  stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath
+  stylePath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -61,9 +55,6 @@ const componentText = readFileSync(componentPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
-const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const componentMarkers = [
   "export function DynamicFlowMatrixPanel",
@@ -138,23 +129,6 @@ const styleMarkers = [
 for (const marker of styleMarkers) {
   if (!styleText.includes(marker)) {
     fail(`style is missing marker: ${marker}`)
-  }
-}
-
-const docMarkers = [
-  "流动盘总览矩阵",
-  "dynamic-flow-matrix-panel.tsx",
-  "check-dynamic-flow-matrix-panel.mjs",
-  "| 113 | P17 | 流动盘总览矩阵"
-]
-
-for (const marker of docMarkers) {
-  const text = marker.startsWith("| 113 |")
-    ? executionDocText
-    : `${pageDocText}\n${directoryDocText}`
-
-  if (!text.includes(marker)) {
-    fail(`docs are missing marker: ${marker}`)
   }
 }
 

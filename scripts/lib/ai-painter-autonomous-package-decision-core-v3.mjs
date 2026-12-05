@@ -1,5 +1,5 @@
 import {resolveRuntimePath} from './runtime-working-directory.mjs'
-import { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, weatherProfiles, weatherReleaseProfile, invariant, canonicalize, deepFreeze, canonicalJson, sha256Of, validateSha256, validateSafeId, validateProjectRelativePath, resolveInsideProject, readImmutableFile, readImmutableJson, loadTrustedReleaseRegistry, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
+import { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, weatherProfiles, weatherReleaseProfile, validateEvidence, validateProgramLineage, invariant, canonicalize, deepFreeze, canonicalJson, sha256Of, validateSha256, validateSafeId, validateProjectRelativePath, resolveInsideProject, readImmutableFile, readImmutableJson, loadTrustedReleaseRegistry, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
 export { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, FIRST_WEATHER_SCOPED_POLICY_PATH, ROLLING_WEATHER_VERSION, ROLLING_WEATHER_RELEASE_PATH, ROLLING_WEATHER_POLICY_PATH, SCHEDULED_WEATHER_VERSION, SCHEDULED_WEATHER_RELEASE_PATH, SCHEDULED_WEATHER_POLICY_PATH, weatherReleaseProfile, canonicalJson, sha256Of, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
 import {
   createPublicKey,
@@ -124,28 +124,6 @@ const ACTIVE_POLICY_STATUSES = new Set(["policy_active_no_capability_release", "
 
 
 
-function validateProgramLineage(lineage) {
-  invariant(lineage && typeof lineage === "object" && !Array.isArray(lineage), "programLineage must be an object");
-  invariant(Object.keys(lineage).length > 0, "programLineage must not be empty");
-  for (const [role, digest] of Object.entries(lineage)) {
-    validateSafeId(role, "programLineage role");
-    validateSha256(digest, `programLineage.${role}`);
-  }
-}
-
-function validateEvidence(inputEvidence) {
-  invariant(Array.isArray(inputEvidence) && inputEvidence.length > 0, "inputEvidence must be non-empty");
-  const identities = new Set();
-  for (const evidence of inputEvidence) {
-    invariant(evidence && typeof evidence === "object", "evidence entry must be an object");
-    validateProjectRelativePath(evidence.path, "evidence path");
-    validateSha256(evidence.sha256, "evidence sha256");
-    const identity = `${evidence.path}\u0000${evidence.sha256}`;
-    invariant(!identities.has(identity), "duplicate evidence identity");
-    identities.add(identity);
-  }
-}
-
 export function validateRuntimeAutonomyPolicy(policy) {
   invariant(policy?.contractId === RUNTIME_AUTONOMY_CONTRACT_ID, "unexpected policy contractId");
   invariant(ACTIVE_POLICY_STATUSES.has(policy?.status), "runtime policy is not active");
@@ -189,13 +167,22 @@ export function recomputeFirstWeatherReleaseDomain(root) {
 }
 
 export function recomputeScopedWeatherReleaseDomain(root,version) {
+  return recomputeWeatherDomain(root,version,false);
+}
+
+function recomputeWeatherDomain(root,version,historicalDisplay) {
   const profile=weatherReleaseProfile(version);
   invariant(profile,"unknown weather release version");
   // Loading one version must never require another version's optional verifier.
   invariant(fs.existsSync(resolveRuntimePath(root, profile.policyPath)), `fixed weather policy is missing: ${profile.policyPath}`);
   const domain = requireDomain(profile.module);
   invariant(domain[profile.policyExport] === profile.policyPath, "weather verifier policy path differs");
-  const { bindings, programLineage, releaseEvidence } = domain[profile.verify](root);
+  let verify = domain[profile.verify];
+  if (historicalDisplay) {
+    invariant(version === 'sakaerat-weather-153-scheduled-v5' || version === 'sakaerat-weather-153-rolling-v4', 'unregistered historical weather display');
+    verify = version === 'sakaerat-weather-153-scheduled-v5' ? domain.verifyArchivedScheduledWeatherDomain : domain.verifyArchivedRollingWeatherDomain;
+  }
+  const { bindings, programLineage, releaseEvidence } = verify(root);
   const roles = [...REQUIRED_BINDING_ROLES].sort();
   invariant(canonicalJson([...domain[profile.rolesExport]].sort()) === canonicalJson(roles)
     && canonicalJson(Object.keys(bindings).sort()) === canonicalJson(roles), "weather domain binding roles mismatch");
@@ -340,6 +327,24 @@ export function loadAndValidateReleasedCapabilityBinding(options) {
   return readReleasedCapability(options, false);
 }
 
+// A finished forecast may attest its original tool as data. Return only the
+// display fields; the live and lifecycle paths always verify deployed sources.
+export function readArchivedScheduledWeatherRelease(projectRoot) {
+  return readArchivedWeatherDisplay(projectRoot,'sakaerat-weather-153-scheduled-v5');
+}
+export function readArchivedRollingWeatherRelease(projectRoot) {
+  return readArchivedWeatherDisplay(projectRoot,'sakaerat-weather-153-rolling-v4');
+}
+function readArchivedWeatherDisplay(projectRoot,version) {
+  const profile=weatherReleaseProfile(version);
+  const value=readReleasedCapability({projectRoot,capabilityReleasePath:profile.releasePath,
+    trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH,requiredCapabilityScope:'world_evolution'},false,true);
+  return deepFreeze({verificationStatus:'verified_historical_weather_display',capabilityReleaseSha256:value.capabilityReleaseSha256,
+    trustedReleaseRegistrySha256:value.trustedReleaseRegistrySha256,verifiedBindings:value.verifiedBindings,
+    release:{capabilityScope:value.release.capabilityScope,modelCapabilityVersion:value.release.modelCapabilityVersion,
+      capabilityReleaseIdentity:value.release.capabilityReleaseIdentity}});
+}
+
 // Called only to attest the lifecycle transition. Never return bindings, actions or an issuer.
 export function verifyFirstWeatherReleaseForLifecycle({ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath }) {
   invariant(capabilityReleasePath === FIRST_WEATHER_SCOPED_PATH, "fixed weather lifecycle release path required");
@@ -352,7 +357,7 @@ export function verifyScopedWeatherReleaseForLifecycle(version,{ projectRoot, ca
   return { release: { modelCapabilityVersion: release.modelCapabilityVersion, capabilityReleaseIdentity: release.capabilityReleaseIdentity } };
 }
 
-function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath, requiredCapabilityScope }, lifecycleTransition) {
+function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath, requiredCapabilityScope }, lifecycleTransition, historicalDisplay=false) {
   if ([WEATHER_RELEASE_PATH,FIRST_WEATHER_RELEASE_PATH].includes(capabilityReleasePath) && [undefined, "world_evolution"].includes(requiredCapabilityScope)) {
     invariant(trustedReleaseRegistryPath === TRUSTED_RELEASE_REGISTRY_PATH, "untrusted capability release registry path rejected");
     requireWeatherProductionAdmission(projectRoot,capabilityReleasePath===WEATHER_RELEASE_PATH ? WEATHER_VERSION : FIRST_WEATHER_VERSION);
@@ -402,7 +407,7 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
 
   invariant(release.bindings && typeof release.bindings === "object" && !Array.isArray(release.bindings), "capability release bindings are required");
   invariant(canonicalJson(Object.keys(release.bindings).sort()) === canonicalJson([...REQUIRED_BINDING_ROLES].sort()), "capability release binding roles mismatch");
-  const domain = scopedWeather ? recomputeScopedWeatherReleaseDomain(projectRoot,scopedWeather.version) : null;
+  const domain = scopedWeather ? recomputeWeatherDomain(projectRoot,scopedWeather.version,historicalDisplay) : null;
   if (domain) {
     invariant(canonicalJson(release.bindings) === canonicalJson(domain.bindings)
       && canonicalJson(release.programLineage) === canonicalJson(domain.programLineage), "scoped weather release differs from domain evidence");

@@ -40,10 +40,6 @@ export function readRetiredSourceIndex(root) {
   return {index, sha256: digest(bytes)};
 }
 
-export function retiredSourceStub(entry) {
-  return `// Retired entrypoint. Original bytes are available only to SHA-verified historical audit.\nthrow Object.assign(new Error(${JSON.stringify('Retired entrypoint; execution denied: ' + entry.packageScript)}), {code: 'ERR_RETIRED_ENTRYPOINT'});\n`;
-}
-
 function localGit(root, args) {
   const result = spawnSync('git', ['-C', root, ...args], {
     windowsHide: true, timeout: 10000, maxBuffer: maxBytes,
@@ -58,11 +54,8 @@ export function readRetiredSource(root, entryFile, {coldRoot = coldRunsRoot} = {
   const {index, sha256: indexSha256} = readRetiredSourceIndex(root);
   const entry = index.retiredEntrypoints.find(item => item.entryFile === entryFile);
   assert(entry, 'source is not registered as retired');
-  const workingBytes = regularBytes(path.join(root, entryFile), root);
-  if (digest(workingBytes) === entry.sourceSha256) {
-    return {bytes: workingBytes, sha256: entry.sourceSha256, origin: 'original_worktree', physicallyArchived: false};
-  }
-  assert.equal(workingBytes.toString('utf8'), retiredSourceStub(entry), 'retired source is neither original nor exact retirement stub');
+  assert.equal(fs.lstatSync(path.join(root, entryFile), {throwIfNoEntry: false}), undefined,
+    'retired source must be absent from the active tree');
   const manifest = JSON.parse(regularBytes(path.join(root, retiredSourceManifestPath), root));
   assert.equal(manifest.schemaVersion, 'ai-painter-retired-source-archive-v1');
   assert.equal(manifest.retiredIndexSha256, indexSha256);

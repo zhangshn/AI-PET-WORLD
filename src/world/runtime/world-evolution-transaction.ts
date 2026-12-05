@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { hostname } from "node:os"
+import { isRelocatedCommittedWorldPath } from "../../../scripts/lib/natural-world-store-relocation.mjs"
 import path from "node:path"
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import { assertRuntimePath, assertRuntimePathSegment } from "./runtime-path-security"
@@ -270,7 +271,11 @@ function makeReceipt(j: Journal, record: NaturalWorldRuntimeSaveRecord): Natural
 async function committedBundle(root: string, p: string, id: NaturalWorldIdentity, c: Commit, budget: ReadBudget) {
   const raw = await rawFile(root, commitPath(p, c.businessKey, c.eventSha256), JOURNAL_LIMIT, budget)
   need(raw, "commit_marker_missing")
-  const j = parse(raw); validateJournal(j, p, id)
+  const j = parse(raw)
+  obj(j)
+  const validationPath = j.state === "committed" && typeof j.recordPath === "string" &&
+    j.recordPath !== p && isRelocatedCommittedWorldPath(p, j.recordPath, j.tick, sha(raw)) ? j.recordPath : p
+  validateJournal(j, validationPath, id)
   need(j.state === "committed" && j.businessKey === c.businessKey && j.eventSha256 === c.eventSha256, "commit_marker")
   const b = await bundle(root, p, j, budget)
   need(b.event.eventId === c.eventId && b.event.cursor === c.historyHead.cursor, "commit_head_binding")

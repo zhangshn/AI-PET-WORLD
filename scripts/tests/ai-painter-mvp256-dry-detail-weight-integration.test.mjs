@@ -16,6 +16,13 @@ const cases=[
  ["native receipt binds retained PID, command, assignment, cleanup and exact streams",async()=>{
    const v={proof:{ownerPid:19,rootPid:20,rootCreationDateUtc:"2026-10-08T00:00:00Z",bindingBase64:"bound",assignedBeforeResume:true,killOnJobClose:true,activeProcessesAfterCleanup:0,stdoutBytes:3,stderrBytes:0},ownerPid:19,bindingBase64:"bound",ownerClosed:true,protocolError:null,stdoutBytes:3,stderrBytes:0}
    assert.equal(validateNativeReceipt(v),true)
+   for (const field of ["stdoutBytes", "stderrBytes"]) {
+     for (const invalid of [undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, "3"]) {
+       const malformed = {...v, [field]: invalid, proof: {...v.proof, [field]: invalid}};
+       assert.equal(validateNativeReceipt(malformed), false);
+     }
+   }
+   assert.equal(validateNativeReceipt({...v, bindingBase64: undefined, proof: {...v.proof, bindingBase64: undefined}}), false)
    for(const [key,value] of [["ownerPid",20],["assignedBeforeResume",false],["activeProcessesAfterCleanup",1],["stdoutBytes",4],["cleanupError","failed"],["observationError","failed"]])assert.equal(validateNativeReceipt({...v,proof:{...v.proof,[key]:value}}),false)
    assert.equal(validateNativeReceipt({...v,ownerClosed:false}),false);assert.equal(validateNativeReceipt({...v,proof:null,ownerPid:undefined}),false)
  }],

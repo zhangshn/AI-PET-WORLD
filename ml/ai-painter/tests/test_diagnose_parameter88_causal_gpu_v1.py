@@ -3,6 +3,8 @@ import ast
 import contextlib
 import importlib.util
 import json
+import os
+import subprocess
 import io
 import tempfile
 import time
@@ -385,15 +387,30 @@ class EnvelopeAndSampleTests(unittest.TestCase):
 
 class CompleteMainFixtureTests(unittest.TestCase):
     """Real parser/restore/serialization with synthetic bytes and a toy factory."""
+    @classmethod
+    def setUpClass(cls):
+        from parameter88_source_fixture import isolated_source_tree
+        cls.source_tree = isolated_source_tree(cls, ROOT, worker.GPU_POLICY_PATH, __file__)
+
     def run_main_fixture(self, gpu):
+        if self.source_tree is not None:
+            suite = self.source_tree / Path(__file__).resolve().relative_to(ROOT)
+            result = subprocess.run(
+                [sys.executable, "-E", "-B", str(suite), f"{type(self).__name__}.{self._testMethodName}"],
+                cwd=self.source_tree, env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1"},
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return
         g, d, sample, profile, calls = fixture("target")
         # Match the complete108/2242687 metadata budget without a real renderer.
         g.prefix[0] = nn.Parameter(torch.zeros(2221798))
         graph = [{"name": n, "shape": list(p.shape), "dtype": str(p.dtype), "elements": p.numel()}
                  for n, p in g.named_parameters()]
         self.assertEqual(sum(r["elements"] for r in graph), 2242687)
-        parent = ROOT / ".runtime/ai-painter/controller-repair-reviews/fix-a69-20261014/parameter88-review-20261016"
-        private = Path(tempfile.mkdtemp(prefix="cp88-main-", dir=parent))
+        directory = tempfile.TemporaryDirectory(prefix="cp88-main-")
+        self.addCleanup(directory.cleanup)
+        private = Path(directory.name)
         blobs, read_paths = {}, []
         def binding(path, value):
             raw = value if isinstance(value, bytes) else json.dumps(value, sort_keys=True).encode()

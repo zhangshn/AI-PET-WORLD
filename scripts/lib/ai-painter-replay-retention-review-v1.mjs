@@ -22,6 +22,111 @@ const sha=b=>createHash('sha256').update(b).digest('hex')
 const finite=x=>typeof x==='number'&&Number.isFinite(x)
 export const MAX_REVIEW_JSON_BYTES=1048576
 
+export function createReplayReviewCommit({ root, identity, previous, outputRoot, packageBinding, put }) {
+  const reviewId = identity.runId
+  return async function commit(evidence, state, activity, active = null) {
+    const current = await readCurrentExecutionRegistry(root)
+    assert(current.ok)
+    assert(active ? current.registrySha256 === previous.registrySha256 : current.registry.runId === reviewId, 'registry changed')
+    const file = active ? '/active-capsule.json' : '/terminal-capsule-' + evidence.sha256.slice(0, 12) + '.json'
+    const capsule = put(outputRoot + file, {
+      schemaVersion: 'ai-painter-local-task-capsule-v1',
+      taskId: reviewId,
+      integrity: { status: 'verified' },
+      evidence: [packageBinding, evidence].map(binding => ({ ...binding, kind: 'replay_retention_review', sha256Verified: true })),
+    })
+    const changed = await advanceCurrentExecutionRegistry({
+      projectRoot: root, ...identity, taskId: reviewId, taskKind: 'readonly_post_training_visual_review',
+      taskGoal: '56-image relative retention and unchanged absolute audits; no training or qualification',
+      queueStatus: active ? 'running' : state === 'failed_closed' ? 'failed_closed' : 'completed',
+      nextMachineAction: null, lifecycleStage: 'isolated_implementation', executionState: state,
+      activity, taskCapsulePath: capsule.path, terminalEvidencePath: evidence.path, activeExecution: active,
+      expectedPreviousRegistryRevision: current.registry.registryRevision,
+      expectedPreviousRegistrySha256: current.registrySha256,
+    })
+    assert(changed.ok, changed.errorCode)
+    return changed
+  }
+}
+
+export async function throwReplayReviewFailure(error, failure, commit) {
+  if (commit) {
+    try {
+      await commit(failure, 'failed_closed', 'replay_retention_review_execution_failed')
+    } catch (registryError) {
+      const combined = new AggregateError([error, registryError], 'Review failed and its terminal registry update failed', { cause: error })
+      combined.reviewFailureEvidence = failure
+      throw combined
+    }
+  }
+  error.reviewFailureEvidence = failure
+  throw error
+}
+
+export function startReplayReviewWorker(root, worker, executionPackage) {
+  return spawn(path.join(root, 'ml/ai-painter/.venv/Scripts/python.exe'), ['-B', worker, executionPackage.path, executionPackage.sha256], {
+    cwd: root,
+    windowsHide: true,
+    env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1', OMP_NUM_THREADS: '2', MKL_NUM_THREADS: '2', OPENBLAS_NUM_THREADS: '2', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
+export function observeReplayReviewWorker(child, { maximumBytes, recordLease, requestStop, onClose }) {
+  return new Promise((resolve, reject) => {
+    const stdout = [], stderr = []
+    let stdoutBytes = 0, stderrBytes = 0, exceeded = false
+    function receive(chunk, output) {
+      if (output === stdout) stdoutBytes += chunk.length
+      else stderrBytes += chunk.length
+      if (exceeded) return
+      if (stdoutBytes + stderrBytes <= maximumBytes) {
+        if (chunk.length) output.push(chunk)
+        return
+      }
+      exceeded = true
+      stdout.length = stderr.length = 0
+      requestStop(new Error('review stream limit'))
+    }
+
+    child.once('error', reject)
+    child.once('close', exitCode => {
+      onClose()
+      if (!Number.isInteger(child.pid)) {
+        reject(new Error('review worker closed without a process ID'))
+        return
+      }
+      if (exceeded) resolve({ exitCode, stdoutBytes, stderrBytes, maximumBytes, truncated: true })
+      else resolve({ exitCode, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') })
+    })
+    child.stdout.on('data', chunk => receive(chunk, stdout))
+    child.stderr.on('data', chunk => receive(chunk, stderr))
+    if (Number.isInteger(child.pid)) recordLease(child.pid)
+  })
+}
+
+export function saveReviewWorkerStreams(streams, { put, outputRoot, budget }) {
+  const manifestPath = outputRoot + '/worker-streams.json'
+  if (streams.truncated || Buffer.byteLength(JSON.stringify(streams)) + 1 <= MAX_REVIEW_JSON_BYTES) {
+    return put(manifestPath, streams)
+  }
+
+  const manifest = { schemaVersion: 'review-worker-stream-parts-v1', exitCode: streams.exitCode }
+  for (const channel of ['stdout', 'stderr']) {
+    const bytes = Buffer.from(streams[channel], 'utf8')
+    const parts = []
+    for (let start = 0; start < bytes.length; start += MAX_REVIEW_JSON_BYTES) {
+      budget()
+      const part = bytes.subarray(start, start + MAX_REVIEW_JSON_BYTES)
+      const binding = put(outputRoot + '/worker-' + channel + '-' + parts.length + '.log', part)
+      parts.push({ ...binding, bytes: part.length })
+    }
+    manifest[channel] = { bytes: bytes.length, parts }
+  }
+  budget()
+  return put(manifestPath, manifest)
+}
+
 export function encodeReviewJson(value){
  const bytes=Buffer.from(JSON.stringify(value,(_key,v)=>{assert(typeof v!=='number'||Number.isFinite(v),'nonfinite review JSON number');return v})+'\n')
  assert(bytes.length<=MAX_REVIEW_JSON_BYTES,'review JSON exceeds1MiB')
@@ -148,6 +253,78 @@ export function validateReviewSource(policy,terminal,source,result){
  assert.equal(result.formalQualificationGranted,false)
 }
 
+export async function auditReplayComparisonRows({
+  observations, parentRows, singleRows, train, validation, reviewId, outputRoot,
+  verify, absolute, put, budget, heartbeat, detailContract, thresholds,
+}) {
+  assert.deepEqual(observations.map(row => row.sampleId), [...train, ...validation]);
+  sharp.concurrency(2);
+  const rows = [];
+  let imageAudits = 0;
+
+  async function auditImage(observation, prediction, prefix) {
+    budget();
+    heartbeat();
+    const identity = observation.identity;
+    for (const {path, sha256} of [prediction, identity.image, identity.conditionPack, ...identity.channels]) {
+      verify({path, sha256});
+    }
+
+    const imagePath = absolute(prediction.path);
+    const projection = put(
+      outputRoot + '/' + prefix + '-projection.png',
+      await sharp(imagePath).resize(1024, 768, {kernel: 'nearest'}).png().toBuffer(),
+    );
+    const detail = await auditMvp256DetailSufficiency({
+      candidatePath: imagePath, referencePath: absolute(identity.image.path), contract: detailContract,
+    });
+    const aesthetic = await auditProfessionalAestheticFromFrozenContract({
+      imagePath, thresholdContract: thresholds,
+      styleFingerprintPath: absolute(thresholds.styleFingerprint.path),
+      expectedStyleFingerprintSha256: thresholds.styleFingerprint.sha256,
+    });
+    const alignment = await auditAiAssistedConditionAlignment({
+      record: {
+        recordId: reviewId + '-' + prefix,
+        conditionBinding: {conditionPackPath: identity.conditionPack.path, worldId: identity.worldId, tick: identity.tick},
+        classification: {monsoonSeason: observation.monsoonSeason, regionalLandscapeType: null},
+      },
+      imagePath: projection.path, referenceImagePath: identity.image.path,
+    });
+    const issueCodes = [...new Set([
+      ...detail.issueCodes, ...aesthetic.issues.map(issue => issue.code), ...alignment.issues.map(issue => issue.code),
+    ])];
+    const passed = detail.passed && aesthetic.passed && alignment.passed;
+    assert.equal(passed, issueCodes.length === 0);
+    imageAudits++;
+    assert(imageAudits <= 112);
+    const evidence = put(outputRoot + '/' + prefix + '-audit.json', {
+      sampleId: observation.sampleId, split: observation.split, prediction,
+      reference: identity.image, condition: identity.conditionPack, projection,
+      nativePredictionDimensions: observation.nativePredictionDimensions,
+      referenceNativeDimensions: observation.referenceNativeDimensions,
+      projectionDimensions: {width: 1024, height: 768, kernel: 'nearest'},
+      projectionIsModelOutput: false, detail, aesthetic, alignment, ...flags,
+    });
+    return {passed, issueCodes, evidence};
+  }
+
+  for (let index = 0; index < 56; index++) {
+    const observation = observations[index], parent = parentRows[index], single = singleRows[index];
+    assert.deepEqual(observation.identity, parent.identity);
+    assert.deepEqual(single.identity, parent.identity);
+    verify(single.afterPrediction);
+    assert.equal(observation.split, index < 48 ? 'train' : 'validation');
+    const parentAbsolute = await auditImage(observation, parent.prediction, 'parent-' + index);
+    const candidateAbsolute = await auditImage(observation, observation.prediction, 'candidate-' + index);
+    rows.push({
+      ...observation, parentMetrics: parent.metrics, aMetrics: single.afterMetrics,
+      parentPrediction: parent.prediction, aPrediction: single.afterPrediction, parentAbsolute, candidateAbsolute,
+    });
+  }
+  return {rows, imageAudits};
+}
+
 export function metricChanges(before,after,diagnostic){
  const checks=[]
  const compare=(name,a,b,kind,na=false)=>{
@@ -267,51 +444,33 @@ async function runReview({projectRoot=process.cwd(),sourceTerminal:explicitSourc
  let registered=false,child=null,childClosed=false,timer=null,heartbeatError=null,heartbeatBusy=false,cleanupPromise=null
  const requestStop=error=>{heartbeatError??=error;if(child&&!childClosed&&!cleanupPromise)cleanupPromise=stopReviewWorker(child,{closed:childClosed}).catch(e=>{heartbeatError.cleanupError=String(e.stack??e)})}
  const heartbeat=()=>put(outputRoot+'/heartbeat.json',{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'reviewing',heartbeatAtUtc:new Date().toISOString(),ttlSeconds:120},fs.existsSync(absolute(outputRoot+'/heartbeat.json')))
- const commit=async(evidence,state,activity,active=null)=>{const current=await readCurrentExecutionRegistry(root);assert(current.ok);assert(registered?current.registry.runId===reviewId:current.registrySha256===previous.registrySha256,'registry changed');const capsule=put(outputRoot+(active?'/active-capsule.json':'/terminal-capsule-'+evidence.sha256.slice(0,12)+'.json'),{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:reviewId,integrity:{status:'verified'},evidence:[packageBinding,evidence].map(b=>({...b,kind:'replay_retention_review',sha256Verified:true}))});const changed=await advanceCurrentExecutionRegistry({projectRoot:root,...identity,taskId:reviewId,taskKind:'readonly_post_training_visual_review',taskGoal:'56-image relative retention and unchanged absolute audits; no training or qualification',queueStatus:active?'running':state==='failed_closed'?'failed_closed':'completed',nextMachineAction:null,lifecycleStage:'isolated_implementation',executionState:state,activity,taskCapsulePath:capsule.path,terminalEvidencePath:evidence.path,activeExecution:active,expectedPreviousRegistryRevision:current.registry.registryRevision,expectedPreviousRegistrySha256:current.registrySha256});assert(changed.ok,changed.errorCode);return changed}
+ const commit=createReplayReviewCommit({root,identity,previous,outputRoot,packageBinding,put})
  try{
   heartbeat();budget()
   const ready=put(outputRoot+'/ready.json',{executionState:'completed',status:'replay_review_inputs_verified',sourceTerminal,recordedAtUtc:new Date().toISOString(),...flags})
   const active={schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'reviewing',programLineage:{controller:bind(SELF),worker:bind(REPLAY_REVIEW_WORKER)},lock,heartbeat:{path:outputRoot+'/heartbeat.json',ttlSeconds:120}}
   const activeCommit=await commit(ready,'reviewing','replay_retention_review_running',active);registered=true
   timer=setInterval(()=>{if(heartbeatBusy)return;heartbeatBusy=true;try{heartbeat();budget()}catch(error){requestStop(error)}finally{heartbeatBusy=false}},5000)
-  let stdout='',stderr=''
-  const exitCode=await new Promise((resolve,reject)=>{
-   child=spawn(path.join(root,'ml/ai-painter/.venv/Scripts/python.exe'),['-B',absolute(REPLAY_REVIEW_WORKER),packageBinding.path,packageBinding.sha256],{cwd:root,windowsHide:true,env:{...process.env,CUDA_VISIBLE_DEVICES:'-1',OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',PYTHONIOENCODING:'utf-8',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']})
-   assert(Number.isInteger(child.pid));put(outputRoot+'/worker-lease.json',{reviewId,controllerPid:process.pid,launcherPid:child.pid,controllerStartIdentity:identity.processStartIdentity,registryRevision:activeCommit.registry.registryRevision})
-   const stream=(which,b)=>{if(which==='out')stdout+=b.toString();else stderr+=b.toString();if(Buffer.byteLength(stdout)+Buffer.byteLength(stderr)>policy.resources.maximumStreamMiB*1024**2)requestStop(new Error('review stream limit'))}
-   child.stdout.on('data',b=>stream('out',b));child.stderr.on('data',b=>stream('err',b));child.once('error',reject);child.once('close',code=>{childClosed=true;resolve(code)})
+  child = startReplayReviewWorker(root, absolute(REPLAY_REVIEW_WORKER), packageBinding)
+  const streams = await observeReplayReviewWorker(child, {
+    maximumBytes: policy.resources.maximumStreamMiB * 1024 ** 2,
+    recordLease: launcherPid => put(outputRoot+'/worker-lease.json', {reviewId,controllerPid:process.pid,launcherPid,controllerStartIdentity:identity.processStartIdentity,registryRevision:activeCommit.registry.registryRevision}),
+    requestStop,
+    onClose: () => { childClosed = true },
   })
   if(cleanupPromise)await cleanupPromise
-  put(outputRoot+'/worker-streams.json',{exitCode,stdout,stderr});assert.ifError(heartbeatError);assert.equal(exitCode,0,'review inference failed');budget()
-  const inferenceBinding=JSON.parse(stdout.trim());assert.equal(inferenceBinding.path,outputRoot+'/inference.json');const inference=readNew(inferenceBinding)
+  saveReviewWorkerStreams(streams,{put,outputRoot,budget});assert.ifError(heartbeatError);assert.equal(streams.exitCode,0,'review inference failed');budget()
+  const inferenceBinding=JSON.parse(streams.stdout.trim());assert.equal(inferenceBinding.path,outputRoot+'/inference.json');const inference=readNew(inferenceBinding)
   assert.deepEqual(inference.executionPackage,packageBinding);assert.equal(inference.reviewId,reviewId);assert.deepEqual(inference.actualCalls,{generatorForwards:56,criticForwards:0,optimizerAttempts:0,autogradAttempts:0,cudaAttempts:0});assert.deepEqual(inference.stateBefore,inference.stateAfter);assert.equal(inference.gpuInitialized,false);assert.equal(inference.final149CrossDeviceComparison?.scope,'cross_device_observation_not_same_device_reload_gate');assert.equal(inference.historicalPixelReproductions.length,20)
   assert.equal(inference.optimizerUpdates,0);assert.deepEqual(inference.sourceCheckpoint,checkpoint)
   assert.deepEqual(inference.trainingNamedStateBefore,result.finalStateHashes);assert.deepEqual(inference.trainingNamedStateAfter,result.finalStateHashes)
   assert.deepEqual(inference.parentStateVerification.named091,result.parentStateHashes);assert.equal(inference.parentStateVerification.generatorForwards,0)
   for(const arm of ['parent','A'])assert.equal(new Set(inference.historicalPixelReproductions.filter(r=>r.arm===arm).map(r=>r.sampleId)).size,10)
   const expanded=expandInferenceManifest(inference,{pkg:{...payload,reviewId,outputRoot},packageBinding,read:readNew})
-  assert.deepEqual(expanded.observations.map(r=>r.sampleId),[...train,...validation]);sharp.concurrency(2)
-  const rows=[];let imageAudits=0
-  const audit=async(observation,prediction,prefix)=>{
-   budget();heartbeat();const id=observation.identity
-   for(const b of [prediction,id.image,id.conditionPack,...id.channels])verify({path:b.path,sha256:b.sha256})
-   const projection=put(outputRoot+'/'+prefix+'-projection.png',await sharp(absolute(prediction.path)).resize(1024,768,{kernel:'nearest'}).png().toBuffer())
-   const detail=await auditMvp256DetailSufficiency({candidatePath:absolute(prediction.path),referencePath:absolute(id.image.path),contract:detailContract})
-   const aesthetic=await auditProfessionalAestheticFromFrozenContract({imagePath:absolute(prediction.path),thresholdContract:thresholds,styleFingerprintPath:absolute(thresholds.styleFingerprint.path),expectedStyleFingerprintSha256:thresholds.styleFingerprint.sha256})
-   const alignment=await auditAiAssistedConditionAlignment({record:{recordId:reviewId+'-'+prefix,conditionBinding:{conditionPackPath:id.conditionPack.path,worldId:id.worldId,tick:id.tick},classification:{monsoonSeason:observation.monsoonSeason,regionalLandscapeType:null}},imagePath:projection.path,referenceImagePath:id.image.path})
-   const issueCodes=[...new Set([...detail.issueCodes,...aesthetic.issues.map(i=>i.code),...alignment.issues.map(i=>i.code)])]
-   const passed=detail.passed&&aesthetic.passed&&alignment.passed;assert.equal(passed,issueCodes.length===0);imageAudits++;assert(imageAudits<=112)
-   const evidence=put(outputRoot+'/'+prefix+'-audit.json',{sampleId:observation.sampleId,split:observation.split,prediction,reference:id.image,condition:id.conditionPack,projection,nativePredictionDimensions:observation.nativePredictionDimensions,referenceNativeDimensions:observation.referenceNativeDimensions,projectionDimensions:{width:1024,height:768,kernel:'nearest'},projectionIsModelOutput:false,detail,aesthetic,alignment,...flags})
-   return {passed,issueCodes,evidence}
-  }
-  for(let n=0;n<56;n++){
-   const observation=expanded.observations[n],parentRow=parentRows[n],aRow=single.rows[n]
-   assert.deepEqual(observation.identity,parentRow.identity);assert.deepEqual(aRow.identity,parentRow.identity)
-   verify(aRow.afterPrediction)
-   assert.equal(observation.split,n<48?'train':'validation')
-   const parentAbsolute=await audit(observation,parentRow.prediction,'parent-'+n),candidateAbsolute=await audit(observation,observation.prediction,'candidate-'+n)
-   rows.push({...observation,parentMetrics:parentRow.metrics,aMetrics:aRow.afterMetrics,parentPrediction:parentRow.prediction,aPrediction:aRow.afterPrediction,parentAbsolute,candidateAbsolute})
-  }
+  const {rows,imageAudits} = await auditReplayComparisonRows({
+    observations: expanded.observations, parentRows, singleRows: single.rows, train, validation, reviewId,
+    outputRoot, verify, absolute, put, budget, heartbeat, detailContract, thresholds,
+  });
   const decision=classifyReplayRetention(rows,policy)
   const aComparison=classifyReplayRetention(rows.map(r=>({...r,metrics:r.aMetrics,parentAbsolute:null,candidateAbsolute:null})),policy)
   const candidateToA=classifyReplayRetention(rows.map(r=>({...r,parentMetrics:r.aMetrics,parentAbsolute:null,candidateAbsolute:null})),policy)
@@ -329,7 +488,7 @@ async function runReview({projectRoot=process.cwd(),sourceTerminal:explicitSourc
   if(timer)clearInterval(timer);timer=null;let cleanupError=null
   try{if(cleanupPromise)await cleanupPromise;else await stopReviewWorker(child,{closed:childClosed})}catch(e){cleanupError=String(e.stack??e)}
   const failure=put(outputRoot+'/failure.json',{schemaVersion:'ai-painter-replay-retention-review-terminal-v1',status:'replay_retention_review_execution_failed',executionState:'failed_closed',runId:reviewId,packageId:reviewId,executionPackage:packageBinding,sourceRunId:terminal.runId,sourceTerminal,visualOutcome:'unknown',relativeOutcome:'unknown',recordedAtUtc:new Date().toISOString(),error:String(error.stack??error),heartbeatPublication:error.heartbeatPublication??heartbeatError?.heartbeatPublication??null,cleanupError,...flags})
-  if(registered)await commit(failure,'failed_closed','replay_retention_review_execution_failed');error.reviewFailureEvidence=failure;throw error
+  return throwReplayReviewFailure(error, failure, registered ? commit : null)
  }finally{if(timer)clearInterval(timer)}
 }
 

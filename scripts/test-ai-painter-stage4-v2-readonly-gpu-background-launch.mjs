@@ -87,14 +87,31 @@ await test("background launch binds exact package/run/output and child process i
   assert.equal(receipt.launcherReturnedWithoutWaiting, true);
   assert.equal(receipt.launcherWillNotTerminateChild, true);
 
-  validateStage4V2BackgroundLaunchIntent({
+  const validation = {
     projectRoot: fixture.root,
     launchIntentBinding: launched.launchIntent,
     packageManifestBinding: fixture.manifestBinding,
     packagePayloadBinding: fixture.manifest.packagePayload,
     signedTicketBinding: fixture.manifest.preReleaseQualificationTicket,
     packagePayload: fixture.payload,
-  });
+  };
+  const target = resolveProjectPath(fixture.root, launched.launchIntent.path);
+  const originalRead = fs.readFileSync;
+  let reads = 0;
+  try {
+    fs.readFileSync = function (file, ...args) {
+      if (file === target) reads += 1;
+      return originalRead.call(this, file, ...args);
+    };
+    validateStage4V2BackgroundLaunchIntent(validation);
+  } finally {
+    fs.readFileSync = originalRead;
+  }
+  assert.equal(reads, 1, "validate and parse the same launch intent bytes");
+  assert.throws(() => validateStage4V2BackgroundLaunchIntent({
+    ...validation,
+    launchIntentBinding: { path: launched.launchIntent.path },
+  }), /SHA-256/);
 });
 
 await test("same immutable package receipt is idempotent and never spawns twice", async () => {

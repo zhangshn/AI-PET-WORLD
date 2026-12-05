@@ -1,3 +1,4 @@
+import { resolveStage4EvidencePath as resolveInside } from "./stage4-evidence-paths.mjs"
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -247,7 +248,7 @@ function synchronizePlan(root, files, recordedAtUtc) {
 
 function evidence(root, relativePath, role) { const file = resolveExisting(root, relativePath); return { role, ...bind(root, file) }; }
 function resolveExisting(root, value) { const file = resolveInside(root, value); assert.ok(fs.existsSync(file) && fs.statSync(file).isFile(), `file missing: ${value}`); return file; }
-function resolveInside(root, value) { assert.ok(typeof value === "string" && value && !path.isAbsolute(value) && !/^[A-Za-z]:[\\/]/.test(value) && !value.split(/[\\/]/).includes(".."), "project-relative path required"); const base = path.resolve(root); const file = path.resolve(base, value); assert.ok(file.startsWith(`${base}${path.sep}`), "path escapes project root"); return file; }
+
 function read(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 function relative(root, file) { return path.relative(path.resolve(root), file).replaceAll("\\", "/"); }
 function sha256File(file) { return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"); }

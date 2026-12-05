@@ -115,7 +115,8 @@ def policy_fixture():
 
 def load_qualifier(worker):
     tree = ast.parse(QUALIFIER_PATH.read_text(encoding="utf-8"), filename=str(QUALIFIER_PATH))
-    wanted = {"Calls", "invoke_original_probe", "capture_for_sample", "_heartbeat_error_metadata", "run"}
+    wanted = {"Calls", "invoke_original_probe", "qualification_probe_options", "capture_for_sample",
+              "_heartbeat_error_metadata", "run"}
     nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in wanted]
     assert {node.name for node in nodes} == wanted
     namespace = {"worker": worker, "ROOT": ROOT, "time": time, "math": math, "json": json,

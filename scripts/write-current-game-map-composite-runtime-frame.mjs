@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { findEvidenceFiles } from "./lib/game-map-evidence-files.mjs"
 import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
@@ -184,23 +185,8 @@ async function writeBlockedLatestRuntimeFrame({
 }
 
 
-function collectFiles(root, fileName) {
-  if (!fs.existsSync(root)) return []
-  const result = []
-  const stack = [root]
-  while (stack.length > 0) {
-    const current = stack.pop()
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const fullPath = path.join(current, entry.name)
-      if (entry.isDirectory()) stack.push(fullPath)
-      if (entry.isFile() && entry.name === fileName) result.push(fullPath)
-    }
-  }
-  return result.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-}
-
 function findLatestApprovedPackPath() {
-  return collectFiles(approvedPackRoot, "approved-material-pack.json")[0] ?? null
+  return findEvidenceFiles([approvedPackRoot], "approved-material-pack.json")[0]?.path ?? null
 }
 
 async function main() {

@@ -1,3 +1,4 @@
+import { publishFileAtomic } from "./lib/atomic-file-publication.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -37,12 +38,6 @@ const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
 const bind = (value) => ({ path: relative(value), sha256: shaFile(value) })
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-const writeTextAtomic = (target, content) => {
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-  const descriptor = fs.openSync(temp, "wx")
-  try { fs.writeFileSync(descriptor, content, "utf8"); fs.fsyncSync(descriptor) } finally { fs.closeSync(descriptor) }
-  fs.renameSync(temp, target)
-}
 
 const authorizationArg = arg("--authorization")
 const authorizationSha256 = arg("--authorization-sha256")
@@ -201,7 +196,7 @@ const anchor = "### 3.2 当前尚未完成的业务门"
 assert.equal(planText.includes(anchor), true, "unique_plan_anchor_missing")
 const bullet = "- Stage4有界三臂模型结构判别设计已完成CPU只读审查：当前基线的23条件通道、64基础通道、12潜变量通道和五尺度融合均已绑定；但正式合同没有唯一规定条件融合对照应改变哪一条结构，也没有唯一规定容量对照应改变内部容量还是输出瓶颈及其尺寸。程序已生成不可执行的三臂骨架、证据隔离合同和未来资格顺序，并按禁止自由参数要求失败关闭。下一步必须先由Owner正式绑定两条唯一结构派生规则，之后才允许CPU未激活实施。\n"
 if (!planText.includes(bullet.trim())) planText = planText.replace(anchor, `${bullet}\n${anchor}`)
-writeTextAtomic(planPath, planText)
+publishFileAtomic(planPath, planText, { createParent: false })
 writeJsonAtomic(files.planSync, { schemaVersion: "stage4-bounded-controlled-model-structure-discrimination-design-plan-sync-v1", status: "unique_plan_synchronized", planPath: relative(planPath), beforeSha256: planBeforeSha256, afterSha256: shaFile(planPath), fixedTotalProgress: { completedStages: 3, totalStages: 5, percent: 60 } })
 writeJsonAtomic(files.terminal, {
   schemaVersion: "stage4-bounded-controlled-model-structure-discrimination-design-terminal-v1",

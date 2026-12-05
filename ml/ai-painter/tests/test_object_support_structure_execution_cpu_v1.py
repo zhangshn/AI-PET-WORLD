@@ -108,8 +108,7 @@ def _request_plan(request, **bindings):
 
 
 def _owned_prefix_ok(owned):
-    return type(owned) is str and any(owned.startswith(auth.execution_route(cap).root_prefix)
-        for cap in (auth.CAPABILITY,auth.FINAL_RGB_CAPABILITY,auth.JOINT_CAPABILITY))
+    return type(owned) is str and owned.startswith(auth.execution_route().root_prefix)
 
 
 def _fixture_dual_identity(reader, base, path, expected=None):
@@ -664,32 +663,32 @@ class ProcessIdentityCpuTests(unittest.TestCase):
             auth.process_identity(123)
         self.assertIs(caught.exception,primary);self.assertEqual(kernel.calls[-1],("close",321))
 
-    def test_live_context_keeps_two_endpoint_checks_for_both_routes(self):
-        for capability in (auth.CAPABILITY,auth.FINAL_RGB_CAPABILITY):
-            route=auth.execution_route(capability);root=route.root_prefix+"synthetic-process-run"
-            identity={"capabilityVersion":capability,"runId":"synthetic-process-run","packageId":"synthetic-process-package",
-                "processId":123,"processStartIdentity":"123:1970-01-01T00:00:00.0000010Z"}
-            lock_binding={"path":root+"/qualification-lock.json","sha256":"a"*64}
-            active={**identity,"executionState":"executing","programLineage":{},"lock":lock_binding,
-                "heartbeat":{"path":root+"/qualification-heartbeat.json","ttlSeconds":120}}
-            registry={"registryRevision":1,"activeExecution":active,"executionState":"executing",**identity}
-            raw=json.dumps(registry).encode();registry_binding={"path":auth.REGISTRY,"sha256":hashlib.sha256(raw).hexdigest()}
-            heartbeat=json.dumps({**identity,"schemaVersion":"ai-painter-current-active-execution-heartbeat-v1",
-                "executionState":"executing","ttlSeconds":120,"heartbeatAtUtc":auth.datetime.now(auth.timezone.utc).isoformat()}).encode()
-            reader=SimpleNamespace(mapping=SimpleNamespace(binding=lambda binding:raw),
-                snapshot=lambda path:(raw,registry_binding) if path==auth.REGISTRY else (heartbeat,{}))
-            plan={"outputRoot":root,"programBindings":{},**{k:identity[k] for k in ("capabilityVersion","runId","packageId")}}
-            context=auth.Context(reader,{"path":"synthetic-package","sha256":"b"*64},{},plan)
-            lock={**identity,"schemaVersion":"ai-painter-current-active-execution-lock-v1"}
-            with patch.object(auth,"load_execution_package",return_value=context) as load,patch.object(auth,"read_json",return_value=lock), \
-                    patch.object(auth,"process_identity",side_effect=[identity["processStartIdentity"]]*2) as query:
-                auth.verify_live_context(context,expected_phase="qualification")
-                self.assertEqual(query.call_args_list,[unittest.mock.call(123),unittest.mock.call(123)])
-                self.assertEqual(load.call_args.kwargs,{"recompute_model":False})
-            with patch.object(auth,"load_execution_package",return_value=context),patch.object(auth,"read_json",return_value=lock), \
-                    patch.object(auth,"process_identity",side_effect=[identity["processStartIdentity"],"123:changed"]) as query:
-                with self.assertRaisesRegex(ValueError,"registry/process changed"):auth.verify_live_context(context,expected_phase="qualification")
-                self.assertEqual(query.call_count,2)
+    def test_live_context_keeps_two_endpoint_checks(self):
+        capability=auth.CAPABILITY
+        route=auth.execution_route(capability);root=route.root_prefix+"synthetic-process-run"
+        identity={"capabilityVersion":capability,"runId":"synthetic-process-run","packageId":"synthetic-process-package",
+            "processId":123,"processStartIdentity":"123:1970-01-01T00:00:00.0000010Z"}
+        lock_binding={"path":root+"/qualification-lock.json","sha256":"a"*64}
+        active={**identity,"executionState":"executing","programLineage":{},"lock":lock_binding,
+            "heartbeat":{"path":root+"/qualification-heartbeat.json","ttlSeconds":120}}
+        registry={"registryRevision":1,"activeExecution":active,"executionState":"executing",**identity}
+        raw=json.dumps(registry).encode();registry_binding={"path":auth.REGISTRY,"sha256":hashlib.sha256(raw).hexdigest()}
+        heartbeat=json.dumps({**identity,"schemaVersion":"ai-painter-current-active-execution-heartbeat-v1",
+            "executionState":"executing","ttlSeconds":120,"heartbeatAtUtc":auth.datetime.now(auth.timezone.utc).isoformat()}).encode()
+        reader=SimpleNamespace(mapping=SimpleNamespace(binding=lambda binding:raw),
+            snapshot=lambda path:(raw,registry_binding) if path==auth.REGISTRY else (heartbeat,{}))
+        plan={"outputRoot":root,"programBindings":{},**{k:identity[k] for k in ("capabilityVersion","runId","packageId")}}
+        context=auth.Context(reader,{"path":"synthetic-package","sha256":"b"*64},{},plan)
+        lock={**identity,"schemaVersion":"ai-painter-current-active-execution-lock-v1"}
+        with patch.object(auth,"load_execution_package",return_value=context) as load,patch.object(auth,"read_json",return_value=lock), \
+                patch.object(auth,"process_identity",side_effect=[identity["processStartIdentity"]]*2) as query:
+            auth.verify_live_context(context,expected_phase="qualification")
+            self.assertEqual(query.call_args_list,[unittest.mock.call(123),unittest.mock.call(123)])
+            self.assertEqual(load.call_args.kwargs,{"recompute_model":False})
+        with patch.object(auth,"load_execution_package",return_value=context),patch.object(auth,"read_json",return_value=lock), \
+                patch.object(auth,"process_identity",side_effect=[identity["processStartIdentity"],"123:changed"]) as query:
+            with self.assertRaisesRegex(ValueError,"registry/process changed"):auth.verify_live_context(context,expected_phase="qualification")
+            self.assertEqual(query.call_count,2)
 
     def original_cim(self,pid):
         source=(ROOT/"ml/ai-painter/scripts/train_stage4_mvp_structured_object_v18_dry_stage0.py").read_text(encoding="utf-8-sig")
@@ -737,14 +736,11 @@ class CpuRequestRouteTests(unittest.TestCase):
         return {"configuration":{"capabilityVersion":capability},"runId":"synthetic-route-run",
             "packageId":"synthetic-route-package","outputRoot":route.root_prefix+"synthetic-route-run/cpu-entry"}
 
-    def test_new_request_without_top_capability_builds_new_plan(self):
-        request=self.request(auth.FINAL_RGB_CAPABILITY);before=copy.deepcopy(request)
-        plan=_request_plan(request,modelBinding={"path":"synthetic-model.json","sha256":"a"*64})
-        self.assertEqual(plan["capabilityVersion"],auth.FINAL_RGB_CAPABILITY)
-        self.assertEqual(plan["outputRoot"],auth.execution_route(auth.FINAL_RGB_CAPABILITY).root_prefix+request["runId"])
-        self.assertEqual(request,before)
+    def test_retired_request_is_rejected_before_reads(self):
+        with self.assertRaisesRegex(ValueError, "only registered support execution routes allowed"):
+            _request_plan({"configuration": {"capabilityVersion": "stage4_mvp256_dry_joint_object_priority_quality24_v1"}})
 
-    def test_old_request_without_top_capability_keeps_old_plan(self):
+    def test_request_without_top_capability_keeps_registered_plan(self):
         request=self.request(auth.CAPABILITY)
         self.assertEqual(_request_plan(request)["capabilityVersion"],auth.CAPABILITY)
         self.assertEqual(_request_plan(request)["outputRoot"],auth.ROOT_PREFIX+request["runId"])
@@ -752,110 +748,44 @@ class CpuRequestRouteTests(unittest.TestCase):
         self.assertEqual(_request_plan(legacy)["capabilityVersion"],auth.CAPABILITY)
 
     def test_conflicting_request_identities_rejected_before_source_read_or_loader(self):
-        for configured,top in ((auth.CAPABILITY,auth.FINAL_RGB_CAPABILITY),(auth.FINAL_RGB_CAPABILITY,auth.CAPABILITY)):
-            request=self.request(configured);request["capabilityVersion"]=top
-            with self.assertRaisesRegex(ValueError,"CPU route identity conflict"):_request_plan(request)
-            with patch.object(auth,"read_json",side_effect=AssertionError("conflict cannot read sources")), \
-                    patch.object(worker,"load_samples",side_effect=AssertionError("conflict cannot load images")):
-                with self.assertRaisesRegex(ValueError,"CPU route identity conflict"):
-                    validation_loader_regression(None,request,None,None)
+        configured,top=auth.CAPABILITY,"unregistered"
+        request=self.request(configured);request["capabilityVersion"]=top
+        with self.assertRaisesRegex(ValueError,"CPU route identity conflict"):_request_plan(request)
+        with patch.object(auth,"read_json",side_effect=AssertionError("conflict cannot read sources")), \
+                patch.object(worker,"load_samples",side_effect=AssertionError("conflict cannot load images")):
+            with self.assertRaisesRegex(ValueError,"CPU route identity conflict"):
+                validation_loader_regression(None,request,None,None)
 
-    def test_new_and_old_loader_plans_pass_actual_closure_path_check_without_image_reads(self):
+    def test_loader_plan_passes_actual_closure_path_check_without_image_reads(self):
         class VerifiedBeforeImages(Exception):pass
         original_read,original_verify=auth.read_json,auth.verify_data_closure
-        for capability in (auth.FINAL_RGB_CAPABILITY,auth.CAPABILITY):
-            request=self.request(capability);route=auth.execution_route(capability);stored={};reads=[]
-            def put(path,value):
-                raw=json.dumps(value,sort_keys=True).encode();binding={"path":path,"sha256":hashlib.sha256(raw).hexdigest()}
-                stored[path]=raw;return binding
-            ids={split:[split+str(i) for i in range(n)] for split,n in (("train",48),("validation",8))}
-            splits={split:put("data/synthetic-route/"+split+".json",{"sampleIds":values}) for split,values in ids.items()}
-            member=put("data/synthetic-route/metadata.json",{"synthetic":True})
-            closure={"schema":"object-support-structure-quality-data-closure-v1","metadataCounts":{"train":48,"validation":8},
-                "validationRgbRead":False,"challengeContentRead":False,"regressionContentRead":False,
-                "bindings":[member],"splitSampleIds":ids}
-            bound=put(route.root_prefix+request["runId"]+"/data-closure.json",closure)
-            candidate={"frozenBindings":{"trainSplit":splits["train"],"validationSplit":splits["validation"]}}
-            class Reader:
-                def read(self,binding,maximum=0):
-                    reads.append(binding["path"]);raw=stored[binding["path"]]
-                    if hashlib.sha256(raw).hexdigest()!=binding["sha256"]:raise AssertionError("synthetic binding SHA differs")
-                    return raw
-            def checked(reader,plan):
-                self.assertEqual(plan["capabilityVersion"],capability)
-                self.assertEqual(original_verify(reader,plan,recompute=False),closure)
-                raise VerifiedBeforeImages()
-            def read_json(reader,binding):return candidate if binding==auth.CANDIDATE else original_read(reader,binding)
-            with patch.object(auth,"read_json",side_effect=read_json),patch.object(auth,"verify_data_closure",side_effect=checked), \
-                    patch.object(worker,"load_samples",side_effect=AssertionError("image loader prohibited")):
-                with self.assertRaises(VerifiedBeforeImages):validation_loader_regression(Reader(),request,bound,closure)
-            self.assertEqual(set(reads),{bound["path"],member["path"],*(b["path"] for b in splits.values())})
-
-
-class JointCaptureSourceLimitCpuTests(unittest.TestCase):
-    """Only byte-bound synthetic control metadata; no model/tensor archive."""
-    def fixture(self, count=260, capability=auth.JOINT_CAPABILITY):
-        codec = auth.checkpoint_components(auth.JOINT_CAPABILITY)
-        blobs, reads = {}, []
-        def put(path, value):
-            raw = value if isinstance(value, bytes) else json.dumps(value, sort_keys=True).encode()
-            blobs[path] = raw
-            return {"path": path, "sha256": hashlib.sha256(raw).hexdigest()}
-        policy_raw = (ROOT / codec.POLICY["path"]).read_bytes()
-        self.assertEqual(put(codec.POLICY["path"], policy_raw), codec.POLICY)
-        programs = {"source" + str(i): put("synthetic/source" + str(i) + ".py", b"# synthetic source\n") for i in range(count)}
-        model = put("synthetic/model.json", {"graph": []})
-        output_root = auth.execution_route(auth.JOINT_CAPABILITY).root_prefix + "synthetic-capture-count"
-        plan = {"capabilityVersion": capability, "runId": "synthetic-capture-count", "outputRoot": output_root,
-            "modelBinding": model, "programBindings": programs, "executionPolicy": dict(codec.POLICY),
-            "configuration": codec.expected_configuration({"path": codec.PREVIEW_PATH, "sha256": "a" * 64})}
-        plan_binding = put(output_root + "/quality-plan.json", plan)
-        actual = {"schemaVersion": "ai-painter-autonomous-closed-loop-package-v1", "capabilityVersion": capability,
-            "outputRoot": output_root, "inputEvidence": [dict(codec.POLICY), plan_binding],
-            "programLineage": {role: b["sha256"] for role, b in programs.items()}}
-        actual_binding = put("synthetic/execution-package.json", actual)
-        context = {"runId": plan["runId"], "modelBinding": model, "programBindings": programs, "executionPackage": actual_binding,
-            "sampleId": "synthetic-train", "split": "train", "sampleBindings": {
-                "source": put("synthetic/source.json", {}), "condition": put("synthetic/condition.json", {})},
-            "optimizerSteps": {"generator": 0, "discriminator": 0},
-            "failurePosition": {"epoch": 1, "zeroBasedEpochPosition": 0, "trainIndex": 0, "sampleId": "synthetic-train"}}
-        ticket = {"schema": "object-support-structure-failure-capture-execution-v1", "runId": plan["runId"],
-            "outputRoot": output_root, "modelBinding": model, "programBindings": programs, "executionPackage": actual_binding}
-        ticket_binding = put("synthetic/capture-execution.json", ticket)
-        def read(bound, maximum=capture.MAX_JSON):
-            reads.append(bound["path"])
-            raw = blobs[bound["path"]]
-            self.assertLessEqual(len(raw), maximum)
-            self.assertEqual(hashlib.sha256(raw).hexdigest(), bound["sha256"])
-            return raw
-        mapping = SimpleNamespace(binding=read)
-        return mapping, ticket_binding, context, output_root + "/gradient-failure", reads, blobs, actual, put
-
-    def test_joint_capture_260_requires_bound_real_v2_and_preserves_source_checks(self):
-        mapping, ticket, context, output, reads, blobs, actual, put = self.fixture()
-        package, graph = capture._bound_context(mapping, ticket, context, output)
-        self.assertEqual(graph, [])
-        self.assertEqual(len(package["programBindings"]), 260)
-        self.assertTrue(all(item["path"] in reads for item in context["programBindings"].values()))
-        self.assertIn(auth.JOINT_POLICY["path"], reads)
-
-    def test_joint_capture_261_and_old_candidate_257_fail_closed(self):
-        for count, capability in ((261, auth.JOINT_CAPABILITY), (257, auth.FINAL_RGB_CAPABILITY), (257, auth.CAPABILITY)):
-            with self.subTest(count=count, capability=capability):
-                mapping, ticket, context, output, *_ = self.fixture(count, capability)
-                with self.assertRaises(ValueError):
-                    capture._bound_context(mapping, ticket, context, output)
-
-    def test_capture_260_cannot_omit_trusted_v2_or_retarget_actual_plan(self):
-        mapping, ticket, context, output, reads, blobs, actual, put = self.fixture()
-        actual["inputEvidence"] = [item for item in actual["inputEvidence"] if item != auth.JOINT_POLICY]
-        replacement = put(context["executionPackage"]["path"], actual)
-        context["executionPackage"] = replacement
-        ticket_value = json.loads(blobs[ticket["path"]])
-        ticket_value["executionPackage"] = replacement
-        ticket = put(ticket["path"], ticket_value)
-        with self.assertRaisesRegex(ValueError, "policy v2 omitted"):
-            capture._bound_context(mapping, ticket, context, output)
+        capability=auth.CAPABILITY
+        request=self.request(capability);route=auth.execution_route(capability);stored={};reads=[]
+        def put(path,value):
+            raw=json.dumps(value,sort_keys=True).encode();binding={"path":path,"sha256":hashlib.sha256(raw).hexdigest()}
+            stored[path]=raw;return binding
+        ids={split:[split+str(i) for i in range(n)] for split,n in (("train",48),("validation",8))}
+        splits={split:put("data/synthetic-route/"+split+".json",{"sampleIds":values}) for split,values in ids.items()}
+        member=put("data/synthetic-route/metadata.json",{"synthetic":True})
+        closure={"schema":"object-support-structure-quality-data-closure-v1","metadataCounts":{"train":48,"validation":8},
+            "validationRgbRead":False,"challengeContentRead":False,"regressionContentRead":False,
+            "bindings":[member],"splitSampleIds":ids}
+        bound=put(route.root_prefix+request["runId"]+"/data-closure.json",closure)
+        candidate={"frozenBindings":{"trainSplit":splits["train"],"validationSplit":splits["validation"]}}
+        class Reader:
+            def read(self,binding,maximum=0):
+                reads.append(binding["path"]);raw=stored[binding["path"]]
+                if hashlib.sha256(raw).hexdigest()!=binding["sha256"]:raise AssertionError("synthetic binding SHA differs")
+                return raw
+        def checked(reader,plan):
+            self.assertEqual(plan["capabilityVersion"],capability)
+            self.assertEqual(original_verify(reader,plan,recompute=False),closure)
+            raise VerifiedBeforeImages()
+        def read_json(reader,binding):return candidate if binding==auth.CANDIDATE else original_read(reader,binding)
+        with patch.object(auth,"read_json",side_effect=read_json),patch.object(auth,"verify_data_closure",side_effect=checked), \
+                patch.object(worker,"load_samples",side_effect=AssertionError("image loader prohibited")):
+            with self.assertRaises(VerifiedBeforeImages):validation_loader_regression(Reader(),request,bound,closure)
+        self.assertEqual(set(reads),{bound["path"],member["path"],*(b["path"] for b in splits.values())})
 
 
 class ExecutionProtocolCpuTests(unittest.TestCase):
@@ -899,10 +829,11 @@ class ExecutionProtocolCpuTests(unittest.TestCase):
         self.assertFalse(torch.cuda.is_initialized())
         reader.unchanged()
 
-    def test_current_formal_hash_and_version(self):
-        raw = (ROOT / auth.FINAL_RGB_SPECIFICATION["path"]).read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), auth.FINAL_RGB_SPECIFICATION["sha256"])
-        self.assertIn(b"AI-PAINTER-SPEC-1.79", raw)
+    def test_retired_execution_identity_is_rejected_before_loading(self):
+        capability = "stage4_mvp256_dry_final_rgb_base_weight_quality24_v1"
+        for select in (auth.execution_route, auth.checkpoint_components, auth.profile_components):
+            with self.assertRaisesRegex(ValueError, "only registered support execution routes"):
+                select(capability)
 
     def test_current_policy_exact_bytes_and_semantics(self):
         self.assertEqual(auth.ROLES["executionPolicy"], auth.EXECUTION_POLICY_PATH)
@@ -1175,430 +1106,6 @@ def run_node_entry_regression(reader, request, started):
             and value.get("productionRegistryWrites") == 0, "actual private registry regression missing")
         reader.read(binding, auth.CONTROL_JSON_MAX)
     return node.returncode
-
-
-class ProgressEntryCpuTests(unittest.TestCase):
-    """Real v3 authentication, callback and private native IO; no model execution."""
-    serial = 0
-    native_observations = []
-    branch_observations = []
-
-    def setUp(self):
-        self.scope = ExitStack(); self.addCleanup(self.scope.close)
-        import builtins
-        legacy_name = "painter_stage4_detail_weight_capture_execution_worker"
-        self.assertNotIn(legacy_name, sys.modules)
-        legacy_code, calls, attempts = worker._legacy_progress_publisher.__code__, [], []
-        previous_profile = sys.getprofile()
-        def observe(frame, event, arg):
-            if event == "call" and frame.f_code is legacy_code: calls.append(1)
-        sys.setprofile(observe)
-        self.addCleanup(sys.setprofile, previous_profile)
-        original_import = builtins.__import__
-        def guarded_import(name, *args, **kwargs):
-            if name == legacy_name:
-                attempts.append(name)
-                raise AssertionError("joint CPU suite cannot import historical detail worker")
-            return original_import(name, *args, **kwargs)
-        self.scope.enter_context(patch.object(builtins, "__import__", side_effect=guarded_import))
-        def branch_proof():
-            self.assertEqual(calls, []); self.assertEqual(attempts, [])
-            self.assertNotIn(legacy_name, sys.modules)
-            self.branch_observations.append({"test": self._testMethodName,
-                "legacyFunctionActualCalls": len(calls), "historicalWorkerImportAttempts": len(attempts),
-                "historicalWorkerPresent": legacy_name in sys.modules})
-        self.addCleanup(branch_proof)
-        for owner, name in ((torch.nn.Module, "_call_impl"), (torch.autograd, "grad"),
-                (torch.autograd, "backward"), (torch.optim.Optimizer, "__init__"),
-                (torch.cuda, "_lazy_init"), (torch, "load"), (worker, "runtime_for_plan")):
-            self.scope.enter_context(patch.object(owner, name, side_effect=AssertionError("progress CPU boundary")))
-        self.reader = auth.Reader(ROOT)
-        base = Path(os.environ["AI_PAINTER_PROGRESS_TEST_ROOT"]).resolve()
-        self.assertTrue(base.is_dir())
-        relative = base.relative_to(self.reader.mapping.physical_runtime)
-        owned = os.environ.get("TD_TRAIN_ENTRY_CPU_OUTPUT_ROOT")
-        review_private = relative.as_posix().startswith(
-            "ai-painter/controller-repair-reviews/fix-a69-20261014/progress-entry-integration-20261018/")
-        package_private = (owned is not None and _owned_prefix_ok(owned) and owned.endswith("/cpu-entry")
-            and base == self.reader.path(owned + "/progress-entry-fixtures"))
-        self.assertTrue(review_private or package_private, "exact private CPU evidence root required")
-        ProgressEntryCpuTests.serial += 1
-        self.output = ".runtime/" + relative.as_posix() + "/entry-case-" + str(self.serial)
-        self.directory = self.reader.path(self.output)
-        self.directory.mkdir()
-        self.target = self.directory / "progress.json"
-        self.origin, self.offset = _CPU_OBSERVATION_CLOCK(), 0
-        self.scope.enter_context(patch.object(worker.time, "monotonic", side_effect=self.now))
-        self.scope.enter_context(patch.dict(os.environ, {"DETAIL_WEIGHT_OUTPUT_ROOTS": "[]",
-            "DETAIL_WEIGHT_OUTPUT_MAX": str(capture.MAX_EXECUTION)}))
-        codec = auth.checkpoint_components(auth.JOINT_CAPABILITY)
-        preview_raw = (ROOT / codec.PREVIEW_PATH).read_bytes()
-        self.plan = {"capabilityVersion": auth.JOINT_CAPABILITY, "runId": "synthetic-progress-run",
-            "packageId": "synthetic-progress-package", "outputRoot": self.output,
-            "executionPolicy": dict(auth.JOINT_POLICY),
-            "configuration": codec.expected_configuration({"path": codec.PREVIEW_PATH,
-                "sha256": hashlib.sha256(preview_raw).hexdigest()}),
-            "programBindings": {"progressPublication": {"path": auth.PROGRESS_PUBLICATION_PATH,
-                "sha256": hashlib.sha256((ROOT / auth.PROGRESS_PUBLICATION_PATH).read_bytes()).hexdigest()}}}
-        self.guard = SimpleNamespace(started=self.origin, seconds=8400)
-        self.publish = worker.progress_publisher(self.reader, self.plan, self.guard)
-
-    def now(self):
-        return self.origin + self.offset
-
-    def value(self, count=1):
-        return {"epoch": 1, "completedEpochs": 0,
-            "optimizerSteps": {"generator": count, "discriminator": count}, "selectedCheckpoint": None}
-
-    def seed(self):
-        self.assertEqual(self.publish(self.value()), "published")
-        return self.target.read_bytes()
-
-    def read(self):
-        return json.loads(self.target.read_bytes())
-
-    def staged(self):
-        return list(self.directory.glob("progress.json.staged-*"))
-
-    def native_reader(self, *, share_delete=False):
-        self.assertEqual(os.name, "nt", "native Windows fixture required")
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
-        api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        api.CreateFileW.restype = wintypes.HANDLE
-        api.CloseHandle.argtypes = [wintypes.HANDLE]; api.CloseHandle.restype = wintypes.BOOL
-        handle = api.CreateFileW(str(self.target), 0x80000000, 3 | (4 if share_delete else 0), None, 3, 0x80, None)
-        self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
-        closed = [False]
-        def close():
-            if not closed[0]:
-                self.assertTrue(api.CloseHandle(handle)); closed[0] = True
-        self.addCleanup(close)
-        return close
-
-    def defer(self, count=2):
-        self.offset = 5
-        self.assertEqual(self.publish(self.value(count)), "deferred_confirmed_sharing")
-        self.assertEqual(len(self.staged()), 1)
-        return self.staged()[0]
-
-    def test_exact_protocol_five_second_cadence_and_optional_preview(self):
-        self.seed()
-        first = self.read()
-        self.assertEqual(set(first), {"schemaVersion", "status", "capabilityVersion", "runId", "packageId",
-            "actualEpoch", "completedEpochs", "executionState", "optimizerStepsGenerator",
-            "optimizerStepsDiscriminator", "selectedCheckpoint", "updatedAtUtc"})
-        self.offset = 4.99
-        self.assertIsNone(self.publish(self.value(2)))
-        self.assertEqual(self.read(), first)
-        self.offset = 5
-        value = self.value(3); value["latestTrainingPreview"] = {"path": "synthetic-preview", "sha256": "a" * 64}
-        self.assertEqual(self.publish(value), "published")
-        self.assertEqual(self.read()["latestTrainingPreview"], value["latestTrainingPreview"])
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 3)
-        self.assertLessEqual(self.target.stat().st_size, 65536)
-
-    def test_native_non_delete_reader_retains_one_pending_then_releases(self):
-        original = self.seed(); close = self.native_reader()
-        pending = self.defer(); retained = pending.read_bytes()
-        self.offset = 10
-        self.assertEqual(self.publish(self.value(3)), "deferred_confirmed_sharing")
-        self.assertEqual(self.staged(), [pending]); self.assertEqual(pending.read_bytes(), retained)
-        self.assertEqual(self.target.read_bytes(), original)
-        close(); self.offset = 15
-        self.assertEqual(self.publish(self.value(4)), "published_retained_snapshot")
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 2)
-        self.offset = 20
-        self.assertEqual(self.publish(self.value(5)), "published")
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 5)
-        self.assertEqual(self.staged(), [])
-        self.native_observations.append({"readerSharesDelete": False, "retainedOnePending": True,
-            "originalBytesAndTimestampRetained": True, "releasedThenCurrentPublished": True})
-
-    def test_native_delete_sharing_reader_handles_actual_machine_result(self):
-        original = self.seed(); close = self.native_reader(share_delete=True)
-        self.offset = 5
-        status = self.publish(self.value(2))
-        self.assertIn(status, ("published", "deferred_confirmed_sharing"))
-        if status == "deferred_confirmed_sharing":
-            self.assertEqual(self.target.read_bytes(), original)
-            self.assertEqual(len(self.staged()), 1)
-        close(); self.offset = 10
-        final = self.value(4)
-        self.assertEqual(self.publish(final, state="completed", force=True), "published")
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 4)
-        self.assertEqual(self.read()["executionState"], "completed")
-        self.native_observations.append({"readerSharesDelete": True, "actualInitialStatus": status,
-            "releasedThenCurrentFinalPublished": True})
-
-    def test_force_releases_pending_and_publishes_current_final_in_same_callback(self):
-        self.seed(); close = self.native_reader(); self.defer(); close()
-        self.offset = 6
-        value = self.value(1152); value.update(epoch=24, completedEpochs=24,
-            selectedCheckpoint={"path": "synthetic-final.pt", "sha256": "b" * 64})
-        self.assertEqual(self.publish(value, state="completed", force=True), "published")
-        record = self.read()
-        self.assertEqual((record["actualEpoch"], record["completedEpochs"], record["optimizerStepsGenerator"],
-            record["optimizerStepsDiscriminator"], record["executionState"]), (24, 24, 1152, 1152, "completed"))
-        self.assertEqual(record["selectedCheckpoint"], value["selectedCheckpoint"])
-        self.assertFalse(self.staged())
-
-    def test_force_still_blocked_fails_and_real_terminal_reserve_is_writable(self):
-        original = self.seed(); self.native_reader(); pending = self.defer()
-        self.offset = 6
-        with self.assertRaises(PermissionError) as raised:
-            self.publish(self.value(1152), state="completed", force=True)
-        self.assertIsInstance(raised.exception.__cause__, ValueError)
-        self.assertIn("current final", str(raised.exception.__cause__))
-        self.assertEqual(self.target.read_bytes(), original); self.assertTrue(pending.exists())
-        error = raised.exception
-        error.actual_optimizer_counts = {"generator": 1152, "discriminator": 1152}
-        error.completed_epochs = 24
-        plan = {**self.plan, "finalCpuAcceptance": {"path": "synthetic-cpu", "sha256": "a" * 64}}
-        body = worker.terminal(error, None, {"path": "synthetic-package", "sha256": "b" * 64}, plan, {})
-        bound = worker.write(ROOT, self.output + "/worker-terminal.json", body, terminal=True)
-        actual = auth.read_json(self.reader, bound)
-        self.assertEqual(actual["executionState"], "failed_closed")
-        self.assertEqual(actual["optimizerStepsGenerator"], 1152)
-        self.assertEqual(actual["completedEpochs"], 24)
-
-    def test_freshness_at_120_seconds_preserves_first_failure_and_pending(self):
-        original = self.seed(); self.native_reader(); pending = self.defer()
-        self.offset = 120
-        with self.assertRaises(PermissionError) as raised:
-            self.publish(self.value(3))
-        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
-        self.assertEqual(self.target.read_bytes(), original); self.assertTrue(pending.exists())
-
-    def test_retained_publication_never_resets_original_capture_time(self):
-        self.seed(); close = self.native_reader(); self.defer(); close(); self.offset = 119
-        self.assertEqual(self.publish(self.value(3)), "published_retained_snapshot")
-        close = self.native_reader(); self.offset = 124
-        self.assertEqual(self.publish(self.value(4)), "deferred_confirmed_sharing")
-        self.offset = 125
-        with self.assertRaises(PermissionError) as raised:
-            self.publish(self.value(5))
-        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
-
-    def test_original_deadline_expires_before_freshness_and_cannot_be_extended(self):
-        self.guard.seconds = 10
-        publish = worker.progress_publisher(self.reader, self.plan, self.guard)
-        publish(self.value()); close = self.native_reader(); self.offset = 5
-        self.assertEqual(publish(self.value(2)), "deferred_confirmed_sharing")
-        self.offset = 10
-        with self.assertRaises(PermissionError) as raised:
-            publish(self.value(3))
-        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
-        close()
-        self.guard.seconds = 11
-        with self.assertRaises(PermissionError) as raised:
-            publish(self.value(4))
-        self.assertIsInstance(raised.exception.__cause__, ValueError)
-        self.assertIn("deadline changed", str(raised.exception.__cause__))
-
-    def test_first_publication_and_unconfirmed_access_failure_are_fatal(self):
-        error = PermissionError("private denied"); error.winerror = 5
-        with patch.object(worker.os, "replace", side_effect=error):
-            with self.assertRaises(PermissionError): self.publish(self.value())
-        self.assertFalse(self.target.exists()); self.assertEqual(len(self.staged()), 1)
-
-    def test_generic_winerror5_without_real_occupancy_is_fatal(self):
-        self.seed(); self.offset = 5
-        error = PermissionError("private denied"); error.winerror = 5
-        with patch.object(worker.os, "replace", side_effect=error):
-            with self.assertRaises(PermissionError): self.publish(self.value(2))
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 1)
-
-    def test_other_io_errors_are_never_deferred(self):
-        self.seed(); self.offset = 5
-        with patch.object(worker.os, "replace", side_effect=OSError("private disk failure")):
-            with self.assertRaisesRegex(OSError, "disk failure"): self.publish(self.value(2))
-        self.assertEqual(len(self.staged()), 1)
-
-    def test_pending_retry_rechecks_all_owned_roots_and_terminal_reserve(self):
-        self.seed(); self.native_reader(); pending = self.defer()
-        other = self.output + "/other-evidence"
-        self.reader.path(other).mkdir()
-        self.reader.path(other + "/fixture.bin").write_bytes(b"other")
-        used = capture.directory_bytes(self.directory) + capture.directory_bytes(self.reader.path(other))
-        with patch.dict(os.environ, {"DETAIL_WEIGHT_OUTPUT_ROOTS": json.dumps([self.output, other]),
-                "DETAIL_WEIGHT_OUTPUT_MAX": str(used + 65535)}):
-            self.offset = 10
-            with self.assertRaises(PermissionError) as raised: self.publish(self.value(3))
-        self.assertIsInstance(raised.exception.__cause__, ValueError)
-        self.assertIn("reserve", str(raised.exception.__cause__))
-        self.assertTrue(pending.exists()); self.assertEqual(len(self.staged()), 1)
-
-    def test_initial_budget_failure_does_not_create_pending(self):
-        with patch.dict(os.environ, {"DETAIL_WEIGHT_OUTPUT_MAX": "65536"}):
-            with self.assertRaisesRegex(ValueError, "reserve"): self.publish(self.value())
-        self.assertEqual(self.staged(), [])
-
-    def test_snapshot_limit_keeps_original_protocol_64kib_reader_boundary(self):
-        value = self.value(); value["latestTrainingPreview"] = {"oversizedFixture": "x" * 65536}
-        with self.assertRaisesRegex(ValueError, "snapshot bytes"): self.publish(value)
-        self.assertFalse(self.target.exists()); self.assertEqual(self.staged(), [])
-
-    def test_pending_identity_change_fails_and_preserves_primary(self):
-        self.seed(); self.native_reader(); pending = self.defer()
-        pending.write_bytes(b"changed fixture")
-        self.offset = 10
-        with self.assertRaises(PermissionError) as raised: self.publish(self.value(3))
-        self.assertIsInstance(raised.exception.__cause__, ValueError)
-
-    def test_mapping_configuration_change_fails_before_publication(self):
-        self.seed(); self.offset = 5
-        with patch.dict(os.environ, {"AI_PET_WORLD_DATA_ROOT": str(self.directory)}):
-            with self.assertRaisesRegex(ValueError, "storage configuration changed"): self.publish(self.value(2))
-        self.assertEqual(self.read()["optimizerStepsGenerator"], 1)
-
-    def test_exact_policy_configuration_and_source_role_bindings_reject_forgery(self):
-        changes = (lambda p: p.update(executionPolicy={"path": auth.JOINT_POLICY["path"], "sha256": "a" * 64}),
-            lambda p: p["configuration"].pop("progressPublicationPolicy"),
-            lambda p: p["configuration"].update(progressPublicationPolicy=True),
-            lambda p: p["programBindings"].pop("progressPublication"),
-            lambda p: p["programBindings"]["progressPublication"].update(sha256="b" * 64))
-        for change in changes:
-            plan = copy.deepcopy(self.plan); change(plan)
-            with self.assertRaises(ValueError): worker.progress_publisher(self.reader, plan, self.guard)
-
-    def test_component_policy_status_cannot_be_forged_through_reader(self):
-        original = self.reader.read
-        def forged(binding, *args):
-            raw = original(binding, *args)
-            if binding == auth.PROGRESS_PUBLICATION_POLICY:
-                value = json.loads(raw); value["status"] = "qualified"
-                return json.dumps(value).encode()
-            return raw
-        with patch.object(self.reader, "read", side_effect=forged):
-            with self.assertRaisesRegex(ValueError, "SHA differs"):
-                worker.progress_publisher(self.reader, self.plan, self.guard)
-
-    def test_joint_callback_does_not_import_historical_worker(self):
-        import builtins
-        original = builtins.__import__
-        def checked(name, *args, **kwargs):
-            self.assertNotEqual(name, "painter_stage4_detail_weight_capture_execution_worker")
-            return original(name, *args, **kwargs)
-        with patch.object(builtins, "__import__", side_effect=checked):
-            publish = worker.progress_publisher(self.reader, self.plan, self.guard)
-            self.assertEqual(publish(self.value()), "published")
-
-    def test_nonjoint_routes_dispatch_mocked_legacy_factory_without_import(self):
-        for capability in (auth.CAPABILITY, auth.FINAL_RGB_CAPABILITY):
-            plan = {**self.plan, "capabilityVersion": capability}
-            with patch.object(worker, "_legacy_progress_publisher", return_value="legacy") as legacy, \
-                    patch.object(auth, "verify_progress_publication", side_effect=AssertionError("nonjoint unchanged")):
-                self.assertEqual(worker.progress_publisher(self.reader, plan, self.guard), "legacy")
-                legacy.assert_called_once_with(self.reader, plan, self.guard)
-        # Protocol parity is checked against the unchanged legacy record expression,
-        # without executing the excluded factory or importing its historical worker.
-        self.seed(); joint = self.read()
-        tree = ast.parse(inspect.getsource(worker._legacy_progress_publisher))
-        record = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "record" for t in n.targets))
-        self.assertEqual(set(joint), {key.value for key in record.keys})
-
-    def test_joint_short_replace_matches_frozen_function_ast_and_attempt_limit(self):
-        path = ROOT / "ml/ai-painter/scripts/painter_stage4_detail_weight_capture_execution_worker.py"
-        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
-            "2880bbf9f78efe8273134b89ceb5f95027e846f2aa177e5ae4c59bcdf0eade79")
-        old = next(n for n in ast.parse(path.read_text(encoding="utf-8")).body
-            if isinstance(n, ast.FunctionDef) and n.name == "replace_progress_file")
-        new = ast.parse(inspect.getsource(worker._replace_joint_progress_file)).body[0]
-        self.assertEqual(ast.dump(ast.Module(body=old.body[1:], type_ignores=[])),
-            ast.dump(ast.Module(body=new.body[1:], type_ignores=[])))
-        self.seed(); self.offset = 5
-        error = PermissionError("private denied"); error.winerror = 5
-        with patch.object(worker.os, "replace", side_effect=error) as replacement:
-            with self.assertRaises(PermissionError): self.publish(self.value(2))
-        self.assertEqual(replacement.call_count, 5)
-
-
-def joint_admission_suite():
-    """The same suite used by authenticated joint cpu_request and private CPU QA."""
-    from test_joint_object_priority_quality_adapters_cpu_v1 import admission_suite
-    suite = admission_suite()
-    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(ProgressEntryCpuTests))
-    return suite
-
-
-class LegacyProgressEntryCompatibilityCpuTests(unittest.TestCase):
-    """Separate process only: intentionally executes both original legacy routes."""
-    observations = []
-
-    def test_nonjoint_routes_dispatch_original_publisher_and_record_fields(self):
-        scope = ExitStack(); self.addCleanup(scope.close)
-        for owner, name in ((torch.nn.Module, "_call_impl"), (torch.autograd, "grad"),
-                (torch.optim.Optimizer, "__init__"), (torch.cuda, "_lazy_init"), (torch, "load")):
-            scope.enter_context(patch.object(owner, name, side_effect=AssertionError("legacy compatibility CPU boundary")))
-        reader = auth.Reader(ROOT)
-        base = Path(os.environ["AI_PAINTER_PROGRESS_TEST_ROOT"]).resolve()
-        relative = base.relative_to(reader.mapping.physical_runtime).as_posix()
-        self.assertTrue(relative.startswith("ai-painter/controller-repair-reviews/fix-a69-20261014/progress-entry-integration-20261018/"))
-        output = ".runtime/" + relative + "/legacy-entry-compatibility"
-        reader.path(output).mkdir()
-        scope.enter_context(patch.dict(os.environ, {"DETAIL_WEIGHT_OUTPUT_ROOTS": "[]"}))
-        guard = SimpleNamespace(started=_CPU_OBSERVATION_CLOCK(), seconds=8400)
-        codec = auth.checkpoint_components(auth.JOINT_CAPABILITY)
-        preview = {"path": codec.PREVIEW_PATH,
-            "sha256": hashlib.sha256((ROOT / codec.PREVIEW_PATH).read_bytes()).hexdigest()}
-        plan = {"capabilityVersion": auth.JOINT_CAPABILITY, "outputRoot": output,
-            "executionPolicy": auth.JOINT_POLICY, "configuration": codec.expected_configuration(preview),
-            "runId": "synthetic-progress-run", "packageId": "synthetic-progress-package",
-            "programBindings": {"progressPublication": {"path": auth.PROGRESS_PUBLICATION_PATH,
-                "sha256": hashlib.sha256((ROOT / auth.PROGRESS_PUBLICATION_PATH).read_bytes()).hexdigest()}}}
-        value = {"epoch": 1, "completedEpochs": 0, "optimizerSteps": {"generator": 1, "discriminator": 1}}
-        worker.progress_publisher(reader, plan, guard)(value)
-        target = reader.path(output + "/progress.json")
-        joint = json.loads(target.read_bytes())
-        legacy_code, calls = worker._legacy_progress_publisher.__code__, []
-        previous_profile = sys.getprofile()
-        def observe(frame, event, arg):
-            if event == "call" and frame.f_code is legacy_code: calls.append(1)
-        sys.setprofile(observe); self.addCleanup(sys.setprofile, previous_profile)
-        for capability in (auth.CAPABILITY, auth.FINAL_RGB_CAPABILITY):
-            publish = worker.progress_publisher(reader, {**plan, "capabilityVersion": capability}, guard)
-            publish(value, force=True)
-            legacy = json.loads(target.read_bytes())
-            self.assertEqual(set(joint), set(legacy))
-            for key in set(joint) - {"capabilityVersion", "updatedAtUtc"}:
-                self.assertEqual(joint[key], legacy[key])
-        self.assertEqual(len(calls), 2)
-        self.assertIn("painter_stage4_detail_weight_capture_execution_worker", sys.modules)
-        self.observations.append({"legacyFactoryActualCalls": len(calls),
-            "historicalDetailWorkerImported": True, "ownedJointSuite": False})
-
-
-def progress_entry_cpu(*, joint=False, legacy=False):
-    started = _CPU_OBSERVATION_CLOCK()
-    torch.set_num_threads(2)
-    if torch.get_num_interop_threads() != 2: torch.set_num_interop_threads(2)
-    import psutil
-    process = psutil.Process(); process.cpu_affinity(process.cpu_affinity()[:2])
-    output = io.StringIO()
-    suite = (joint_admission_suite() if joint else unittest.defaultTestLoader.loadTestsFromTestCase(
-        LegacyProgressEntryCompatibilityCpuTests if legacy else ProgressEntryCpuTests))
-    result = unittest.TextTestRunner(stream=output, verbosity=2).run(suite)
-    elapsed = _CPU_OBSERVATION_CLOCK() - started
-    record = {"schemaVersion": "progress-entry-integration-cpu-tests-v1",
-        "recordedAtUtc": datetime.now(timezone.utc).isoformat(),
-        "testsRun": result.testsRun, "failures": len(result.failures), "errors": len(result.errors),
-        "skipped": len(result.skipped), "elapsedSeconds": elapsed,
-        "nativeObservations": ProgressEntryCpuTests.native_observations,
-        "branchObservations": ProgressEntryCpuTests.branch_observations,
-        "legacyCompatibilityObservations": LegacyProgressEntryCompatibilityCpuTests.observations,
-        "usesSameSuiteAsJointCpuRequest": joint,
-        "realDatasetReads": 0, "modelForwardCalls": 0, "autogradCalls": 0,
-        "optimizerConstruction": 0, "gpuCalls": 0, "productionRegistryWrites": 0,
-        "productionStart": False, "gpuOrTrainingQualification": False,
-        "output": output.getvalue()}
-    path = Path(os.environ["AI_PAINTER_PROGRESS_TEST_ROOT"]) / (
-        "legacy-entry-test-result.json" if legacy else "joint-admission-test-result.json" if joint else "entry-test-result.json")
-    with path.open("xb") as stream:
-        stream.write(capture.json_bytes(record)); stream.flush(); os.fsync(stream.fileno())
-    print(output.getvalue())
-    raise SystemExit(0 if result.wasSuccessful() and not result.skipped and elapsed < 120 else 1)
 
 
 class PreviewWorkerCpuTests(unittest.TestCase):
@@ -1918,17 +1425,7 @@ def cpu_request(binding):
         closure_binding = worker.write(ROOT, route.root_prefix + request["runId"] + "/data-closure.json", closure)
         negative_inputs = run_owned_negative_inputs(reader, request, binding)
         validation_binding = validation_loader_regression(reader, request, closure_binding, closure)
-        if route.capability == auth.JOINT_CAPABILITY:
-            progress_root = reader.path(request["outputRoot"] + "/progress-entry-fixtures")
-            progress_root.mkdir()
-            scope.enter_context(patch.dict(os.environ, {"AI_PAINTER_PROGRESS_TEST_ROOT": str(progress_root)}))
-            suite = joint_admission_suite()
-        elif route.capability == auth.FINAL_RGB_CAPABILITY:
-            from test_final_rgb_base_weight_quality_adapters_cpu_v1 import AdmissionTests, QualificationTimingTests
-            suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(test)
-                for test in (AdmissionTests,QualificationTimingTests))
-        else:
-            suite = unittest.defaultTestLoader.loadTestsFromTestCase(ExecutionProtocolCpuTests)
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(ExecutionProtocolCpuTests)
         result = unittest.TextTestRunner(stream=output, verbosity=2, resultclass=_CpuResult).run(suite)
         node_exit_code = run_node_entry_regression(reader, request, started)
     worker.write(ROOT, request["outputRoot"] + "/python-output.txt", output.getvalue().encode())
@@ -1943,11 +1440,6 @@ def cpu_request(binding):
         "items": result.passed_items,
         "nativeCleanupClaimed": False, "formalStage4QualificationAllowed": False, "runtimePublicationAllowed": False,
         "nodeExitCode": node_exit_code, "newGpuOrTrainingExecuted": False, "elapsedSeconds": time.monotonic() - started}
-    if route.capability == auth.JOINT_CAPABILITY:
-        report["progressEntryRegression"] = {"tests": len(ProgressEntryCpuTests.branch_observations),
-            "branchObservations": ProgressEntryCpuTests.branch_observations,
-            "nativeObservations": ProgressEntryCpuTests.native_observations,
-            "nonjointFactoryMocked": True, "historicalWorkerImported": False}
     worker.verify_cpu_report(report, request, _request_plan(request, modelBinding=model_binding))
     return worker.write(ROOT, request["outputRoot"] + "/cpu-report.json", report)
 
@@ -1955,17 +1447,8 @@ def cpu_request(binding):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cpu-request"); parser.add_argument("--sha256")
-    parser.add_argument("--progress-entry-cpu", action="store_true")
-    parser.add_argument("--joint-progress-admission-cpu", action="store_true")
-    parser.add_argument("--progress-legacy-compat-cpu", action="store_true")
     args = parser.parse_args()
-    if args.progress_entry_cpu:
-        progress_entry_cpu()
-    elif args.joint_progress_admission_cpu:
-        progress_entry_cpu(joint=True)
-    elif args.progress_legacy_compat_cpu:
-        progress_entry_cpu(legacy=True)
-    elif args.cpu_request:
+    if args.cpu_request:
         print(json.dumps(cpu_request({"path": args.cpu_request, "sha256": args.sha256})))
     else:
         torch.set_num_threads(2)

@@ -10,8 +10,8 @@ import path from "node:path"
 import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { createNativeOwnerCommand, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
-import { inside, read, json, bind, write, sha, withOutputBudget, directoryBytes, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
+import { validateNativeJobReceipt as validateNativeReceipt, createNativeOwnerCommand, writeNativeJobStop, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./ai-painter-owned-worker-native-v1.mjs"
+import { inside, read, json, bind, write, sha, withOutputBudget, directoryBytes, createNativeBudgetHeartbeat, createNativeAccountingRoots, createNativeEvidenceNamespace, createUnscopedNativeReceiptBudget, withUnscopedNativeOrdinaryBudget } from "./ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
 import { validatePlan } from "./ai-painter-ecology-managed-package-chain-v1.mjs"
 const SELF=fileURLToPath(import.meta.url),STREAM=8*1024*1024
 const PROOF_BYTES=65536,OUTER_TERMINAL_BYTES=65536
@@ -48,34 +48,13 @@ export function nativeBudget(phase,{root,plan}={}) {
   return {timeoutMs:phase==="training"?2700000:phase==="qualification"?600000:120000,streamBytes:STREAM,outputBytes:phase==="training"?128*1024**2:phase==="cpu"?8*1024**2:16*1024**2}
 }
 
-export function validateNativeReceipt({proof,ownerPid,bindingBase64,ownerClosed,protocolError,stdoutBytes,stderrBytes}) {
-  return ownerClosed===true && !protocolError && proof!==null && typeof proof==="object" && Number.isInteger(ownerPid) && ownerPid>0 && proof.ownerPid===ownerPid && Number.isInteger(proof.rootPid) && proof.rootPid>0 && typeof proof.rootCreationDateUtc==="string" && proof.rootCreationDateUtc.length>0 && proof.bindingBase64===bindingBase64
-    && proof.assignedBeforeResume===true && proof.killOnJobClose===true && proof.activeProcessesAfterCleanup===0
-    && !proof.observationError && !proof.cleanupError && proof.stdoutBytes===stdoutBytes && proof.stderrBytes===stderrBytes
-}
+export { validateNativeReceipt }
 export function cleanupForCurrentCall(error,lastReceipt){return Object.hasOwn(error,"ownedReceipt")?error.ownedReceipt?.cleanupConfirmed===true:lastReceipt?.cleanupConfirmed===true}
 
 const nativeEvidenceNamespace=createNativeEvidenceNamespace({schema:"detail-weight-native-evidence-root-v1",inside,sha,write,bind,json,read})
 export const nativeAccountingRoots=createNativeAccountingRoots({schema:"detail-weight-native-evidence-root-v1",inside,json,bind,sha,read})
-export async function withNativeReceiptBudget(root,receipt,action,files=[]){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  const maximum=receipt.budget.outputBytes-streams.stdout-streams.stderr-guardBytes
-  assert.ok(Array.isArray(files)&&files.length<=2)
-  const fileBytes=files.reduce((n,r)=>{const f=inside(root,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit terminal file must be regular");return n+stat.size},0)
-  if(!Number.isInteger(receipt.budget.terminalReserveBytes))return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum,reserveBytes:65536},action)
-  const disk=receipt.outputAccountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)+fileBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum:Math.min(maximum,disk+OUTER_TERMINAL_BYTES),reserveBytes:0},action)
-}
-export async function withNativeOrdinaryBudget(root,receipt,action){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0}
-  assert.ok(Number.isSafeInteger(streams.stdout)&&streams.stdout>=0&&Number.isSafeInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  const maximum=Math.min(receipt.budget.outputBytes,receipt.budget.ordinaryOutputLimitBytes??receipt.budget.outputBytes)-streams.stdout-streams.stderr-guardBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,maximum,reserveBytes:65536},action)
-}
+export const withNativeReceiptBudget = createUnscopedNativeReceiptBudget(OUTER_TERMINAL_BYTES)
+export const withNativeOrdinaryBudget = withUnscopedNativeOrdinaryBudget
 
 export async function runNative(options) {
   assert.ok(options && typeof options === "object")
@@ -147,7 +126,16 @@ export async function runNative(options) {
     let child;try{child=spawn(command.executable,command.args,{cwd:root,env:{...process.env,DETAIL_WEIGHT_OUTPUT_ROOTS:JSON.stringify(accountingRoots),DETAIL_WEIGHT_BUDGET_PROJECT_ROOT:root,DETAIL_WEIGHT_OUTPUT_MAX:String(budget.ordinaryOutputLimitBytes),OMP_NUM_THREADS:"2",MKL_NUM_THREADS:"2",OPENBLAS_NUM_THREADS:"2",PYTHONDONTWRITEBYTECODE:"1"},windowsHide:true,shell:false,stdio:["pipe","pipe","pipe"]})}catch(error){error.ownedReceipt={phase,budget,outputAccountingRoots:accountingRoots,streamBytes:{stdout:0,stderr:0},cleanupConfirmed:false,error:String(error),guard:{path:guardPath,state:"retained"}};try{error.receiptBinding=withOutputBudget({projectRoot:root,roots:accountingRoots,maximum:budget.outputBytes-OUTER_TERMINAL_BYTES,reserveBytes:0},()=>write(root,scope+"/original-receipt.json",error.ownedReceipt))}catch(secondary){error.secondaryEvidenceError=String(secondary)}reject(error);return}
     let timer,force,final;let pending="",proof=null,protocolError=null,ownerError="",closed=false,stopReason=null,settled=false,primaryError=null
     const buffers={stdout:[],stderr:[]},counts={stdout:0,stderr:0}
-    const stop=reason=>{if(reason instanceof Error)primaryError??=reason;if(!stopReason){stopReason=String(reason).slice(0,2048);if(!child.stdin.destroyed){try{child.stdin.write(Buffer.from(stopReason).toString("base64")+"\n")}catch(error){protocolError??=String(error)}}}}
+    const stop = reason => {
+      if (reason instanceof Error) primaryError ??= reason
+      if (stopReason !== null) return
+      stopReason = String(reason).slice(0, 2048)
+      try {
+        writeNativeJobStop(child, stopReason, closed || settled || proof !== null)
+      } catch (error) {
+        protocolError ??= String(error)
+      }
+    }
     const finish=()=>{
       if(settled)return;settled=true;clearInterval(timer);clearTimeout(force);clearTimeout(final);child.stdin.destroy();child.stdout.destroy();child.stderr.destroy()
       const confirmed=validateNativeReceipt({proof,ownerPid:child.pid,bindingBase64:command.bindingBase64,ownerClosed:closed,protocolError,stdoutBytes:counts.stdout,stderrBytes:counts.stderr})
@@ -182,7 +170,10 @@ export async function runNative(options) {
     child.stdin.on("error",error=>{primaryError??=error;protocolError??=String(error).slice(0,2048)})
     child.on("error",error=>{primaryError??=error;protocolError=String(error).slice(0,2048);stop(error)})
     child.once("close",()=>{closed=true;if(pending.trim())protocolError??="incomplete_frame";finish()})
-    timer=setInterval(()=>{try{onHeartbeat();const reason=abortReason();if(reason)stop(reason);if(Date.now()>=deadline)stop("wall_timeout");if(outputBytes()+counts.stdout+counts.stderr>budget.ordinaryOutputLimitBytes)stop("output_budget")}catch(error){stop(error)}},1000)
+    timer = setInterval(createNativeBudgetHeartbeat({
+      publish: onHeartbeat, abortReason, deadline, stop,
+      outputExceeded: () => outputBytes() + counts.stdout + counts.stderr > budget.ordinaryOutputLimitBytes
+    }), 1000)
     force=setTimeout(()=>{stop("wall_timeout");try{child.kill("SIGKILL")}catch{}},Math.max(1,started+budget.timeoutMs-Date.now()-250))
     final=setTimeout(()=>{stop("cleanup_deadline");finish()},Math.max(1,started+budget.timeoutMs-Date.now()))
     try{write(root,nativeEvidenceRoot+`/${id}-started.json`,{...record,ownerPid:child.pid,commandBinding:command.bindingBase64})}catch(error){primaryError??=error;protocolError=String(error).slice(0,2048);stop(error)}

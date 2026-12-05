@@ -6,12 +6,12 @@ import * as fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {createRequire} from 'node:module'
+import {createWorldRuntimeFixtureRequire} from './helpers/world-runtime-fixture-imports.mjs'
 import {fileURLToPath} from 'node:url'
 import {spawn} from 'node:child_process'
 import ts from 'typescript'
 
-const require=createRequire(import.meta.url),self=fileURLToPath(import.meta.url)
+const self=fileURLToPath(import.meta.url)
 const project=path.resolve(path.dirname(self),'../..'),sourceRoot=path.join(project,'src/world/runtime')
 const evidence=path.resolve(process.env.WORLD_RUNTIME_TEST_OUTPUT_ROOT??path.join(os.tmpdir(),'natural-world-runtime-tests'))
 const sha=b=>createHash('sha256').update(b).digest('hex'),json=v=>JSON.stringify(v,null,2)+'\n'
@@ -47,16 +47,9 @@ function fixture(kind,root=null){
   return fsp[name](...args)
  }
  const env={...process.env,NODE_ENV:kind==='development'?'test':'production',AI_PET_WORLD_RUNTIME_STORE_ROOT:runtimeRoot}
+ const fixtureRequire = createWorldRuntimeFixtureRequire({ privateRoot, guarded, inside, load })
  function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports)
-  const get=id=>{
-   if(id==='../../../scripts/lib/runtime-working-directory.mjs')return {runtimeWorkingDirectory:()=>privateRoot,resolveRuntimePath:path.resolve}
-   if(id==='node:fs/promises')return guarded
-   if(id==='node:fs')return {existsSync:p=>{inside(p);return fs.existsSync(p)}}
-   if(id.startsWith('./'))return load(id.slice(2))
-   assert(['node:crypto','node:os','node:path'].includes(id),'unexpected dependency '+id)
-   return require(id)
-  }
-  assert(compiled.has(name));new Function('require','exports','process',compiled.get(name))(get,exports,{cwd:()=>privateRoot,pid:process.pid,env});return exports
+  assert(compiled.has(name));new Function('require','exports','process',compiled.get(name))(fixtureRequire,exports,{cwd:()=>privateRoot,pid:process.pid,env});return exports
  }
  const store=kind==='development'?load('world-runtime-store').localFileRuntimeStore:load('world-runtime-production-store').createProductionWorldRuntimeStore(runtimeRoot)
  const recordPath=path.join(runtimeRoot,'owner-fixture','natural-world-fixture.json'),transactionPath=recordPath+'.transaction.json'

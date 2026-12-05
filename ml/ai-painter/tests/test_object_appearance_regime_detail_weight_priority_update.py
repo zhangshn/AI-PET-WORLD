@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuRngStateCase, prepare_cpu_test
 from ai_painter.complete_world import object_appearance_regime_bias_precision as old
 from ai_painter.complete_world import object_appearance_regime_detail_weight_precision as model_api
 from ai_painter.complete_world import object_appearance_regime_detail_weight_priority_update as bridge
@@ -25,15 +26,13 @@ def losses(model):
 
 class DetailModelTests(unittest.TestCase):
     def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
+        self.rng = prepare_cpu_test(self)
         self.model = model_api.build_fresh_object_appearance_regime_detail_weight_precision(condition_channel_order=ORDER)
 
     def tearDown(self):
         self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
         self.assertIsNone(old._REGIME.get())
         self.assertFalse(torch.cuda.is_initialized())
-        torch.set_num_threads(self.threads)
 
     def test_constructor_preserves_old_object_and_all_parameter_identity_order_initialization(self):
         predecessor = old.build_fresh_object_appearance_regime_bias_precision(condition_channel_order=ORDER)
@@ -119,18 +118,14 @@ class DetailModelTests(unittest.TestCase):
             self.assertTrue(all(p.device.type == "cpu" for p in new.parameters()))
 
 
-class DetailBridgeTests(unittest.TestCase):
+class DetailBridgeTests(CpuRngStateCase):
     def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
+        super().setUp()
         self.model = model_api.build_fresh_object_appearance_regime_detail_weight_precision(condition_channel_order=ORDER)
         with torch.random.fork_rng(devices=[]):
             self.critic = torch.nn.Linear(1, 1).eval().requires_grad_(False)
         self.sample = {"split": "train", "image": torch.zeros(3, 2, 2), "conditions": torch.zeros(23, 2, 2)}
 
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
-        self.assertFalse(torch.cuda.is_initialized()); torch.set_num_threads(self.threads)
 
     def compute(self):
         total, structured, whole, core = losses(self.model)

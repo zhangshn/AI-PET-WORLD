@@ -1,6 +1,8 @@
-import {createQualificationResolver,validateQualificationRequest,observeQualificationGpu} from './lib/owned-diagnostic-host.mjs';
-import {publishQualificationRegistry} from "./lib/owned-diagnostic-host.mjs";
-import {collectQualificationNodeSources,createQualificationSourceReader} from './lib/qualification-source-reader.mjs';
+import {createQualificationEvidenceWriter} from './lib/owned-diagnostic-output.mjs';
+import {createQualificationResolver, validateQualificationRequest, observeQualificationGpu,
+  validateQualificationGpuResources, makeQualificationPackage} from './lib/owned-diagnostic-host.mjs';
+import {createQualificationAbortCheck, publishQualificationRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {collectQualificationNodeSources,createQualificationSourceReader,readQualificationSourceInputs} from './lib/qualification-source-reader.mjs';
 import { createQualificationProcessIdentity } from './lib/windows-process-identity.mjs';
 import { createQualificationWorkerResultValidator } from './lib/qualification-worker-result.mjs';
 // One immutable qualification package: CPU -> GPU -> stop, never training.
@@ -93,7 +95,7 @@ export function validatePolicy(p){
 }
 export function validatePackage(value,p){
   assert.deepEqual(Object.keys(value).sort(),[...p.packageFields].sort(),'exact immutable package fields');
-  assert.equal(value.schemaVersion,p.wireProtocols.package);assert(/^decode1-entry-qualification-v3-[a-f0-9-]{36}$/.test(value.runId));
+  assert.equal(value.schemaVersion,p.wireProtocols.package);assert(typeof value.runId === "string" && /^decode1-entry-qualification-v3-[a-f0-9-]{36}$/.test(value.runId));
   assert.equal(value.capabilityVersion,CAPABILITY);assert.equal(value.modelCapabilityVersion,MODEL);assert.deepEqual(value.policy,POLICY);
   for(const key of ['scope','resources','dataBindings','frozenCpuModelBindings','nodeInterpreter'])assert.deepEqual(value[key],p[key]);
   assert(path.isAbsolute(value.interpreter.path)&&hex(value.interpreter.sha256));
@@ -116,17 +118,14 @@ export function createReader(root){return sourceAccess.createReader(root);}
 export function collectSourceClosure(root,reader,p,deadline){
   requireDeadline(deadline);const manifest=reader.bound(byteBinding(p.originalSourceLocator));
   const base=collectPythonClosure(root,reader,manifest.context.programBindings,p.sourceAlgorithmBindings,deadline);
-  const rows=new Map(base.map(b=>[b.path,b]));let total=0;
+  const rows=new Map(base.map(b=>[b.path,b]));
   for(const name of OWN){const raw=reader.bytes(name,name===CANONICAL.path?CANONICAL.sha256:undefined);assert(raw.length<=1048576);const b={path:name,sha256:hash(raw)};
     if(rows.has(name))assert.deepEqual(rows.get(name),b,'source binding collision');rows.set(name,b);}
 
   collectQualificationNodeSources({root,reader,rows,deadline,requireDeadline,logical,hash});
 
   assert(rows.size<=256,'program count limit');
-  const sources=[...rows.values()].map(b=>{const raw=reader.bytes(b.path,b.sha256);assert(raw.length<=1048576);total+=raw.length;
-    return {path:b.path,source:raw.toString('utf8'),base:base.some(r=>r.path===b.path),
-      inactiveFunctions:b.path.endsWith('.py')?frozenInactiveFunctions(b.path,raw,b):[]};});
-  assert(total<=16777216,'complete source byte limit');
+  const sources = readQualificationSourceInputs(rows, base, reader, frozenInactiveFunctions);
   const parser=`import ast,json,pathlib,sys
 r=json.load(sys.stdin); root=pathlib.Path(r['root']); names={s['path'] for s in r['sources']}; parser_bytes=0
 def resolve(importer,spec):
@@ -182,11 +181,10 @@ json.dump({'originalParserBytes':parser_bytes},sys.stdout,separators=(',',':'))`
   reader.verifyStable?.();requireDeadline(deadline);const result=[...rows.values()];
   Object.defineProperty(result,'preparationStreamBytes',{value:parserBytes});return result;
 }
-export function makePackage(p,runId,programBindings,interpreter,nodeInterpreter){
-  const value={schemaVersion:p.wireProtocols.package,runId,capabilityVersion:CAPABILITY,modelCapabilityVersion:MODEL,
-    policy:POLICY,programBindings,interpreter,nodeInterpreter,scope:structuredClone(p.scope),resources:structuredClone(p.resources),
-    dataBindings:structuredClone(p.dataBindings),frozenCpuModelBindings:structuredClone(p.frozenCpuModelBindings)};
-  validatePackage(value,p);return value;
+export function makePackage(policy, runId, programBindings, interpreter, nodeInterpreter) {
+  return makeQualificationPackage(policy, runId, programBindings, interpreter, nodeInterpreter, {
+    capability: CAPABILITY, model: MODEL, binding: POLICY, validatePackage,
+  });
 }
 export function verifyVersionBindings(reader,p){
   // Historical bytes are provenance only, never old CPU/GPU admission. Do not
@@ -204,9 +202,9 @@ export async function sequenceQualification(cpu,gpu){
 export function validateRequest(value,p,pkg){return validateQualificationRequest(value,p,pkg,{policy:POLICY,byteBinding,requireDeadline});}
 let processIdentity = createQualificationProcessIdentity({ requireDeadline, entryFile: SELF, policy: () => POLICY, hash });
 function gpuObservation(accounting,deadline){return observeQualificationGpu(accounting,deadline,{requireDeadline,execFileSync});}
-export function validateGpuResources(value,p,expectedUuid=null){assert.equal(value.index,0);
-  assert(typeof value.uuid==='string'&&value.uuid.length>0);if(expectedUuid!==null)assert.equal(value.uuid,expectedUuid,'GPU identity changed');
-  assert(value.freeMiB>=p.resources.minimumFreeVramMiB&&value.temperatureC<p.resources.maximumTemperatureC,'GPU resource guard');return true;}
+export function validateGpuResources(value, policy, expectedUuid = null) {
+  return validateQualificationGpuResources(value, policy, expectedUuid);
+}
 async function publish(options,accounting){
   return publishQualificationRegistry(options,accounting,requireDeadline);
 }
@@ -234,14 +232,7 @@ export async function runQualification(root=ROOT,value=POLICY){
   const phaseResults=[];let cpuAcceptance=null;
   const check=()=>{accounting.requireBudget();requireDeadline(deadline);assert(performance.now()-phaseMono<phaseMaximum,'monotonic phase deadline exceeded');
     assert(performance.now()-mono<960000,'qualification total lifecycle deadline exceeded');};
-  function put(name,data,{replace=false,failure=false}={}){
-    logical(name);assert(name.endsWith('.json'));check();const bytes=Buffer.from(JSON.stringify(data,null,2)+'\n');
-    if(failure)assert(bytes.length<=65536,'bounded first-error evidence');accounting.requireBudget(bytes.length);
-    const file=paths.file(out+'/'+name);let retired=0;
-    if(replace){retired=fs.statSync(file).size;const tmp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(tmp,bytes,{flag:'wx'});fs.renameSync(tmp,file);accounting.retired(retired);}
-    else fs.writeFileSync(file,bytes,{flag:'wx'});
-    return {path:out+'/'+name,sha256:hash(bytes),bytes:bytes.length};
-  }
+  const put = createQualificationEvidenceWriter({logical, check, accounting, out, paths, hash, fs, crypto});
   const totalClaim=Buffer.from(JSON.stringify({schemaVersion:'decode1-entry-qualification-attempt-v1',runId,policy:POLICY,automaticRetries:0,recordedAtUtc:new Date().toISOString()})+'\n');
   accounting.requireBudget(totalClaim.length);fs.writeFileSync(paths.file(p.attemptClaimPath),totalClaim,{flag:'wx'});
   async function phase(mode){
@@ -285,15 +276,15 @@ export async function runQualification(root=ROOT,value=POLICY){
         evidence:[{...requestBinding,sha256Verified:true},{...packageBinding,sha256Verified:true},{...admission,sha256Verified:true}]});common.taskCapsulePath=capsule.path;
       await publish({...common,executionState:'executing',activity:mode==='cpu_prepare'?'qualification_cpu_preparation_not_training':'zero_update_gpu_qualification_not_training',
         queueStatus:'running',activeExecution:active,terminalEvidencePath:admission.path,expectedPreviousRegistrySha256:current.registrySha256},accounting);
-      let lastGpuCheck=0;
       try{managed=await runOwnedPhase(accounting,resolved.python,['-B',path.join(root,WORKER),'--request',requestBinding.path,'--request-sha256',requestBinding.sha256],{
         cwd:root,qualificationPolicy:POLICY,phase:mode==='cpu_prepare'?'cpu':'qualification',
         env:{...process.env,CUDA_VISIBLE_DEVICES:mode==='cpu_prepare'?'':'0',PYTHONDONTWRITEBYTECODE:'1',PYTHONNOUSERSITE:'1',PYTHONUTF8:'1',
           PYTHONPATH:[path.join(root,'ml/ai-painter/src'),path.join(root,'ml/ai-painter/scripts')].join(path.delimiter),OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2'},
         timeout:Math.max(1,workDeadline-Date.now()),maxBuffer:8388608,onSpawn:accounting.observe,
-        abortReason:()=>{if(heartbeatError)return 'qualification heartbeat failure';if(Date.now()>=workDeadline)return 'phase execution/cleanup deadline';accounting.requireBudget();
-          if(mode==='gpu_qualify'&&Date.now()-lastGpuCheck>=1000){lastGpuCheck=Date.now();validateGpuResources(gpuObservation(accounting,workDeadline),p,gpu.uuid);
-            const disk=fs.statfsSync(absolute);assert(disk.bavail*disk.bsize>=2048*1048576,'free disk floor');}return null;}});}
+        abortReason: createQualificationAbortCheck({
+          heartbeatFailed: () => heartbeatError, workDeadline, accounting, mode, policy: p, gpu,
+          outputDirectory: absolute, observeGpu: gpuObservation, validateGpu: validateGpuResources,
+        })});}
       catch(error){accounting.observeFailure(error);throw error;}
       live=managed.ownedReceipt;accounting.requireLive(live);worker=JSON.parse(managed.stdout);
       const ids=resolved.reader.bound(mode==='cpu_prepare'?p.dataBindings.validationSplit:p.dataBindings.trainSplit).sampleIds;

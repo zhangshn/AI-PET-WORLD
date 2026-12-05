@@ -5,13 +5,14 @@ from datetime import datetime, timezone
 import hashlib
 import inspect
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
 import time
 
 import torch
+
+from painter_json_publication import read_json, write_json_exclusive, write_synced_report as write_json_atomic
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[2]
@@ -64,31 +65,6 @@ def state_sha256(module: torch.nn.Module) -> str:
         digest.update(name.encode("utf-8"))
         digest.update(tensor_sha256(value).encode("ascii"))
     return digest.hexdigest()
-
-
-def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_json_atomic(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
-
-
-def write_json_exclusive(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-    try:
-        os.write(descriptor, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def resolve(value: Path) -> Path:

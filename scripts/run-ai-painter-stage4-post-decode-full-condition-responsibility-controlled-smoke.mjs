@@ -1,7 +1,7 @@
+import { readStage4TrainingResources, readStage4GpuMetrics } from "./lib/training-hardware-snapshot.mjs"
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -161,7 +161,7 @@ export async function executeControlledSmoke({ attemptId = compactUtc(new Date()
   const telemetry = [];
   const started = Date.now();
   const sampleHeartbeat = () => {
-    const snapshot = gpuSnapshot();
+    const snapshot = readStage4GpuMetrics();
     const progress = fs.existsSync(paths.progress) ? safeRead(paths.progress) : null;
     const live = progress?.liveProgress ?? {};
     const epoch = live.epoch ?? progress?.currentEpoch ?? progress?.epoch ?? null;
@@ -355,21 +355,10 @@ function outputPaths(executionRoot) {
   };
 }
 function resourceSnapshot() {
-  const gpu = gpuSnapshot();
-  const processes = runSync("nvidia-smi", ["--query-compute-apps=pid,process_name", "--format=csv,noheader,nounits"], 30_000, true).stdout.split(/\r?\n/u).filter((row) => /python/iu.test(row));
-  const disk = fs.statfsSync(ROOT); const diskFreeBytes = Number(disk.bavail) * Number(disk.bsize); const blockers = [];
-  if (!gpu.name) blockers.push("cuda_unavailable");
-  if (gpu.utilizationPercent > 10) blockers.push("gpu_not_idle");
-  if (gpu.memoryFreeMiB < 4096) blockers.push("gpu_memory_insufficient");
-  if (processes.length) blockers.push("python_gpu_process_active");
-  if (diskFreeBytes < 4 * 1024 ** 3) blockers.push("disk_insufficient");
-  return { schemaVersion: "stage4-post-decode-full-condition-responsibility-resource-preflight-v1", passed: blockers.length === 0, blockers, cpuLogicalProcessors: os.cpus().length, memoryFreeBytes: os.freemem(), diskFreeBytes, gpu: { ...gpu, pythonComputeProcesses: processes }, recordedAtUtc: new Date().toISOString() };
+  return readStage4TrainingResources(ROOT, "stage4-post-decode-full-condition-responsibility-resource-preflight-v1")
 }
-function gpuSnapshot() {
-  const result = runSync("nvidia-smi", ["--query-gpu=name,utilization.gpu,memory.used,memory.free", "--format=csv,noheader,nounits"], 30_000, true);
-  const parts = result.stdout.trim().split(",").map((value) => value.trim());
-  return { name: parts[0] ?? null, utilizationPercent: Number(parts[1] ?? NaN), memoryUsedMiB: Number(parts[2] ?? NaN), memoryFreeMiB: Number(parts[3] ?? NaN) };
-}
+
+
 function buildTelemetry(rows) { return { schemaVersion: "stage4-post-decode-full-condition-responsibility-smoke-resource-telemetry-v1", status: "recording", rows, peakGpuMemoryMiB: Math.max(...rows.map((row) => row.memoryUsedMiB ?? 0)), recordedAtUtc: new Date().toISOString() }; }
 function runSync(command, args, timeout, allowFailure = false) { const result = spawnSync(command, args, { cwd: ROOT, env: pythonEnv(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout }); if (!allowFailure && (result.error || result.status !== 0)) throw result.error ?? new Error(`${command} exited ${result.status}: ${result.stderr}`); return result; }
 function pythonEnv() { return { ...process.env, PYTHONUTF8: "1", PYTHONPATH: `${resolveInside(ROOT, "ml/ai-painter/src")};${resolveInside(ROOT, "ml/ai-painter/scripts")}` }; }

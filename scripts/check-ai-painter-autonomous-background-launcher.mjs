@@ -24,6 +24,9 @@ try {
   for (const relative of [
     "scripts/run-ai-painter-autonomous-closed-loop-package.mjs",
     "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
+    "scripts/lib/ai-painter-autonomous-package-validation-v1.mjs",
+    "scripts/lib/ai-pet-world-storage.mjs",
+    "scripts/lib/runtime-working-directory.mjs",
     "scripts/lib/ai-painter-local-autonomy-governance-v3.mjs",
     "data/ai-painter/system-governance/ai-painter-autonomous-closed-loop-contract-v1.json",
     "data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json",

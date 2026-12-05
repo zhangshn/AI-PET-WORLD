@@ -1,8 +1,9 @@
+import {recordQualityExecutionFailure} from './lib/ai-painter-review-runner.mjs';
 // Existing closed-loop six-phase exports. No separate service or fixture CLI.
-import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';
+import assert from 'node:assert/strict';import crypto from 'node:crypto';
 import {advanceCurrentExecutionRegistry,readCurrentExecutionRegistry} from '../src/server/ai-painter-current-execution-registry.mjs';
 import {processIdentity} from "./lib/windows-process-identity.mjs";
-import {replaceHeartbeatFile} from "./lib/training-heartbeat-publication.mjs";
+import {writePhaseHeartbeat} from "./lib/training-heartbeat-publication.mjs";
 import {createPresentation,createActiveIdentity} from './lib/ai-painter-ecology-failure-capture-execution-registration-v1.mjs';
 import {runNative,cleanupForCurrentCall,hasLiveOwnedProof,withNativeOrdinaryBudget,withNativeReceiptBudget} from './lib/ai-painter-ecology-failure-capture-owned-native-v1.mjs';
 import {CAPABILITY,EXECUTION_PROFILE,inside,write,json,bind,loadContext,validateTerminal} from './lib/ai-painter-ecology-failure-capture-package-chain-v1.mjs';
@@ -41,9 +42,9 @@ export function createPhaseAdapters(dependencies={}){
   assert.equal(result.ok,true);return result;
  }
  function heartbeat(context,ready,identity){
-  context.heartbeat();const file=deps.inside(ready.root,ready.plan.outputRoot+'/heartbeat.json'),value=JSON.parse(fs.readFileSync(file,'utf8'));
-  for(const [key,v]of Object.entries(identity))assert.equal(value[key],v);
-  value.heartbeatAtUtc=new Date().toISOString();const staged=file+'.staged-'+crypto.randomUUID();fs.writeFileSync(staged,JSON.stringify(value),{flag:'wx'});replaceHeartbeatFile(staged,file);
+   context.heartbeat()
+   const target = deps.inside(ready.root, ready.plan.outputRoot + "/heartbeat.json")
+   writePhaseHeartbeat(target, identity)
  }
  async function preflight(context){
   const ready=deps.loadContext(context),{root,plan,packageBinding}=ready;
@@ -86,14 +87,9 @@ export function createPhaseAdapters(dependencies={}){
   }catch(error){
    let terminal=null,body=null;
    try{terminal=deps.bind(root,plan.outputRoot+'/worker-terminal.json');body=deps.json(root,terminal);deps.validateTerminal(body,packageBinding,plan);}catch{terminal=null;body=null;}
-   const persist=async()=>{
-    const failure=deps.write(root,plan.outputRoot+'/execution-failure.json',{status:'failed_closed',executionState:'failed_closed',phase,
-     runId:plan.runId,packageId:plan.packageId,capabilityVersion:CAPABILITY,executionPackage:packageBinding,workerTerminal:terminal,
-     optimizerStepsGenerator:body?.optimizerStepsGenerator??null,optimizerStepsDiscriminator:body?.optimizerStepsDiscriminator??null,
-     captureStatus:body?.captureStatus??'capture_incomplete',originalError:body?.originalError??null,error:String(error),automaticRetries:0,
-     cleanupConfirmed:deps.cleanupForCurrentCall(error,lastReceipt),formalStage4QualificationAllowed:false,runtimePublicationAllowed:false});
-    if(deps.cleanupForCurrentCall(error,lastReceipt))await advance(ready,{activeExecution:null,evidence:failure,state:'failed_closed',activity:'diagnostic_failed_closed',...(terminal?{latestTrainingTerminal:{runId:plan.runId,...terminal,status:body.status}}:{})});
-   };
+   const persist = () => recordQualityExecutionFailure(ready, {
+    capabilityVersion: CAPABILITY, phase, terminal, body, error, lastReceipt,
+   }, deps, advance);
    const receipt=Object.hasOwn(error,'ownedReceipt')?error.ownedReceipt:lastReceipt;
    try{if(receipt?.outputAccountingRoots)await deps.withNativeReceiptBudget(root,receipt,persist);else await persist();}catch(secondary){error.secondaryEvidenceError=String(secondary);}
    throw error;

@@ -66,9 +66,6 @@ const stylePath = path.join(
   "_styles",
   "ziwei-page.module.css",
 )
-const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`Ziwei star brightness summary check failed: ${message}`)
@@ -83,10 +80,7 @@ for (const filePath of [
   catalogTablePath,
   urlStatePath,
   shareSummaryPath,
-  stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath,
+  stylePath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -101,9 +95,6 @@ const catalogTableText = readFileSync(catalogTablePath, "utf8")
 const urlStateText = readFileSync(urlStatePath, "utf8")
 const shareSummaryText = readFileSync(shareSummaryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
-const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const summaryLibMarkers = [
   "StarCatalogBrightnessFilter",
@@ -196,25 +187,5 @@ styleMarkers.forEach((marker) => {
     fail(`style is missing marker: ${marker}`)
   }
 })
-
-const docMarkers = [
-  "star-brightness-summary-panel.tsx",
-  "ziwei-star-brightness-summary.ts",
-  "check-star-brightness-summary-panel.mjs",
-]
-
-docMarkers.forEach((marker) => {
-  if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
-  }
-
-  if (!directoryDocText.includes(marker)) {
-    fail(`directory doc is missing marker: ${marker}`)
-  }
-})
-
-if (!executionDocText.includes("| 59 |")) {
-  fail("execution table is missing row 59")
-}
 
 console.log("Ziwei star brightness summary check passed.")

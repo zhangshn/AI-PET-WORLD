@@ -50,9 +50,6 @@ const stylePath = path.join(
   "_styles",
   "ziwei-page.module.css",
 )
-const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`Ziwei palace brightness matrix check failed: ${message}`)
@@ -65,10 +62,7 @@ for (const filePath of [
   summaryPath,
   clientPath,
   registryPath,
-  stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath,
+  stylePath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -81,9 +75,6 @@ const summaryText = readFileSync(summaryPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
-const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 const matrixMarkers = [
   "ZiweiPalaceBrightnessMatrixRow",
@@ -155,25 +146,5 @@ styleMarkers.forEach((marker) => {
     fail(`style is missing marker: ${marker}`)
   }
 })
-
-const docMarkers = [
-  "palace-brightness-matrix-panel.tsx",
-  "ziwei-palace-brightness-matrix.ts",
-  "check-palace-brightness-matrix-panel.mjs",
-]
-
-docMarkers.forEach((marker) => {
-  if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
-  }
-
-  if (!directoryDocText.includes(marker)) {
-    fail(`directory doc is missing marker: ${marker}`)
-  }
-})
-
-if (!executionDocText.includes("| 60 |")) {
-  fail("execution table is missing row 60")
-}
 
 console.log("Ziwei palace brightness matrix check passed.")

@@ -48,7 +48,7 @@ test('controller takeover fixes new report identity while preserving the origina
  const next=input(f,ctx,{eventId:'new-controller-private-report',workReport:report({title:'接替总控私有报告'})})
  const result=await ctx.recordCodex(next,'codex-controller');assert.equal(result.recorded,true,JSON.stringify(result))
  const current=ctx.ledger.find(result.eventIds[0])
- assert.equal(current.sourceCategory,'codex');assert.deepEqual(current.reporter,{id:'codex-controller',name:'总控|文档、调度与验收2',threadId:'01a16ccd-a67b-7ae0-b614-a0415398ae0b'})
+ assert.equal(current.sourceCategory,'codex');assert.deepEqual(current.reporter,{id:'codex-controller',name:'总控|工程修复、文档与集成验收',threadId:'01a23cf4-a21d-78d1-a69a-c2c7b94c6fa8'})
  assert.equal(current.validationStatus,'unknown');assert.equal(current.acceptanceStatus,'unknown');assert.equal(current.attributedClaims.validationStatus,'passed')
  assert.equal((await ctx.recordCodex(next,'codex-controller')).replayed,true);assert.equal(rows(ctx).length,2)
  assert.deepEqual(ctx.ledger.find(legacy.eventId).reporter,previous)

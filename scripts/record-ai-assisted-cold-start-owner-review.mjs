@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { findOriginalImageRecord } from "./lib/original-image-record-path.mjs"
 import {
   appendAiPainterProgramEvent,
   projectPath as ledgerProjectPath,
@@ -10,6 +11,11 @@ import { refreshGameMapAutoVisualJudgeLearning } from "./lib/game-map-auto-visua
 
 const ROOT = process.cwd()
 const LIBRARY_ROOT = path.join(ROOT, "data", "world-samples", "original-image-library", "natural-home-v1")
+const options = new Set(["--record-id", "--category-id", "--decision", "--owner-command-ref", "--comment",
+  "--reason-codes", "--reason-codes-zh", "--affected-regions", "--next-training-target", "--review-mode"])
+for (let i = 2; i < process.argv.length; i += 2) {
+  assert(options.has(process.argv[i]) && i + 1 < process.argv.length, "unsupported manual review option")
+}
 const recordId = argumentValue("--record-id")
 const categoryId = argumentValue("--category-id") ?? "complete-maps"
 const decision = argumentValue("--decision")
@@ -19,39 +25,26 @@ const reasonCodes = csvArgument("--reason-codes")
 const reasonCodesZh = csvArgument("--reason-codes-zh")
 const affectedRegions = csvArgument("--affected-regions")
 const nextTrainingTarget = argumentValue("--next-training-target")
-const autonomousSequence = numericArgument("--autonomous-sequence")
 const reviewMode = argumentValue("--review-mode") ?? "manual_visual_review"
-const batchAuthorizationRef = argumentValue("--batch-authorization-ref")
 
 assert(recordId && /^[a-z0-9][a-z0-9_-]{1,95}$/.test(recordId), "--record-id is required")
 assert(["approved", "rejected"].includes(decision), "--decision must be approved or rejected")
 assert(ownerCommandRef, "--owner-command-ref is required")
-assert([
-  "manual_visual_review",
-  "owner_delegated_machine_hard_gate_batch",
-].includes(reviewMode), "--review-mode is invalid")
-if (reviewMode === "owner_delegated_machine_hard_gate_batch") {
-  assert(decision === "approved", "delegated machine hard-gate mode only records machine-pass approval")
-  assert(batchAuthorizationRef, "--batch-authorization-ref is required for delegated batch review")
-}
+assert(reviewMode === "manual_visual_review", "manual visual review is required")
 if (decision === "rejected") {
   assert(reasonCodes.length > 0, "--reason-codes is required for rejection")
   assert(reasonCodesZh.length === reasonCodes.length, "--reason-codes-zh must match --reason-codes")
   assert(affectedRegions.length > 0, "--affected-regions is required for rejection")
   assert(nextTrainingTarget, "--next-training-target is required for rejection")
 }
-if (autonomousSequence != null) {
-  assert(decision === "approved", "--autonomous-sequence is only valid for approval")
-  assert(Number.isInteger(autonomousSequence) && autonomousSequence > 0, "--autonomous-sequence must be a positive integer")
-  assertSequenceAvailable(autonomousSequence, recordId)
-}
-
-const recordPath = findRecordPath(categoryId, recordId)
+const recordPath = findOriginalImageRecord(LIBRARY_ROOT, categoryId, recordId)
 assert(fs.existsSync(recordPath), "AI cold-start original image record is missing")
 const record = readJson(recordPath)
 assert(record.categoryId === categoryId, "record category mismatch")
 assert(record.aiAssistedColdStart?.policyVersion === "owner-authorized-ai-assisted-cold-start-v1", "record is not in the authorized AI cold-start lane")
 assert(record.reviews?.machineReviewStatus === "machine_contract_passed_waiting_owner_visual_review", "owner approval requires a passed machine contract review")
+
+assert(record.reviews?.ownerReviewStatus === "pending_review", "original has no pending owner review")
 
 const timestamp = new Date().toISOString()
 const approved = decision === "approved"
@@ -61,11 +54,9 @@ const review = {
   recordId,
   reviewerRole: "project_owner",
   reviewMode,
-  manualVisualInspectionPerformed: reviewMode === "manual_visual_review",
-  decisionBasis: reviewMode === "manual_visual_review"
-    ? "explicit_per_image_owner_visual_review"
-    : "machine_hard_gate_passed_under_explicit_owner_batch_delegation",
-  batchAuthorizationRef: batchAuthorizationRef ?? null,
+  manualVisualInspectionPerformed: true,
+  decisionBasis: "explicit_per_image_owner_visual_review",
+  batchAuthorizationRef: null,
   decision: approved ? "owner_approved" : "owner_rejected",
   ownerCommandRef,
   comment,
@@ -87,11 +78,7 @@ const review = {
     requiresWalkableCollisionAndObjectIdentityLayers: true,
   },
   automaticStorage: true,
-  autonomousGenerationTrainingOriginal: autonomousSequence == null ? null : {
-    contractVersion: "autonomous-generation-training-original-v1",
-    sequenceNumber: autonomousSequence,
-    sequenceLabel: `自主生成训练原图第${String(autonomousSequence).padStart(3, "0")}张`,
-  },
+  autonomousGenerationTrainingOriginal: null,
 }
 const reviewPath = path.join(path.dirname(recordPath), "reviews", "owner-review.json")
 const reviewHistoryPath = path.join(path.dirname(recordPath), "reviews", "owner", `${review.reviewId}.json`)
@@ -100,9 +87,6 @@ writeJsonAtomic(reviewPath, review)
 
 const updatedRecord = {
   ...record,
-  title: approved && autonomousSequence != null
-    ? `自主生成训练原图第${String(autonomousSequence).padStart(3, "0")}张：${record.classification?.regionalLandscapeType ?? record.recordId}`
-    : record.title,
   status: approved ? "ai_assisted_cold_start_eligible" : "rejected",
   blockReasons: approved ? [] : ["owner_visual_review_rejected"],
   reviews: {
@@ -123,36 +107,6 @@ const updatedRecord = {
           && readJson(record.reviews.machineReviewPath).semanticConditionAudit?.passed === true,
       }
     : record.conditionBinding,
-  classification: approved && autonomousSequence != null
-    ? { ...record.classification, knowledgeRole: "autonomous_generation_complete_game_map_training_original" }
-    : record.classification,
-  autonomousGenerationTrainingOriginal: approved && autonomousSequence != null
-    ? {
-        contractVersion: "autonomous-generation-training-original-v1",
-        sequenceNumber: autonomousSequence,
-        sequenceLabel: `自主生成训练原图第${String(autonomousSequence).padStart(3, "0")}张`,
-        ownerReviewDecision: "owner_approved",
-        ownerCommandRef,
-        ownerReviewPath: projectPath(reviewPath),
-      }
-    : !approved && record.autonomousGenerationTrainingOriginal
-      ? {
-          ...record.autonomousGenerationTrainingOriginal,
-          ownerReviewDecision: "owner_rejected",
-          ownerCommandRef,
-          ownerReviewPath: projectPath(reviewPath),
-        }
-      : record.autonomousGenerationTrainingOriginal,
-  v7CapacityContribution: !approved && record.v7CapacityContribution?.status === "registered"
-    ? {
-        ...record.v7CapacityContribution,
-        status: "withdrawn_owner_rejected",
-        withdrawnAtUtc: timestamp,
-        withdrawnAtAsiaShanghai: formatShanghai(timestamp),
-        withdrawalOwnerCommandRef: ownerCommandRef,
-        withdrawalReasonCodes: reasonCodes,
-      }
-    : record.v7CapacityContribution,
   copiedArtifacts: {
     ...record.copiedArtifacts,
     reviews: [
@@ -323,33 +277,7 @@ function updateConditionalGenerationRequest({ record, review, reviewPath, approv
 }
 
 function argumentValue(name) { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : null }
-function numericArgument(name) { const value = argumentValue(name); return value == null ? null : Number(value) }
-function assertSequenceAvailable(sequenceNumber, currentRecordId) {
-  const index = readJson(path.join(LIBRARY_ROOT, "index.json"))
-  const conflict = index.records.find((item) =>
-    item.recordId !== currentRecordId
-    && item.autonomousGenerationTrainingOriginal?.sequenceNumber === sequenceNumber,
-  )
-  assert(!conflict, `autonomous generation training sequence already used by ${conflict?.recordId}`)
-}
 function csvArgument(name) { return (argumentValue(name) ?? "").split(",").map((value) => value.trim()).filter(Boolean) }
-function findRecordPath(targetCategoryId, targetRecordId) {
-  if (targetCategoryId === "complete-maps") return path.join(LIBRARY_ROOT, targetCategoryId, targetRecordId, "record.json")
-  const categoryRoot = path.join(LIBRARY_ROOT, targetCategoryId)
-  assert(fs.existsSync(categoryRoot), `original image category directory is missing: ${targetCategoryId}`)
-  const matches = []
-  collectRecordMatches(categoryRoot, targetRecordId, matches)
-  assert(matches.length === 1, `expected one record for ${targetCategoryId}/${targetRecordId}, found ${matches.length}`)
-  return matches[0]
-}
-function collectRecordMatches(directory, targetRecordId, matches) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-    const child = path.join(directory, entry.name)
-    if (entry.name === targetRecordId && fs.existsSync(path.join(child, "record.json"))) matches.push(path.join(child, "record.json"))
-    else collectRecordMatches(child, targetRecordId, matches)
-  }
-}
 function readJson(value) { return JSON.parse(fs.readFileSync(value, "utf8")) }
 function writeJsonAtomic(value, body) { fs.mkdirSync(path.dirname(value), { recursive: true }); const temp = `${value}.${process.pid}.tmp`; fs.writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`); fs.renameSync(temp, value) }
 function appendJsonLine(value, body) { fs.mkdirSync(path.dirname(value), { recursive: true }); fs.appendFileSync(value, `${JSON.stringify(body)}\n`) }

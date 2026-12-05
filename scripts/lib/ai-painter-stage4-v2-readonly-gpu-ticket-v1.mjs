@@ -11,6 +11,7 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { publishFileAtomic } from "./atomic-file-publication.mjs";
 
 import {
   canonicalJson,
@@ -109,15 +110,7 @@ export function readBoundProjectFile(projectRoot, logicalPath, expectedSha256 = 
 }
 
 export function writeExclusiveJson(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const descriptor = fs.openSync(filePath, "wx");
-  try {
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-  fsyncDirectoryBestEffort(path.dirname(filePath));
+  publishFileAtomic(filePath, jsonBytes(value), { exclusive: true });
 }
 
 export function ensureStage4V2MachineTicketIssuer({
@@ -455,8 +448,7 @@ export function validateStage4V2PreReleaseQualificationTicket({
   assert.equal(sha256Of(ticketBody), ticketSha256, "ticket payload SHA-256 mismatch");
   assert.equal(typeof machineSignature, "string", "ticket machine signature is required");
   assert.ok(machineSignature.length > 0, "ticket machine signature is empty");
-  const issuerBinding = bindProjectFile(projectRoot, ticket.issuerRecord.path, ticket.issuerRecord.sha256);
-  const issuer = readJsonObject(resolveProjectPath(projectRoot, issuerBinding.path, { mustExist: true, kind: "file" }));
+  const { value: issuer, binding: issuerBinding } = readJsonFromBinding(projectRoot, ticket.issuerRecord, "ticket issuer");
   validateIssuerRecord({ projectRoot, issuer });
   assert.equal(issuer.issuerIdentity, ticket.issuerIdentity, "ticket issuer identity mismatch");
   assert.equal(issuer.issuerKeyId, ticket.issuerKeyId, "ticket issuer key mismatch");
@@ -708,7 +700,7 @@ export function consumeStage4V2QualificationTicket({
   } catch (error) { errors.unshift(error); }
   finally { finishQualificationLedger(db, errors); }
   invokeTestHook(_testHooks, "afterConsumptionPrepareCommit", { ticketId: ticket.ticketId, consumptionPath });
-  ensureImmutableJson(consumptionAbsolute, consumption, consumptionSha256);
+  ensureImmutableTicketJson(consumptionAbsolute, consumption, consumptionSha256);
   invokeTestHook(_testHooks, "afterConsumptionEvidencePersisted", { ticketId: ticket.ticketId, consumptionPath });
   finalizePreparedConsumption({
     projectRoot,
@@ -767,7 +759,7 @@ export function recoverStage4V2QualificationTicketConsumption({
     assert.equal(fs.existsSync(outputAbsolute), false,
       "unfinished ticket consumption cannot be recovered after qualification output creation");
   }
-  ensureImmutableJson(consumptionAbsolute, consumption, prepared.consumption_sha256);
+  ensureImmutableTicketJson(consumptionAbsolute, consumption, prepared.consumption_sha256);
   finalizePreparedConsumption({
     projectRoot,
     ticket,
@@ -876,7 +868,7 @@ export function closeStage4V2UnconsumedQualificationTicket({
     }
   } catch (error) { errors.unshift(error); }
   finally { finishQualificationLedger(db, errors); }
-  ensureImmutableJson(resolveProjectPath(projectRoot, closurePath), closure, closureSha256);
+  ensureImmutableTicketJson(resolveProjectPath(projectRoot, closurePath), closure, closureSha256);
   return Object.freeze({
     closure: Object.freeze(closure),
     closureBinding: bindProjectFile(projectRoot, closurePath, closureSha256),
@@ -891,6 +883,12 @@ export function readJsonObject(filePath) {
 export function readBoundProjectJson(projectRoot, logicalPath, expectedSha256) {
   const { bytes, binding } = readBoundProjectFile(projectRoot, logicalPath, expectedSha256);
   return { value: parseJsonObject(bytes.toString("utf8"), logicalPath), binding };
+}
+
+export function readJsonFromBinding(projectRoot, binding, role = "JSON evidence") {
+  assert.ok(typeof binding?.path === "string", `${role} path is missing`);
+  requireSha256(binding.sha256, `${role} SHA-256`);
+  return readBoundProjectJson(projectRoot, binding.path, binding.sha256);
 }
 
 function parseJsonObject(text, filePath) {
@@ -1173,7 +1171,7 @@ function jsonBytes(value) {
   return Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-function ensureImmutableJson(filePath, value, expectedSha256) {
+export function ensureImmutableTicketJson(filePath, value, expectedSha256) {
   requireSha256(expectedSha256, "immutable JSON expected SHA-256");
   const bytes = jsonBytes(value);
   assert.equal(sha256Of(bytes), expectedSha256, "immutable JSON payload SHA-256 mismatch");
@@ -1182,8 +1180,13 @@ function ensureImmutableJson(filePath, value, expectedSha256) {
     assert.equal(sha256File(filePath), expectedSha256, "immutable JSON evidence conflicts with prepared bytes");
     return;
   }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  writeExclusiveBytes(filePath, bytes, 0o644);
+  try {
+    publishFileAtomic(filePath, bytes, { exclusive: true, mode: 0o644 });
+  } catch (error) {
+    if (error.code !== "EEXIST" || error.syscall !== "link") throw error;
+    // Another recovery may have published the same prepared receipt.
+  }
+  assert.equal(fs.statSync(filePath).isFile(), true, "immutable JSON path is not a file");
   assert.equal(sha256File(filePath), expectedSha256, "immutable JSON evidence read-back mismatch");
 }
 

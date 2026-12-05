@@ -1,3 +1,4 @@
+import {collectEcologyProgramBindings, prepareEcologyQualityPlan} from './ecology-quality-plan-builders.mjs';
 // Own diagnostic plan/package adapter; neutral IO shares the existing budget.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 
@@ -9,6 +10,9 @@ export {CAPABILITY,MODEL_CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,SPECIFICATION,
 export const ADAPTER='scripts/run-ai-painter-ecology-decode1-quality-v1.mjs';
 export const sha=io.sha,withOutputBudget=io.withOutputBudget,directoryBytes=io.directoryBytes;
 export const ROLES={
+ evidenceReader:'ml/ai-painter/scripts/ecology_evidence_io.py',
+ qualityReviewPhases:'scripts/lib/ai-painter-review-runner.mjs',
+ ecologyQualityPlanBuilder:'scripts/lib/ecology-quality-plan-builders.mjs',
  cpuNegativeInputInspector:'scripts/lib/cpu-negative-input-inspector.mjs',
 adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-ecology-decode1-quality-package-chain-v1.mjs',
  frozenProjectManifest:'.runtime/ai-painter/ecology-quality-v1-repair/t-qv12-r1/ns003-original-package.json',
@@ -29,6 +33,7 @@ adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-ecology-decode1-quality-pac
  loop:'ml/ai-painter/scripts/painter_stage4_ecology_decode1_weight_quality_lifecycle_v1.py',
  loopTests:'ml/ai-painter/tests/test_ecology_decode1_weight_quality_lifecycle_cpu.py',
  trainingProfile:'ml/ai-painter/scripts/painter_stage4_ecology_decode1_weight_training_profile_v1.py',
+ checkpointMetadataSource:'ml/ai-painter/src/ai_painter/complete_world/checkpoint_metadata.py',
  managedCheckpoint:'ml/ai-painter/src/ai_painter/complete_world/ecology_decode1_weight_checkpoint_v1.py',
  ranking:'ml/ai-painter/scripts/ecology_quality_ranking_v1.py',
  checkpointTests:'ml/ai-painter/tests/test_ecology_decode1_weight_checkpoint_cpu.py',
@@ -85,40 +90,21 @@ export function historicalSourceBinding(role,sourceBinding){
  assert.deepEqual(sourceBinding,{path:ROLES.currentExecutionRegistry,sha256:ORIGINAL_REGISTRY.sha256},'exact historical registry source required');
  return ORIGINAL_REGISTRY;
 }
-export function verifyHistoricalProgramBindings(frozen,programs,currentManifest){
- assert.equal(Object.keys(frozen).length,179,'exact historical source count required');
- for(const [role,b]of Object.entries(frozen))assert.deepEqual(programs['frozen-'+role],
-  role==='source-137'?currentManifest:historicalSourceBinding(role,b),'old role omitted/changed');
- return true;
+export function verifyHistoricalProgramBindings(frozen, programs, currentManifest) {
+  return io.verifyLegacy179ProgramBindings(frozen, programs, currentManifest, historicalSourceBinding);
 }
 export function historicalNativeTestBinding(role,binding){
  if(!['source-151','nativeTests'].includes(role))return binding;
  assert.deepEqual(binding,{path:ROLES.currentLegacyNativeTests,sha256:ORIGINAL_NATIVE_TESTS.sha256},'exact historical native test role required');
  return ORIGINAL_NATIVE_TESTS;
 }
-export function verifyNativeTestRename(original,current){
- const baseline=Buffer.from(original).toString('utf8').replaceAll('\r\n','\n'),updated=Buffer.from(current).toString('utf8').replaceAll('\r\n','\n');
- assert.equal((baseline.match(/\bmodule\b/gu)??[]).length,4,'exact four legacy test identifiers required');
- assert.equal(updated,baseline.replace(/\bmodule\b/gu,'nativeModule'),'native test change beyond identifier rename');return true;
-}
+export const verifyNativeTestRename = io.verifyLegacyNativeTestRename;
+const programSources = {
+ roles: ROLES, deploymentRoles: LOCAL_DEPLOYMENT_DEPENDENCY_ROLES, originalNativeTests: ORIGINAL_NATIVE_TESTS,
+ read, bind, currentProjectManifestBinding, historicalSourceBinding, verifyNativeTestRename,
+};
 export function finalProgramBindings(root){
- const frozen=json(root,FROZEN_PLAN).programBindings;assert.equal(Object.keys(frozen).length,179);
- const manifest=currentProjectManifestBinding(root,frozen);
- const programs=Object.fromEntries(Object.entries(frozen).map(([role,b])=>{if(role==='source-137')return ['frozen-'+role,manifest];const historical=historicalSourceBinding(role,b);read(root,historical);return ['frozen-'+role,historical]}));
- verifyNativeTestRename(read(root,ORIGINAL_NATIVE_TESTS),read(root,bind(root,ROLES.currentLegacyNativeTests)));
- for(const [role,p]of Object.entries(ROLES))programs[role]=bind(root,p);
- // Additional direct neutral imports are explicitly bound, even if not in old closure.
- for(const p of ['scripts/lib/ai-pet-world-storage.mjs','scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs',
-  'scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','src/server/ai-painter-current-execution-registry.mjs'])
-  programs['neutral-'+path.basename(p).replaceAll('.','-')]=bind(root,p);
- for(const [role,p]of Object.entries(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES))programs[role]=bind(root,p);
- assert.deepEqual(programs.frozenProjectManifest,{path:ROLES.frozenProjectManifest,sha256:frozen['source-137'].sha256},'original manifest changed during collection');
- assert.ok(Object.keys(programs).length<=256);
- let bytes=0;const seen=new Map();
- for(const b of Object.values(programs)){const raw=read(root,b);assert.ok(raw.length<=1048576,'source file ceiling');
-  if(seen.has(b.path))assert.equal(seen.get(b.path),b.sha256);else{seen.set(b.path,b.sha256);bytes+=raw.length;}
-  assert.ok(bytes<=16777216,'unique source closure ceiling');}
- return programs;
+ return collectEcologyProgramBindings(root, json(root, FROZEN_PLAN).programBindings, programSources);
 }
 export function verifyProjectManifestTransition(original,current){
  const alias='control:ai-painter-ecology-decode1-quality',command='node scripts/run-ai-painter-ecology-decode1-quality-v1.mjs';
@@ -126,18 +112,13 @@ export function verifyProjectManifestTransition(original,current){
  assert.equal(current.scripts?.[alias],command,'exact single new control alias required');
  const remaining=structuredClone(current);delete remaining.scripts[alias];assert.deepEqual(remaining,original,'other manifest change refused');return true;
 }
-function currentProjectManifestBinding(root,frozen){
- const original=frozen['source-137'];assert.equal(original?.path,'package.json','exact historical source137 manifest required');
- const historical={path:ROLES.frozenProjectManifest,sha256:original.sha256},baseline=json(root,historical),current=bind(root,'package.json');
- verifyProjectManifestTransition(baseline,json(root,current));return current;
+function currentProjectManifestBinding(root, frozen) {
+  return io.bindLegacy179ProjectManifest(root, frozen, {
+    historicalPath: ROLES.frozenProjectManifest, json, bind, verifyTransition: verifyProjectManifestTransition,
+  });
 }
-export function verifyLocalDeploymentDependencyClosure(root,programs){
- assert.ok(programs&&typeof programs==='object'&&!Array.isArray(programs),'deployment source closure required');
- for(const [role,p]of Object.entries(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES)){
-  assert.equal(programs[role]?.path,p,'deployment source role omitted/retargeted: '+role);
-  read(root,programs[role]);
- }
- return {dependenciesVerified:Object.keys(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES).length};
+export function verifyLocalDeploymentDependencyClosure(root, programs) {
+  return io.verifyDeploymentSourceRoles(root, programs, LOCAL_DEPLOYMENT_DEPENDENCY_ROLES, read);
 }
 export function validatePlan(root,plan){
  assert.deepEqual(plan.configuration,deriveConfiguration(json(root,CANDIDATE)));
@@ -231,13 +212,11 @@ export function prepareCpuRequest({root,runId,packageId,preparationRequestBindin
   formalSpecification:SPECIFICATION,sourceCandidate:CANDIDATE,runtimeIdentity:runtime});
 }
 
-export function preparePlan({root,requestBinding,finalCpuAcceptance}){
- const request=json(root,requestBinding),outputRoot=request.outputRoot.replace(/\/cpu-entry$/u,'');
- const acceptance=json(root,finalCpuAcceptance),raw=json(root,acceptance.report);
- const plan={...Object.fromEntries(['runId','packageId','configuration','programBindings','datasetManifest','trainSplit','validationSplit','formalSpecification','sourceCandidate','runtimeIdentity'].map(k=>[k,request[k]])),modelBinding:raw.modelBinding,dataClosure:raw.dataClosure,
-  schema:PLAN_SCHEMA,executionProfile:EXECUTION_PROFILE,executionMode:'bounded-quality-training',capabilityVersion:CAPABILITY,
-  outputRoot,finalCpuAcceptance,historicalCheckpointMayInitialize:false,trainingRestartAllowed:false};
- validatePlan(root,plan);verifyFinalAcceptance(root,plan);return write(root,outputRoot+'/quality-plan.json',plan);
+export function preparePlan(options){
+ return prepareEcologyQualityPlan(options, {
+  schema: PLAN_SCHEMA, executionProfile: EXECUTION_PROFILE, capabilityVersion: CAPABILITY,
+  json, validatePlan, verifyFinalAcceptance, write,
+ });
 }
 export function makeInternalCandidate(root,planBinding){
  const plan=validatePlan(root,json(root,planBinding));verifyFinalAcceptance(root,plan);

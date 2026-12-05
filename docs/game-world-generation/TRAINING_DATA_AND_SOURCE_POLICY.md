@@ -1,14 +1,14 @@
 # 训练数据与来源正式规则
 
-更新时间：2026-11-04 06:55:27 +08:00
+更新时间：2026-12-05 06:03:24 +08:00
 
 状态：active-long-term-data-and-provenance-contract
 
-文档版本：`AI-PAINTER-DATA-PROVENANCE-1.12`
+文档版本：`AI-PAINTER-DATA-PROVENANCE-1.14`
 
-生效日期：`2026-11-04`
+生效日期：`2026-12-05`
 
-替代版本：`AI-PAINTER-DATA-PROVENANCE-1.11`
+替代版本：`AI-PAINTER-DATA-PROVENANCE-1.13`
 
 文档状态：`active_normative_target`
 
@@ -177,13 +177,13 @@ blocked_source
 
 ### 6.1 纠错来源的版本兼容接收
 
-现有`intake:original-image`入口接受显式`original-image-intake-request-v2`；原v1请求仅保留兼容行为，不把历史授权字符串或Owner审核字段迁移为新来源资格。v2复用原图库、不可变原图记录及同一索引，不另建来源库或后台。它只接收同一train样本的纠错候选，绑定本规格、父数据包、完整父样本身份、原记录、原WorldFacts、任务、条件、引导图、生成要求、原始输出及归一化证据；实际字节和派生像素必须由程序重算。验证图、challenge与regression内容不得成为该生成请求的输入，历史失败RGB不得冒充权威引导图。
+现有`intake:original-image`入口接受显式`original-image-intake-request-v2`；常规作者来源仍可按v1接收。已有AI冷启动v1原图及其历史审核可按原版本读取；新增AI纠错原图只通过v2核验来源。旧授权字符串不能再发起生成或入库。v2复用原图库、不可变原图记录及同一索引，不另建来源库或后台。它只接收同一train样本的纠错候选，绑定本规格、父数据包、完整父样本身份、原记录、原WorldFacts、任务、条件、引导图、生成要求、原始输出及归一化证据；实际字节和派生像素必须由程序重算。验证图、challenge与regression内容不得成为该生成请求的输入，历史失败RGB不得冒充权威引导图。
 
 接收结果仍使用`original-image-record-v1`，新增的`sourceCorrection`只记录可追溯派生关系与接收证据。状态保持`ai_assisted_cold_start_intake`，机器及权属审核未完成，`aiAssistedColdStartEligible`与`independentTrainingEligible`均为false；不创建Owner等待状态，不根据调用方的资格布尔值、外部目视意见或局部颜色响应签发`machine_qualified_positive`。失败保留新候选和已写证据，禁止覆盖旧原图、旧审核或活动数据版本。
 
 当前单世界先行MVP中，同一train纠错候选不再以新增的逐对象RGB语义识别、额外对象检查或来源许可文件及其适用裁决作为来源准入前置条件；其缺失不再产生审核阻断。不设置单图“内部允许”或人工审批替代层。保留来源声明及派生记录、实际文件与像素身份、WorldFacts／23通道绑定、既有风格与条件响应／画幅检查、数据内部去重、用途隔离和数据发布门；不得把未执行的对象识别或许可审核记录为通过。该限定不改变已知禁止来源的限制、实际使用权利、安全保护或训练后模型质量审核，也不直接发布新数据或开训。
 
-既有v2接收格式和1.8谱系标记标识原接收身份。重放历史接收时，核验原请求绑定的版本、字节摘要、来源索引及当时的审核输出。可核对[1.7原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.7-e1555cd1.txt)、[1.8原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.8-b620c6ef.txt)、[1.9原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.9-c75029b6.txt)、[1.10原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.10-66c537ce.txt)与[1.11原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.11-2d2d3b64.txt)。历史接收和审核记录保留原版本及原结论。
+既有v2接收格式和1.8谱系标记标识原接收身份。重放历史接收时，核验原请求绑定的版本、字节摘要、来源索引及当时的审核输出。可核对[1.7原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.7-e1555cd1.txt)、[1.8原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.8-b620c6ef.txt)、[1.9原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.9-c75029b6.txt)、[1.10原文](../../data/ai-painter/system-governance/document-baselines/ai-painter-data-policy-1.10-66c537ce.txt)与项目外冷归档中的1.11原文。历史接收和审核记录保留原版本及原结论。
 
 以已经发布过单条纠错的64份数据包继续纠正另一条train样本时，接收请求绑定本版正式文件的实际摘要。顶层沿用`original-image-intake-request-v2`，纠错证据使用`source-correction-intake-evidence-request-v2`。本分支的生成只读这一条train样本的权威引导图。接收程序先复现受信父发布的来源、审核、全部成员与用途身份，再核验本次样本的世界事实、条件、引导图、生成请求、原始RGB与归一化结果。机器审核使用现行审核存储规格第5.1节。接收和审核分别保存本次程序、规则和输入身份。
 

@@ -3,9 +3,9 @@ import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import ts from "typescript"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
+import { collectFailureDiagnostics, createSupervisorCommand, createSupervisorPreflight,
+  createSupervisorTransition } from "./lib/mvp256-bounded-supervisor.mjs"
+import { collectLocalJavascriptSources, collectSupervisorProgramBindings } from "./lib/mvp256-supervisor-program-bindings.mjs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { advanceCurrentExecutionRegistry, readCurrentExecutionRegistry } from
@@ -14,9 +14,8 @@ import { bind, boundJson, inside, processIdentity, readBound, writeExclusive } f
   "./run-ai-painter-mvp256-dry-v24-training.mjs"
 import { BUDGET, CAPABILITY, PLAN, validateActivationChain,
   validateBasePackage, addDependencyBindings, validateProgramBindings } from "./lib/ai-painter-mvp256-dry-v27-package-chain-v1.mjs"
-import { replaceHeartbeatFile } from "./lib/training-heartbeat-publication.mjs"
+import { writeOwnedHeartbeat, heartbeatFailureEvidence } from "./lib/training-heartbeat-publication.mjs"
 
-const execFileAsync = promisify(execFile)
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const POLICY_PATH = "data/ai-painter/system-governance/stage4-mvp256-dry-v27-shared-hidden-execution-policy-v3.json"
 export const PROPOSAL_PATH = null
@@ -175,51 +174,14 @@ export function readNumericCpuProof(root, binding) {
   return report
 }
 
-// Reachable literal local JS imports only. External package imports stay external.
-// Dynamic computed imports are not represented as an exhaustive static proof.
 export function javascriptDependencyClosure(root, seeds) {
-  const pending = [...seeds], seen = new Set()
-  while (pending.length) {
-    const logical = pending.pop()
-    if (seen.has(logical)) continue
-    const source = fs.readFileSync(inside(root, logical), "utf8")
-    seen.add(logical)
-    const parsed = ts.createSourceFile(logical, source, ts.ScriptTarget.Latest, true)
-    assert.equal(parsed.parseDiagnostics.length, 0, "invalid source: " + logical)
-    const specifiers = []
-    function visit(node) {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-        && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier))
-        specifiers.push(node.moduleSpecifier.text)
-      if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-        || (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-        && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]))
-        specifiers.push(node.arguments[0].text)
-      ts.forEachChild(node, visit)
-    }
-    visit(parsed)
-    for (const specifier of specifiers) {
-      if (!specifier.startsWith(".")) continue
-      const next = path.posix.normalize(path.posix.join(path.posix.dirname(logical), specifier))
-      const candidates = [next, next + ".mjs", next + ".js", next + ".ts", next + "/index.mjs"]
-      const child = candidates.find(candidate => fs.existsSync(inside(root, candidate))
-        && fs.statSync(inside(root, candidate)).isFile())
-      assert.ok(child, "unresolved local import: " + logical + " -> " + specifier)
-      pending.push(child)
-    }
-  }
-  return [...seen].sort()
+  return collectLocalJavascriptSources(root, seeds, inside)
 }
 
 export async function collectProgramBindings(root, command = productionCommand) {
-  const pythonSeeds = Object.values(PROGRAMS).filter(value => value.endsWith(".py"))
-  const script = "import json,sys; import check_stage4_mvp256_dry_v27_v3_cpu as c; print(json.dumps(c.local_dependency_closure(json.loads(sys.argv[1]))))"
-  const result = await command({ file: inside(root, PYTHON),
-    args: ["-B", "-c", script, JSON.stringify(pythonSeeds)], root, timeout: 120000 })
-  const python = JSON.parse(result.stdout)
-  const javascript = javascriptDependencyClosure(root, Object.values(PROGRAMS).filter(value => value.endsWith(".mjs")))
-  const direct = Object.fromEntries(Object.entries(PROGRAMS).map(([role, logical]) => [role, bind(root, logical)]))
-  return addDependencyBindings(direct, [...python, ...javascript], logical => bind(root, logical))
+  return collectSupervisorProgramBindings({
+    root, programs: PROGRAMS, pythonPath: PYTHON, command, inside, bind, addDependencyBindings,
+  })
 }
 
 export function validateProgramSources(root, bindings) {
@@ -536,46 +498,13 @@ const productionRegistry = {
   read: root => readCurrentExecutionRegistry(root),
   advance: options => advanceCurrentExecutionRegistry(options),
 }
-const productionCommand = async ({ file, args, root, timeout, signal }) =>
-  execFileAsync(file, args, { cwd: root, windowsHide: true, timeout, signal,
-    maxBuffer: 16 * 1024 * 1024, encoding: "utf8",
-    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1",
-      PYTHONDONTWRITEBYTECODE: "1", OMP_NUM_THREADS: "2", MKL_NUM_THREADS: "2",
-      PYTHONPATH: [path.join(root, "ml/ai-painter/src"), path.join(root, "ml/ai-painter/scripts")].join(path.delimiter) } })
+const productionCommand = createSupervisorCommand(16 * 1024 * 1024)
 
-export async function preflight({ projectRoot = ROOT, registry = productionRegistry,
-  command = productionCommand } = {}) {
-  const root = fs.realpathSync(projectRoot)
-
-
-  const policyBinding = bind(root, POLICY_PATH)
-  const policy = boundJson(root, policyBinding)
-  const proposal = null
-  const parent = boundJson(root, policy.predecessorCandidate)
-  validatePolicy({ root, policy, policyBinding, parent, proposal })
-  const programBindings = await collectProgramBindings(root, command)
-  assert.deepEqual(programBindings, policy.programBindings)
-  const current = await registry.read(root)
-  assert.equal(current.ok, true, current.errorCode ?? "current registry invalid")
-  assert.equal(current.registry.activeExecution, null,
-    "another managed execution is active")
-  assert.equal(current.registry.activeExecution, null)
-
-  const worker = JSON.parse((await command({ file: inside(root, PYTHON),
-    args: ["-B", inside(root, WORKER), "--cpu-preflight"], root,
-    timeout: 120_000 })).stdout)
-  const qualifier = JSON.parse((await command({ file: inside(root, PYTHON),
-    args: ["-B", inside(root, GPU_QUALIFIER)], root,
-    timeout: 120_000 })).stdout)
-  assert.equal(worker.status, "cpu_preflight_passed_training_not_started")
-  assert.equal(worker.capabilityVersion, CAPABILITY)
-  assert.equal(worker.gpuInitialized, false)
-  assert.equal(worker.trainingStarted, false)
-  assert.equal(qualifier.status, "cpu_preflight_only_gpu_not_initialized")
-  return { root, policy, policyBinding, proposal, parent, programBindings,
-    registryRevision: current.registry.registryRevision,
-    registrySha256: current.registrySha256 }
-}
+export const preflight = createSupervisorPreflight({
+  defaultRoot: ROOT, defaultRegistry: productionRegistry, defaultCommand: productionCommand,
+  capabilityVersion: CAPABILITY, policyPath: POLICY_PATH, pythonPath: PYTHON,
+  workerPath: WORKER, qualifierPath: GPU_QUALIFIER, validatePolicy, collectProgramBindings,
+})
 
 function identityFor(ready) {
   const digest = sha(Buffer.from(JSON.stringify({ capabilityVersion: CAPABILITY,
@@ -587,67 +516,17 @@ function identityFor(ready) {
     packageId: `mvp256-dry-v27-v3-package-${digest.slice(0, 40)}` }
 }
 
-async function advance(registry, root, { runId, packageId, outputRoot,
-  evidence, programBindings, activeExecution, activity, state,
-  latestTrainingTerminal = null }) {
-  const current = await registry.read(root)
-  assert.equal(current.ok, true, current.errorCode ?? "current registry invalid")
-  if (activeExecution) assert.equal(current.registry.activeExecution, null)
-  else if (current.registry.activeExecution)
-    assert.equal(current.registry.activeExecution.runId, runId)
-  const capsule = writeExclusive(root,
-    `${outputRoot}/${activeExecution ? "begin" : state === "completed"
-      ? "training-complete" : "training-failed"}-capsule.json`, {
-      schemaVersion: "ai-painter-local-task-capsule-v1", taskId: runId,
-      integrity: { status: "verified" },
-      evidence: [{ ...evidence, kind: "mvp256_dry_v27_bounded_training",
-        sha256Verified: true }],
-    })
-  const result = await registry.advance({ projectRoot: root,
-    capabilityVersion: CAPABILITY, packageId, taskId: runId,
-    taskKind: "mvp256_dry_v27_bounded_training",
-    taskGoal: "One bounded V27 256x192 dry-world train/validation comparison.",
-    priority: 5, queueStatus: activeExecution ? "running" : state,
-    nextMachineAction: null, queuedAtUtc: now(), runId,
-    lifecycleStage: "dry_single_world_256x192",
-    executionState: state, activity, taskCapsulePath: capsule.path,
-    terminalEvidencePath: evidence.path, activeExecution,
-    ...(latestTrainingTerminal ? { latestTrainingTerminal } : {}),
-    expectedPreviousRegistryRevision: current.registry.registryRevision,
-    expectedPreviousRegistrySha256: current.registrySha256,
-  })
-  assert.equal(result.ok, true, "V27 current registry advance failed")
-  return result
-}
+const advance = createSupervisorTransition({
+  capabilityVersion: CAPABILITY, taskKind: "mvp256_dry_v27_bounded_training",
+  taskGoal: "One bounded V27 256x192 dry-world train/validation comparison.",
+  failureMessage: "V27 current registry advance failed",
+})
 
 export function updateHeartbeat(root, outputRoot, identity, publicationOptions) {
-  const target = inside(root, `${outputRoot}/heartbeat.json`)
-  const heartbeat = JSON.parse(fs.readFileSync(target, "utf8"))
-  assert.equal(heartbeat.runId, identity.runId)
-  assert.equal(heartbeat.processId, identity.processId)
-  heartbeat.heartbeatAtUtc = now()
-  const temporary = `${target}.staged-${process.pid}-${crypto.randomBytes(6).toString("hex")}`
-  const descriptor = fs.openSync(temporary, "wx")
-  try { fs.writeFileSync(descriptor, `${JSON.stringify(heartbeat, null, 2)}\n`)
-    fs.fsyncSync(descriptor) }
-  finally { fs.closeSync(descriptor) }
-  return replaceHeartbeatFile(temporary, target, publicationOptions)
+  return writeOwnedHeartbeat(inside(root, `${outputRoot}/heartbeat.json`), identity, publicationOptions)
 }
 
-export function heartbeatFailureEvidence(reason) {
-  if (!reason) return null
-  return {
-    name: reason.name ?? null,
-    message: String(reason.message ?? reason),
-    stack: String(reason.stack ?? reason),
-    code: reason.code ?? null,
-    errno: reason.errno ?? null,
-    syscall: reason.syscall ?? null,
-    path: reason.path ?? null,
-    dest: reason.dest ?? null,
-    heartbeatPublication: reason.heartbeatPublication ?? null,
-  }
-}
+export { heartbeatFailureEvidence }
 
 export async function runReviewPipeline({ root, terminalBinding, command,
   registry = productionRegistry, programBindings, outputRoot, runId, packageId }) {
@@ -738,6 +617,7 @@ export async function run({ projectRoot = ROOT, execute = false,
   let baseBinding = null
   let heartbeatTimer = null
   let activeRegistered = false
+  let workerCommandStarted = false
   const abort = new AbortController()
   try {
     base = buildBasePackage({ policy: ready.policy, parent: ready.parent,
@@ -831,6 +711,7 @@ export async function run({ projectRoot = ROOT, execute = false,
       trainingStarted: false, recordedAtUtc: now(),
     })
     readBound(root, activation)
+    workerCommandStarted = true
     await command({ file: inside(root, PYTHON),
       args: ["-B", inside(root, WORKER), "--run",
         "--training-ticket", ticketBinding.path,
@@ -873,33 +754,28 @@ export async function run({ projectRoot = ROOT, execute = false,
   } catch (error) {
     if (heartbeatTimer) intervalClear(heartbeatTimer)
     heartbeatTimer = null
-    const available = {}
-    for (const [key, logical] of [
-      ["workerTerminal", `${outputRoot}/phase-terminal.json`],
-      ["progress", `${outputRoot}/progress.json`],
-      ["gpuFailure", `${outputRoot}/zero-update-gpu-qualification-failure.json`],
-    ]) {
-      try { if (fs.existsSync(inside(root, logical))) available[key] = bind(root, logical) }
-      catch { /* the failure record below preserves the causal error */ }
-    }
-    const worker = available.workerTerminal ? boundJson(root, available.workerTerminal) : null
-    const progress = available.progress ? boundJson(root, available.progress) : null
-    const generatorSteps = worker?.optimizerStepsGenerator
-      ?? progress?.optimizerStepsGenerator ?? 0
-    const discriminatorSteps = worker?.optimizerStepsDiscriminator
-      ?? progress?.optimizerStepsDiscriminator ?? 0
+    const { available, records, diagnosticErrors } = collectFailureDiagnostics({
+      root, outputRoot, runId, packageId, capabilityVersion: CAPABILITY,
+    })
+    const { workerTerminal: worker, progress } = records
+    const boundedCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 2304 ? value : null
+    const fallback = workerCommandStarted ? null : 0
+    const generatorSteps = boundedCount(worker?.optimizerStepsGenerator) ?? boundedCount(progress?.optimizerStepsGenerator) ?? fallback
+    const discriminatorSteps = boundedCount(worker?.optimizerStepsDiscriminator) ?? boundedCount(progress?.optimizerStepsDiscriminator) ?? fallback
+    const optimizerCountsKnown = generatorSteps !== null && discriminatorSteps !== null
     const failure = writeExclusive(root, `${outputRoot}/failure.json`, {
       schemaVersion: "ai-painter-mvp256-dry-v27-v3-training-failure-v1",
       status: "failed_closed", executionState: "failed_closed",
       runId, packageId, capabilityVersion: CAPABILITY,
       executionPackage: baseBinding, error: String(error.stack ?? error),
       abortReason: heartbeatFailureEvidence(abort.signal.reason),
-      workerTerminal: available.workerTerminal ?? null,
-      progress: available.progress ?? null,
+      diagnosticErrors, diagnosticEvidence: available, optimizerCountsKnown, workerCommandStarted,
+      workerTerminal: worker ? available.workerTerminal : null,
+      progress: progress ? available.progress : null,
       gpuQualificationFailure: available.gpuFailure ?? null,
       optimizerStepsGenerator: generatorSteps,
       optimizerStepsDiscriminator: discriminatorSteps,
-      trainingStarted: generatorSteps > 0 || discriminatorSteps > 0,
+      trainingStarted: generatorSteps > 0 || discriminatorSteps > 0 ? true : optimizerCountsKnown ? false : null,
       automaticRetryStarted: false, checkpointPromotable: false,
       formalStage4QualificationGranted: false,
       runtimePublicationGranted: false, recordedAtUtc: now(),
@@ -909,8 +785,8 @@ export async function run({ projectRoot = ROOT, execute = false,
         const current = await registry.read(root)
         if (current.ok && current.registry.activeExecution?.runId === runId) {
           const evidence = {}
-          if (available.workerTerminal) evidence.workerTerminal = available.workerTerminal
-          if (available.progress) evidence.trainingProgress = available.progress
+          if (worker) evidence.workerTerminal = available.workerTerminal
+          if (progress) evidence.trainingProgress = available.progress
           await advance(registry, root, { runId, packageId, outputRoot,
             evidence: failure, programBindings: ready.programBindings,
             activeExecution: null, activity: "failed_closed", state: "failed_closed",

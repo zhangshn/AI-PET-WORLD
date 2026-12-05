@@ -17,11 +17,16 @@ def require(condition, message):
 
 
 def _finite_number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 def rank_validation_epoch(observations, expected_validation_ids, *, epoch, eligible_epochs=ELIGIBLE_EPOCHS):
     """Apply the frozen three-level rank to exactly eight ordered rows."""
-    require(epoch in eligible_epochs, "ineligible checkpoint-selection epoch")
+    require(type(epoch) is int and epoch in eligible_epochs, "ineligible checkpoint-selection epoch")
     require(isinstance(expected_validation_ids, Sequence)
             and not isinstance(expected_validation_ids, str)
             and len(expected_validation_ids) == VALIDATION_ROWS
@@ -79,16 +84,19 @@ def _validated_rank(value, *, eligible_epochs=ELIGIBLE_EPOCHS):
     worst = value.get("worstApplicableObjectCorrelation")
     mean_mae = value.get("meanValidationRgbMae")
     coverage = value.get("applicableImageCounts")
-    require(epoch in eligible_epochs
+    rank = value.get("rank")
+    require(type(epoch) is int and epoch in eligible_epochs
             and _finite_number(worst) and -1 <= worst <= 1
             and _finite_number(mean_mae) and 0 <= mean_mae <= 1
             and isinstance(coverage, Mapping)
             and set(coverage) == set(OBJECT_CHANNELS)
             and all(type(count) is int and 1 <= count <= VALIDATION_ROWS
                     for count in coverage.values())
-            and value.get("rank") == [worst, -mean_mae, -epoch],
+            and isinstance(rank, list) and len(rank) == 3
+            and all(_finite_number(part) for part in rank)
+            and rank == [worst, -mean_mae, -epoch],
             "checkpoint rank fields disagree")
-    return tuple(value["rank"])
+    return tuple(rank)
 
 
 def prefer_checkpoint(candidate, incumbent, *, eligible_epochs=ELIGIBLE_EPOCHS):

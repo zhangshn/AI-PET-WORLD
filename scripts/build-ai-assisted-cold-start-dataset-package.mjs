@@ -1,3 +1,5 @@
+import { capacityContributionIndexEntry } from "./lib/v7-completed-capacity-records.mjs"
+import { listArtifactFiles } from "./lib/dataset-artifact-files.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -151,18 +153,7 @@ const sourceIndex = {
     imageSha256: sample.imageSha256,
   })),
   v7CapacityContributionCount: v7CapacityContributionSamples.length,
-  v7CapacityContributions: v7CapacityContributionSamples.map((sample) => ({
-    sampleId: sample.sampleId,
-    capacitySlotId: sample.v7CapacitySlotId,
-    split: sample.split,
-    conditionLabel: sample.conditionLabel,
-    worldId: sample.conditionWorldId,
-    taskPackageId: sample.taskPackageId,
-    conditionPackPath: sample.conditionPackPath,
-    imageSha256: sample.imageSha256,
-    contributionPath: sample.v7CapacityContributionPath,
-    contributionSha256: sample.v7CapacityContributionSha256,
-  })),
+  v7CapacityContributions: v7CapacityContributionSamples.map(capacityContributionIndexEntry),
 }
 writeJson(path.join(packageDir, "source-index.json"), sourceIndex)
 
@@ -555,7 +546,7 @@ function writeJson(filePath, value) {
 }
 
 function indexGeneratedPackageArtifacts(packageRoot, pointerPath) {
-  const files = [...collectFiles(packageRoot), pointerPath]
+  const files = [...listArtifactFiles(packageRoot), pointerPath]
   for (const filePath of files) {
     const stat = fs.statSync(filePath)
     indexArtifact({
@@ -570,16 +561,6 @@ function indexGeneratedPackageArtifacts(packageRoot, pointerPath) {
     })
   }
   return files.length
-}
-
-function collectFiles(directory) {
-  const files = []
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const entryPath = path.join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...collectFiles(entryPath))
-    else if (entry.isFile()) files.push(entryPath)
-  }
-  return files
 }
 
 function projectPath(filePath) { return path.relative(ROOT, path.resolve(filePath)).replace(/\\/g, "/") }

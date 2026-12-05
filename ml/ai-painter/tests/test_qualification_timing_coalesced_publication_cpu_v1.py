@@ -50,10 +50,11 @@ POINTS = (
 )
 
 
-def fixture(kind=Candidate):
+def fixture(kind=Candidate, *, seconds=720):
     # This bypass is confined to this private test, never an authentication
     # helper: genuine construction still delegates to the original constructor.
     observer = object.__new__(kind)
+    observer.seconds = seconds
     observer.calls = original.Calls()
     observer.started = observer.last_clock = 0.0
     observer.active = {}
@@ -93,6 +94,14 @@ class PublicationTests(unittest.TestCase):
 
     def record(self, observer):
         self.records.append((self.clock(), observer.snapshot()))
+
+    def test_snapshot_identifies_the_configured_observation_window(self):
+        for seconds, expected in (
+            (720, "excludes_prior_native_compile_process_start_and_module_imports_not_entire_native720seconds"),
+            (None, "excludes_prior_native_compile_process_start_and_module_imports_actual_qualifier_observation_scope"),
+        ):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(fixture(seconds=seconds).snapshot()["coverage"], expected)
 
     def test_fixed_interval_and_existing_route_adoption(self):
         self.assertEqual(PUBLICATION_INTERVAL_SECONDS, 2.0)

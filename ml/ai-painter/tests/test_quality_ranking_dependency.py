@@ -142,6 +142,20 @@ assert 'painter_stage4_v24_dry_single_world_checkpoint_worker' not in sys.module
         self.assertIsNone(ranking.require(1, "ignored"))
         self.assertEqual(outcome(ranking.require, 0, "original failure"), ("ValueError", "original failure"))
 
+    def test_invalid_numeric_types_never_qualify_a_checkpoint_rank(self):
+        for api in (ranking, worker):
+            with self.subTest(api=api.__name__):
+                with self.assertRaisesRegex(ValueError, "ineligible checkpoint-selection epoch"):
+                    api.rank_validation_epoch(rows(), IDS, epoch=24.0)
+                with self.assertRaisesRegex(ValueError, "invalid validation RGB MAE"):
+                    api.rank_validation_epoch(rows(mae=10**500), IDS, epoch=24)
+                original = api.rank_validation_epoch(rows(correlation=1, mae=0), IDS, epoch=24)
+                for index, value in ((0, True), (1, False)):
+                    candidate = deepcopy(original)
+                    candidate["rank"][index] = value
+                    with self.assertRaisesRegex(ValueError, "checkpoint rank fields disagree"):
+                        api.prefer_checkpoint(candidate, None)
+
     def test_worker_global_schedule_lookup_preserved(self):
         with patch.object(worker, "ELIGIBLE_EPOCHS", (12,)):
             self.assertEqual(worker.rank_validation_epoch(rows(12), IDS, epoch=12)["epoch"], 12)

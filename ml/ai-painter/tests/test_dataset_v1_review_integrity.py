@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -10,11 +11,23 @@ from ai_painter.blueprint.channels import V1_CONDITION_CHANNELS
 from ai_painter.blueprint.v1_masks import render_v1_masks_from_file
 from ai_painter.dataset.v1_review import confirm_v1_sample
 from ai_painter.training import dataset as dataset_module
+from dataset_v1_test_support import ShapeOnlyDatasetTestCase, fixture_json
 
 
-class DatasetV1ReviewIntegrityTests(unittest.TestCase):
-    def setUp(self) -> None:
-        dataset_module.require_torch = lambda: FakeTorch()
+class DatasetV1ReviewIntegrityTests(ShapeOnlyDatasetTestCase):
+    def test_failed_review_preserves_sample_and_accepts_same_submission_on_retry(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _stage(root)
+            sample = root / "accepted/dataset_v0/scene/world/sample-001"
+            submission = _submission(root)
+            original = {p.relative_to(sample): p.read_bytes() for p in sample.rglob("*") if p.is_file()}
+            with patch("ai_painter.dataset.v1_review._review_record", side_effect=OSError("receipt interrupted")):
+                with self.assertRaisesRegex(OSError, "receipt interrupted"):
+                    confirm_v1_sample(root, "sample-001", submission)
+            self.assertEqual(original, {p.relative_to(sample): p.read_bytes() for p in sample.rglob("*") if p.is_file()})
+            record = confirm_v1_sample(root, "sample-001", submission)
+            self.assertEqual(record["maskCount"], 14)
 
     def test_all_pending_structures_approved_succeeds(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -231,31 +244,6 @@ class DatasetV1ReviewIntegrityTests(unittest.TestCase):
             dataset_module.WorldSceneDataset(root, "train", blueprint_version="v1")[0]
 
 
-class FakeTensor:
-    def __init__(self, shape: tuple[int, ...]) -> None:
-        self.shape = shape
-
-    def permute(self, *order: int):
-        return FakeTensor(tuple(self.shape[index] for index in order))
-
-    def float(self):
-        return self
-
-    def div(self, _value: float):
-        return self
-
-
-class FakeTorch:
-    def from_numpy(self, pixels):
-        return FakeTensor(tuple(pixels.shape))
-
-    def cat(self, tensors, dim: int = 0):
-        values = list(tensors)
-        shape = list(values[0].shape)
-        shape[dim] = sum(item.shape[dim] for item in values)
-        return FakeTensor(tuple(shape))
-
-
 def _stage(root: Path) -> Path:
     sample = root / "accepted" / "dataset_v0" / "scene" / "world" / "sample-001"
     sample.mkdir(parents=True)
@@ -314,11 +302,7 @@ def _read(path: Path) -> dict[str, object]:
 
 
 def _write(path: Path, data: dict[str, object]) -> None:
-    path.write_text(_json(data), encoding="utf-8")
-
-
-def _json(data: dict[str, object]) -> str:
-    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    path.write_text(fixture_json(data), encoding="utf-8")
 
 
 def _sha256_file(path: Path) -> str:

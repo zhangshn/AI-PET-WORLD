@@ -1,4 +1,7 @@
-import {environment,emptyRegistry,gpuObservation,processIdentity,publishDiagnosticRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {
+  createDiagnosticAbortCheck, diagnosticByteBinding as byteBinding,
+  environment, emptyRegistry, gpuObservation, processIdentity, publishDiagnosticRegistry,
+} from "./lib/owned-diagnostic-host.mjs";
 import {createDiagnosticEvidenceOutput} from "./lib/owned-diagnostic-output.mjs";
 import {createDiagnosticAccounting,directoryBytes} from "./lib/owned-diagnostic-accounting.mjs";
 // One authenticated zero-update diagnostic; no training, repair or retry.
@@ -51,6 +54,7 @@ const OWN=[
   "ml/ai-painter/tests/test_parameter60_causal_restore_v1.py",
   "scripts/tests/ai-painter-parameter60-owned-worker.test.mjs",
   "scripts/tests/ai-painter-parameter60-causal-gpu.test.mjs",
+  "scripts/lib/owned-diagnostic-host.mjs",
 ];
 const RESERVE=65536;
 export function validateGpuPolicy(p){
@@ -87,10 +91,7 @@ export function validateGpuPolicy(p){
   return true;
 }
 export function requireDeadline(deadline,now=Date.now()){assert(now<deadline,"diagnostic total wall budget exhausted");}
-export function byteBinding(binding){
-  assert(binding&&typeof binding.path==="string"&&/^[a-f0-9]{64}$/.test(binding.sha256),"byte binding required");
-  return {path:binding.path,sha256:binding.sha256};
-}
+export {byteBinding};
 
 export function createOwnedAccounting(root,absolute,policy){
   return createDiagnosticAccounting({directoryBytes})(root,absolute,policy);
@@ -281,7 +282,6 @@ export async function runGpuDiagnostic(root=ROOT){
   const common={projectRoot:root,capabilityVersion:CAPABILITY,packageId,taskId:runId,taskKind:"zero_update_causal_diagnostic",
     taskGoal:"Observe the exact failed G phase without updates; stop with two independent diagnostic conclusions.",
     priority:1,runId,lifecycleStage:"numerical_diagnosis",taskCapsulePath:capsule.path,nextMachineAction:null,deadlineUnixMs:deadline};
-  let lastGpuCheck=0;
   try{
     const identity=processIdentity(),activeBase={schemaVersion:"ai-painter-current-active-execution-lock-v1",
       capabilityVersion:CAPABILITY,packageId,runId,processId:process.pid,processStartIdentity:identity};
@@ -299,15 +299,9 @@ export async function runGpuDiagnostic(root=ROOT){
     result=await runParameter60OwnedWorker(python,["-B",path.join(root,policy.workerPath),"--request",requestBinding.path,"--request-sha256",requestBinding.sha256],
       {cwd:root,env:environment(root,false),timeout:deadline-Date.now()-policy.resources.finalizationReserveMs,maxBuffer:policy.resources.maxStreamBytes,
         onSpawn:accounting.observe,
-        abortReason:()=>{
-          if(heartbeatError)return "diagnostic heartbeat persistence failure";
-          if(Date.now()>=deadline-policy.resources.finalizationReserveMs)return "diagnostic execution and cleanup budget exhausted";
-          accounting.requireBudget();
-          if(Date.now()-lastGpuCheck>=policy.resources.temperaturePollMs){
-            lastGpuCheck=Date.now();const now=gpuObservation();
-            if(now.uuid!==gpu.uuid||now.temperatureC>=policy.resources.maximumTemperatureC)return "GPU identity or temperature guard";
-          }return null;
-        }});
+        abortReason: createDiagnosticAbortCheck({
+          heartbeatFailed: () => heartbeatError, deadline, policy, accounting, gpu, observeGpu: gpuObservation,
+        })});
     liveReceipt=result.ownedReceipt;
     const value=JSON.parse(result.stdout);assert.equal(value.runId,runId);validateWorkerTerminal(value,false);proofPassed(liveReceipt);
     if(value.status==="diagnostic_failed_closed")throw Object.assign(new Error(value.error?.message??"diagnostic worker failed closed"),{ownedReceipt:liveReceipt,stdout:result.stdout,stderr:result.stderr});

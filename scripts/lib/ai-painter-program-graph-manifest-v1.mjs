@@ -1,3 +1,4 @@
+import { findPythonMember, resolveProjectPythonModule } from "./project-python-module-resolution.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -642,40 +643,21 @@ function resolveJavascriptImport(root, importer, specifier) {
 
 function resolvePythonImport(root, importer, imported) {
   const specifier = imported.specifier;
-  const importerAbsolute = resolveProjectPath(root, importer,
-    { mustExist: true, kind: "file" });
-  const moduleParts = specifier.replace(/^\.+/u, "").split(".").filter(Boolean);
-  const leadingDots = specifier.match(/^\.+/u)?.[0].length ?? 0;
-  const bases = [];
-  if (leadingDots > 0) {
-    let base = path.dirname(importerAbsolute);
-    for (let index = 1; index < leadingDots; index += 1) base = path.dirname(base);
-    bases.push(path.join(base, ...moduleParts));
-  } else {
-    bases.push(path.join(root, "ml", "ai-painter", "scripts", ...moduleParts));
-    bases.push(path.join(root, "ml", "ai-painter", "src", ...moduleParts));
-  }
-  function selectModule(candidates) {
-    const namespaces = [];
-    for (const base of candidates) {
-      const init = path.join(base, "__init__.py"), file = `${base}.py`;
-      // FileFinder gives a regular package precedence over a same-named .py.
-      if (fs.existsSync(init) && fs.lstatSync(init).isFile()) return { file: init, directories: [base] };
-      if (fs.existsSync(file) && fs.lstatSync(file).isFile()) return { file, directories: [] };
-      if (fs.existsSync(base) && fs.lstatSync(base).isDirectory()) namespaces.push(base);
-    }
-    return { file: null, directories: namespaces };
-  }
-  const resolved = [], selected = selectModule(bases);
+  resolveProjectPath(root, importer, { mustExist: true, kind: "file" });
+  const selected = resolveProjectPythonModule(root, importer, specifier);
+  assert.ok(!selected.missingInLocalPackage,
+    `program graph local Python import is missing: ${importer} -> ${specifier}`);
+  const resolved = [];
   function add(file) {
     if (!file) return;
     resolved.push(normalizeLogicalPath(root, file));
     addPythonPackageInitializers(root, file, resolved);
   }
-  add(selected.file);
+  if (selected.file) add(path.join(root, selected.file));
   // Namespace packages have no source of their own, but importing them still
   // executes any regular parent package initializers.
-  for (const directory of selected.directories) {
+  for (const logicalDirectory of selected.directories) {
+    const directory = path.join(root, logicalDirectory);
     assert.ok(isInside(root, directory) && isInside(fs.realpathSync(root), fs.realpathSync(directory)),
       `program graph Python namespace escapes project root: ${importer} -> ${specifier}`);
     addPythonPackageInitializers(root, path.join(directory, "__init__.py"), resolved);
@@ -683,7 +665,8 @@ function resolvePythonImport(root, importer, imported) {
   // A from-import can refer to an ordinary attribute or a real submodule.
   // Bind existing member sources conservatively without inventing files for attributes.
   for (const member of imported.members ?? []) {
-    add(selectModule(selected.directories.map(base => path.join(base, member))).file);
+    const file = findPythonMember(root, selected.directories, [member]).file;
+    if (file) add(path.join(root, file));
   }
   const targets = [...new Set(resolved)].sort();
   const namespaceFound = !selected.file && selected.directories.length > 0;

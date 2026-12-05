@@ -12,6 +12,8 @@ import time
 
 import torch
 
+from painter_json_publication import read_json, write_synced_report as write_json_atomic
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[2]
 SRC = ROOT / "ml" / "ai-painter" / "src"
@@ -67,21 +69,6 @@ def state_sha256(module: torch.nn.Module) -> str:
         digest.update(name.encode())
         digest.update(tensor_sha256(value).encode())
     return digest.hexdigest()
-
-
-def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_json_atomic(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
 
 
 def binding(path: Path) -> dict:

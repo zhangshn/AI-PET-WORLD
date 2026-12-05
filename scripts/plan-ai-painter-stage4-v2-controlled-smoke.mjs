@@ -8,6 +8,11 @@ import {
   advanceCurrentExecutionRegistry,
   readCurrentExecutionRegistry,
 } from "../src/server/ai-painter-current-execution-registry.mjs";
+import {
+  assertStage4V2QualificationTerminalBinding,
+  STAGE4_V2_LIFECYCLE_STATE_PATH,
+  verifyStage4V2ReadonlyGpuQualifiedLifecycle,
+} from "./lib/ai-painter-stage4-v2-qualification-lifecycle-v1.mjs";
 import { advanceCapabilityLifecycle } from "./lib/ai-painter-capability-lifecycle-v1.mjs";
 import { materializeAutonomousClosedLoopPackage } from "./lib/ai-painter-autonomous-package-materializer-v1.mjs";
 import { formatShanghai } from "./lib/ai-painter-program-event-store.mjs";
@@ -30,7 +35,6 @@ import {
 } from "./lib/ai-painter-stage4-v2-controlled-smoke-ticket-v1.mjs";
 
 const QUALIFICATION_PACKAGE_ROOT = ".runtime/ai-painter/stage4-v2-readonly-gpu-qualification-packages";
-const LIFECYCLE_ROOT = `.runtime/ai-painter/capability-lifecycle/${STAGE4_V2_CAPABILITY}`;
 const DATASET_RELEASE_PATH = "data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json";
 const BASE_CONFIG_PATH = "ml/ai-painter/config/complete-world-ai-assisted-cold-start-v6.json";
 const ADAPTER_PATH = "scripts/lib/ai-painter-stage4-v2-controlled-smoke-adapters-v1.mjs";
@@ -1022,9 +1026,10 @@ export function bindingDigestIdentity(binding) {
 }
 
 export function reconcileReadonlyLifecycle(root, qualificationTerminal, recordedAtUtc = new Date().toISOString()) {
-  const statePath = resolveProjectPath(root, `${LIFECYCLE_ROOT}/state.json`, { mustExist: true, kind: "file" });
+  const statePath = resolveProjectPath(root, STAGE4_V2_LIFECYCLE_STATE_PATH, { mustExist: true, kind: "file" });
   const state = readJsonObject(statePath);
   if (state.state === "cpu_contract_verified") {
+    assertStage4V2QualificationTerminalBinding(root, qualificationTerminal);
     return advanceCapabilityLifecycle({
       root,
       capabilityVersion: STAGE4_V2_CAPABILITY,
@@ -1040,11 +1045,10 @@ export function reconcileReadonlyLifecycle(root, qualificationTerminal, recorded
     });
   }
   assert.equal(state.state, "readonly_gpu_qualified", `V2 lifecycle conflict: ${state.state}`);
-  assert.ok(state.latestEvidence?.path, "readonly lifecycle evidence missing");
-  const evidence = readJsonObject(path.join(path.dirname(statePath), state.latestEvidence.path));
-  assert.ok(evidence.bindings.some((item) => item.path === qualificationTerminal.path
-    && item.sha256 === qualificationTerminal.sha256), "readonly lifecycle does not bind the current qualification terminal");
-  return state;
+  return verifyStage4V2ReadonlyGpuQualifiedLifecycle({
+    projectRoot: root,
+    qualificationTerminalBinding: qualificationTerminal,
+  }).state;
 }
 
 function selectFixedSample(datasetRelease, sampleId, split, label) {

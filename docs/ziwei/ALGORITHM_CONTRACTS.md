@@ -42,11 +42,7 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 3. 闭合记录引用的资料扩充队列项必须真实存在。
 4. `docs/ziwei` 的文件集合必须与闭合检查器登记的正式文档一致，不得建立平行计划或历史文档。
 
-`scripts/ziwei/run-current-ziwei-closure-checks.mjs` 是历史闭合入口的兼容转发，只调用当前有效的三类检查：
-
-1. `check-hard-rule-source-drift.mjs`
-2. `check-content-knowledge-repository.mjs`
-3. `check-p24-p34-closure.mjs`
+`scripts/ziwei/run-current-ziwei-closure-checks.mjs` 汇总现行验收，依次执行算法来源漂移、内容资料库、星曜与宫位组合、格局字典、当前盘证据链、数据字典、抽样回归、输出门禁和资料采集检查。任一检查失败，总检查返回失败。
 
 `scripts/ziwei/check-p35-data-intake.mjs` 负责 P35 资料采集结构检查，检查内容包括：
 

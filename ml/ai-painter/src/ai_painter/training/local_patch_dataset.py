@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 from ai_painter.blueprint.channels import V1_CONDITION_CHANNELS
+from ai_painter.material_slots.surface_filters import low_frequency_reference
 
 from .torch_runtime import require_torch
 
@@ -50,6 +51,42 @@ class LocalPatchDataset:
         if reference_index == index:
             reference_index = (reference_index + 1) % len(self.samples)
         return self.samples[reference_index]
+
+
+def validate_material_sources(train: LocalPatchDataset, validation: LocalPatchDataset) -> None:
+    """Material validation crops must come from independent source scenes."""
+    sample_schema = "game-map-material-slot-repair-sample-v1"
+    summary_path = train.root.parent / "dataset-summary.json"
+    summary = json.loads(summary_path.read_bytes()) if summary_path.is_file() else {}
+    material_pack = summary.get("schemaVersion") == "game-map-material-slot-repair-dataset-v1"
+    families = {}
+    incomplete = None
+    for dataset in (train, validation):
+        split_families = set()
+        samples_root = (dataset.root / "samples").resolve()
+        for directory in dataset.samples:
+            metadata = (directory / "metadata.json").resolve()
+            if not metadata.is_relative_to(samples_root):
+                raise ValueError(f"sample metadata outside category: {directory}")
+            row = json.loads(metadata.read_bytes()) if metadata.is_file() else {}
+            if row.get("schemaVersion") != sample_schema:
+                incomplete = metadata
+                continue
+            material_pack = True
+            source = row.get("sourceId")
+            if not isinstance(source, str) or not source or row.get("split") != dataset.split:
+                raise ValueError(f"invalid material source or split: {metadata}")
+            family = source.partition("__v28-")[0]
+            if family == "reference-visual-baseline-road-natural-home-v91":
+                family = "natural-home-crop-v7-04-pond-grass-clean"
+            split_families.add(family)
+        families[dataset.split] = split_families
+    if material_pack:
+        if incomplete is not None:
+            raise ValueError(f"missing material sample identity: {incomplete}")
+        overlap = families["train"] & families["validation"]
+        if overlap:
+            raise ValueError(f"material training and validation source families overlap: {sorted(overlap)}")
 
 
 def build_patch_condition(
@@ -177,9 +214,3 @@ def read_image(path: Path, mode: str, torch, size: tuple[int, int] | None = None
     if pixels.ndim == 2:
         pixels = pixels[:, :, None]
     return torch.from_numpy(pixels).permute(2, 0, 1).float().div(255.0)
-
-
-def low_frequency_reference(image: Image.Image) -> Image.Image:
-    width, height = image.size
-    reduced_size = (max(8, width // 16), max(8, height // 16))
-    return image.resize(reduced_size, Image.Resampling.BICUBIC).resize((width, height), Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(radius=1.2))

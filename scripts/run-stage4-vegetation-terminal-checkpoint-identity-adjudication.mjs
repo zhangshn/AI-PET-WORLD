@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
+import { streamedFileSha256 as shaFile } from "./lib/streamed-file-sha256.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -50,16 +50,6 @@ const DERIVED_ACTIVE_CONFIG = Object.freeze({
 })
 
 const arg = (name) => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1] }
-const shaFile = (value) => {
-  const hash = crypto.createHash("sha256")
-  const fd = fs.openSync(value, "r")
-  const buffer = Buffer.allocUnsafe(1024 * 1024)
-  try {
-    let count
-    while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, count))
-  } finally { fs.closeSync(fd) }
-  return hash.digest("hex")
-}
 const projectFile = (value) => {
   assert.equal(path.isAbsolute(value), false, `absolute_path_rejected:${value}`)
   const resolved = path.resolve(ROOT, value)

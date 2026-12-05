@@ -1,3 +1,5 @@
+import { ownerCommentDescribesCompositionDuplicate } from "./ai-assisted-composition-review-comment.mjs"
+import { maskIntersectionOverUnion } from "./ai-assisted-mask-overlap.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -21,7 +23,7 @@ const IMAGE_FINGERPRINT_CACHE = new Map()
 
 export async function auditAiAssistedCompositionNovelty({ record, imagePath }) {
   const index = readJson(INDEX_PATH)
-  const candidate = await fingerprint(imagePath)
+  const candidate = await fingerprint(imagePath, record.originalImage?.sha256)
   const candidateCreatedAtMs = timestampMs(record.createdAtUtc)
   const comparisons = []
   let skippedRecordCount = 0
@@ -53,7 +55,7 @@ export async function auditAiAssistedCompositionNovelty({ record, imagePath }) {
       continue
     }
     try {
-      const historical = await fingerprint(historicalImagePath)
+      const historical = await fingerprint(historicalImagePath, historicalRecord.originalImage?.sha256)
       const ownerReview = readOwnerReview(historicalRecord)
       const recordedOwnerReviewReasonCodes = ownerReview?.reasonCodes ?? []
       const effectiveOwnerReviewReasonCodes =
@@ -183,18 +185,21 @@ export async function auditAiAssistedCompositionNovelty({ record, imagePath }) {
   }
 }
 
-async function fingerprint(imagePath) {
-  const cacheKey = path.resolve(imagePath)
-  if (IMAGE_FINGERPRINT_CACHE.has(cacheKey)) {
-    return IMAGE_FINGERPRINT_CACHE.get(cacheKey)
+async function fingerprint(imagePath, expectedSha256) {
+  const key = path.resolve(imagePath)
+  const bytes = fs.readFileSync(key)
+  const digest = sha256(bytes)
+  if (expectedSha256 !== undefined && expectedSha256 !== digest) {
+    throw new Error("Complete-map image SHA binding mismatch")
   }
-  const fingerprintPromise = computeFingerprint(cacheKey)
-  IMAGE_FINGERPRINT_CACHE.set(cacheKey, fingerprintPromise)
-  return fingerprintPromise
+  const cached = IMAGE_FINGERPRINT_CACHE.get(key)
+  if (cached?.sha256 === digest) return cached
+  const result = await computeFingerprint(bytes, digest)
+  IMAGE_FINGERPRINT_CACHE.set(key, result)
+  return result
 }
 
-async function computeFingerprint(imagePath) {
-  const bytes = fs.readFileSync(imagePath)
+async function computeFingerprint(bytes, digest) {
   const thumbnail = await sharp(bytes, { failOn: "error" })
     .greyscale()
     .resize(64, 48, { fit: "fill", kernel: sharp.kernel.nearest })
@@ -225,7 +230,7 @@ async function computeFingerprint(imagePath) {
     }
   }
   return {
-    sha256: sha256(bytes),
+    sha256: digest,
     thumbnail,
     blurredThumbnail,
     dHash,
@@ -261,15 +266,6 @@ function buildMask(image, classify) {
   return mask
 }
 
-function maskIntersectionOverUnion(left, right) {
-  let intersection = 0
-  let union = 0
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] || right[index]) union += 1
-    if (left[index] && right[index]) intersection += 1
-  }
-  return Number((intersection / Math.max(1, union)).toFixed(6))
-}
 
 function normalizeMaskShape(mask, width, height, targetWidth, targetHeight) {
   let minimumX = width
@@ -351,23 +347,6 @@ function ownerReasonCodeDescribesCompositionDuplicate(value) {
       /(composition|macro_structure|structure|framework|skeleton|layout|topology)/.test(normalized)
     )
   )
-}
-
-function ownerCommentDescribesCompositionDuplicate(review) {
-  const normalized = [
-    review?.comment,
-    review?.notes,
-    review?.nextTrainingTarget,
-  ]
-    .filter((value) => typeof value === "string")
-    .join(" ")
-    .trim()
-    .toLowerCase()
-  const duplicateSignal =
-    /(重复|雷同|相同|一样|重新画|duplicate|duplicated|reus(?:e|ed|ing))/.test(normalized)
-  const compositionSignal =
-    /(构图|主体|框架|结构|布局|地图|河道|道路|composition|framework|template|layout|map|river|route)/.test(normalized)
-  return duplicateSignal && compositionSignal
 }
 
 function resolveRecordImagePath(record) {

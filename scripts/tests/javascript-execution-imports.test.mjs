@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import {createNodeSourceCollector} from '../lib/execution-source-imports.mjs'
 import {collectActualExecutionSources as collectGeneral} from '../lib/ai-painter-execution-source-closure-v1.mjs'
 import {collectActualExecutionSources as collectDecode} from '../lib/ai-painter-decode1-entry-weight-quality-source-closure-v1.mjs'
 
@@ -51,3 +52,12 @@ for (const [name, collect] of [['general', collectGeneral], ['decode', collectDe
     assert.throws(() => collect({...options, required: {entry: 'entry.mjs'}}), SyntaxError)
   })
 }
+
+test('an exhausted source collection budget reports the deadline for an installed dependency', () => {
+  const from = 'scripts/lib/execution-source-imports.mjs'
+  const added = []
+  const collect = createNodeSourceCollector(process.cwd(), Date.now() - 1, file => added.push(file))
+  assert.throws(() => collect({kind: 'import', value: '@babel/parser'}, from),
+    /source collection deadline while resolving @babel\/parser/u)
+  assert.deepEqual(added, [])
+})

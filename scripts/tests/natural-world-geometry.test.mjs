@@ -5,39 +5,7 @@ import ts from 'typescript'
 import * as geometry from '../lib/natural-world-geometry.mjs'
 import { createNaturalWorldHydrology } from '../lib/natural-world-hydrology.mjs'
 import { createNaturalWorldComposition } from '../lib/natural-world-composition.mjs'
-import { createNaturalWorldGeometryNovelty } from '../lib/natural-world-geometry-novelty.mjs'
-import crypto from 'node:crypto'
 import { buildVariableWidthCorridorPolygons, NATURAL_WORLD_PRODUCER_FILES } from '../lib/natural-world-geospatial-generator.mjs'
-
-test('geometry novelty detects reflected occupancy without losing object categories', () => {
-  const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
-  const metrics = createNaturalWorldGeometryNovelty({ width: 1024, height: 768, sha256 })
-  assert.throws(() => createNaturalWorldGeometryNovelty({ width: 0, height: 768, sha256 }), /canvas and digest/u)
-  assert.equal(metrics.maximumTransformedOccupancySimilarity([], []), 1)
-  assert.equal(metrics.maximumTransformedOccupancySimilarity(['1,2'], []), 0)
-  assert.equal(metrics.maximumTransformedOccupancySimilarity(['1,2', '2,2'], ['14,2', '13,2']), 1)
-  assert.equal(metrics.maximumTransformedTaggedOccupancySimilarity(['tree:1,2'], ['rock:14,2']), 0)
-  assert.equal(metrics.maximumTransformedTaggedOccupancySimilarity(['tree:1,2'], ['tree:14,2']), 1)
-  assert.equal(metrics.canonicalTaggedOccupancyFingerprint(['tree:1,2', 'tree:1,2']), metrics.canonicalTaggedOccupancyFingerprint(['tree:14,2']))
-  const shape = { pathCenterline: [{ x: 256, y: 192 }, { x: 512, y: 384 }, { x: 768, y: 192 }] }
-  const before = structuredClone(shape)
-  const reversed = { pathCenterline: [...shape.pathCenterline].reverse() }
-  assert.deepEqual(metrics.buildTransformedSkeletonPayloads(shape).sort(), metrics.buildTransformedSkeletonPayloads(reversed).sort())
-  metrics.geometrySkeletonPayload(shape)
-  assert.deepEqual(shape, before)
-})
-
-test('geometry novelty is bound as a producer and cannot read history or write world state', () => {
-  const file = 'scripts/lib/natural-world-geometry-novelty.mjs'
-  assert.equal(NATURAL_WORLD_PRODUCER_FILES.filter(p => p === file).length, 1)
-  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-  function visit(node) {
-    if (ts.isImportDeclaration(node)) assert.equal(node.moduleSpecifier.text, './natural-world-geometry.mjs')
-    if (ts.isCallExpression(node)) assert.ok(!['import', 'require', 'eval', 'Function'].includes(node.expression.getText(ast)))
-    ts.forEachChild(node, visit)
-  }
-  visit(ast)
-})
 
 test('composition places measured objects outside forbidden regions and fails when no space is available', () => {
   const unused = () => { throw Error('unexpected composition dependency') }

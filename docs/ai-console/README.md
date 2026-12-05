@@ -1,12 +1,12 @@
 # AI控制台文档入口
 
-更新时间：2026-10-22 02:33:00 +08:00
+更新时间：2026-12-05 02:28:30 +08:00
 
 状态：active-module-document-index
 
-文档版本：`AI-CONSOLE-DOC-INDEX-2.8`
+文档版本：`AI-CONSOLE-DOC-INDEX-2.9`
 
-生效日期：`2026-08-27`
+生效日期：`2026-12-05`
 
 文档状态：`active_normative_target`
 
@@ -101,8 +101,7 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 - `.runtime/ai-console/runtime/runtime-release-registry-v1.sqlite`：V15后新平台能力激活、RuntimeFrame候选与正式未消费Frame登记；当前为受验证空库，不导入旧发布、候选、Frame、世界运行或训练证据。
 - `.runtime/ai-console/runtime/world-control-registry-v1.sqlite`：V16后新平台世界控制登记；当前为受验证空库，只接受V15正式Frame，不导入且不写入旧世界Runtime、WorldFacts或训练状态。
 - `.runtime/ai-console/observability/training-telemetry-v1.sqlite`：V17新平台训练遥测登记；只有新平台训练服务调用固定内部写入器时创建并追加Run、Epoch、Batch、Loss、学习率、吞吐、ETA、Checkpoint和心跳。当前旧训练不导入，未上报时明确显示`not_connected`。
-- `src/app/ai-painter-progress/`：退役路由兼容层；仅允许把旧网址永久重定向到`/ai-console`，不得保留旧UI、状态读取或控制逻辑。
-- `docs/ai-painter-progress/`：退役页面的历史设计资料；只用于旧实现复核，不是现行页面、后台、状态或授权规格。
+- 退役页面的旧根路径和子路径均返回404。旧页面设计资料按原路径和摘要保存在项目外冷归档。
 - `src/app/api/ai-painter/`：AI Painter独立共享后台API；单体资产实验页删除不删除这些后台能力与数据，它们也不得被新控制台查询层调用。当前训练与审核状态统一沿本控制台的正式受信接口读取。
 - `docs/DOCUMENT_AUTHORITY_INDEX.md`：项目文档权威顺序和Owner职责唯一来源。
 - `docs/DIRECTORY_STRUCTURE.md`：项目目录职责。

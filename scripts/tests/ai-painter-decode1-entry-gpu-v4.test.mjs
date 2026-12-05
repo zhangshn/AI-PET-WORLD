@@ -1,3 +1,4 @@
+import {createQualificationEvidenceWriter} from '../lib/owned-diagnostic-output.mjs';
 import {createDiagnosticAccounting} from "../lib/owned-diagnostic-accounting.mjs";
 import {readQualificationCanonicalFixture} from './helpers/qualification-canonical-fixture.mjs';
 import {createQualificationProcessIdentity} from '../lib/windows-process-identity.mjs';
@@ -284,7 +285,7 @@ function hostControlFixture(fault={}){
   const publicationBody=publicationSource.slice(publicationSource.indexOf('export async function publishQualificationRegistry('));
   assert(publicationBody.startsWith('export async function publishQualificationRegistry('));
   const hostSource=publicationBody+'\n'+fs.readFileSync(path.join(ROOT,'scripts/lib/qualification-worker-result.mjs'),'utf8')+'\n'+fs.readFileSync(path.join(ROOT,p.implementations.host),'utf8');
-  const js=hostSource.slice(0,hostSource.indexOf('\nif(process.argv[1]')).replace(/^import .+;\r?$/gmu,'')
+  const js=hostSource.slice(0,hostSource.indexOf('\nif(process.argv[1]')).replace(/^import (?:\{[^}]*\}[^;\r\n]*|[^;\r\n]+);\r?$/gmu,'')
     .replace(/^export \{createAccounting\}.+;\r?$/gmu,'').replace(/export (async )?function /gu,'$1function ').replace(/export (const|let) /gu,'$1 ')
     .replace("const SELF=fileURLToPath(import.meta.url),ROOT=path.resolve(path.dirname(SELF),'..');","const SELF='private-host.mjs',ROOT='private-memory-root';")+
     `\ncreateReader=()=>fixtureReader;
@@ -295,7 +296,7 @@ function hostControlFixture(fault={}){
       if(n===fixtureQueryErrorAt)throw new Error('nvidia-smi query failed');
       return {index:0,uuid:'private-GPU',freeMiB:4096,temperatureC:40,
       observedAtUtc:'2026-10-18T10:17:12.000Z',...(n>1?fixtureResourceFault:fixtureInitialResource)};};runQualification;`;
-  const run=runInNewContext(js,{...globals,createQualificationProcessIdentity,createQualificationSourceReader,resolveOwnedStopProjectDirectory,performance:{now:()=>elapsed},builtinModules:[],fixtureReader:reader,fixtureRows:rows,fixturePython:python,fixturePolicy:p,
+  const run=runInNewContext(js,{...globals,createQualificationEvidenceWriter,createQualificationProcessIdentity,createQualificationSourceReader,resolveOwnedStopProjectDirectory,performance:{now:()=>elapsed},builtinModules:[],fixtureReader:reader,fixtureRows:rows,fixturePython:python,fixturePolicy:p,
     fixtureEvents:events,fixtureResourceFault:fault.resource??{},fixtureInitialResource:fault.initialResource??{},fixtureQueryErrorAt:fault.gpuQueryErrorAt??null,
     createAccounting:createLedger,runOwnedPhase:(_ledger,...args)=>runtime.runOwnedPhase(inner,...args),setInterval:()=>1,clearInterval(){},
     readCurrentExecutionRegistry:async()=>({ok:true,registrySha256:String(serial),registry:{activeExecution:active,latestTrainingTerminal:{original:'preserved'},runId:currentRun}}),
@@ -364,4 +365,17 @@ for(const poll of [1,2])test('GPU query failure at poll '+poll+' stays a query e
 
 test('failed registry readback prevents every native qualification phase',async()=>{
   const f=hostControlFixture({registryReadback:true});await assert.rejects(f.run(),/unverified-registry-readback/);assert.equal(f.events.filter(e=>e.kind==='native').length,0);
+});
+
+test('qualification refuses a missing temperature and detaches its input identities', () => {
+  const resources = {index: 0, uuid: 'fixture', freeMiB: p.resources.minimumFreeVramMiB, temperatureC: null};
+  assert.throws(() => validateGpuResources(resources, p), /resource_observation_invalid/u);
+  const fixture = packageFixture();
+  assert.throws(() => validatePackage({...fixture, runId: [fixture.runId]}, p));
+  const sourceRows = structuredClone(fixture.programBindings);
+  const interpreter = structuredClone(fixture.interpreter);
+  const result = makePackage(p, fixture.runId, sourceRows, interpreter, fixture.nodeInterpreter);
+  sourceRows[0].sha256 = '0'.repeat(64);
+  interpreter.path += '.changed';
+  assert.deepEqual(result, fixture);
 });

@@ -4,7 +4,7 @@ import { projectMeasuredSingleChannel, auditProjectedWaterBoundary, bindProjecte
   projectMeasuredNeighborChannelPair, auditProjectedNeighborWaterSeam, auditJointWaterAgainstUpstreamGeometry, rebindJointWaterCompleteGeometry,
   bindMeasuredNeighborConnectivity, auditMeasuredPathSeam, resolveMeasuredNeighborPathPair } from "../lib/measurement-derived-hydrology-projection.mjs";
 import { canonicalSha256 } from "../lib/real-earth-region-governance.mjs";
-import { buildVariableWidthCorridorPolygons, replacementPathOriginWithinContract, describeMeasuredWaterDerivation } from "../build-earth-geospatial-complete-map-conditions.mjs";
+import { buildVariableWidthCorridorPolygons, replacementPathOriginWithinContract, describeMeasuredWaterDerivation } from "../lib/natural-world-geospatial-generator.mjs";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { rasterizePolygons, rasterizeFootprints, fillBounds } from "../lib/current-world-condition-raster.mjs";

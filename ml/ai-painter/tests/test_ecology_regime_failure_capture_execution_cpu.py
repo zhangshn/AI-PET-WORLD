@@ -241,8 +241,7 @@ def _component_preparation_slot():
             declaration.get("programBindings") == request.get("programBindings") and
             declaration.get("linkMetadataReserveBytes") == 49152 and declaration.get("reserveIsMeasurement") is False and
             declaration.get("formalMapping") == _negative_formal_mapping(proof_reader, base), "exact current component preparation origin")
-        seen = auth.verify_programs(proof_reader, request["programBindings"])
-        auth.require(len(request["programBindings"]) == 197 and len(seen) == 177, "full current source closure required")
+        auth.verify_programs(proof_reader, request["programBindings"])
         paths = {b["path"]: reader.path(b["path"]) for b in closure["bindings"]}
         identities = {logical: capture._file_identity(path.lstat()) for logical, path in paths.items()}
         state["record"] = {"reader": reader, "closure": copy.deepcopy(closure), "plan": copy.deepcopy(plan),
@@ -343,7 +342,8 @@ class ExecutionProtocolCpuTests(unittest.TestCase):
         cls.reader = MemoryReader()
         frozen = json.loads((ROOT / auth.FROZEN_PLAN["path"]).read_bytes())
         cls.programs = {"frozen-" + role: b for role, b in frozen["programBindings"].items()}
-        for role, p in auth.ROLES.items():
+        entry = (ROOT / auth.ROLES["entryTests"]).read_bytes()
+        for role, p in auth.program_role_paths(entry).items():
             cls.programs[role] = cls.reader.put(p, (ROOT / p).read_bytes())
         for b in cls.programs.values():
             cls.reader.values[b["path"]] = (ROOT / b["path"]).read_bytes()
@@ -1240,8 +1240,17 @@ class FrozenProgramIdentityCpuTests(unittest.TestCase):
         seen = auth.verify_programs(auth.Reader(ROOT), programs)
         self.assertEqual(programs["capture"]["sha256"], "0786d2f24f074fac7f9583abf377b7ee7213778c020340d1963bab0703cd4aba")
         self.assertEqual(programs["captureTests"]["sha256"], "5ea7d83261e1b6ce2675df8edce4cb6ec5e5e299f51f0e97f16db020bc388bbc")
-        self.assertEqual(len(programs), 197)
-        self.assertEqual(len(seen), 177)
+        self.assertEqual(programs["cpuNegativeInputInspector"]["path"], "scripts/lib/cpu-negative-input-inspector.mjs")
+        self.assertEqual(seen, {binding["path"]: binding["sha256"] for binding in programs.values()})
+
+    def test_substituting_a_role_or_retargeting_the_inspector_is_rejected(self):
+        current = self.programs()
+        replaced = dict(current)
+        replaced["unregisteredInspector"] = replaced.pop("cpuNegativeInputInspector")
+        retargeted = {**current, "cpuNegativeInputInspector": current["adapter"]}
+        for programs in (replaced, retargeted):
+            with self.subTest(roles=list(programs)), self.assertRaises(ValueError):
+                auth.verify_programs(auth.Reader(ROOT), programs)
 
     def test_old_tampered_capture_and_tampered_codec_tests_reject_actual_source_reads(self):
         current = self.programs()

@@ -1,13 +1,16 @@
+import {createSimulatedNativeTransport, checkRejectedPlanChanges, checkUnknownCleanupAndConcurrentDispatch, checkRegisteredLinkAccounting, observeSyntheticLink} from './helpers/managed-ecology-entry-cases.mjs'
+import {checkRegistryDispatch, recordRegistryProof, initializeManagedRegistry, fixtureWrite, buildRegistryFixtureOptions, actualCpuProcessIdentity, publishPrepared} from './helpers/managed-ecology-registry-fixture.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import crypto from 'node:crypto';import {spawnSync} from 'node:child_process';
-import {CURRENT_EXECUTION_REGISTRY_PATH,initializeCurrentExecutionRegistry,prepareCurrentExecutionRegistryAdvance,
- finalizePreparedCurrentExecutionRegistryAdvance,readCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs';
+import {CURRENT_EXECUTION_REGISTRY_PATH,prepareCurrentExecutionRegistryAdvance,
+ readCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs';
 import * as registration from '../lib/ai-painter-ecology-quality-registration-v1.mjs';
 import {ROLES,LOCAL_DEPLOYMENT_DEPENDENCY_ROLES,verifyLocalDeploymentDependencyClosure,verifyCpuReport,inside,directoryBytes,read as readBound,bind as fileBinding} from '../lib/ai-painter-ecology-quality-package-chain-v1.mjs';
 import {createPhaseAdapters} from '../run-ai-painter-ecology-quality-v1.mjs';
 import {operatorStopControlAvailability,nativeBudget,hasLiveOwnedProof,hasLiveCpuFixtureCleanup,cleanupForCurrentCall,validateNativeReceipt,
   CpuNegativeInputInspector,cpuNegativeInputLayout,validateCpuNegativeLink,assertCpuNegativeInputBudget,CPU_LINK_RESERVE_BYTES,
   validateCpuRegistryFixtureLeaseRequest,cpuRegistryFixtureBudgetTotal,CpuRegistryFixtureKeeper} from '../lib/ai-painter-ecology-quality-owned-native-v1.mjs';
+const syntheticLinkObservation = observeSyntheticLink.bind(null, inside)
 const {CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,OUTPUT_ROOT,SPECIFICATION,CANDIDATE,MODEL_REFERENCE,FROZEN_PLAN}=registration;
 const json=b=>JSON.parse(fs.readFileSync(path.resolve(b.path),'utf8'));
 const clone=structuredClone,sha='0'.repeat(64),bound=p=>({path:p,sha256:sha});
@@ -82,14 +85,7 @@ print(json.dumps({'configuration':config,'sourceRoles':auth.ROLES,'forbiddenCall
  assert.deepEqual(body.configuration,registration.deriveConfiguration(json(CANDIDATE)));
  assert.deepEqual(body.sourceRoles,ROLES);
 });
-test('old schema/spec,257roles,graph107,old48 selection and4200 overrides refused',()=>{
- for(const mutate of [i=>i.plan.schema='ecology-regime-managed-plan-v1',i=>i.plan.formalSpecification={...SPECIFICATION,sha256:sha},
-  i=>i.modelIdentity.graph.pop(),i=>i.plan.configuration.executionCeiling.maxWallSeconds=4200,
-  i=>i.plan.configuration.checkpointSelection.eligibleEpochs=[24,36,48],
-  i=>{for(let n=Object.keys(i.plan.programBindings).length;n<=256;n++)i.plan.programBindings['extra-'+n]=bound('x.py')}]){
-  const i=clone(fixture().input);mutate(i);assert.throws(()=>registration.validate(i));
- }
-});
+test('old schema/spec,257roles,graph107,old48 selection and4200 overrides refused', () => checkRejectedPlanChanges(fixture, registration.validate, SPECIFICATION, bound));
 test('GPU/native budget cannot borrow old plan or fake disk cleanup',()=>{
  assert.equal(nativeBudget('cpu').timeoutMs,240000);assert.equal(nativeBudget('qualification').timeoutMs,600000);
  assert.equal(nativeBudget('cpu').outputBytes,8*1024**2);assert.equal(nativeBudget('cpu').streamBytes,8*1024**2);
@@ -119,12 +115,15 @@ test('terminal partial D failure preserves primary; count and status conflict re
  }
 });
 function simulatedPhases({failed=false,unknownCleanup=false,concurrent=false}={}){
- const f=fixture(),store=new Map(),nativeCalls=[],registryWrites=[],live=new WeakSet();
+ const f=fixture(),store=new Map(),registryWrites=[];
  let registry={registryRevision:1,activeExecution:concurrent?{fixture:true}:null};
  const put=(root,p,value)=>{assert.equal(store.has(p),false,'synthetic exclusive duplicate');store.set(p,clone(value));return bound(p);};
- const body=completed(f),terminal=bound(f.plan.outputRoot+'/worker-terminal.json');
+ const body=completed(f);
  if(failed)Object.assign(body,{status:'failed_closed',executionState:'failed_closed',optimizerSteps:{generator:575,discriminator:576},optimizerStepsGenerator:575,captureStatus:'capture_incomplete',originalError:{message:'synthetic primary G error'}});
  const primary=Error('synthetic numerical failure');
+ const {nativeCalls, hasLiveOwnedProof, cleanupForCurrentCall, runNative} = createSimulatedNativeTransport({
+  outputRoot: f.plan.outputRoot, bound, store, body, failure: failed ? primary : null, unknownCleanup,
+ });
  const auditRoot=f.plan.outputRoot+'/dry-review',coreBinding=bound(auditRoot+'/machine-audit-core.json');
  const reviewReceipt=bound(f.plan.outputRoot+'/dry-review-owned/synthetic-release.json');
  const core={schema:'ecology-regime-machine-audit-core-v1',status:'dry_single_world_numeric_passed_visual_approval_pending',
@@ -151,16 +150,9 @@ function simulatedPhases({failed=false,unknownCleanup=false,concurrent=false}={}
     assert.equal(evidence.schema,'ecology-regime-quality-review-terminal-v1');}
    registryWrites.push(options);registry={registryRevision:registry.registryRevision+1,activeExecution:options.activeExecution};return {ok:true}},
   withNativeOrdinaryBudget:async(r,receipt,action)=>action(),withNativeReceiptBudget:async(r,receipt,action)=>action(),
-  read:(r,b)=>{assert.ok(store.has(b.path));return Buffer.from(JSON.stringify(store.get(b.path)))},hasLiveOwnedProof:r=>live.has(r),cleanupForCurrentCall:(error,last)=>live.has(Object.hasOwn(error,'ownedReceipt')?error.ownedReceipt:last),
+  read:(r,b)=>{assert.ok(store.has(b.path));return Buffer.from(JSON.stringify(store.get(b.path)))},hasLiveOwnedProof,cleanupForCurrentCall,
   verifyGpuOutcome:()=>({fixtureKind:'simulated-gpu-protocol-only'}),
-  runNative:async options=>{
-   nativeCalls.push(options);const receipt={fixtureKind:'simulated-native-not-live-Job',cleanupConfirmed:!unknownCleanup,outputAccountingRoots:[f.plan.outputRoot]};
-   if(!unknownCleanup)live.add(receipt);
-   if(options.phase==='qualification')return {stdout:JSON.stringify(bound(f.plan.outputRoot+'/gpu-gate.json')),ownedReceipt:receipt,receiptBinding:bound(f.plan.outputRoot+'/synthetic-owned-gpu.json')};
-   store.set(terminal.path,body);
-   if(failed){primary.ownedReceipt=receipt;throw primary;}
-   return {stdout:JSON.stringify(terminal),ownedReceipt:receipt,receiptBinding:bound(f.plan.outputRoot+'/synthetic-owned-training.json')};
-  }});
+  runNative});
  return {adapters,nativeCalls,registryWrites,store,primary,f,getRegistry:()=>registry};
 }
 test('simulated closed-loop reaches576 without promotion and rejects consumed repeat',async()=>{
@@ -187,11 +179,6 @@ function isolatedRegistryRoot(name){
   fs.mkdirSync(parent,{recursive:true});fs.mkdirSync(root);return root;
 }
 const actualSha=raw=>crypto.createHash('sha256').update(raw).digest('hex');
-function fixtureWrite(root,logical,value){
- const target=path.resolve(root,logical);assert.ok(!path.relative(root,target).startsWith('..')&&!path.isAbsolute(path.relative(root,target)));
- fs.mkdirSync(path.dirname(target),{recursive:true});const raw=Buffer.from(JSON.stringify(value)+'\n');fs.writeFileSync(target,raw);
- return {path:logical,sha256:actualSha(raw)};
-}
 function registryKeeperContext(){
  const component=process.env.T_Q4_112_COMPONENT_ROOT,owned=process.env.T_Q4_FAILURE_CAPTURE_CPU_OUTPUT_ROOT;
  assert.ok(component||owned,'current CPU keeper invocation required');assert.equal(Boolean(component&&owned),false);
@@ -207,78 +194,10 @@ function registryKeeperContext(){
  assert.deepEqual(current.programBindings,body.programBindings);
  return {entryRoot,request,declaration,callIdentity:body.callIdentity};
 }
-function writeKeeperJson(logical,value){
- const raw=Buffer.from(JSON.stringify(value)+'\n');assert.ok(raw.length<=8192);
- const fd=fs.openSync(inside(process.cwd(),logical),'wx');try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
- return {path:logical,sha256:actualSha(raw)};
+function initializeIsolatedRegistry(root) {
+  return initializeManagedRegistry(root, registryKeeperContext(), {inside, fileBinding, readBound, validateCpuRegistryFixtureLeaseRequest});
 }
-async function acquireRegistryKeeper(root){
- const context=registryKeeperContext(),logical=path.relative(process.cwd(),root).replaceAll('\\','/'),name=path.basename(root);
- const stat=fs.lstatSync(root,{bigint:true});assert.ok(stat.isDirectory()&&!stat.isSymbolicLink());
- const request={schema:'cpu-registry-fixture-keeper-request-v1',...context,name,root:logical,rootIdentity:`${stat.dev}:${stat.ino}`};
- delete request.entryRoot;validateCpuRegistryFixtureLeaseRequest(context,request);
- const binding=writeKeeperJson(context.entryRoot+'/sqlite-keeper-request-'+name+'.json',request);
- const ready=inside(process.cwd(),context.entryRoot+'/sqlite-keeper-request-'+name+'.ready'),fd=fs.openSync(ready,'wx');
- try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
- const ackReady=inside(process.cwd(),context.entryRoot+'/sqlite-keeper-ack-'+name+'.ready'),deadline=Date.now()+5000;
- while(!fs.existsSync(ackReady)){assert.ok(Date.now()<deadline,'same-call SQLite keeper acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,50));}
- const readyStat=fs.lstatSync(ackReady,{bigint:true});assert.ok(readyStat.isFile()&&!readyStat.isSymbolicLink()&&readyStat.size===0n);
- const acknowledgement=fileBinding(process.cwd(),context.entryRoot+'/sqlite-keeper-ack-'+name+'.json');
- const ack=JSON.parse(readBound(process.cwd(),acknowledgement));assert.equal(ack.schema,'cpu-registry-fixture-keeper-ack-v1');
- for(const key of ['callIdentity','entryRoot','request','declaration'])assert.deepEqual(ack[key],context[key]);
- assert.deepEqual(ack.childRequest,binding);assert.equal(ack.name,name);assert.equal(ack.root,logical);assert.equal(ack.rootIdentity,request.rootIdentity);
- const requestReady=fs.lstatSync(ready,{bigint:true});assert.equal(ack.readyIdentity,`${requestReady.dev}:${requestReady.ino}`);
- assert.ok(requestReady.isFile()&&!requestReady.isSymbolicLink()&&requestReady.size===0n);
- assert.equal(ack.walActivated,true);assert.equal(ack.emptySchema,true);assert.equal(ack.activeTransaction,false);
- assert.equal(ack.keeperWritesWhileChildActive,0);assert.equal(ack.nativeAuthorityClaimed,false);
- const registry=logical+'/.runtime/ai-painter/current-execution-registry',database=registry+'/registry.sqlite';
- const expected=[[logical,true],[logical+'/.runtime',true],[logical+'/.runtime/ai-painter',true],[registry,true],
-  [database,false],[database+'-wal',false],[database+'-shm',false]];
- assert.equal(ack.identities.length,expected.length);
- for(const [i,[p,directory]]of expected.entries()){
-  const s=fs.lstatSync(inside(process.cwd(),p),{bigint:true}),id=ack.identities[i];
-  assert.equal(id.path,p);assert.equal(id.directory,directory);assert.ok(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile()));
-  assert.equal(id.identity,`${s.dev}:${s.ino}`);
- }
- assert.equal(`${fs.lstatSync(root,{bigint:true}).dev}:${fs.lstatSync(root,{bigint:true}).ino}`,request.rootIdentity);
- writeKeeperJson(context.entryRoot+'/sqlite-keeper-consumed-'+name+'.json',{
-  schema:'cpu-registry-fixture-keeper-consumed-v1',...context,name,root:logical,rootIdentity:request.rootIdentity,
-  childRequest:binding,acknowledgement,identities:ack.identities,nativeAuthorityClaimed:false});
-}
-async function initializeIsolatedRegistry(root){
-  await acquireRegistryKeeper(root);
- const candidate=fixtureWrite(root,'fixture/candidate.json',{schemaVersion:'stage4-post-decode-bounded-candidate-v1',status:'cpu_inactive_candidate_planned_not_implemented'});
- const terminal=fixtureWrite(root,'fixture/planning-terminal.json',{schemaVersion:'stage4-post-decode-failure-bounded-planning-terminal-v1',executionState:'completed',
-  status:'bounded_candidate_planning_completed',planningRunId:'isolated-cpu-plan',nextAction:'cpu-fixture-only',candidate});
- const capsule=fixtureWrite(root,'fixture/planning-capsule.json',{schemaVersion:'ai-painter-local-task-capsule-v2',latestTerminal:terminal});
- const latest=fixtureWrite(root,'fixture/formal/phase-terminal.json',{schemaVersion:'stage4-post-decode-object-rgb-stage0-terminal-v1',executionState:'completed',
-  status:'post_decode_object_rgb_stage0_real_visual_failure',runId:'isolated-historical-fixture'});
- fixtureWrite(root,'fixture/formal/execution-state.json',{status:'completed'});
- fixtureWrite(root,'fixture/formal/machine-review.json',{status:'fixture_only'});
- fixtureWrite(root,'fixture/formal/training-output/progress.json',{status:'fixture_only'});
- const initial=await initializeCurrentExecutionRegistry({projectRoot:root,currentTaskCapsulePath:capsule.path,currentTaskTerminalPath:terminal.path,
-  currentCandidatePath:candidate.path,latestTrainingTerminalPath:latest.path,archivedEvidenceNamespaces:[]});
- assert.equal(initial.ok,true);return initial;
-}
-function registryOptions(root,f,initial,evidence,{state='completed',activeExecution=null}={}){
- const packageBinding=fixtureWrite(root,f.packageBinding.path,{fixtureKind:'isolated-package-not-production',runId:f.plan.runId});
- const terminal=fixtureWrite(root,'fixture/action-terminal.json',{...evidence,executionPackage:packageBinding});
- const capsule=fixtureWrite(root,'fixture/action-capsule.json',{schemaVersion:'ai-painter-local-task-capsule-v1',integrity:{status:'verified'},
-  evidence:[{...terminal,kind:'actual_action_terminal',sha256Verified:true},{...packageBinding,kind:'isolated_execution_package',sha256Verified:true}]});
- return {projectRoot:root,capabilityVersion:CAPABILITY,packageId:f.plan.packageId,runId:f.plan.runId,taskId:f.plan.runId,
-  taskKind:'ecology_gradient_failure_diagnostic',taskGoal:'CPU-only isolated registry contract verification; no production execution.',
-  lifecycleStage:'dry_single_world_256x192',executionState:state,activity:state==='executing'?'diagnostic_gpu_qualification_pending':'diagnostic_fixture_terminal',
-  queueStatus:state==='executing'?'running':state==='package_materialized'?'ready':state,
-  nextMachineAction:state==='package_materialized'?f.plan.runId:null,taskCapsulePath:capsule.path,terminalEvidencePath:terminal.path,activeExecution,
-  expectedPreviousRegistryRevision:initial.registry.registryRevision,expectedPreviousRegistrySha256:initial.registrySha256,
-  _testHooks:{currentProcessIdentity:'explicit-isolated-cpu-writer'}};
-}
-function actualCpuProcessIdentity(){
- const command="$ErrorActionPreference='Stop'\n$p=Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = "+process.pid+"' -ErrorAction Stop\n$p.CreationDate.ToUniversalTime().ToString('o')";
- const result=process.platform==='win32'?spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',windowsHide:true,timeout:10000}):
-  spawnSync('ps',['-o','lstart=','-p',String(process.pid)],{encoding:'utf8',timeout:10000});
- assert.equal(result.status,0,String(result.stderr));return process.pid+':'+String(result.stdout).replace(/^\uFEFF/u,'').trim();
-}
+const registryOptions = buildRegistryFixtureOptions.bind(null, CAPABILITY);
 function activeCpuFixture(root,f){
  const identity={capabilityVersion:CAPABILITY,packageId:f.plan.packageId,runId:f.plan.runId,processId:process.pid,processStartIdentity:actualCpuProcessIdentity()};
  const runner='fixture/programs/adapter.mjs',raw=fs.readFileSync(path.resolve('scripts/run-ai-painter-ecology-quality-v1.mjs'));
@@ -289,33 +208,9 @@ function activeCpuFixture(root,f){
  return {schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'executing',programLineage:{runner:{path:runner,sha256:actualSha(raw)}},
   lock,heartbeat:{path:heartbeat.path,ttlSeconds:120}};
 }
-async function publishPrepared(options){
- const prepared=await prepareCurrentExecutionRegistryAdvance(options);assert.equal(prepared.status,'prepared_not_published');
- const result=await finalizePreparedCurrentExecutionRegistryAdvance({projectRoot:options.projectRoot,transactionId:prepared.transactionId,_testHooks:options._testHooks});
- assert.equal(result.ok,true);return result;
-}
-function recordRegistryProof(root,proof){
- fixtureWrite(root,'fixture-proof.json',{...proof,fixtureKind:'actual-isolated-registry-IO-and-SHA-not-production',projectRoot:root,
-  publicRegistryCodeMocked:false,readerMocked:false,nativeCalls:0,gpuCalls:0,productionRegistryWrites:0});
-}
-test('real isolated registry rejects old or pending dispatch and accepts completed record with executing activity',async()=>{
- const s=simulatedPhases();await s.adapters.execute({heartbeat(){}});
- const dispatch=s.store.get(s.f.plan.outputRoot+'/dispatched.json'),root=isolatedRegistryRoot('dispatch'),initial=await initializeIsolatedRegistry(root);
- const before=fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),rejections=[];
- for(const state of [undefined,'qualification_pending','executing']){
-  const body={...dispatch};if(state===undefined)delete body.executionState;else body.executionState=state;
-  const options=registryOptions(root,s.f,initial,body,{state:'package_materialized'});
-  await assert.rejects(prepareCurrentExecutionRegistryAdvance(options),/advanced_terminal_not_completed/u);rejections.push({state:state??'missing',error:'advanced_terminal_not_completed'});
-  assert.deepEqual(fs.readFileSync(path.resolve(root,CURRENT_EXECUTION_REGISTRY_PATH)),before);
- }
- const active=activeCpuFixture(root,s.f),options=registryOptions(root,s.f,initial,dispatch,{state:'executing',activeExecution:active});
- const accepted=await publishPrepared(options),read=await readCurrentExecutionRegistry(root);assert.equal(read.ok,true);
- assert.equal(read.registry.executionState,'executing');assert.equal(read.registry.activeExecution.executionState,'executing');
- assert.equal(read.currentTaskTerminal.executionState,'completed');assert.equal(read.currentTaskTerminal.completedAction,'execution_dispatch_record_only_not_training');
- assert.equal(read.currentTaskTerminal.trainingStarted,false);assert.equal(read.currentTaskTerminal.status,'qualification_pending');
- recordRegistryProof(root,{rejections,acceptedRevision:accepted.registry.registryRevision,readerVerified:read.ok,activeExecutionState:read.registry.executionState,
-  terminal:read.currentTaskTerminal,programSha256:active.programLineage.runner.sha256,processProbe:'actual-current-CPU-process'});
-});
+test('real isolated registry rejects old or pending dispatch and accepts completed record with executing activity', () => checkRegistryDispatch({
+ simulate: simulatedPhases, createRoot: isolatedRegistryRoot, initialize: initializeIsolatedRegistry, activeCpuFixture, registryOptions,
+}));
 test('real isolated registry rejects incomplete finalization and tampered SHA then accepts quality review without grants',async()=>{
  const s=simulatedPhases();await s.adapters.execute({heartbeat(){}});await s.adapters.finalize({});
  const final=s.store.get(s.f.plan.outputRoot+'/finalization.json'),root=isolatedRegistryRoot('finalization'),initial=await initializeIsolatedRegistry(root);
@@ -348,12 +243,7 @@ test('simulated575G576D failure preserves original and clears only witnessed sam
  const record=s.store.get(s.f.plan.outputRoot+'/execution-failure.json');assert.equal(record.optimizerStepsGenerator,575);assert.equal(record.optimizerStepsDiscriminator,576);
  assert.equal(record.originalError.message,'synthetic primary G error');assert.equal(s.registryWrites.at(-1).executionState,'failed_closed');assert.equal(s.getRegistry().activeExecution,null);
 });
-test('simulated unknown cleanup retains active identity and concurrent dispatch does no work',async()=>{
- const unknown=simulatedPhases({unknownCleanup:true});await assert.rejects(unknown.adapters.execute({heartbeat(){}}));
- assert.notEqual(unknown.getRegistry().activeExecution,null);assert.equal(unknown.nativeCalls.length,1);
- const concurrent=simulatedPhases({concurrent:true});await assert.rejects(concurrent.adapters.execute({heartbeat(){}}),/concurrent/u);
- assert.equal(concurrent.nativeCalls.length,0);assert.equal(concurrent.registryWrites.length,0);
-});
+test('simulated unknown cleanup retains active identity and concurrent dispatch does no work', () => checkUnknownCleanupAndConcurrentDispatch(simulatedPhases));
 
 // These cases inspect real ordinary files. Link/race observations below are
 // explicitly synthetic metadata; the three Python fixtures use real junctions.
@@ -366,16 +256,6 @@ function meterFixture(name){
  for(const logical of [layout.root,...layout.links.map(v=>v.target),layout.root+'/program-project/scripts',layout.root+'/program-data/hot/runtime'])
   fs.mkdirSync(inside(root,logical),{recursive:true});
  return {root,layout,inspector:new CpuNegativeInputInspector(root,layout),physical:inside(root,layout.root)};
-}
-function syntheticLinkObservation(f,logical,target,action,{vanishes=false,identity=999n}={}){
- const parent=inside(f.root,path.posix.dirname(logical)),physical=path.join(parent,path.posix.basename(logical));
- const originals={lstatSync:fs.lstatSync,readdirSync:fs.readdirSync,readlinkSync:fs.readlinkSync};
- const stat={dev:1n,ino:identity,size:0n,isSymbolicLink:()=>true,isDirectory:()=>false,isFile:()=>false};
- const entry={name:path.basename(physical),isSymbolicLink:()=>true,isDirectory:()=>false,isFile:()=>false};
- fs.readdirSync=(p,...args)=>{const result=originals.readdirSync(p,...args);return String(p)===parent?[...result,entry]:result};
- fs.lstatSync=(p,...args)=>{if(String(p)===physical){if(vanishes)throw Object.assign(new Error('synthetic known-link removal'),{code:'ENOENT'});return stat}return originals.lstatSync(p,...args)};
- fs.readlinkSync=(p,...args)=>String(p)===physical?target:originals.readlinkSync(p,...args);
- try{return action()}finally{Object.assign(fs,originals)}
 }
 test('CPU inspection counts actual target files plus permanent48KiB and cannot mint cleanup authority',()=>{
  const f=meterFixture('count');fs.writeFileSync(inside(f.root,f.layout.links[0].target+'/a.bin'),Buffer.alloc(7));
@@ -390,18 +270,7 @@ test('CPU inspection counts actual target files plus permanent48KiB and cannot m
  assert.throws(()=>assertCpuNegativeInputBudget(observation.totalBytes,8*1024**2-observation.totalBytes+1,8*1024**2),/combined output/u);
  assert.throws(()=>assertCpuNegativeInputBudget(0,0,8*1024**2+1),/may not expand/u);
 });
-test('registered link metadata is not followed; cleanup incomplete and ordinary output still refuse',()=>{
- const f=meterFixture('known'),slot=f.layout.links[0],target=inside(f.root,slot.target);
- fs.writeFileSync(target+'/actual.bin',Buffer.alloc(11));
- syntheticLinkObservation(f,slot.path,target,()=>{
-  const value=f.inspector.scan();assert.equal(value.actualFileBytes,11);assert.equal(value.totalBytes,49163);
-  assert.equal(value.links[0].present,true);assert.throws(()=>f.inspector.scan({requireRemoved:true}),/cleanup incomplete/u);
-  assert.throws(()=>directoryBytes(f.physical),/junction prohibited/u);
- });
- const removed=f.inspector.scan({requireRemoved:true});assert.equal(removed.totalBytes,49163);
- assert.equal(removed.links[0].present,false);assert.equal(removed.links[0].observedIdentity,'1:999');
- syntheticLinkObservation(f,slot.path,target,()=>assert.throws(()=>f.inspector.scan(),/reappeared/u));
-});
+test('registered link metadata is not followed; cleanup incomplete and ordinary output still refuse', () => checkRegisteredLinkAccounting(meterFixture, inside, directoryBytes));
 test('unknown link, external target, file link and replaced link identity refuse without traversal',()=>{
  const f=meterFixture('refusal'),slot=f.layout.links[0],target=inside(f.root,slot.target);
  for(const wrong of [path.resolve('C:/outside-unread-target'),target+'/file.bin',target.toUpperCase()])

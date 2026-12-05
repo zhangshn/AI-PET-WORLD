@@ -3,18 +3,11 @@ import path from "node:path"
 import { promisify } from "node:util"
 import {
   findOriginalImageRecord,
-  listOriginalImageRecords,
-  type OriginalImageRecord,
 } from "@/server/ai-painter-original-image-library"
 
 const execFileAsync = promisify(execFile)
 const PROJECT_ROOT = process.cwd()
 const REVIEW_SCRIPT = path.join(PROJECT_ROOT, "scripts", "record-ai-assisted-cold-start-owner-review.mjs")
-const CONTRIBUTION_SCRIPT = path.join(PROJECT_ROOT, "scripts", "register-ai-assisted-v7-capacity-contribution.mjs")
-const CONTRIBUTION_CHECK_SCRIPT = path.join(PROJECT_ROOT, "scripts", "check-ai-assisted-v7-capacity-contribution.mjs")
-const DATASET_BUILD_SCRIPT = path.join(PROJECT_ROOT, "scripts", "build-ai-assisted-cold-start-dataset-package.mjs")
-const DATASET_CHECK_SCRIPT = path.join(PROJECT_ROOT, "scripts", "check-ai-assisted-cold-start-dataset-package.mjs")
-const CAPACITY_PLAN_SCRIPT = path.join(PROJECT_ROOT, "scripts", "build-ai-assisted-v7-data-capacity-plan.mjs")
 const activeReviews = new Set<string>()
 
 export type OwnerReviewDecision = "approved" | "rejected"
@@ -31,14 +24,10 @@ export async function runOriginalImageOwnerReview(input: {
   activeReviews.add(key)
 
   try {
-    const record = await requireReviewableRecord(input.categoryId, input.recordId)
+    await requireReviewableRecord(input.categoryId, input.recordId)
     const ownerCommandRef = input.ownerCommandRef.trim()
     if (!ownerCommandRef) throw new OwnerReviewInputError("Owner命令身份不能为空。")
     const comment = normalizeComment(input.comment, input.decision)
-    const sequenceNumber = input.decision === "approved" && hasV7CapacitySlot(record)
-      ? await nextAutonomousSequence(record)
-      : null
-
     const reviewArguments = [
       REVIEW_SCRIPT,
       "--record-id", input.recordId,
@@ -47,9 +36,6 @@ export async function runOriginalImageOwnerReview(input: {
       "--owner-command-ref", ownerCommandRef,
       "--comment", comment,
     ]
-    if (sequenceNumber != null) {
-      reviewArguments.push("--autonomous-sequence", String(sequenceNumber))
-    }
     if (input.decision === "rejected") {
       const rejection = classifyOwnerRejection(comment)
       reviewArguments.push(
@@ -64,25 +50,13 @@ export async function runOriginalImageOwnerReview(input: {
     const updatedRecord = await findOriginalImageRecord(input.categoryId, input.recordId)
     if (!updatedRecord) throw new Error("审核写入后无法读取原图记录。")
 
-    if (input.decision === "approved" && hasV7CapacitySlot(updatedRecord)) {
-      completedSteps.push(await runProgram("v7_capacity_contribution", [
-        CONTRIBUTION_SCRIPT,
-        "--record-id", input.recordId,
-        "--owner-command-ref", ownerCommandRef,
-      ]))
-      completedSteps.push(await runProgram("v7_capacity_contribution_check", [CONTRIBUTION_CHECK_SCRIPT]))
-      completedSteps.push(await runProgram("dataset_package_build", [DATASET_BUILD_SCRIPT]))
-      completedSteps.push(await runProgram("dataset_package_check", [DATASET_CHECK_SCRIPT]))
-      completedSteps.push(await runProgram("capacity_plan_refresh", [CAPACITY_PLAN_SCRIPT]))
-    }
-
     return {
       status: input.decision === "approved" ? "owner_review_approved" : "owner_review_rejected",
       recordId: input.recordId,
       ownerCommandRef,
-      sequenceNumber,
+      sequenceNumber: null,
       completedSteps,
-      record: await findOriginalImageRecord(input.categoryId, input.recordId),
+      record: updatedRecord,
     }
   } finally {
     activeReviews.delete(key)
@@ -102,30 +76,6 @@ async function requireReviewableRecord(categoryId: string, recordId: string) {
     throw new OwnerReviewConflictError("该原图已经完成人工审核，历史结论禁止覆盖。")
   }
   return record
-}
-
-async function nextAutonomousSequence(record: OriginalImageRecord) {
-  const existing = record.autonomousGenerationTrainingOriginal?.sequenceNumber
-  if (existing) return existing
-  const records = await listOriginalImageRecords("complete-maps")
-  return records.reduce((maximum, item) => (
-    Math.max(maximum, item.autonomousGenerationTrainingOriginal?.sequenceNumber ?? 0)
-  ), 0) + 1
-}
-
-export function hasV7CapacitySlot(record: OriginalImageRecord) {
-  const worldBinding = record.worldBinding ?? {}
-  const conditionBinding = record.conditionBinding ?? {}
-  const identityValues = [
-    record.recordId,
-    worldBinding.capacitySlotId,
-    worldBinding.taskPackagePath,
-    conditionBinding.capacitySlotId,
-    conditionBinding.taskPackagePath,
-  ]
-  return identityValues.some((value) => (
-    typeof value === "string" && /(?:^|[-/\\])v7-capacity-slot-\d{3}(?:[-/\\]|$)/.test(value)
-  ))
 }
 
 function normalizeComment(value: string, decision: OwnerReviewDecision) {

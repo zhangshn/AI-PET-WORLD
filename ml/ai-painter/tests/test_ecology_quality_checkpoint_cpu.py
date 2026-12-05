@@ -18,6 +18,7 @@ ROOT = Path(__file__).absolute().parents[3]
 sys.path.insert(0, str(ROOT / "ml/ai-painter/scripts"))
 import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
 from ai_painter.complete_world import ecology_quality_checkpoint_v1 as codec
+from ai_painter.complete_world import stage4_v24_candidate_contract as candidate_contract
 from ai_painter.complete_world import object_ecology_regime_conditioned as training
 from ai_painter.complete_world.native_rgb_conditional_texture_cpu import build_conditional_texture_discriminator
 
@@ -46,16 +47,17 @@ class ByteReader:
             raise ValueError("reader bytes changed")
 
 
-def configuration():
-    """Actual fixed configuration with synthetic package/run fixture bindings.
-
-    This fixture does not authenticate a production source binding. It serves
-    only memory codec checks and the owning lifecycle's simulated schedule.
-    """
-    reader = ByteReader()
-    value = codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
-    # Exact actual candidate identity; these tests still grant no qualification.
+def metadata_configuration():
+    """Supply validated candidate metadata for simulated scheduling, review and codec IO."""
+    raw = (ROOT / codec.CANDIDATE_PATH).read_bytes()
+    candidate_contract.validate_candidate_contract(json.loads(raw))
+    value = codec.expected_configuration({"path": codec.CANDIDATE_PATH, "sha256": hashlib.sha256(raw).hexdigest()})
+    codec.validate_configuration(value)
     return value
+
+
+# Historical test callers import this name. Source-identity tests use derive_configuration directly.
+configuration = metadata_configuration
 
 
 def selection(epoch=12):
@@ -71,10 +73,22 @@ def serialize(payload):
 
 
 class ConfigurationTests(unittest.TestCase):
-    def test_current_authority_bytes_and_original_candidate_validator(self):
+    def frozen_source(self, reader):
+        name = f"ai-painter-spec-1.58-{codec.SPEC_SHA[:8]}.txt"
+        archive = ROOT / "data/ai-painter/system-governance/document-baselines" / name
+        if archive.is_file():
+            reader.files[codec.SPEC_PATH] = archive.read_bytes()
+        binding = reader.binding(codec.SPEC_PATH)
+        self.assertEqual(binding["sha256"], codec.SPEC_SHA,
+                         f"Historical source test requires the original 1.58 bytes at {codec.SPEC_PATH} or {archive}")
+        return binding
+
+    def test_frozen_authority_bytes_and_original_candidate_validator(self):
         reader = ByteReader()
-        with patch.object(shared, "validate_candidate_contract", wraps=shared.validate_candidate_contract) as validator:
-            value = codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
+        spec = self.frozen_source(reader)
+        with patch.object(candidate_contract, "validate_candidate_contract",
+                          wraps=candidate_contract.validate_candidate_contract) as validator:
+            value = codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), spec)
         validator.assert_called_once()
         self.assertEqual(reader.unchanged_calls, 1)
         self.assertEqual(value["formalSpecification"]["sha256"], codec.SPEC_SHA)
@@ -85,7 +99,8 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_authority_binding_and_bytes_cannot_be_self_reported(self):
         reader = ByteReader()
-        candidate, spec = reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH)
+        candidate = reader.binding(codec.CANDIDATE_PATH)
+        spec = {"path": codec.SPEC_PATH, "sha256": codec.SPEC_SHA}
         for bad in ({**spec, "sha256": "a" * 64}, {**spec, "path": "docs/history/spec.md"}):
             with self.assertRaises(ValueError):
                 codec.derive_configuration(reader, candidate, bad)
@@ -93,9 +108,10 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 codec.derive_configuration(reader, binding, spec)
         # Even a reader returning bytes under a claimed SHA cannot grant identity.
-        with patch.object(reader, "read", side_effect=[reader.files[codec.CANDIDATE_PATH], b"AI-PAINTER-SPEC-1.52 9.6.37 9.6.38"]):
+        with patch.object(reader, "read", return_value=b"unrelated specification bytes") as read:
             with self.assertRaisesRegex(ValueError, "quality formal bytes"):
                 codec.derive_configuration(reader, candidate, spec)
+            read.assert_called_once_with(spec)
 
     def test_candidate_rejection_and_source_change_fail_closed(self):
         reader = ByteReader()
@@ -105,15 +121,16 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "quality source candidate"):
             codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
         reader = ByteReader()
+        spec = self.frozen_source(reader)
         def changed():
             reader.files[codec.SPEC_PATH] += b"\n"
             ByteReader.unchanged(reader)
         with patch.object(reader, "unchanged", side_effect=changed):
             with self.assertRaisesRegex(ValueError, "bytes changed"):
-                codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
+                codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), spec)
 
     def test_configuration_fields_types_and_no_budget_expansion(self):
-        base = configuration()
+        base = metadata_configuration()
         for key, value in (("schema", "detail-weight-managed-configuration-v1"), ("capabilityVersion", "old"),
                            ("seed", True), ("gpuAdmissionSeconds", 601), ("automaticResumeAllowed", True),
                            ("historicalCheckpointMayInitialize", True), ("freshInitializationOnly", False),
@@ -134,7 +151,7 @@ class ConfigurationTests(unittest.TestCase):
                 codec.validate_configuration(bad)
 
     def test_original_rank_counts_epochs_and_binding_paths(self):
-        base = configuration()
+        base = metadata_configuration()
         for epoch in (12,):
             codec.validate_selection(base, "synthetic-run", epoch, selection(epoch),
                                      {"generator": epoch * 48, "discriminator": epoch * 48})
@@ -168,7 +185,7 @@ class CheckpointTests(unittest.TestCase):
         self.model = training.build_fresh_object_ecology_regime_conditioned(condition_channel_order=ORDER)
         with torch.device("cpu"), torch.random.fork_rng(devices=[]):
             self.critic = build_conditional_texture_discriminator()
-        self.kw = dict(configuration=configuration(), run_id="synthetic-t-q4-70",
+        self.kw = dict(configuration=metadata_configuration(), run_id="synthetic-t-q4-70",
                        package_binding={"path": ".runtime/synthetic/package.json", "sha256": "a" * 64},
                        dataset_binding={"path": "data/synthetic/manifest.json", "sha256": "b" * 64},
                        epoch=12, selection=selection(), counts={"generator": 576, "discriminator": 576},
@@ -191,6 +208,30 @@ class CheckpointTests(unittest.TestCase):
             for name, value in network.state_dict().items():
                 self.assertTrue(torch.equal(value.reshape(-1).view(torch.uint8),
                                             saved[name].reshape(-1).view(torch.uint8)), name)
+
+    def test_encode_rejects_changed_discriminator_configuration_with_the_same_parameters(self):
+        target = next(layer for layer in self.critic.modules() if isinstance(layer, torch.nn.Conv2d))
+        for stride in (tuple(float(n) for n in target.stride), (1, 1)):
+            with self.subTest(stride=stride), patch.object(target, "stride", stride):
+                with self.assertRaisesRegex(ValueError, "discriminator module types/configuration"):
+                    codec.encode(self.model, self.critic, **self.kw)
+
+    def test_failed_reload_restores_nonpersistent_buffer_and_registration(self):
+        original = torch.tensor([3, 7])
+        self.critic.register_buffer("private_cache", original, persistent=False)
+
+        def interrupt_after_load(*_):
+            original.fill_(19)
+            self.critic._non_persistent_buffers_set.discard("private_cache")
+            raise RuntimeError("interrupted install")
+
+        handle = self.model.register_load_state_dict_post_hook(interrupt_after_load)
+        self.addCleanup(handle.remove)
+        with self.assertRaisesRegex(RuntimeError, "interrupted install"):
+            self.load(self.changed_payload())
+        self.assertIs(self.critic.private_cache, original)
+        self.assertEqual(original.tolist(), [3, 7])
+        self.assertNotIn("private_cache", self.critic.state_dict())
 
     def changed_payload(self):
         value = deepcopy(self.payload)

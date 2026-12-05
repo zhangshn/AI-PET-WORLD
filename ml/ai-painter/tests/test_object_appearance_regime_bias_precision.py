@@ -3,6 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import prepare_cpu_test
 from ai_painter.complete_world import object_appearance_regime_bias_precision as successor
 from ai_painter.complete_world.object_appearance_regime_bias_precision_cpu import (
     build_fresh_object_appearance_regime_bias_precision_cpu as predecessor, seasonal_parameter as old_seasonal)
@@ -13,11 +14,10 @@ from test_rgb_bias_reduction_precision_cpu import same_bytes
 
 class DeviceModelTests(unittest.TestCase):
     def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
+        self.rng = prepare_cpu_test(self)
     def tearDown(self):
         self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state()))
-        self.assertIsNone(successor._REGIME.get()); torch.set_num_threads(self.threads)
+        self.assertIsNone(successor._REGIME.get())
         self.assertFalse(torch.cuda.is_initialized())
 
     def test_parameters_zero_and_nonzero_four_season_forward_bytes(self):

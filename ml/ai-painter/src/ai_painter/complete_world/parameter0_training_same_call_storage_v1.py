@@ -49,8 +49,13 @@ def _json(raw):
             _require(key not in result,"duplicate metadata key")
             result[key] = value
         return result
-    return json.loads(raw,object_pairs_hook=pairs,
-        parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    def finite_number(token):
+        value = float(token)
+        _require(math.isfinite(value), "nonfinite JSON")
+        return value
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_float=finite_number,
+                      parse_constant=finite_number)
 
 
 def _binding(value):

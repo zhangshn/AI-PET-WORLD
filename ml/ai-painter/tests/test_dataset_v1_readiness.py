@@ -11,6 +11,8 @@ from ai_painter.blueprint.v1_masks import render_v1_masks_from_file
 from ai_painter.dataset.v1_readiness import build_v1_readiness_report
 from ai_painter.dataset.v1_review import confirm_v1_sample
 
+from dataset_v1_test_support import review_submission
+
 
 class DatasetV1ReadinessTests(unittest.TestCase):
     def test_empty_dataset_is_not_ready(self) -> None:
@@ -128,7 +130,7 @@ def _stage(root: Path, sample_id: str, *, color=(60, 120, 180), review: bool = T
     _write_json(sample / "blueprint.v1.json", blueprint)
     render_v1_masks_from_file(sample / "blueprint.v1.json", sample / "masks_v1")
     if review:
-        confirm_v1_sample(root, sample_id, _submission(sample))
+        confirm_v1_sample(root, sample_id, review_submission(sample))
     return sample
 
 
@@ -157,22 +159,6 @@ def _blueprint(sample_id: str) -> dict[str, object]:
         "structures": [
             {"id": f"{name}-1", "type": name, "geometry": {"kind": "rect", "x": index + 1, "y": index + 1, "width": 8, "height": 8}, "layer": index + 1, "requiresManualReview": True, "manualReviewReasons": ["待复核"], **({"depthValue": 128} if name == "depth" else {})}
             for index, name in enumerate(V1_CONDITION_CHANNELS)
-        ],
-    }
-
-
-def _submission(sample: Path) -> dict[str, object]:
-    blueprint = json.loads((sample / "blueprint.v1.json").read_text(encoding="utf-8"))
-    return {
-        "sampleId": sample.name,
-        "reviewer": "reviewer-a",
-        "blueprintHash": _sha256(sample / "blueprint.v1.json"),
-        "targetImageHash": _sha256(sample / "target.png"),
-        "overallDecision": "approved",
-        "overallConfirmation": True,
-        "decisions": [
-            {"structureId": item["id"], "type": item["type"], "decision": "approved", "reviewerNote": "确认"}
-            for item in blueprint["structures"] if item["requiresManualReview"]
         ],
     }
 

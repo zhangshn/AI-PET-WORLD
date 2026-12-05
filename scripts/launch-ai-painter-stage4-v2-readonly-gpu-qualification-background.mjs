@@ -27,6 +27,8 @@ import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
   projectLogicalPath,
+  readBoundProjectJson,
+  readJsonFromBinding,
   readJsonObject,
   resolveProjectPath,
   sha256File,
@@ -115,7 +117,7 @@ export async function launchStage4V2ReadonlyGpuQualificationBackground({
   assert.equal(terminal.ticketStatus, "issued_not_consumed_persisted", "qualification ticket is not launchable");
   assert.equal(terminal.nextMachineAction, MATERIALIZED_RUN_ACTION, "terminal background launch action mismatch");
 
-  const manifestBinding = bindProjectFile(root, terminal.manifest.path, terminal.manifest.sha256);
+  const { value: manifest, binding: manifestBinding } = readJsonFromBinding(root, terminal.manifest, "package manifest");
   if (packageManifestPath !== null) {
     assert.equal(
       normalizeLogicalPath(root, packageManifestPath),
@@ -126,10 +128,9 @@ export async function launchStage4V2ReadonlyGpuQualificationBackground({
   if (packageManifestSha256 !== null) {
     assert.equal(packageManifestSha256, manifestBinding.sha256, "explicit package manifest SHA-256 mismatch");
   }
-  const manifest = readProjectJson(root, manifestBinding.path);
   verifyLaunchableManifest(manifest, current.registry);
-  const packagePayload = readBoundProjectJson(root, manifest.packagePayload);
-  const ticket = readBoundProjectJson(root, manifest.preReleaseQualificationTicket);
+  const { value: packagePayload } = readJsonFromBinding(root, manifest.packagePayload);
+  const { value: ticket } = readJsonFromBinding(root, manifest.preReleaseQualificationTicket);
   verifyLaunchablePayload(packagePayload, manifest);
   assert.deepEqual(
     packagePayload.programGraphManifest,
@@ -855,10 +856,10 @@ export async function superviseStage4V2ReadonlyGpuQualificationHandoff({
   _testHooks = null,
 } = {}) {
   const root = path.resolve(projectRoot);
-  const manifest = readBoundProjectJson(root, packageManifestBinding);
-  const packagePayload = readBoundProjectJson(root, manifest.packagePayload);
-  const launchIntent = readBoundProjectJson(root, launchIntentBinding);
-  const childProcess = readBoundProjectJson(root, childProcessRecordBinding);
+  const { value: manifest } = readJsonFromBinding(root, packageManifestBinding);
+  const { value: packagePayload } = readJsonFromBinding(root, manifest.packagePayload);
+  const { value: launchIntent } = readJsonFromBinding(root, launchIntentBinding);
+  const { value: childProcess } = readJsonFromBinding(root, childProcessRecordBinding);
   assert.equal(packagePayload.packageId, childProcess.packageId,
     "handoff child/package identity mismatch");
   assert.equal(packagePayload.runId, childProcess.runId,
@@ -930,8 +931,7 @@ export async function superviseStage4V2ReadonlyGpuQualificationHandoff({
       const terminalPath = resolveProjectPath(root,
         `${packagePayload.outputDirectory}/phase-terminal.json`,
         { mustExist: true, kind: "file" });
-      const terminalBinding = bindProjectFile(root, projectLogicalPath(root, terminalPath));
-      const terminal = readJsonObject(terminalPath);
+      const { value: terminal, binding: terminalBinding } = readBoundProjectJson(root, projectLogicalPath(root, terminalPath), null);
       const qualificationResult = qualificationResultFromTerminal({
         packagePayload,
         terminal,
@@ -1515,8 +1515,7 @@ export function validateStage4V2BackgroundLaunchIntent({
 }) {
   assert.ok(launchIntentBinding && typeof launchIntentBinding.path === "string",
     "background launch intent binding is required");
-  const rebound = bindProjectFile(projectRoot, launchIntentBinding.path, launchIntentBinding.sha256);
-  const intent = readProjectJson(projectRoot, rebound.path);
+  const { value: intent, binding: rebound } = readJsonFromBinding(projectRoot, launchIntentBinding, "launch intent");
   assert.equal(intent.schemaVersion, "ai-painter-stage4-v2-readonly-gpu-background-launch-intent-v1");
   assert.equal(intent.status, "launch_intent_persisted_child_not_yet_confirmed");
   assert.equal(intent.launchAction, STAGE4_V2_QUALIFICATION_BACKGROUND_LAUNCH_ACTION);
@@ -1634,14 +1633,7 @@ function validateSpawnResult(launched) {
   assert.equal(typeof launched.windowsHidden, "boolean", "background child hidden-window flag is missing");
 }
 
-function readBoundProjectJson(root, binding) {
-  const rebound = bindProjectFile(root, binding.path, binding.sha256);
-  return readJsonObject(resolveProjectPath(root, rebound.path, { mustExist: true, kind: "file" }));
-}
 
-function readProjectJson(root, logicalPath) {
-  return readJsonObject(resolveProjectPath(root, logicalPath, { mustExist: true, kind: "file" }));
-}
 
 function normalizeLogicalPath(root, value) {
   return projectLogicalPath(root, path.resolve(root, value));

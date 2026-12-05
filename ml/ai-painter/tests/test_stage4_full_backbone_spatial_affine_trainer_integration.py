@@ -25,6 +25,7 @@ from train_ai_assisted_conditional_denoiser import (  # noqa: E402
     should_reproduce_stage4_fixed_epoch_preview,
     should_save_epoch_preview,
     stage4_spatial_affine_expected_boundary_validation_count,
+    stage4_formal_training_requires_cuda,
     validate_stage4_full_backbone_spatial_affine_inactive_cli_boundary,
 )
 
@@ -265,9 +266,11 @@ class FullBackboneSpatialAffineTrainerIntegrationTests(unittest.TestCase):
             "full-backbone controlled Smoke training requires one consumed",
             trainer_source,
         )
-        self.assertIn(
-            "full-backbone controlled Smoke formal training requires CUDA",
-            trainer_source,
+        self.assertTrue(stage4_formal_training_requires_cuda(self._controlled_smoke()))
+        self.assertTrue(
+            'if stage4_formal_training_requires_cuda(config) and device.type != "cuda":'
+            in trainer_source,
+            "formal training must reject a non-CUDA device at the trainer entry",
         )
         self.assertIn(
             "full_backbone_spatial_affine_controlled_smoke_trainer_",

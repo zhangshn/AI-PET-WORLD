@@ -1,6 +1,6 @@
 // Record the bounded V25 comparison and close its failed route, without retraining.
+import { createImmutableReviewWriter, readReviewEvidence, resolveReviewEvidencePath } from "./lib/immutable-json-evidence.mjs"
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -8,24 +8,7 @@ import { advanceCurrentExecutionRegistry, readCurrentExecutionRegistry } from
   "../src/server/ai-painter-current-execution-registry.mjs"
 import { validateV25Review } from "./run-ai-painter-mvp256-dry-v25-independent-audit.mjs"
 
-const sha = payload => crypto.createHash("sha256").update(payload).digest("hex")
-function inside(root, logical) {
-  assert.equal(typeof logical, "string")
-  assert.ok(logical && !path.isAbsolute(logical) && !/^[A-Za-z]:/u.test(logical)
-    && !logical.includes("\\") && logical.split("/").every(part =>
-      part && ![".", "..", "latest", "latest.json"].includes(part)))
-  const target = path.resolve(root, logical)
-  assert.ok(target.startsWith(`${root}${path.sep}`))
-  return target
-}
-function read(root, binding) {
-  assert.deepEqual(Object.keys(binding ?? {}).sort(), ["path", "sha256"])
-  assert.match(binding.sha256, /^[0-9a-f]{64}$/u)
-  const payload = fs.readFileSync(inside(root, binding.path))
-  assert.equal(sha(payload), binding.sha256, `changed evidence: ${binding.path}`)
-  return payload
-}
-const json = (root, binding) => JSON.parse(read(root, binding))
+const json = (root, binding) => JSON.parse(readReviewEvidence(root, binding))
 
 export function closeDecision(comparison, audit, baseline) {
   assert.equal(audit.status, "dry_single_world_review_failed_closed")
@@ -66,9 +49,9 @@ export async function reconcile(root, auditBinding, execute = false) {
   assert.equal(current.ok, true, current.errorCode)
   validateV25Review({ report, execution, terminal, worker, registry: current.registry, policy, parent, scope })
   assert.equal(current.registry.runId, report.runId)
-  for (const binding of Object.values(execution.programBindings)) read(root, binding)
+  for (const binding of Object.values(execution.programBindings)) readReviewEvidence(root, binding)
   for (const binding of [report.program, report.selectedCheckpoint, report.candidateRgb,
-    report.responsibility.archive, audit.program, audit.numericContract, audit.detailContract]) read(root, binding)
+    report.responsibility.archive, audit.program, audit.numericContract, audit.detailContract]) readReviewEvidence(root, binding)
   assert.deepEqual(audit.numericContract, parent.frozenBindings.numericReview)
   assert.deepEqual(audit.detailContract, parent.frozenBindings.detailReview)
   const decision = closeDecision(report, audit, json(root, report.baselineAudit))
@@ -82,17 +65,7 @@ export async function reconcile(root, auditBinding, execute = false) {
   if (!execute) return { status: "review_closure_preflight_passed", decision, registryWritten: false }
   const out = path.posix.dirname(auditBinding.path)
   assert.equal(out, `${execution.outputRoot}/dry-review`)
-  const writeOrVerify = (name, value) => {
-    const logical = `${out}/${name}`
-    const payload = Buffer.from(`${JSON.stringify(value, null, 2)}\n`)
-    const target = inside(root, logical)
-    if (fs.existsSync(target)) assert.ok(fs.readFileSync(target).equals(payload), "closure record differs")
-    else {
-      const fd = fs.openSync(target, "wx")
-      try { fs.writeFileSync(fd, payload); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
-    }
-    return { path: logical, sha256: sha(payload) }
-  }
+  const writeOrVerify = createImmutableReviewWriter(out, logical => resolveReviewEvidencePath(root, logical))
   const end = writeOrVerify("review-terminal.json", {
     schemaVersion: "ai-painter-mvp256-dry-v25-review-terminal-v1", ...decision,
     executionState: "failed_closed", runId: report.runId, packageId: report.packageId,

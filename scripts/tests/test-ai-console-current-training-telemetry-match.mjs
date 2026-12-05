@@ -524,7 +524,7 @@ function hardwareWithResponses(responses, osStub = null, platform = process.plat
 }
 
 test('host process observation distinguishes successful empty enumeration from errors', async () => {
-  const row = { pid: 12, parentPid: 1, name: 'node.exe', commandLine: 'ai-painter-training-controller' }
+  const row = { pid: 12, parentPid: 1, name: 'node.exe', commandLine: 'node scripts/run-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs' }
   const training = { ...row, pid: 14, name: 'python.exe', commandLine: 'train_ai_assisted' }
   const reader = hardwareWithResponses(['[]', JSON.stringify([row, training])], null, 'win32')
   assert.deepEqual(await reader.readRelevantLocalProcesses(), [])

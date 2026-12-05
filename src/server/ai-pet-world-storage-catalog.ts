@@ -27,7 +27,7 @@ function openCatalog(readOnly = true): SqliteDatabase | null {
     const sqlite = require("node:sqlite") as {
       DatabaseSync: new (fileName: string, options?: { readOnly?: boolean }) => SqliteDatabase
     }
-    database = new sqlite.DatabaseSync(aiPetWorldCatalogPath, { readOnly })
+    database = new sqlite.DatabaseSync(path.toNamespacedPath(aiPetWorldCatalogPath), { readOnly })
     database.exec("PRAGMA busy_timeout=5000")
     return database
   } catch {

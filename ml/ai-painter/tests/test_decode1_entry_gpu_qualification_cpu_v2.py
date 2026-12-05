@@ -43,11 +43,14 @@ def fixture():
     # Declarative policy is the only real JSON read by these fixtures; no data,
     # historical reports, claims, registry, state archive or image is opened.
     policy = json.loads((ROOT / worker.POLICY_PATH).read_text(encoding="utf-8"))
-    paths = (worker.PROGRAM, worker.TEST, worker.CANONICAL["path"], policy["implementations"]["deviceBridge"])
-    # ABI-only fixture: the immutable canonical identity is a declaration,
-    # not a claim that the present working-tree bytes match an old policy.
-    programs = [deepcopy(worker.CANONICAL) if path == worker.CANONICAL["path"] else
-                {"path": path, "sha256": hashlib.sha256((ROOT / path).read_bytes()).hexdigest()} for path in paths]
+    programs = [
+        {"path": path, "sha256": hashlib.sha256((ROOT / path).read_bytes()).hexdigest()}
+        for path in (worker.PROGRAM, worker.TEST)
+    ]
+    # The in-memory reader models the historical package. Its two fixed source
+    # identities come from the contract; only the worker and this test are live.
+    assert policy["frozenDeviceBridge"]["path"] == policy["implementations"]["deviceBridge"]
+    programs.extend((deepcopy(worker.CANONICAL), deepcopy(policy["frozenDeviceBridge"])))
     programs += deepcopy(policy["frozenCpuModelBindings"])
     run_id = "decode1-entry-qualification-v2-00000000-0000-4000-8000-000000000000"
     policy_binding = {"path": worker.POLICY_PATH, "sha256": worker.POLICY_SHA256}

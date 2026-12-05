@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { sameFileRevision, streamedFileSha256 } from "./streamed-file-sha256.mjs"
 
 export const SMOKE_EPOCHS = Object.freeze([1, 5, 10, 20, 30])
 export const STAGE0_REVIEW_EPOCHS = Object.freeze([1, 5, 10, 20, 30, 40])
@@ -204,6 +207,32 @@ function exactBinding(actual, expected) {
   return actual?.path === expected?.path && actual?.sha256 === expected?.sha256
 }
 
+export function readStage0PreviewBindings(reviews, reviewFile, projectFile) {
+  const runDir = fs.realpathSync(path.dirname(reviewFile))
+  const previewDir = path.join(runDir, "fixed-epoch-previews")
+  const reproductionDir = path.join(runDir, "fixed-epoch-preview-reproductions")
+  return reviews.map((row) => {
+    const preview = fs.realpathSync(projectFile(row.previewPath))
+    assert.equal(path.relative(previewDir, path.dirname(preview)), "", "preview outside this run's preview directory")
+    const reproduction = fs.realpathSync(path.join(reproductionDir, path.basename(preview)))
+    assert.equal(path.relative(reproductionDir, path.dirname(reproduction)), "", "reproduction outside this run's reproduction directory")
+
+    const original = fs.statSync(preview, { bigint: true })
+    const repeated = fs.statSync(reproduction, { bigint: true })
+    assert.ok(original.dev !== repeated.dev || original.ino !== repeated.ino, "preview and reproduction must be distinct files")
+    const previewSha256 = streamedFileSha256(preview)
+    const reproductionSha256 = streamedFileSha256(reproduction)
+    assert.ok(sameFileRevision(original, fs.statSync(preview, { bigint: true })), "preview changed during comparison")
+    assert.ok(sameFileRevision(repeated, fs.statSync(reproduction, { bigint: true })), "reproduction changed during comparison")
+    return {
+      epoch: row.epoch,
+      previewManifestMatch: previewSha256 === row.previewSha256,
+      normalizedManifestMatch: streamedFileSha256(projectFile(row.normalizedPath)) === row.normalizedSha256,
+      reproductionByteMatch: previewSha256 === reproductionSha256,
+    }
+  })
+}
+
 function collectRealFailureContract(input) {
   const {
     expectedRunId,
@@ -228,9 +257,11 @@ function collectRealFailureContract(input) {
       && stage0Manifest.checkpointSha256 === sourceEvidence.failedCheckpointIdentityOnly.sha256,
     preview_count_and_hash_binding: Array.isArray(previewBindings)
       && previewBindings.length === STAGE0_REVIEW_EPOCHS.length
-      && previewBindings.every((row) => row.previewManifestMatch === true
-        && row.normalizedManifestMatch === true
-        && row.reproductionByteMatch === true),
+      && STAGE0_REVIEW_EPOCHS.every((epoch, index) => {
+        const row = previewBindings[index]
+        return row?.epoch === epoch && row.previewManifestMatch === true
+          && row.normalizedManifestMatch === true && row.reproductionByteMatch === true
+      }),
     checkpoint_bound_terminal_reproduction: stage0Manifest.stage4UnifiedTrainingPreviewSampling?.previewSha256Matches === true
       && stage0Manifest.stage4UnifiedTrainingPreviewSampling?.denoiserStateIdentityMatches === true,
   }

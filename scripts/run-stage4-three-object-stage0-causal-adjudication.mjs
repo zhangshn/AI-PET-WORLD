@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
+import { streamedFileSha256 as shaFile } from "./lib/streamed-file-sha256.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -31,14 +31,6 @@ const projectFile = (value) => {
   const resolved = path.resolve(ROOT, value)
   assert.equal(resolved.startsWith(`${ROOT}${path.sep}`), true, `project_path_required:${value}`)
   return resolved
-}
-const shaFile = (value) => {
-  const hash = crypto.createHash("sha256")
-  const fd = fs.openSync(value, "r")
-  const buffer = Buffer.allocUnsafe(1024 * 1024)
-  try { let count; while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, count)) }
-  finally { fs.closeSync(fd) }
-  return hash.digest("hex")
 }
 const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")

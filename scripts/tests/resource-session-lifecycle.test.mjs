@@ -216,8 +216,6 @@ test('resource initial and final write failures are not replaced by a fabricated
 })
 
 const legacyLockTargets = [
-  ['scripts/run-ai-assisted-v7-r5-stage4-coverage-convergence-full-training.mjs', 'ai-assisted-v7-r5-stage4-full-training-lock-v1', 'chainId'],
-  ['scripts/run-ai-assisted-v7-r5-stage4-bounded-repair-smoke.mjs', 'stage4-bounded-repair-smoke-lock-v1', 'runId'],
   ['scripts/run-stage4-semantic-mixture-formal-stage.mjs', null, 'runId'],
 ]
 function legacyLockFixture([file], mode) {

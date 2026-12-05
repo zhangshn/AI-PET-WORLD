@@ -12,6 +12,8 @@ import time
 
 import torch
 
+from painter_json_publication import write_json_atomic
+
 from ai_painter.complete_world import build_complete_world_system
 import train_ai_assisted_conditional_denoiser as trainer
 import run_stage4_epoch_complete_per_class_worst_luminance_gpu_qualification as base
@@ -254,8 +256,4 @@ def project_path(value):
     if resolved == runtime or runtime in resolved.parents: return (Path(".runtime") / resolved.relative_to(runtime)).as_posix()
     return resolved.relative_to(ROOT).as_posix()
 def binding(value): return {"path": project_path(value), "sha256": sha256_file(value)}
-def write_json_atomic(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True); temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp"); temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"); os.replace(temporary, path)
-
-
 if __name__ == "__main__": raise SystemExit(main())

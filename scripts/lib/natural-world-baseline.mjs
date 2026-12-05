@@ -278,7 +278,7 @@ async function verifyReadback(request, c, runtime) {
   need(restored.status === 'found' && restored.record, 'store_readback')
   const storeRef = binding(slot(c)), record = verifyNaturalRecordBytes(readBaselineFile(storeRef.path), c.identity)
   need(restored.fileSha256 === storeRef.sha256 && digest(restored.record) === digest(record), 'facade_readback')
-  const { verifyNaturalWorldFactRelease } = await import('../build-earth-geospatial-complete-map-conditions.mjs')
+  const { verifyNaturalWorldFactRelease } = await import('./natural-world-geospatial-generator.mjs')
   const { verifyNaturalWorldConditionPackage } = await import('../compile-current-world-visual-conditions.mjs')
   const generatedBytes = readBaselineFile(b.generatedFactsBinding.path)
   need(sha(generatedBytes) === b.generatedFactsBinding.sha256, 'generated_preflight_digest')

@@ -12,45 +12,6 @@ import { readAiConsoleControlSource } from '../lib/ai-console-control-source-rea
 
 const root = process.cwd()
 
-test('hydrology checker rejects statistics inconsistent with its source bands', () => {
-  const filename = 'scripts/check-earth-geospatial-v7-slot-123-coarse-hydrology-main-channel-repair.mjs'
-  const source = fs.readFileSync(path.join(root, filename), 'utf8')
-  const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-  const declarations = ast.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
-  const check = declarations.find(node => node.name.getText(ast) === 'checks').initializer.properties
-    .find(node => node.name?.getText(ast) === 'reportedSupportMeansMatchBoundBands')
-  assert.ok(check, 'reported means must be checked against the bound source bands')
-  const means = ['upperSupportMean', 'lowerSupportMean'].map(name => {
-    const declaration = declarations.find(node => node.name.getText(ast) === name)
-    assert.ok(declaration)
-    return `const ${declaration.getText(ast)};`
-  }).join('\n')
-  const helpers = ['mean', 'round'].map(name => ast.statements.find(node =>
-    ts.isFunctionDeclaration(node) && node.name?.text === name).getText(ast)).join('\n')
-  // Only evaluate the checker boundary; never invoke its historical run or event writer.
-  const evaluate = new Function('coarseProfile', 'mainChannel', `${helpers}\n${means}\nreturn (${check.initializer.getText(ast)});`)
-  const profile = { coarseBands: [0.1, 0.2, 0.8, 0.5, 0.7, 0.2, 0.6, 0.8].map(anonymousSupportFraction => ({ anonymousSupportFraction })) }
-  const channel = { selection: { upperQuantizedSupportMean: 0.15, lowerQuantizedSupportMean: 0.533333 } }
-  assert.equal(evaluate(profile, channel), true)
-  for (const key of ['upperQuantizedSupportMean', 'lowerQuantizedSupportMean']) {
-    for (const wrong of [undefined, null, NaN, Infinity, -Infinity, '0.15', -0.1, 0.3]) {
-      const candidate = structuredClone(channel)
-      candidate.selection[key] = wrong
-      assert.equal(evaluate(profile, candidate), false, `${key}: ${String(wrong)}`)
-    }
-    const missing = structuredClone(channel)
-    delete missing.selection[key]
-    assert.equal(evaluate(profile, missing), false)
-  }
-  const changedSource = structuredClone(profile)
-  changedSource.coarseBands[0].anonymousSupportFraction = 0.9
-  assert.equal(evaluate(changedSource, channel), false)
-  const nonfiniteSource = structuredClone(profile), forged = structuredClone(channel)
-  nonfiniteSource.coarseBands[0].anonymousSupportFraction = Infinity
-  forged.selection.upperQuantizedSupportMean = Infinity
-  assert.equal(evaluate(nonfiniteSource, forged), false)
-})
-
 test('post-review reads the bound manifest before validation and preserves read failures', () => {
   const filename = 'scripts/lib/ai-painter-two-map-post-review-v1.mjs'
   const source = fs.readFileSync(path.join(root, filename), 'utf8')

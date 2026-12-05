@@ -8,6 +8,7 @@ import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
   readBoundProjectJson,
+  readJsonFromBinding,
   readJsonObject,
   resolveProjectPath,
 } from "./ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs";
@@ -21,7 +22,7 @@ export function reconcileStage4V2ReadonlyGpuQualifiedLifecycle({
   recordedAtUtc = new Date().toISOString(),
   lifecycleAdvancer = advanceCapabilityLifecycle,
 } = {}) {
-  assertQualificationTerminalBinding(projectRoot, qualificationTerminalBinding);
+  assertStage4V2QualificationTerminalBinding(projectRoot, qualificationTerminalBinding);
   const statePath = resolveProjectPath(projectRoot, STAGE4_V2_LIFECYCLE_STATE_PATH, {
     mustExist: true,
     kind: "file",
@@ -72,7 +73,7 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
   projectRoot = process.cwd(),
   qualificationTerminalBinding,
 } = {}) {
-  assertQualificationTerminalBinding(projectRoot, qualificationTerminalBinding);
+  assertStage4V2QualificationTerminalBinding(projectRoot, qualificationTerminalBinding);
   const { value: state, binding: stateBinding } = readBoundProjectJson(projectRoot, STAGE4_V2_LIFECYCLE_STATE_PATH);
   assert.equal(state.schemaVersion, "ai-painter-capability-lifecycle-state-v1");
   assert.equal(state.capabilityVersion, STAGE4_V2_CAPABILITY);
@@ -115,9 +116,9 @@ export function verifyStage4V2ReadonlyGpuQualifiedLifecycle({
   });
 }
 
-function assertQualificationTerminalBinding(projectRoot, binding) {
+export function assertStage4V2QualificationTerminalBinding(projectRoot, binding) {
   assert.ok(binding && typeof binding === "object", "qualification terminal binding is missing");
-  const { value: terminal } = readBoundProjectJson(projectRoot, binding.path, binding.sha256);
+  const { value: terminal } = readJsonFromBinding(projectRoot, binding, "qualification terminal");
   assert.equal(terminal.schemaVersion, "ai-painter-stage4-v2-readonly-gpu-terminal-v1");
   assert.equal(terminal.capabilityVersion, STAGE4_V2_CAPABILITY);
   assert.equal(terminal.executionState, "completed");

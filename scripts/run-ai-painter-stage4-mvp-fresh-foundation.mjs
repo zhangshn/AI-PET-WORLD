@@ -1,8 +1,9 @@
+import { processIdentity } from "./lib/windows-process-identity.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { execFile, execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { pathToFileURL } from "node:url"
 
@@ -17,6 +18,7 @@ const CAPABILITY = "stage4_mvp_fresh_foundation_autoencoder_v1"
 const WORKER = "ml/ai-painter/scripts/train_stage4_mvp_fresh_foundation.py"
 const CONFIG = "ml/ai-painter/config/complete-world-ai-assisted-cold-start-v6.json"
 const PROGRAMS = Object.freeze([
+  "scripts/lib/windows-process-identity.mjs",
   "scripts/run-ai-painter-stage4-mvp-fresh-foundation.mjs",
   WORKER,
   "ml/ai-painter/src/ai_painter/complete_world/model.py",
@@ -336,13 +338,6 @@ function updateHeartbeat(root, outputRoot, runId) {
   writeJsonAtomic(target, value)
 }
 
-
-function processIdentity(pid) {
-  const command = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if($null -eq $p){exit 3}; [string]$p.ProcessId+':'+$p.CreationDate.ToUniversalTime().ToString('o')`
-  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
-    encoding: "utf8", windowsHide: true, timeout: 10_000,
-  }).trim()
-}
 
 
 function lifecycleValue(runId, executionState, status, extra = {}) {

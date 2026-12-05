@@ -15,18 +15,13 @@ const patternDefinitions = require('../../src/app/ziwei/_lib/ziwei-pattern-defin
 const patternMatcher = require('../../src/app/ziwei/_lib/ziwei-pattern-matcher.ts')
 
 test('pattern checks use current contracts and never certify a missing historical stage report', () => {
-  for (const name of ['check-pattern-overview-panel', 'check-pattern-expansion-consistency', 'check-second-stage-closure']) {
+  for (const name of ['check-pattern-overview-panel', 'check-pattern-expansion-consistency', 'run-current-ziwei-closure-checks']) {
     const result = spawnSync(process.execPath, [`scripts/ziwei/${name}.mjs`], {
       cwd: process.cwd(), windowsHide: true, timeout: 90000, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
     })
     assert.equal(result.status, 0, result.stderr || result.error?.message)
-    if (name === 'check-second-stage-closure') {
-      assert(result.stdout.includes('historical completion is not certified'))
-      assert(result.stdout.includes('[run-current-ziwei-closure-checks] ok'))
-      assert(!result.stdout.includes('[check-second-stage-closure] ok'))
-    } else {
-      assert(result.stdout.includes(`[${name}] ok`))
-    }
+    assert(result.stdout.includes('[' + name + '] ok'))
+    assert(!result.stdout.includes('[check-second-stage-closure] ok'))
   }
 })
 

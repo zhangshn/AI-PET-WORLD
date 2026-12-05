@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .torch_runtime import require_torch
+from .unet_blocks import build_double_conv_layers
 
 
 def build_structure_guided_unet(config: dict[str, object]):
@@ -13,12 +14,7 @@ def build_structure_guided_unet(config: dict[str, object]):
     class ConvBlock(nn.Module):
         def __init__(self, source: int, target: int) -> None:
             super().__init__()
-            self.layers = nn.Sequential(
-                nn.Conv2d(source, target, 3, padding=1),
-                nn.GroupNorm(min(8, target), target), nn.SiLU(),
-                nn.Conv2d(target, target, 3, padding=1),
-                nn.GroupNorm(min(8, target), target), nn.SiLU(),
-            )
+            self.layers = build_double_conv_layers(nn, source, target)
 
         def forward(self, value):
             return self.layers(value)

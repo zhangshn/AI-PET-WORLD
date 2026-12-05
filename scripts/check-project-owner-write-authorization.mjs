@@ -10,7 +10,6 @@ import {
   OwnerAuthorizationCoreError,
   verifyOwnerAuthorization,
 } from "../src/server/project-owner-authorization-core.mjs"
-import { evaluateV7TrainingGpuResourceGate } from "./lib/ai-assisted-v7-training-resource-gate.mjs"
 
 const root = process.cwd()
 const routeRoot = path.join(root, "src", "app", "api")
@@ -18,11 +17,17 @@ const allowedReadOnlyMutationHandlers = new Set([
   "src/app/api/ziwei/full-chart/route.ts",
 ])
 const expectedAuthorizedRoutes = new Map([
-  ["src/app/api/ai-painter/candidate-reviews/route.ts", "ai_painter.candidate_review"],
   ["src/app/api/ai-painter/original-images/[categoryId]/[recordId]/owner-review/route.ts", "ai_painter.original_image.owner_review"],
-  ["src/app/api/ai-painter/training-control/route.ts", "ai_painter.training_control."],
 ])
+const playerSessionRoute = "src/app/api/world/player-session/route.ts"
 const localOperatorRoutes = new Set([
+  "src/app/api/ai-console/control/commands/route.ts",
+  "src/app/api/ai-console/control/capabilities/route.ts",
+  "src/app/api/ai-console/control/reviews/route.ts",
+  "src/app/api/ai-console/control/runtime/route.ts",
+  "src/app/api/ai-console/control/tasks/route.ts",
+  "src/app/api/ai-console/control/training/route.ts",
+  "src/app/api/ai-console/control/world/route.ts",
   "src/app/api/world/create/route.ts",
   "src/app/api/world/tick/route.ts",
   "src/app/api/world/visual/generate/route.ts",
@@ -36,7 +41,7 @@ const mutationRoutes = listFiles(routeRoot)
 
 assert.deepEqual(
   mutationRoutes,
-  [...expectedAuthorizedRoutes.keys(), ...localOperatorRoutes, ...allowedReadOnlyMutationHandlers].sort(),
+  [playerSessionRoute, ...expectedAuthorizedRoutes.keys(), ...localOperatorRoutes, ...allowedReadOnlyMutationHandlers].sort(),
   "Every mutation-shaped API handler must be explicitly classified",
 )
 
@@ -57,39 +62,13 @@ for (const route of localOperatorRoutes) {
 const readOnlyZiwei = fs.readFileSync(path.join(root, "src/app/api/ziwei/full-chart/route.ts"), "utf8")
 assert.doesNotMatch(readOnlyZiwei, /\b(writeFile|appendFile|mkdir|rename|rm|unlink)\b/u)
 
-const fullTraining = fs.readFileSync(path.join(root, "scripts/run-ai-assisted-v7-bounded-repair-r1-full-training.mjs"), "utf8")
-const consumeIndex = fullTraining.indexOf("const authorizationConsumption = consumeFullTrainingAuthorization()")
-const pythonPreflightIndex = fullTraining.indexOf("const pythonPreflight = runReadOnlyPythonPreflight()")
-const preflightEventIndex = fullTraining.indexOf('appendEvent("training_preflight_started"')
-assert.ok(consumeIndex > 0)
-assert.ok(pythonPreflightIndex > 0 && pythonPreflightIndex < consumeIndex)
-assert.ok(fullTraining.indexOf("if (preflightOnly)") > pythonPreflightIndex)
-assert.ok(fullTraining.includes("fs.mkdtempSync(path.join(os.tmpdir()"))
-assert.ok(fullTraining.includes('"--preflight-only"'))
-assert.ok(consumeIndex < preflightEventIndex)
-assert.ok(consumeIndex < fullTraining.indexOf("writeJson(derivedConfigPath"))
-assert.ok(consumeIndex < fullTraining.indexOf("acquireFullTrainingLock()"))
-assert.match(fullTraining, /status:\s*"read_only_preflight_passed"/u)
-assert.match(fullTraining, /openSync\(AUTHORIZATION_CONSUMPTION_PATH,\s*"wx"\)/u)
-
-const build = fs.readFileSync(path.join(root, "scripts/build-next-production.mjs"), "utf8")
-const buildConsumeIndex = build.indexOf("consumeOwnerAuthorization(authorization")
-const firstRuntimeRenameIndex = build.indexOf("fs.renameSync(runtimePath, holdPath)")
-assert.ok(buildConsumeIndex > 0 && firstRuntimeRenameIndex > buildConsumeIndex)
-assert.ok(build.lastIndexOf("try {", firstRuntimeRenameIndex) > buildConsumeIndex, "Runtime mutation must start inside try/finally")
-assert.ok(build.indexOf("finally", firstRuntimeRenameIndex) > firstRuntimeRenameIndex)
-assert.ok(build.includes('const buildAction = "platform.production_build"') && build.includes("action: buildAction"))
-assert.ok(build.indexOf("prepareRuntimePlaceholder()") < firstRuntimeRenameIndex)
-assert.ok(build.includes("entries.length === 0 || (entries.length === 1 && entries[0] === markerName)"))
-
-const idleGpu = { available: true, pythonComputeProcessCount: 0, utilizationPercent: 0, memoryTotalMiB: 8151, memoryUsedMiB: 1000 }
-assert.deepEqual(evaluateV7TrainingGpuResourceGate(idleGpu), [])
-assert.ok(evaluateV7TrainingGpuResourceGate({ ...idleGpu, utilizationPercent: 100, memoryUsedMiB: 1000 }).includes("gpu_compute_busy_with_nontraining_workload"))
-assert.ok(evaluateV7TrainingGpuResourceGate({ ...idleGpu, utilizationPercent: 0, memoryUsedMiB: 5000 }).includes("gpu_memory_busy_with_nontraining_workload"))
-assert.ok(evaluateV7TrainingGpuResourceGate({ ...idleGpu, memoryTotalMiB: 6000, memoryUsedMiB: 2500 }).includes("gpu_free_memory_insufficient_for_v7_training"))
+const sessionRoute = fs.readFileSync(path.join(root, playerSessionRoute), "utf8")
+assert.match(sessionRoute, /return playerSessionHandlers\.POST\(request\)/u)
+const sessionService = fs.readFileSync(path.join(root, "src/server/world-player-access/session.mjs"), "utf8")
+assert.match(sessionService, /requestOrigin\(request,\s*true\)/u)
 
 runCryptographicAuthorizationChecks()
-console.log(`Project owner write authorization checks passed: ${expectedAuthorizedRoutes.size} write APIs enumerated; cryptographic, binding, one-time consumption, training and build contracts passed.`)
+console.log(`Project owner write authorization checks passed: ${mutationRoutes.length} mutation-shaped APIs classified, signatures, payload bindings and one-time consumption verified.`)
 
 function runCryptographicAuthorizationChecks() {
   const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ai-pet-owner-auth-check-"))

@@ -16,6 +16,7 @@ import { canonicalJson, sha256Of } from "./ai-painter-autonomous-package-decisio
 import {
   STAGE4_V2_CAPABILITY,
   bindProjectFile,
+  ensureImmutableTicketJson,
   projectLogicalPath,
   readBoundProjectFile,
   readBoundProjectJson,
@@ -406,7 +407,7 @@ export function consumeStage4V2SmokeTicket({
   invokeTestHook(_testHooks, "afterConsumptionPrepareCommit", {
     ticketId: ticket.ticketId, consumptionPath,
   });
-  ensureImmutableJson(consumptionAbsolute, consumption, consumptionSha256);
+  ensureImmutableTicketJson(consumptionAbsolute, consumption, consumptionSha256);
   invokeTestHook(_testHooks, "afterConsumptionEvidencePersisted", {
     ticketId: ticket.ticketId, consumptionPath,
   });
@@ -445,7 +446,7 @@ export function recoverStage4V2SmokeTicketConsumption({
     assert.equal(fs.existsSync(resolveProjectPath(projectRoot, ticket.outputDirectory)), false,
       "unfinished Smoke consumption cannot be recovered after output creation");
   }
-  ensureImmutableJson(consumptionAbsolute, consumption, prepared.consumption_sha256);
+  ensureImmutableTicketJson(consumptionAbsolute, consumption, prepared.consumption_sha256);
   finalizePreparedSmokeConsumption({
     projectRoot, ticket, packagePayloadBinding, consumptionPath, consumption,
     consumptionSha256: prepared.consumption_sha256,
@@ -638,21 +639,6 @@ function requireRuntimePath(value, label) { assert.ok(typeof value === "string" 
 function canonicalize(value) { if (Array.isArray(value)) return value.map(canonicalize); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])])); return value; }
 function writeExclusiveBytes(filePath, bytes, mode) { const handle = fs.openSync(filePath, "wx", mode); try { fs.writeFileSync(handle, bytes); fs.fsyncSync(handle); } finally { fs.closeSync(handle); } }
 function jsonBytes(value) { return Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8"); }
-function ensureImmutableJson(filePath, value, expectedSha256) {
-  assert.ok(SHA256.test(expectedSha256), "immutable JSON expected SHA-256 is invalid");
-  const bytes = jsonBytes(value);
-  assert.equal(sha256Of(bytes), expectedSha256, "immutable JSON payload SHA-256 mismatch");
-  if (fs.existsSync(filePath)) {
-    assert.equal(fs.statSync(filePath).isFile(), true, "immutable JSON evidence path is not a file");
-    assert.equal(sha256File(filePath), expectedSha256,
-      "immutable JSON evidence conflicts with prepared bytes");
-    return;
-  }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  writeExclusiveBytes(filePath, bytes, 0o644);
-  assert.equal(sha256File(filePath), expectedSha256,
-    "immutable JSON evidence read-back mismatch");
-}
 function invokeTestHook(hooks, name, detail) {
   const hook = hooks?.[name];
   if (typeof hook === "function") hook(detail);

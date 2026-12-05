@@ -27,7 +27,6 @@ const stylePath = path.join(
   "ziwei-page.module.css"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-relation-lines] ${message}`)
@@ -38,8 +37,7 @@ for (const filePath of [
   chartGridPath,
   clientPath,
   stylePath,
-  pageDocPath,
-  executionDocPath
+  pageDocPath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -50,7 +48,6 @@ const chartGridText = readFileSync(chartGridPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 for (const marker of [
   "palaceDetails: ZiweiPalaceDetailView[]",
@@ -115,23 +112,11 @@ for (const marker of [
 }
 
 for (const marker of [
-  "三方四正动态线条",
-  "只画当前查看盘",
-  "对宫实线",
-  "三方虚线",
-  "check-dynamic-relation-lines.mjs"
+  "三方四正线条只显示当前查看盘层，不混用",
+  "三方四正动态线条必须弱化透明度"
 ]) {
   if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
-  }
-}
-
-for (const marker of [
-  "| 119 | P18 | 十二宫主盘三方四正动态线条",
-  "check-dynamic-relation-lines.mjs"
-]) {
-  if (!executionDocText.includes(marker)) {
-    fail(`execution table is missing marker: ${marker}`)
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
 }
 

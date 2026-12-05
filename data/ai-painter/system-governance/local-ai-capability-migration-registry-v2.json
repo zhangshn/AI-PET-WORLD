@@ -1,0 +1,208 @@
+{
+  "schemaVersion": "ai-painter-local-ai-capability-migration-registry-v2",
+  "registryId": "ai-painter-local-ai-capability-migration-v2",
+  "status": "registered_migration_responsibilities",
+  "authorizedBy": "project_owner",
+  "authorizedAtAsiaShanghai": "2026-08-02",
+  "updatedAtUtc": "2026-12-05T01:46:12.671525+00:00",
+  "updatedAtAsiaShanghai": "2026-12-05T09:46:12.671525+08:00",
+  "objectiveZh": "逐步把AI Painter的训练、审核、记录、编排、生成和世界运行能力迁移到本地自研AI与本地程序；Codex最终仅保留只读监控和证据核验职责。",
+  "systemOfRecord": "local_ai_pet_world_program",
+  "tokenAccountingContract": {
+    "localModelArchitectureUsesNlpTokenizer": false,
+    "authoritativeLocalTokenUnit": "one_latent_spatial_position_processed_by_one_denoiser_sample_forward_pass",
+    "localTokenLabelZh": "本地潜空间Token",
+    "mustNotBePresentedAsApiBillingToken": true,
+    "requiredPerRunFields": [
+      "training_sample_presentations",
+      "optimizer_steps",
+      "denoiser_sample_forward_passes",
+      "latent_spatial_tokens",
+      "latent_channel_values",
+      "condition_scalar_values",
+      "decoded_rgb_frames",
+      "decoded_rgb_pixel_predictions",
+      "fixed_validation_sample_passes",
+      "rollout_trajectories",
+      "rollout_denoiser_steps",
+      "duration_seconds",
+      "gpu_telemetry_when_available"
+    ],
+    "externalTokenRule": "Only record provider/API prompt, completion and total tokens when the local program receives an authoritative usage object; otherwise store unavailable, never estimate from elapsed time.",
+    "externalAgentConversationTokensAvailableToLocalProgram": false,
+    "deprecatedRule": "gpu_active_seconds_times_1000_is_not_a_token_count"
+  },
+  "externalAgentBoundary": {
+    "appliesTo": [
+      "codex",
+      "other_external_intelligent_execution_agents"
+    ],
+    "currentRole": "owner_current_task_scoped_implementation_and_verification_employee",
+    "targetRole": "read_only_monitor_and_verification_only",
+    "decisionAuthority": false,
+    "systemOfRecordAuthority": false,
+    "runtimeDependencyAllowed": false,
+    "mayInheritLocalAiStandingAuthority": false
+  },
+  "capabilities": [
+    {
+      "id": "released_capability_runtime_autonomy",
+      "nameZh": "已发布能力版本内的自主生成、审核与发布",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "release_registry_required",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-capability-runtime-autonomy-contract-v3.json",
+      "nextGateZh": "按发布身份、能力范围与制品摘要校验每次运行。"
+    },
+    {
+      "id": "training_dataset_binding",
+      "nameZh": "训练数据绑定与门禁",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "dataset_release_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json",
+      "nextGateZh": "按正式发布数据及各自 split 核对输入。"
+    },
+    {
+      "id": "gpu_training_execution",
+      "nameZh": "GPU训练执行与checkpoint保存",
+      "currentOwner": "local_ai_training_program",
+      "targetOwner": "local_ai_training_program",
+      "status": "training_interface_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json",
+      "nextGateZh": "每个候选须满足自身策略的执行前置条件。"
+    },
+    {
+      "id": "training_token_accounting",
+      "nameZh": "训练Token与计算量账本",
+      "currentOwner": "local_ai_training_program",
+      "targetOwner": "local_ai_training_program",
+      "status": "accounting_requires_run_evidence",
+      "externalAgentRequired": false,
+      "evidence": "src/server/ai-painter-training-progress-projection.ts",
+      "nextGateZh": "按本次运行记录的计量单位与实际值读取。"
+    },
+    {
+      "id": "machine_visual_review",
+      "nameZh": "机器视觉硬门禁与失败学习",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "review_contract_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-stage4-v2-machine-review-threshold-contract-v1.json",
+      "nextGateZh": "逐次核对审核输入、结果与阈值版本。"
+    },
+    {
+      "id": "failure_learning_and_bounded_repair_contract",
+      "nameZh": "失败学习、根因候选与有界修复合同",
+      "currentOwner": "local_ai_failure_learning_program_with_codex_implementation_support",
+      "targetOwner": "local_ai_failure_learning_program",
+      "status": "closed_loop_contract_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-autonomous-closed-loop-contract-v1.json",
+      "nextGateZh": "由当前任务登记和不可变终态核对修复范围。"
+    },
+    {
+      "id": "owner_decision_recording",
+      "nameZh": "项目所有者决定与授权记录",
+      "currentOwner": "project_owner_plus_local_system_of_record",
+      "targetOwner": "project_owner_plus_local_system_of_record",
+      "status": "operating_boundary_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json",
+      "nextGateZh": "依职责合同记录项目范围及紧急停止等边界决策。"
+    },
+    {
+      "id": "condition_package_orchestration",
+      "nameZh": "世界事实与23通道条件包编排",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "condition_contract_registered",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json",
+      "nextGateZh": "按通道、样本身份和条件包摘要核对输入。"
+    },
+    {
+      "id": "complete_map_rgb_synthesis",
+      "nameZh": "完整地图RGB生成",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "candidate_evidence_required",
+      "externalAgentRequired": false,
+      "evidence": "data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json",
+      "nextGateZh": "整图输出须与本次候选及对应机器审核证据绑定。"
+    },
+    {
+      "id": "post_training_validation",
+      "nameZh": "训练后验证",
+      "currentOwner": "local_ai_validation_program",
+      "targetOwner": "local_ai_validation_program",
+      "status": "run_evidence_required",
+      "externalAgentRequired": false,
+      "evidence": "src/app/api/ai-console/training/history/route.ts",
+      "nextGateZh": "按运行身份读取验证报告与审核终态。"
+    },
+    {
+      "id": "formal_inference",
+      "nameZh": "本地正式推理",
+      "currentOwner": "local_ai_pet_world_program",
+      "targetOwner": "local_ai_pet_world_program",
+      "status": "capability_release_required",
+      "externalAgentRequired": false,
+      "nextGateZh": "按目标能力范围验证发布登记及不可变制品。",
+      "evidence": "data/ai-painter/system-governance/ai-painter-capability-release-registry-v2.json"
+    },
+    {
+      "id": "runtime_world_integration",
+      "nameZh": "RuntimeFrame与世界运行",
+      "currentOwner": "local_game_runtime",
+      "targetOwner": "local_game_runtime",
+      "status": "runtime_release_required",
+      "externalAgentRequired": false,
+      "nextGateZh": "核对世界的运行能力、活动发布与恢复身份。",
+      "evidence": "src/server/ai-console-control/runtime-release-registry-store.ts"
+    },
+    {
+      "id": "local_task_orchestration",
+      "nameZh": "本地任务选择、合同预览与执行编排",
+      "currentOwner": "local_task_controller",
+      "targetOwner": "local_task_controller",
+      "status": "task_registry_interface_registered",
+      "externalAgentRequired": false,
+      "evidence": "src/app/api/ai-console/control/tasks/route.ts",
+      "nextGateZh": "按程序主登记读取任务身份与状态。"
+    },
+    {
+      "id": "monitoring_and_evidence_verification",
+      "nameZh": "监控与证据核验",
+      "currentOwner": "local_console_with_optional_codex_verification",
+      "targetOwner": "local_console_with_optional_codex_read_only_monitor",
+      "status": "readonly_projection_registered",
+      "externalAgentRequired": false,
+      "evidence": "src/app/api/ai-console/observability/current-execution/route.ts",
+      "nextGateZh": "按当前执行登记与证据摘要投影，归档历史通过历史接口读回。"
+    }
+  ],
+  "migrationOrder": [
+    "training_token_accounting",
+    "released_capability_runtime_autonomy",
+    "local_task_orchestration",
+    "post_training_validation",
+    "formal_inference_shadow_mode",
+    "complete_map_rgb_synthesis_cutover",
+    "runtime_world_integration",
+    "external_agent_monitor_only"
+  ],
+  "forbidden": [
+    "fabricate_or_estimate_external_api_tokens_without_provider_usage_evidence",
+    "rename_gpu_seconds_or_wall_clock_time_as_tokens",
+    "let_codex_become_the_system_of_record",
+    "require_chat_history_for_local_operation",
+    "transfer_owner_decision_authority_to_any_model",
+    "activate_formal_inference_runtime_frame_or_world_without_a_released_capability_identity"
+  ],
+  "evidenceScopeZh": "职责状态说明现行登记和取证条件。每次训练、审核、推理、发布或迁移验收的实际结论由对应版本的机器证据给出。"
+}

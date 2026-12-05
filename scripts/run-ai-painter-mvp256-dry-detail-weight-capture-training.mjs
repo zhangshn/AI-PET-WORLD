@@ -1,3 +1,4 @@
+import {createDryReviewReadback} from './lib/ai-painter-mvp256-dry-review-readback.mjs'
 // Internal adapters for the EXISTING materializer and six-phase engine.
 // No public command, legacy entry dispatch, parallel store or automatic restart.
 import assert from "node:assert/strict"
@@ -7,24 +8,20 @@ import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import sharp from "sharp"
-import { createNativeOwnerCommand, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./lib/ai-painter-owned-worker-native-v1.mjs"
+import { validateNativeJobReceipt as validateNativeReceipt, createNativeOwnerCommand, writeNativeJobStop, nativeOwnerSourceIdentity, nativeBuildFailureObservation } from "./lib/ai-painter-owned-worker-native-v1.mjs"
 import { advanceCurrentExecutionRegistry, readCurrentExecutionRegistry } from "../src/server/ai-painter-current-execution-registry.mjs"
-import { replaceHeartbeatFile } from "./lib/training-heartbeat-publication.mjs"
+import { writePhaseHeartbeat } from "./lib/training-heartbeat-publication.mjs"
 import { processIdentity } from "./lib/windows-process-identity.mjs"
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs"
 import { auditMvp256DetailSufficiency } from "./lib/ai-painter-mvp-detail-sufficiency-v1.mjs"
 import { auditProfessionalAestheticFromFrozenContract } from "./lib/ai-painter-stage4-v2-machine-review-execution-v1.mjs"
 import { decodeV17ResponsibilityArtifact } from "./lib/ai-painter-stage4-mvp-v17-responsibility-artifact.mjs"
 import { decideMvp256DryReview } from "./lib/ai-painter-mvp256-dry-review-decision-v1.mjs"
-import { CAPABILITY, inside, read, json, bind, write, sha, loadContext, validatePlan, effectiveExecutionCeiling, validateCompleted, withOutputBudget, directoryBytes, createNativeAccountingRoots, createNativeEvidenceNamespace } from "./lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
+import { CAPABILITY, inside, read, json, bind, write, sha, loadContext, validatePlan, effectiveExecutionCeiling, validateCompleted, withOutputBudget, directoryBytes, createNativeBudgetHeartbeat, createNativeAccountingRoots, createNativeEvidenceNamespace, createUnscopedNativeReceiptBudget, withUnscopedNativeOrdinaryBudget } from "./lib/ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs"
 const SELF=fileURLToPath(import.meta.url),STREAM=8*1024*1024
 const PROOF_BYTES=65536,OUTER_TERMINAL_BYTES=65536
 
-export function validateNativeReceipt({proof,ownerPid,bindingBase64,ownerClosed,protocolError,stdoutBytes,stderrBytes}) {
-  return ownerClosed===true && !protocolError && proof!==null && typeof proof==="object" && Number.isInteger(ownerPid) && ownerPid>0 && proof.ownerPid===ownerPid && Number.isInteger(proof.rootPid) && proof.rootPid>0 && typeof proof.rootCreationDateUtc==="string" && proof.rootCreationDateUtc.length>0 && proof.bindingBase64===bindingBase64
-    && proof.assignedBeforeResume===true && proof.killOnJobClose===true && proof.activeProcessesAfterCleanup===0
-    && !proof.observationError && !proof.cleanupError && proof.stdoutBytes===stdoutBytes && proof.stderrBytes===stderrBytes
-}
+export { validateNativeReceipt }
 export function nativeBudget(phase,{root,plan}={}){assert.ok(["cpu","qualification","training","review"].includes(phase));let trainingMs=2700000;if(plan){validatePlan(root,plan);trainingMs=effectiveExecutionCeiling(root,plan).maxWallSeconds*1000}return {timeoutMs:phase==="training"?trainingMs:phase==="qualification"?600000:120000,streamBytes:STREAM,outputBytes:phase==="training"?128*1024**2:phase==="cpu"?8*1024**2:16*1024**2}}
 export function priorReviewBudget(root,outputRoot,priorBinding){
   const prior=json(root,priorBinding)
@@ -54,25 +51,8 @@ export function reviewRecoveryAccounting(root,outputRoot,nativeEvidenceRoot,prio
 
 const nativeEvidenceNamespace=createNativeEvidenceNamespace({schema:"detail-weight-native-evidence-root-v1",inside,sha,write,bind,json,read})
 export const nativeAccountingRoots=createNativeAccountingRoots({schema:"detail-weight-native-evidence-root-v1",inside,json,bind,sha,read})
-export async function withNativeReceiptBudget(root,receipt,action,files=[]){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0};assert.ok(Number.isInteger(streams.stdout)&&streams.stdout>=0&&Number.isInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  const maximum=receipt.budget.outputBytes-streams.stdout-streams.stderr-guardBytes
-  assert.ok(Array.isArray(files)&&files.length<=2)
-  const fileBytes=files.reduce((n,r)=>{const f=inside(root,r);if(!fs.existsSync(f))return n;const stat=fs.lstatSync(f);assert.ok(stat.isFile()&&!stat.isSymbolicLink(),"explicit terminal file must be regular");return n+stat.size},0)
-  if(!Number.isInteger(receipt.budget.terminalReserveBytes))return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum,reserveBytes:65536},action)
-  const disk=receipt.outputAccountingRoots.reduce((n,r)=>n+directoryBytes(inside(root,r)),0)+fileBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,files,maximum:Math.min(maximum,disk+OUTER_TERMINAL_BYTES),reserveBytes:0},action)
-}
-export async function withNativeOrdinaryBudget(root,receipt,action){
-  assert.ok(Array.isArray(receipt.outputAccountingRoots)&&receipt.outputAccountingRoots.length<=32)
-  const streams=receipt.streamBytes??{stdout:0,stderr:0}
-  assert.ok(Number.isSafeInteger(streams.stdout)&&streams.stdout>=0&&Number.isSafeInteger(streams.stderr)&&streams.stderr>=0)
-  const guardBytes=receipt.guard?.state==="retained"&&typeof receipt.guard.path==="string"&&fs.existsSync(receipt.guard.path)?fs.statSync(receipt.guard.path).size:0
-  const maximum=Math.min(receipt.budget.outputBytes,receipt.budget.ordinaryOutputLimitBytes??receipt.budget.outputBytes)-streams.stdout-streams.stderr-guardBytes
-  return withOutputBudget({projectRoot:root,roots:receipt.outputAccountingRoots,maximum,reserveBytes:65536},action)
-}
+export const withNativeReceiptBudget = createUnscopedNativeReceiptBudget(OUTER_TERMINAL_BYTES)
+export const withNativeOrdinaryBudget = withUnscopedNativeOrdinaryBudget
 
 export async function runNative({root,outputRoot,phase,executable,args,onHeartbeat=()=>{},abortReason=()=>null,cpuAccountingRoot=null,cpuMaximumBytes=null,executionPlan=null,priorReviewReceipt=null,priorReviewFailure=null}) {
   assert.equal(process.platform,"win32");if(phase==="training"){assert.ok(executionPlan,"training native timeout requires its immutable plan");assert.equal(executionPlan.outputRoot,outputRoot)}const budget=nativeBudget(phase,executionPlan?{root,plan:executionPlan}:undefined),started=Date.now(),deadline=started+budget.timeoutMs-1000
@@ -142,7 +122,15 @@ export async function runNative({root,outputRoot,phase,executable,args,onHeartbe
     let child;try{child=spawn(command.executable,command.args,{cwd:root,env:{...process.env,DETAIL_WEIGHT_OUTPUT_ROOTS:JSON.stringify(accountingRoots),DETAIL_WEIGHT_BUDGET_PROJECT_ROOT:root,DETAIL_WEIGHT_OUTPUT_MAX:String(budget.ordinaryOutputLimitBytes),OMP_NUM_THREADS:"2",MKL_NUM_THREADS:"2",OPENBLAS_NUM_THREADS:"2",PYTHONDONTWRITEBYTECODE:"1"},windowsHide:true,shell:false,stdio:["pipe","pipe","pipe"]})}catch(error){error.ownedReceipt={phase,budget,outputAccountingRoots:accountingRoots,streamBytes:{stdout:0,stderr:0},cleanupConfirmed:false,error:String(error),guard:{path:guardPath,state:"retained"}};try{error.receiptBinding=withOutputBudget({projectRoot:root,roots:accountingRoots,maximum:budget.outputBytes-OUTER_TERMINAL_BYTES,reserveBytes:0},()=>write(root,scope+"/original-receipt.json",error.ownedReceipt))}catch(secondary){error.secondaryEvidenceError=String(secondary)}reject(error);return}
     let timer,force,final;let pending="",proof=null,protocolError=null,ownerError="",closed=false,stopReason=null,settled=false
     const buffers={stdout:[],stderr:[]},counts={stdout:0,stderr:0}
-    const stop=reason=>{if(!stopReason){stopReason=String(reason).slice(0,2048);if(!child.stdin.destroyed){try{child.stdin.write(Buffer.from(stopReason).toString("base64")+"\n")}catch(error){protocolError??=String(error)}}}}
+    const stop = reason => {
+      if (stopReason !== null) return
+      stopReason = String(reason).slice(0, 2048)
+      try {
+        writeNativeJobStop(child, stopReason, closed || settled || proof !== null)
+      } catch (error) {
+        protocolError ??= String(error)
+      }
+    }
     const finish=()=>{
       if(settled)return;settled=true;clearInterval(timer);clearTimeout(force);clearTimeout(final);child.stdin.destroy();child.stdout.destroy();child.stderr.destroy()
       const confirmed=validateNativeReceipt({proof,ownerPid:child.pid,bindingBase64:command.bindingBase64,ownerClosed:closed,protocolError,stdoutBytes:counts.stdout,stderrBytes:counts.stderr})
@@ -177,7 +165,10 @@ export async function runNative({root,outputRoot,phase,executable,args,onHeartbe
     child.stdin.on("error",error=>{protocolError??=String(error).slice(0,2048)})
     child.on("error",error=>{protocolError=String(error).slice(0,2048);stop(protocolError)})
     child.once("close",()=>{closed=true;if(pending.trim())protocolError??="incomplete_frame";finish()})
-    timer=setInterval(()=>{try{onHeartbeat();const reason=abortReason();if(reason)stop(reason);if(Date.now()>=deadline)stop("wall_timeout");if(outputBytes()+counts.stdout+counts.stderr>budget.ordinaryOutputLimitBytes)stop("output_budget")}catch(error){stop(error)}},1000)
+    timer = setInterval(createNativeBudgetHeartbeat({
+      publish: onHeartbeat, abortReason, deadline, stop,
+      outputExceeded: () => outputBytes() + counts.stdout + counts.stderr > budget.ordinaryOutputLimitBytes
+    }), 1000)
     force=setTimeout(()=>{stop("wall_timeout");try{child.kill("SIGKILL")}catch{}},Math.max(1,started+budget.timeoutMs-Date.now()-250))
     final=setTimeout(()=>{stop("cleanup_deadline");finish()},Math.max(1,started+budget.timeoutMs-Date.now()))
     try{write(root,nativeEvidenceRoot+`/${id}-started.json`,{...record,ownerPid:child.pid,commandBinding:command.bindingBase64})}catch(error){protocolError=String(error).slice(0,2048);stop(protocolError)}
@@ -196,8 +187,9 @@ async function advance(context,ready,{activeExecution,evidence,state,activity,la
   assert.equal(result.ok,true);return result
 }
 function heartbeat(context,ready,identity){
-  context.heartbeat();const file=inside(ready.root,ready.plan.outputRoot+"/heartbeat.json"),value=JSON.parse(fs.readFileSync(file,"utf8"));assert.equal(value.processStartIdentity,identity.processStartIdentity)
-  value.heartbeatAtUtc=new Date().toISOString();const staged=file+".staged-"+crypto.randomUUID();fs.writeFileSync(staged,JSON.stringify(value),{flag:"wx"});replaceHeartbeatFile(staged,file)
+  context.heartbeat()
+  const target = inside(ready.root, ready.plan.outputRoot + "/heartbeat.json")
+  writePhaseHeartbeat(target, {processStartIdentity: identity.processStartIdentity})
 }
 export async function preflight(context){
   const ready=loadContext(context)
@@ -241,7 +233,7 @@ export async function execute(context){
     throw error // unknown cleanup retains active identity and guard; no replay
   }
 }
-export async function validate(context){const ready=loadContext(context),terminal=bind(ready.root,ready.plan.outputRoot+"/worker-terminal.json"),body=json(ready.root,terminal);validateCompleted(body,ready.packageBinding,ready.plan);for(const r of body.checkpoints)read(ready.root,r.checkpoint);return {status:"passed",workerTerminal:terminal}}
+export const {validate, adjudicate} = createDryReviewReadback({loadContext, bind, json, read, validateCompleted})
 export async function review(context){
   const ready=loadContext(context),{root,plan}=ready,terminal=bind(root,plan.outputRoot+"/worker-terminal.json")
   let result=null
@@ -285,7 +277,7 @@ export async function auditReviewReport(ready,result,{outputRoot=ready.plan.outp
   return {status:"passed",reviewOutcome:decision.status==="dry_single_world_review_failed_closed"?"machine_reviews_failed":"machine_reviews_completed",audit}
   })
 }
-export async function adjudicate(context){const ready=loadContext(context),audit=bind(ready.root,ready.plan.outputRoot+"/dry-review/machine-audit.json"),body=json(ready.root,audit);assert.deepEqual(body.executionPackage,ready.packageBinding);assert.equal(body.formalStage4QualificationGranted,false);assert.equal(body.runtimePublicationGranted,false);return {status:"passed",audit,decision:body.status}}
+
 export async function finalize(context){
   const ready=loadContext(context),auditBinding=bind(ready.root,ready.plan.outputRoot+"/dry-review/machine-audit.json"),audit=json(ready.root,auditBinding)
   const receipt=json(ready.root,audit.nativeOwnedReceipt)

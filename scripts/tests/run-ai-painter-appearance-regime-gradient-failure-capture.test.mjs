@@ -47,10 +47,15 @@ function dispatchFixture() {
   for(const row of [...programs,SNAPSHOT_ANALYSIS.formalSpecification]) {
     // A synthetic policy exercises the hook's exact frozen contract, independently
     // of the newer live specification. Never substitute a different SHA/version.
-    const source=row === SNAPSHOT_ANALYSIS.formalSpecification && process.env.AI_PAINTER_TEST_FROZEN_FORMAL
-      ? process.env.AI_PAINTER_TEST_FROZEN_FORMAL : path.join(root,row.path)
-    assert.equal(crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex"),row.sha256)
-    const target=path.join(directory,row.path);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(source,target)
+    const source = row === SNAPSHOT_ANALYSIS.formalSpecification
+      ? (process.env.AI_PAINTER_TEST_FROZEN_FORMAL ?? path.resolve(root, isolationEvidenceRoot, "..",
+          "post-capture-t-q4-38/next-t-q4-41/formal-baseline/spec-1.47.bin"))
+      : path.join(root, row.path)
+    const bytes = fs.readFileSync(source)
+    assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), row.sha256)
+    const target = path.join(directory, row.path)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, bytes)
   }
   const outputRoot=".runtime/ai-painter/stage4-mvp256-dry-appearance-regime-gradient-failure-capture-v1-executions/synthetic-new-run"
   const identity={runId:"synthetic-new-run",packageId:"synthetic-new-package",capabilityVersion:CAPABILITY}

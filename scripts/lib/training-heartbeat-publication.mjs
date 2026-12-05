@@ -1,4 +1,7 @@
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import {writeExclusiveEvidence} from './exclusive-evidence-write.mjs'
 
 // Shared bounded publication only; no training entrypoint or task scheduling.
 export const heartbeatPublicationRule = Object.freeze({
@@ -46,4 +49,52 @@ export function guardedHeartbeat(heartbeat, onFailure) {
 
 export function ownedWorkerIsRunning(child) {
   return Boolean(child && child.exitCode === null && child.signalCode === null && Number.isInteger(child.pid) && child.pid > 0);
+}
+
+// Phase workers use compact JSON and the identity fields supplied by their own protocol.
+export function writePhaseHeartbeat(target, identity) {
+  const heartbeat = JSON.parse(fs.readFileSync(target, "utf8"))
+  for (const [field, expected] of Object.entries(identity)) {
+    assert.equal(heartbeat[field], expected)
+  }
+  heartbeat.heartbeatAtUtc = new Date().toISOString()
+  const staged = target + ".staged-" + crypto.randomUUID()
+  fs.writeFileSync(staged, JSON.stringify(heartbeat), {flag: "wx"})
+  return replaceHeartbeatFile(staged, target)
+}
+
+export function writeOwnedHeartbeat(target, identity, publicationOptions) {
+  const heartbeat = JSON.parse(fs.readFileSync(target, "utf8"))
+  assert.equal(heartbeat.runId, identity.runId)
+  assert.equal(heartbeat.processId, identity.processId)
+  heartbeat.heartbeatAtUtc = new Date().toISOString()
+  const temporary = `${target}.staged-${process.pid}-${crypto.randomBytes(6).toString("hex")}`
+  writeExclusiveEvidence(temporary, `${JSON.stringify(heartbeat, null, 2)}\n`)
+  return replaceHeartbeatFile(temporary, target, publicationOptions)
+}
+
+function heartbeatErrorDetails(reason) {
+  return {
+    name: reason.name ?? null,
+    message: String(reason.message ?? reason),
+    stack: String(reason.stack ?? reason),
+    code: reason.code ?? null,
+    errno: reason.errno ?? null,
+    syscall: reason.syscall ?? null,
+    path: reason.path ?? null,
+    dest: reason.dest ?? null,
+    heartbeatPublication: reason.heartbeatPublication ?? null,
+  }
+}
+
+export function heartbeatFailureEvidence(reason) {
+  if (!reason) return null
+  if (reason instanceof AggregateError && Array.isArray(reason.errors) && reason.errors.length === 2
+    && reason.cause instanceof Error && reason.errors[0] === reason.cause && reason.errors[1] instanceof Error) {
+    return {
+      ...heartbeatErrorDetails(reason.cause),
+      secondaryErrors: reason.errors.slice(1).map(heartbeatErrorDetails),
+    }
+  }
+  return heartbeatErrorDetails(reason)
 }

@@ -76,10 +76,8 @@ def _preserve_probe_state(model, critic):
         primary = error
         raise
     finally:
-        errors = []
-        def attempt(action):
-            try: action()
-            except BaseException as error: errors.append(error)
+        cleanup = parent.ProbeCleanup()
+        attempt = cleanup.attempt
         def rng_check():
             now = np.random.get_state()
             require(random.getstate() == py and np.array_equal(numpy[1], now[1])
@@ -97,10 +95,7 @@ def _preserve_probe_state(model, critic):
                 lambda: setattr(torch.backends.cuda.matmul, "fp32_precision", backend[4]),
                 lambda: setattr(torch.backends.cudnn.conv, "fp32_precision", backend[5])):
             attempt(action)
-        if errors:
-            if primary is None: raise errors[0]
-            try: primary.secondary_probe_errors = [str(error)[:2048] for error in errors]
-            except BaseException: pass
+        cleanup.finish(primary)
 
 
 def generator_objective_and_gradients(model, critic, sample, order, prediction):

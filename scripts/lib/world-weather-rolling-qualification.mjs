@@ -25,13 +25,20 @@ function readTrialArtifacts(root) {
 }
 
 export function verifyRollingServerTrial(root=process.cwd()) {
+  return verifyServerTrial(root,false)
+}
+function verifyServerTrial(root,historicalDisplay) {
   const {get,bytes}=readTrialArtifacts(root), trial=get(trialRef)
   const budget=get(trial.qualificationBudget),completed=get(trial.completed),terminal=get(trial.serverTerminal)
   assert.deepEqual(budget.identity,BASELINE_IDENTITY)
   assert.deepEqual([budget.maximumNewSteps,budget.maximumModelForwards,budget.formalWrites,budget.automaticModelRetries],[2,2,0,0])
   assert.equal(budget.clock.downtimeMode,'freeze');assert.equal(budget.clock.maxCatchupSteps,0)
   assert.equal(completed.missedDowntimeSteps,0)
-  for(const ref of trial.sourceBindings)bytes(ref)
+  for (const ref of trial.sourceBindings) {
+    // Only the digest-bound historical trial can select an opaque source blob.
+    const path = historicalDisplay ? trialRef.path.slice(0,trialRef.path.lastIndexOf('/')+1)+'source-by-sha/'+ref.sha256+'.txt' : ref.path
+    bytes({...ref,path})
+  }
   const launch=get(trial.clientExit.receipt),pid=launch.processId
   assert.equal(launch.detachedFromCodex,true)
   assert.equal(pid,trial.clientExit.serverPid);assert.notEqual(pid,trial.clientExit.clientPid)
@@ -157,6 +164,12 @@ function verifyRollingConsumerTrial(reader,budget,trial) {
 }
 
 export function verifyRollingWeatherReleaseDomain(root=process.cwd()) {
+  return verifyDomain(root,false)
+}
+export function verifyArchivedRollingWeatherDomain(root) {
+  return verifyDomain(root,true)
+}
+function verifyDomain(root,historicalDisplay) {
   const reader=readTrialArtifacts(root),policy=reader.get(policyRef),budget=reader.get(budgetRef)
   assert.equal(policy.capabilityRef.version,version)
   assert.equal(policy.scopeId,'world_evolution')
@@ -164,7 +177,7 @@ export function verifyRollingWeatherReleaseDomain(root=process.cwd()) {
   assert.equal(budget.version,version);assert.equal(budget.policyPath,policyRef.path)
   assert.equal(policy.resourceContractRef.sha256,budgetRef.sha256)
   assert.deepEqual([budget.maximumModelForwards,budget.maximumNewSteps,budget.maximumServerActivations,budget.formalWritesMaximum,budget.automaticModelRetries],[2,2,2,2,0])
-  const trial=verifyRollingServerTrial(root)
+  const trial=verifyServerTrial(root,historicalDisplay)
   verifyRollingConsumerTrial(reader,budget,trial)
   const regression=verifyWeatherRegression(root),dataset=verifyWeatherDatasetRelease(root)
   assert.equal(regression.modelSha256,budget.model.sha256);assert.equal(dataset.checkpointSha256,budget.model.sha256)

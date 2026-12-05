@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import {loadAndValidateReleasedCapabilityBinding,TRUSTED_RELEASE_REGISTRY_PATH} from './ai-painter-autonomous-package-decision-core-v3.mjs'
+import {loadAndValidateReleasedCapabilityBinding,readArchivedScheduledWeatherRelease,readArchivedRollingWeatherRelease,TRUSTED_RELEASE_REGISTRY_PATH} from './ai-painter-autonomous-package-decision-core-v3.mjs'
 import {BASELINE_IDENTITY,baselineDigest as digest,baselineNeed as need,baselineSha256 as sha} from './natural-world-baseline-proof.mjs'
 import {createEvolutionInputReader} from './natural-world-evolution-input.mjs'
-import {validateProjectCommandBackgroundReceipt} from './ai-painter-autonomous-background-launcher-v1.mjs'
+import {isPreMigrationWorldCommit} from './natural-world-store-relocation.mjs'
+import {readArchivedProjectCommandReceipt,validateProjectCommandBackgroundReceipt} from './ai-painter-autonomous-background-launcher-v1.mjs'
 
 const v4='sakaerat-weather-153-rolling-v4'
 const release='data/ai-painter/capability-releases/'+v4+'/release.json'
@@ -21,7 +22,7 @@ const hashPattern=/^[0-9a-f]{64}$/
 // Display-only attestation. The full validator also checks transitive programs
 // and evidence outside the outer bindings below. Revalidate on every read:
 // an unchanged partial digest cannot establish that those sources are unchanged.
-export function readDisplayRelease(projectRoot,releasePath,version,file){
+export function readDisplayRelease(projectRoot,releasePath,version,file,historicalDisplay=false){
   const rel=file(releasePath,256*1024),entry=JSON.parse(rel.bytes),registry=file(TRUSTED_RELEASE_REGISTRY_PATH,1024*1024)
   const rows=JSON.parse(registry.bytes).releaseRecords.filter(r=>r.releasePath===releasePath)
   need(rows.length===1&&rows[0].releaseSha256===rel.sha256&&rows[0].capabilityReleaseIdentity===version&&rows[0].capabilityScope==='world_evolution','head_release_registry')
@@ -37,20 +38,27 @@ export function readDisplayRelease(projectRoot,releasePath,version,file){
     try{checks.push(sha(reader.read(f,4*1024*1024)))}catch(e){if(e.code!=='ENOENT')throw e;checks.push('absent')}
   }
   const id=checks.join('|'),now=Date.now()
-  const value=loadAndValidateReleasedCapabilityBinding({projectRoot,capabilityReleasePath:releasePath,trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH,requiredCapabilityScope:'world_evolution'})
-  need(value.verificationStatus==='verified_from_machine_adjudication_and_trusted_registry'&&value.release.modelCapabilityVersion===version&&
+  let value
+  if (historicalDisplay) {
+    const readArchived=version===v4?readArchivedRollingWeatherRelease:readArchivedScheduledWeatherRelease
+    value=readArchived(projectRoot)
+  } else {
+    value=loadAndValidateReleasedCapabilityBinding({projectRoot,capabilityReleasePath:releasePath,trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH,requiredCapabilityScope:'world_evolution'})
+  }
+  const status=historicalDisplay?'verified_historical_weather_display':'verified_from_machine_adjudication_and_trusted_registry'
+  need(value.verificationStatus===status&&value.release.modelCapabilityVersion===version&&
     value.release.capabilityReleaseIdentity===version&&value.release.capabilityScope==='world_evolution'&&value.capabilityReleaseSha256===rel.sha256&&
     value.trustedReleaseRegistrySha256===registry.sha256,'head_release_scope')
   return {id,at:now,value}
 }
-export function rollingAuthority(projectRoot,file){
-  const full=readDisplayRelease(projectRoot,release,v4,file),a=full.value
+export function rollingAuthority(projectRoot,file,historicalDisplay=false){
+  const full=readDisplayRelease(projectRoot,release,v4,file,historicalDisplay),a=full.value
   need(a.verifiedBindings.reviewContract.path===policy&&a.verifiedBindings.runtimeInterfaceContract.path===budget,'head_rolling_authority')
   const b=file(budget,65536),p=file(policy,65536),cfg=JSON.parse(b.bytes),rules=JSON.parse(p.bytes)
   need(b.sha256===a.verifiedBindings.runtimeInterfaceContract.sha256&&p.sha256===a.verifiedBindings.reviewContract.sha256&&
     cfg.version===v4&&cfg.maximumNewSteps===2&&cfg.maximumModelForwards===2&&cfg.formalWritesMaximum===2&&equal(cfg.identity,BASELINE_IDENTITY)&&
     cfg.model.sha256===a.verifiedBindings.modelArtifact.sha256&&cfg.model.sha256===rules.modelRef.sha256&&cfg.policyPath===policy,'head_rolling_budget')
-  return {mode:'production',dir:prod,config:cfg,rules,budget:{path:budget,sha256:b.sha256},release:{path:release,sha256:a.capabilityReleaseSha256},
+  return {mode:'production',historicalDisplay,dir:prod,config:cfg,rules,budget:{path:budget,sha256:b.sha256},release:{path:release,sha256:a.capabilityReleaseSha256},
     domain:{path:policy,sha256:p.sha256},verifiedUtc:new Date(full.at).toISOString()}
 }
 function rawFiles(projectRoot){
@@ -167,8 +175,20 @@ export function rollingBudgetStatus(projectRoot,a,head,days){
     if(!fixed(complete))continue
     const completed=raw(complete,32768).value,root=a.dir+'/launches/weather-rolling-v4-'+a.mode+'-'+index
     const launch=raw(root+'/launch-receipt.json',16384),terminalPath=root+'/background-process-terminal.json'
-    validateProjectCommandBackgroundReceipt({root:projectRoot,runnerPath:a.config.entry.path,launchIdentity:'weather-rolling-v4-'+a.mode+'-'+index,
-      runnerArgs:[a.mode==='production'?'--serve':'--qualify-serve',String(index)],receiptRoot:a.dir+'/launches',receipt:launch.value})
+    const command={root:projectRoot,runnerPath:a.config.entry.path,launchIdentity:'weather-rolling-v4-'+a.mode+'-'+index,
+      runnerArgs:[a.mode==='production'?'--serve':'--qualify-serve',String(index)],receiptRoot:a.dir+'/launches',receipt:launch.value}
+    const logicalStore='data/world-runtime/'+BASELINE_IDENTITY.ownerId+'/'+BASELINE_IDENTITY.worldId+'.json'
+    if (a.historicalDisplay && a.mode==='production' && index===1 && head.record.tick===3 &&
+        isPreMigrationWorldCommit(logicalStore,3,head.markerSha)) {
+      readArchivedProjectCommandReceipt(command,{recordedProjectRoot:'F:/ai-pet-world',
+        receiptAndTerminalSha256:'8f29e046cafb8e06785984b24474e75f590186aab6da4074ce827cc48ecb6812'})
+    } else if (a.mode==='qualification' && a.dir===root193 && index===1 &&
+        head.live.sha256==='dde14e33a5f9d386a72df57a31ca562696c0c37d4c673ce4abb87fe7e45564f7') {
+      readArchivedProjectCommandReceipt(command,{recordedProjectRoot:'F:/ai-pet-world',
+        receiptAndTerminalSha256:'93ff8e0d7b9bb8d6b0372e28537701c3c3ef7809501471b5a723b625b35a1b90'})
+    } else {
+      validateProjectCommandBackgroundReceipt(command)
+    }
     need(completed.mode===a.mode&&completed.status==='rolling_budget_exhausted'&&completed.activation===index&&completed.exit.serverPid===launch.value.processId&&
       completed.exit.receipt.sha256===launch.sha256&&completed.exit.clientExited&&completed.exit.clientPid!==completed.exit.serverPid&&
       equal(completed.after,stateRef(head))&&equal(completed.budget,a.budget)&&equal(completed.release,a.release)&&

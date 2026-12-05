@@ -1,14 +1,14 @@
 # AI-PET-WORLD 文档与项目目录结构
 
-更新时间：2026-11-11 23:02:00 +08:00
+更新时间：2026-12-05 02:28:30 +08:00
 
 状态：active-directory-reference
 
-文档版本：`AI-PET-WORLD-DIRECTORY-1.28`
+文档版本：`AI-PET-WORLD-DIRECTORY-1.31`
 
-生效日期：`2026-11-11`
+生效日期：`2026-12-05`
 
-替代版本：`AI-PET-WORLD-DIRECTORY-1.25`
+替代版本：`AI-PET-WORLD-DIRECTORY-1.30`
 
 文档状态：`active_normative_target`
 
@@ -34,11 +34,11 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 
 已存在的样式、图像、字体和JSON资源引用单列为资源依赖，不混入“代码模块无法解析”数量。`src/`和`scripts/`不得导入`.runtime/`中的历史脚本作为可执行实现或测试辅助模块；即使该目标文件缺失，此类静态引用也必须使检查失败。仍使用的测试辅助逻辑放入`scripts/tests/helpers/`，私有测试制品继续放在隔离的运行目录；迁移时保留历史脚本原字节及其证据，测试辅助程序不得提供正式世界或历史实际运行的替代入口。
 
-已由正式规格退役、且核对当前调用关系后不再承担现行业务的检查器，可将原字节移入既有冷归档并登记路径、大小、SHA及恢复说明。必须先读回原件与catalog登记，再替换旧入口；兼容入口只提示退役状态并非零退出，不宣称旧检查通过，也不自动启动替代检查或历史运行。历史规范与冻结摘要保留原值，不因归档而重新授予资格。
+活动项目只保留当前版本运行、构建、开发维护、验收和恢复确实需要的代码与数据。判定依据为现行服务、页面、API、CLI、包脚本、注册表或维护流程对具体文件及版本的真实调用。旧版本内部引用、历史实验能够运行或专属测试仍存在，不能单独证明当前需求。
 
-正式退役索引中登记的npm命令统一指向`scripts/retired-ai-painter-entrypoint.mjs`，只核验索引身份并返回非零退役提示，不装载原程序、不启动替代任务，也不得挂接npm前置／后置执行钩子。当前入口检查须同时验证命令隔离和原源码SHA；历史索引及原源码字节不因隔离而修改；原路径可在归档核验后替换为固定退役提示。已确认必要的显式只读历史合同检查可保留，不能据此恢复旧训练或发布入口。命令隔离不等于物理归档；迁移必须先核对全部引用与历史绑定。归档原件位于项目外既有冷存储，原路径只保留非零退出的退役提示，导入该提示也不得执行历史逻辑。历史审计通过专用只读读取器取得原字节，并按冻结索引原SHA复核；发现原路径不是原件或固定提示、归档存在但字节不符时必须失败。冷归档缺失时，仅可读取伴随归档清单记录的本地Git对象并复核同一SHA，不联网、不执行恢复文本、不恢复调度资格；本地对象也缺失则检查失败。清洁CI须取得完整Git历史，以便核验这些历史原件。归档清单记录原路径、原SHA及Git提交/对象，不能改变历史索引权威。
+确认退役或已被替代的实现、策略、版本专属夹具、报告和实验数据统一存放在项目外既有冷归档。迁移先登记原路径、目的路径、大小、SHA-256及恢复方式，实际读回后解除工作区副本。同步移除旧命令、生命周期钩子、路由、控制台选项和可执行占位文件。隔离验收须核对活动目录、普通新检出、发布或打包文件、真实入口和现行存档恢复。
 
-Stage4总检查的嵌套检查库存也必须拒绝退役入口；历史生命周期断言由只读测试承担，保留原正反条件和来源摘要。全部npm命令中的退役源码字面路径引用须拒绝，不能通过另起命令名绕过退役提示。`check:ai-painter-contract-semantic-alignment`中的历史兼容验证由`scripts/tests/stage4-historical-contracts.test.mjs`承担，直接调用既有业务库及Python CPU检查器，不再执行退役CLI；迁移必须保留原正反案例覆盖和冻结源码SHA。测试使用临时夹具并清理临时文件，语义载体检查包含CPU模型计算和自动求导，但不读取Checkpoint、不创建优化器、不修改模型参数，不代表训练或正式能力通过。此命令检查只证明配置中可见的字面引用边界，不证明任意动态shell或手工直接执行已经被隔离。
+现行程序只加载当前有效实现。历史读取按已登记版本及冻结摘要从外部存储取证。原件缺失时，记录缺件和读回失败。历史读取不得执行归档字节或授予当前资格。保留已验证的生产数据、恢复绑定及访问保护。
 
 同次原生执行的 CPU 验收收尾由持有私有执行证明的 `owned-native` 执行器承担；包解析与报告校验仍由既有 `package-chain` 提供。包解析器不得为完成验收反向导入执行器，调用方不得自行构造或重新登记执行证明。职责移动必须保留同次调用、清理确认、报告身份与输出预算校验，历史源码与冻结资格摘要保留原值。
 
@@ -73,7 +73,6 @@ docs/
 │  ├─ AI_CONSOLE_INFORMATION_ARCHITECTURE_AND_UI_STANDARD.md
 │  └─ AI_CONSOLE_DATA_DICTIONARY_AND_API_CONTRACT.md
 ├─ world-visual-data-dictionary/
-├─ ai-painter-progress/
 └─ ziwei/
 ```
 
@@ -87,7 +86,6 @@ docs/
 | `docs/game-world-generation/` | AI Painter正式主体、数据来源、审核发布、补充合同和唯一模块计划表。 |
 | `docs/ai-console/` | 新AI控制台的平台总纲、功能规格、系统架构、信息架构与UI标准、数据字典与API合同。 |
 | `docs/world-visual-data-dictionary/` | 分层视觉事实、对象、地形、过渡、失败码和训练标签。 |
-| `docs/ai-painter-progress/` | 退役AI Painter页面的历史设计资料；只用于复核旧实现，不参与当前控制台、状态投影、任务选择或程序依赖。 |
 | `docs/ziwei/` | AI 管家人格数据子系统的稳定合同。 |
 
 项目唯一模块计划表：
@@ -149,7 +147,6 @@ AI Painter 是类地球世界的视觉表达系统，不能决定世界事实：
 | `.runtime/ai-console/runtime/runtime-release-registry-v1.sqlite` | 新控制台V15运行发布登记；以独立SQLite原子保存V12合格能力激活、既有视觉制品Frame候选、绑定V14通过结果的正式未消费Frame、运行发布事件和命令回执，当前为空库，不导入旧发布、候选、Frame、世界运行或训练证据。 |
 | `.runtime/ai-console/runtime/world-control-registry-v1.sqlite` | 新控制台V16世界控制登记；以独立SQLite原子保存V15正式Frame消费、发布暂停/恢复、合法祖先回退、视觉冻结、事件和命令回执，当前为空库，不导入且不写入旧World Runtime、游戏世界、WorldFacts或训练状态。 |
 | `.runtime/ai-console/observability/training-telemetry-v1.sqlite` | 新控制台V17训练遥测登记；由新平台固定内部写入器追加Run、Execution、Stage、Epoch、Batch、Loss、学习率、吞吐、ETA、Checkpoint与心跳。旧AI Painter训练记录不迁移，浏览器GET不得创建该库。 |
-| `src/app/ai-painter-progress/` | 退役路由兼容层；目录只能保留`[[...legacyPath]]/page.tsx`，把全部旧网址永久重定向到`/ai-console`，不得包含旧UI、状态读取或训练控制。 |
 | `src/app/api/ai-painter/` | AI Painter独立共享后台API；旧实验页面删除不授权删除共享API、资产或训练数据，也不得作为新AI控制台查询源。 |
 | `src/server/ai-painter-current-training-types.ts` | 后台训练证据聚合使用的中立共享类型；不得从退役页面目录导入服务端类型。 |
 | `.runtime/ai-painter/` | 程序自动保存的训练与推理证据。 |
@@ -322,11 +319,15 @@ original-image-library/<五类并行来源>
 | RuntimeFrame拒绝记录 | `.runtime/game-map-rejected-runtime-frames/` | 保存不可变拒绝证据，不得覆盖或晋级。 |
 | 被拒绝结果 | `.runtime` 对应失败归档 | 不删除，不作为正式画面。 |
 
-RuntimeFrame生命周期固定为`working -> candidates -> accepted frame / rejected frames`。`.runtime`在项目中的逻辑权威入口是`F:\ai-pet-world\.runtime`；Windows部署允许它解析到项目已注册的物理热层，但文档、配置和内部任务票据只能使用项目逻辑相对路径，不能把物理映射路径当作新的项目根或外部数据源。
+RuntimeFrame生命周期固定为`working -> candidates -> accepted frame / rejected frames`。`.runtime`在项目中的逻辑权威入口是`D:\AI-PET-WORLD\workspace\.runtime`；Windows部署允许它解析到项目已注册的物理热层，但文档、配置和内部任务票据只能使用项目逻辑相对路径，不能把物理映射路径当作新的项目根或外部数据源。
 
 `/world` 只能展示由机器发布能力版本生成并通过机器审核与Runtime发布门的完整 RuntimeFrame；第一版与后续能力使用同一机器发布规则。训练图、局部图、候选图、失败图和程序占位图不得进入正式世界。
 
 `data/ai-painter/system-governance/document-baselines/`只保存正式规格的不可变历史机器输入及章节定位索引：原始文本字节、逻辑路径、版本、SHA-256与字节数须一致。`.txt`快照不是现行Markdown，不参与当前状态、模块安排或权限选择；读取器只提供历史复核，不能调度训练或绕过现行入口。该目录不建立平行文档树、后台或第二张计划表。
+
+已核定退役的代码、实验、数据集、检查点、图片、日志及运行产物统一登记到既有冷层`D:/AI-PET-WORLD-DATA/cold/runs/<migrationId>/originals/`，保留原项目逻辑路径；现行发布、活动任务、恢复、父资产、冻结基础模型及合法旧数据来源依实际依赖保留，不按日期、扩展名或目录版本判退役。先保存分类依据、绝对物理映射及恢复方式，再独占复制、逐文件大小／SHA-256读回和入口回归；原件迁移不得覆盖目标或改写冻结内容。迁移状态、逐文件核验与catalog必须共同完成后才能解除现行位置；失败保留原件、已核验副本及移动日志以供显式恢复。
+
+历史查询只在原逻辑文件确实缺失时，通过已完成迁移、不可变归档清单和catalog一致映射读取冷层，并校验真实文件大小／SHA；不能隐藏原位置的损坏、扩大任意D盘读取权限或使旧运行重新进入训练、发布及世界调度。恢复仅向原映射位置作无覆盖的显式复制并校验，不恢复能力资格。历史退役源码继续按既有源码归档协议读取，不借通用数据迁移改变旧索引。
 
 ## 6. 本地数据管理辅助模块
 

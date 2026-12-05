@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { findEvidenceFiles } from "./lib/game-map-evidence-files.mjs"
 import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
 
@@ -61,23 +62,8 @@ function findQualityReport(root) {
   }
 }
 
-function collectFiles(root, fileName) {
-  if (!fs.existsSync(root)) return []
-  const result = []
-  const stack = [root]
-  while (stack.length > 0) {
-    const current = stack.pop()
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const fullPath = path.join(current, entry.name)
-      if (entry.isDirectory()) stack.push(fullPath)
-      if (entry.isFile() && entry.name === fileName) result.push(fullPath)
-    }
-  }
-  return result.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-}
-
 function findLatestPassedMaterialQualityReport() {
-  for (const reportPath of collectFiles(inferenceRoot, "material-quality-report.json")) {
+  for (const { path: reportPath } of findEvidenceFiles([inferenceRoot], "material-quality-report.json")) {
     const report = readJson(reportPath)
     if (
       report?.passed === true &&

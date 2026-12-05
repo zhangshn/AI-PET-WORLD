@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { readVerifiedRasterSource, decodeRasterBytes, writeGzipAtomic } from '../lib/earth-raster-evidence.mjs';
+import { readEarthRunManifest, readVerifiedRasterSource, decodeRasterBytes, writeGzipAtomic } from '../lib/earth-raster-evidence.mjs';
 import {scoreCandidate, compareRankings, createHydrologyProfileComparison, assertDisjointMeasurementWindows} from '../lib/earth-window-ranking.mjs';
 
 function createRasterDirectory(t) {
@@ -18,6 +18,34 @@ function createRasterDirectory(t) {
   });
   return root;
 }
+
+test('run evidence identifies the manifest bytes used even if the pointer advances', t => {
+  const root = createRasterDirectory(t);
+  const pointer = path.join(root, 'latest.json');
+  const bytes = Buffer.from('{ "runId": "first", "value": 9 }\n');
+  fs.writeFileSync(path.join(root, 'first.json'), bytes);
+  fs.writeFileSync(pointer, JSON.stringify({runPath: 'first.json', runId: 'first'}));
+  const result = readEarthRunManifest(root, pointer, 'measurement_window');
+  fs.writeFileSync(pointer, JSON.stringify({runPath: 'second.json', runId: 'second'}));
+  fs.appendFileSync(path.join(root, 'first.json'), ' ');
+  assert.deepEqual(result, {
+    manifest: {runId: 'first', value: 9},
+    evidence: {role: 'measurement_window', runId: 'first', path: 'first.json',
+      sha256: createHash('sha256').update(bytes).digest('hex')},
+  });
+});
+
+test('run selection checks a declared identity and preserves path-only historical pointers', t => {
+  const root = createRasterDirectory(t);
+  const pointer = path.join(root, 'latest.json');
+  fs.writeFileSync(path.join(root, 'first.json'), JSON.stringify({runId: 'first'}));
+  for (const runId of ['other', null]) {
+    fs.writeFileSync(pointer, JSON.stringify({runPath: 'first.json', runId}));
+    assert.throws(() => readEarthRunManifest(root, pointer, 'measurement_window'), /run identity mismatch/);
+  }
+  fs.writeFileSync(pointer, JSON.stringify({runPath: 'first.json'}));
+  assert.equal(readEarthRunManifest(root, pointer, 'measurement_window').evidence.runId, 'first');
+});
 
 test('raster publication preserves unrelated temporary evidence and publishes complete gzip bytes', t => {
   const root = createRasterDirectory(t);

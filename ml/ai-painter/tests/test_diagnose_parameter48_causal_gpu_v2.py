@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from qualification_canonical_fixture import read_canonical_fixture
 from unittest.mock import patch
 
 import torch
@@ -533,11 +534,12 @@ class MetadataNodeTests(unittest.TestCase):
         plan = dict(path="private/synthetic-failure/quality-plan.json", sha256=worker.capture.digest(raw))
         policy["sourceEvidence"] = [plan]
         calls = []
+        canonical_bytes = read_canonical_fixture(ROOT, NODE_PATH, CANONICAL_PROGRAM)
         class Mapping:
             def binding(self, bound, maximum=2*1024**2):
                 calls.append(dict(bound))
                 if bound == CANONICAL_PROGRAM:
-                    value = (ROOT / bound["path"]).read_bytes()
+                    value = canonical_bytes
                 else:
                     worker.require(bound == plan, "fixture undeclared plan")
                     value = raw

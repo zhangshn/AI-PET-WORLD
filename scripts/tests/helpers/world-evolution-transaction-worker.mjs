@@ -5,12 +5,11 @@ import * as fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {createRequire} from 'node:module'
+import {createWorldRuntimeFixtureRequire} from './world-runtime-fixture-imports.mjs'
 import {fileURLToPath} from 'node:url'
 import {spawn} from 'node:child_process'
 import ts from 'typescript'
 
-const require=createRequire(import.meta.url)
 export const self=fileURLToPath(import.meta.url)
 export const project=path.resolve(path.dirname(self),'../../..')
 export const evidence=path.resolve(process.env.WORLD_TRANSACTION_TEST_OUTPUT_ROOT??path.join(os.tmpdir(),'world-evolution-transaction-tests'))
@@ -76,18 +75,12 @@ export function fixture(kind,root=null){
   return result
  }
  const env={...process.env,NODE_ENV:kind==='development'?'test':'production',AI_PET_WORLD_RUNTIME_STORE_ROOT:runtimeRoot}
+ const fixtureRequire = createWorldRuntimeFixtureRequire({ privateRoot, guarded, inside, load })
  function load(name){
   if(cache.has(name))return cache.get(name)
   assert(compiled.has(name),'compile whitelist excludes '+name)
   const exports={};cache.set(name,exports)
-  const get=id=>{
-   if(id==='../../../scripts/lib/runtime-working-directory.mjs')return {runtimeWorkingDirectory:()=>privateRoot,resolveRuntimePath:path.resolve}
-   if(id==='node:fs/promises')return guarded
-   if(id==='node:fs')return {existsSync:p=>{inside(p);return fs.existsSync(p)}}
-   if(id.startsWith('./'))return load(id.slice(2))
-   assert(['node:crypto','node:os','node:path'].includes(id),'unexpected dependency '+id);return require(id)
-  }
-  new Function('require','exports','process',compiled.get(name))(get,exports,{cwd:()=>privateRoot,pid:process.pid,kill:process.kill.bind(process),env})
+  new Function('require','exports','process',compiled.get(name))(fixtureRequire,exports,{cwd:()=>privateRoot,pid:process.pid,kill:process.kill.bind(process),env})
   return exports
  }
  const store=kind==='development'?load('world-runtime-store').localFileRuntimeStore:load('world-runtime-production-store').createProductionWorldRuntimeStore(runtimeRoot)

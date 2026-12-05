@@ -186,7 +186,8 @@ async function writeConditionMask(
   const width = Math.max(1, Math.ceil(task.bounds.width))
   const height = Math.max(1, Math.ceil(task.bounds.height))
   const svg = buildConditionMaskSvg(task, width, height)
-  await sharp(Buffer.from(svg)).png().toFile(outputPath)
+  const mask = await sharp(Buffer.from(svg)).png().toBuffer()
+  await writeFile(outputPath, mask)
 }
 
 function buildConditionMaskSvg(

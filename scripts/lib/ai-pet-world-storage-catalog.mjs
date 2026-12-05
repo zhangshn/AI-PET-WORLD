@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { createHash } from "node:crypto"
+import { readDescriptorSha256, sameFileRevision } from "./streamed-file-sha256.mjs"
 import { DatabaseSync } from "node:sqlite"
 import { catalogPath, ensureStorageRoots, logicalProjectPath } from "./ai-pet-world-storage.mjs"
 import { withReadHandle } from "../../src/server/read-handle.mjs"
@@ -10,7 +10,7 @@ let database = null
 export function openStorageCatalog() {
   if (database) return database
   ensureStorageRoots()
-  database = new DatabaseSync(catalogPath)
+  database = new DatabaseSync(path.toNamespacedPath(catalogPath))
   try {
     database.exec(`
     PRAGMA busy_timeout=5000;
@@ -145,12 +145,7 @@ export function indexProgramEvent(event) {
   )
 }
 
-function sameFileRevision(a, b) {
-  return a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
-    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
-}
-
-export function readArtifactFileMetadata(filePath) {
+function readArtifactFileSnapshot(filePath) {
   const physicalUri = fs.realpathSync(filePath)
   const initial = fs.statSync(physicalUri, { bigint: true })
   if (!initial.isFile() || initial.size > BigInt(Number.MAX_SAFE_INTEGER)) {
@@ -162,26 +157,45 @@ export function readArtifactFileMetadata(filePath) {
     // Use the same millisecond rounding as the existing catalog.
     const { size, mtime } = fs.fstatSync(fd)
     if (BigInt(size) !== initial.size) throw changed()
-    const hash = createHash("sha256")
-    const chunk = Buffer.allocUnsafe(Math.min(size, 1024 * 1024))
-    let bytesRead = 0
-    while (bytesRead < size) {
-      const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - bytesRead), null)
-      if (!count) throw changed()
-      hash.update(chunk.subarray(0, count))
-      bytesRead += count
-    }
+    const sha256 = readDescriptorSha256(fd, initial.size, changed)
     if (!sameFileRevision(initial, fs.fstatSync(fd, { bigint: true })) ||
         !sameFileRevision(initial, fs.statSync(filePath, { bigint: true })) ||
         fs.realpathSync(filePath) !== physicalUri) throw changed()
-    return { byteSize: size, modifiedAtUtc: mtime.toISOString(), sha256: hash.digest("hex") }
+    return { byteSize: size, modifiedAtUtc: mtime.toISOString(), sha256 }
   })
-  return { physicalUri, ...metadata }
+  return { metadata: { physicalUri, ...metadata }, revision: initial }
 }
 
-export function indexArtifactFile(filePath, runId, storageLayer = "hot") {
-  const metadata = readArtifactFileMetadata(filePath)
-  indexArtifact({ logicalPath: logicalProjectPath(filePath), runId, storageLayer, ...metadata })
+export function readArtifactFileMetadata(filePath) {
+  return readArtifactFileSnapshot(filePath).metadata
+}
+
+export function indexArtifactFile(filePath, runId, storageLayer = "hot", expectedSha256) {
+  const { metadata, revision } = readArtifactFileSnapshot(filePath)
+  if (expectedSha256 !== undefined && metadata.sha256 !== expectedSha256) {
+    throw new Error(`Artifact differs from published contents: ${filePath}`)
+  }
+  const db = openStorageCatalog()
+  const ownsTransaction = !db.isTransaction
+  if (ownsTransaction) db.exec("BEGIN IMMEDIATE")
+  try {
+    // Hash outside the transaction. Recheck the file once SQLite has serialized the writers.
+    if (!sameFileRevision(revision, fs.statSync(filePath, { bigint: true })) ||
+        fs.realpathSync(filePath) !== metadata.physicalUri) {
+      throw new Error(`Artifact changed while indexing: ${filePath}`)
+    }
+    indexArtifact({ logicalPath: logicalProjectPath(filePath), runId, storageLayer, ...metadata })
+    if (ownsTransaction) db.exec("COMMIT")
+  } catch (error) {
+    if (ownsTransaction && db.isTransaction) {
+      try {
+        db.exec("ROLLBACK")
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], "Artifact index and rollback failed", { cause: error })
+      }
+    }
+    throw error
+  }
 }
 
 export function indexArtifact(input) {
@@ -226,7 +240,7 @@ export function inferRunId(logicalPath) {
   return null
 }
 
-function artifactType(filePath) {
+export function artifactType(filePath) {
   const extension = path.extname(filePath).toLowerCase()
   if ([".png", ".jpg", ".jpeg", ".webp"].includes(extension)) return "image"
   if ([".pt", ".pth", ".ckpt", ".safetensors"].includes(extension)) return "checkpoint"

@@ -12,7 +12,7 @@ const assignment = { slotId: "synthetic-validation", fingerprints: { direct: "a"
   sourcePixelWindow: { left: 0, top: 0, width: 96, height: 72 } };
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-painter-hydrology-binding-test-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ai-painter-hydrology-binding-test-"));
   t.after(() => {
     assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
     assert.ok(path.basename(root).startsWith("ai-painter-hydrology-binding-test-"));
@@ -66,6 +66,7 @@ test("legacy replay is numerically unchanged; explicit mode ignores a poisoned l
   const legacy = build({ root: f.root, assignment });
   const explicit = build({ root: f.root, assignment, naturalizedRunBinding: f.run });
   const { profileSha256, ...payload } = structuredClone(explicit);
+  assert.equal(hash(JSON.stringify(payload)), profileSha256);
   delete payload.source.naturalizedWorldFactRun;
   assert.equal(hash(JSON.stringify(payload)), legacy.profileSha256);
   f.write(pointer, Buffer.from("poisoned query pointer"));
@@ -119,4 +120,31 @@ test("an intact raster whose expansion exceeds the declared grid fails during de
   const binding = f.json(f.run.path, run);
   assert.throws(() => build({ root: f.root, assignment, naturalizedRunBinding: binding }), error =>
     error.message.includes("source raster byte length mismatch") && error.cause?.code === "ERR_BUFFER_TOO_LARGE");
+});
+
+test("source windows must have positive area before conversion to the coarser grid", t => {
+  const f = fixture(t);
+  for (const change of [{ left: 2, width: 0 }, { left: 2, width: -1 }, { top: 2, height: 0 }]) {
+    const sourcePixelWindow = { ...assignment.sourcePixelWindow, ...change };
+    assert.throws(() => build({ root: f.root, assignment: { ...assignment, sourcePixelWindow },
+      naturalizedRunBinding: f.run }), /source pixel window/);
+  }
+});
+
+test("nonfinite slope cannot be clamped into a valid measurement", t => {
+  const f = fixture(t);
+  const read = file => JSON.parse(fs.readFileSync(path.join(f.root, file)));
+  const run = read(f.run.path), lineage = read(run.lineagePath);
+  const source = lineage.sourceArtifacts.find(row => row.role === "soil_and_natural_hydrology");
+  const hydrology = read(source.path);
+  for (const value of [Infinity, -Infinity, NaN]) {
+    const values = Buffer.alloc(256 * 192 * 4);
+    values.writeFloatLE(value);
+    const slope = f.write("data/slope.gz", gzipSync(values));
+    Object.assign(hydrology.naturalHydrology, { slopePath: slope.path, slopeSha256: slope.sha256 });
+    Object.assign(source, f.json(source.path, hydrology));
+    run.lineageSha256 = f.json(run.lineagePath, lineage).sha256;
+    assert.throws(() => build({ root: f.root, assignment, naturalizedRunBinding: f.json(f.run.path, run) }),
+      /slope.*not finite/);
+  }
 });

@@ -1,3 +1,4 @@
+import {isPreMigrationWorldCommit,preMigrationWeatherCommand} from './natural-world-store-relocation.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -6,7 +7,7 @@ import {createEvolutionInputReader,buildEvolutionDiagnosticFeatures} from './nat
 import {readPowerDailySource} from './natural-world-temporal-data.mjs'
 import {readDisplayRelease,summarizeWeatherDay} from './natural-world-rolling-head.mjs'
 import {featureSha,invariant} from './world-initialized-evolution.mjs'
-import {validateProjectCommandBackgroundReceipt} from './ai-painter-autonomous-background-launcher-v1.mjs'
+import {readArchivedProjectCommandReceipt,validateProjectCommandBackgroundReceipt} from './ai-painter-autonomous-background-launcher-v1.mjs'
 
 const version='sakaerat-weather-153-scheduled-v5'
 const releasePath='data/ai-painter/capability-releases/'+version+'/release.json'
@@ -19,7 +20,17 @@ const ref=(path,sha256)=>({id:path,sha256,version})
 const atTick=(cfg,t)=>new Date(Date.parse(cfg.originalCutoffUtc)+t*cfg.clock.stepSeconds*1000).toISOString()
 
 export function scheduledAuthority(root,file){
-  const verified=readDisplayRelease(root,releasePath,version,file),a=verified.value
+  return readScheduledAuthority(root,file,false)
+}
+
+export function scheduledPlayerAuthority(root,file,storeSha){
+  // Exact immutable Store after the fourteenth and final activation.
+  const sealed=storeSha==='690f3ae2d6882391323fa8403e9c2a27ccb6a718de758619aedd7e5941f58b6f'
+  return readScheduledAuthority(root,file,sealed)
+}
+
+function readScheduledAuthority(root,file,historicalDisplay){
+  const verified=readDisplayRelease(root,releasePath,version,file,historicalDisplay),a=verified.value
   const budget=file(budgetPath,65536),cfg=json(budget),b=a.verifiedBindings
   need(b.runtimeInterfaceContract.path===budgetPath&&b.runtimeInterfaceContract.sha256===budget.sha256&&cfg.version===version&&
     cfg.requiredCapabilityScope==='world_evolution'&&equal(cfg.identity,BASELINE_IDENTITY)&&cfg.origin.tick===3&&
@@ -27,7 +38,7 @@ export function scheduledAuthority(root,file){
     cfg.validatedForecastDays===30&&cfg.clock.stepSeconds===86400&&cfg.maximumActivations===14&&cfg.maximumBatchIssues===14&&
     cfg.policyPath===b.reviewContract.path&&cfg.model.sha256===b.modelArtifact.sha256,'head_scheduled_contract')
   const policy=file(cfg.policyPath,65536);need(policy.sha256===b.reviewContract.sha256,'head_scheduled_policy')
-  return {cfg,policy:json(policy),policyRef:ref(cfg.policyPath,policy.sha256),budget:{path:budgetPath,sha256:budget.sha256},
+  return {cfg,historicalDisplay,policy:json(policy),policyRef:ref(cfg.policyPath,policy.sha256),budget:{path:budgetPath,sha256:budget.sha256},
     capability:{path:releasePath,sha256:a.capabilityReleaseSha256},verifiedAt:new Date(verified.at).toISOString()}
 }
 
@@ -165,7 +176,12 @@ export function projectScheduledHead({root,store,live,file,readBundle,anchor,ear
     equal(reserved.capability,a.capability)&&equal(reserved.budget,a.budget)&&reserved.slotToken===row.token&&reserved.batchId===row.batch_id&&
     reserved.inputSha256===row.input_sha&&row.input_sha===intent.input.sha256&&row.history_sha===input.historyValueSha256&&
     claim.reservationSha256===reservation.sha256&&claim.batchId===reserved.batchId&&claim.inputSha256===intent.input.sha256&&claim.pid===output.pid,'head_scheduled_reservation')
-  const obs=path.relative(root,proc.observationPath).split(path.sep).join('/')
+  // Relocate only the source named by an authenticated pre-migration event.
+  // The bounded reader below opens the logical path under the current root.
+  const formerPrefix='F:/ai-pet-world/'
+  const recordedPath=proc.observationPath.replaceAll('\\','/')
+  const obs=isPreMigrationWorldCommit(store,tick,head.markerSha)&&recordedPath.startsWith(formerPrefix)
+    ? recordedPath.slice(formerPrefix.length) : path.relative(root,proc.observationPath).split(path.sep).join('/')
   need(/^\.runtime\/ai-painter\/owned-worker-guards\/[a-f0-9-]+-native\/cleanup-observation\.json$/.test(obs),'head_scheduled_process_path')
   const native=json(raw(obs)),limits=cfg.workerLimits
   need(proc.ownerClosed&&proc.cleanupConfirmed&&proc.liveOwnerCleanupConfirmed&&proc.guardReleaseConfirmed&&p.assignedBeforeResume&&p.killOnJobClose&&
@@ -183,7 +199,12 @@ export function projectScheduledHead({root,store,live,file,readBundle,anchor,ear
   const end=optional(service+'/completed-'+activation+'.json'),stop=optional(service+'/stopped-'+activation+'.json')
   const launchIdentity='scheduled-weather-v5-production-'+activation,launchDir=service+'/launches/'+launchIdentity
   const launch=optional(launchDir+'/launch-receipt.json'),exit=optional(launchDir+'/background-process-terminal.json'),session=optional(service+'/session-'+activation+'.json')
-  if(launch)validateProjectCommandBackgroundReceipt({root,launchIdentity,runnerPath:cfg.entry.path,runnerArgs:['--serve',String(activation)],receiptRoot:service+'/launches',receipt:launch})
+  if(launch){
+    const command={root,launchIdentity,runnerPath:cfg.entry.path,runnerArgs:['--serve',String(activation)],receiptRoot:service+'/launches',receipt:launch}
+    const archive=exit&&preMigrationWeatherCommand(store,tick,head.markerSha,activation)
+    if(archive)readArchivedProjectCommandReceipt(command,archive)
+    else validateProjectCommandBackgroundReceipt(command)
+  }
   if(session)need(launch&&session.parent.serverPid===launch.processId&&session.parent.launchReceipt.path===launchDir+'/launch-receipt.json'&&
     session.parent.launchReceipt.sha256===raw(launchDir+'/launch-receipt.json').sha256&&equal(session.budget,a.budget)&&equal(session.capability,a.capability),'head_scheduled_session')
   if(exit)need(launch&&exit.status==='runner_process_exited'&&exit.processId===launch.processId&&exit.processStartIdentity===launch.processStartIdentity&&

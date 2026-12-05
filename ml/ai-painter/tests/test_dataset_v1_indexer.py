@@ -1,5 +1,4 @@
 import json
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,6 +9,8 @@ from ai_painter.dataset.migration_v1 import migrate_dataset_v1
 from ai_painter.dataset.v1_indexer import build_trainable_v1_indexes
 from ai_painter.dataset.v1_readiness import build_v1_readiness_report
 from ai_painter.dataset.v1_review import confirm_v1_sample
+
+from dataset_v1_test_support import fixture_json, review_submission
 
 
 class DatasetV1IndexReadinessTests(unittest.TestCase):
@@ -93,7 +94,7 @@ class DatasetV1IndexReadinessTests(unittest.TestCase):
 def _reviewed(root: Path, sample_id: str, color=(80, 120, 60)) -> Path:
     sample = _stage(root, sample_id, color=color)
     migrate_dataset_v1(root, [sample_id])
-    confirm_v1_sample(root, sample_id, _submission(sample))
+    confirm_v1_sample(root, sample_id, review_submission(sample))
     return sample
 
 
@@ -106,7 +107,7 @@ def _stage(root: Path, sample_id: str, color=(80, 120, 60)) -> Path:
     sample = root / "accepted" / "dataset_v0" / "scene" / "world" / sample_id
     sample.mkdir(parents=True)
     _target(sample / "target.png", color)
-    (sample / "blueprint.json").write_text(_json(_v0(sample_id)), encoding="utf-8")
+    (sample / "blueprint.json").write_text(fixture_json(_v0(sample_id)), encoding="utf-8")
     return sample
 
 
@@ -137,22 +138,6 @@ def _v0(sample_id: str) -> dict[str, object]:
     }
 
 
-def _submission(sample: Path) -> dict[str, object]:
-    blueprint = json.loads((sample / "blueprint.v1.json").read_text(encoding="utf-8"))
-    return {
-        "sampleId": sample.name,
-        "reviewer": "reviewer-a",
-        "blueprintHash": _sha256(sample / "blueprint.v1.json"),
-        "targetImageHash": _sha256(sample / "target.png"),
-        "overallDecision": "approved",
-        "overallConfirmation": True,
-        "decisions": [
-            {"structureId": item["id"], "type": item["type"], "decision": "approved", "reviewerNote": "确认"}
-            for item in blueprint["structures"] if item["requiresManualReview"]
-        ],
-    }
-
-
 def _write_index(root: Path, split: str, values: list[str]) -> None:
     (root / "indexes").mkdir(exist_ok=True)
     (root / "indexes" / f"{split}.json").write_text(json.dumps({"sampleIds": values, "count": len(values)}), encoding="utf-8")
@@ -164,14 +149,6 @@ def _read_index(root: Path, split: str) -> list[str]:
 
 def _read_count(root: Path, split: str) -> int:
     return json.loads((root / "indexes" / f"{split}.json").read_text(encoding="utf-8"))["count"]
-
-
-def _json(data: dict[str, object]) -> str:
-    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-
-
-def _sha256(path: Path) -> str:
-    return sha256(path.read_bytes()).hexdigest()
 
 
 if __name__ == "__main__":

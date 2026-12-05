@@ -9,7 +9,7 @@ import json
 from PIL import Image, ImageEnhance, ImageFilter
 import numpy as np
 
-from .surface_filters import soften_grid_artifacts, soften_grid_seams
+from .surface_filters import low_frequency_reference, soften_grid_artifacts, soften_grid_seams
 
 
 REFERENCE_DATASET_CATEGORY = {
@@ -69,15 +69,6 @@ def reference_channels(
         pixels = np.asarray(image.convert("RGB"), dtype=np.uint8, copy=True)
     tensor = torch.from_numpy(pixels).permute(2, 0, 1).float().div(255.0)
     return list(tensor.split(1, dim=0))
-
-
-def low_frequency_reference(image: Image.Image) -> Image.Image:
-    width, height = image.size
-    reduced_size = (max(8, width // 16), max(8, height // 16))
-    return image.resize(reduced_size, Image.Resampling.BICUBIC).resize(
-        (width, height),
-        Image.Resampling.BICUBIC,
-    ).filter(ImageFilter.GaussianBlur(radius=1.2))
 
 
 def build_large_grass_reference_image(

@@ -115,13 +115,14 @@ function transactionRegion([file, name], phase, closeFails, options = {}) {
     prepare() { throw failure }
     close() { this.closeCalls++; if (closeFails) throw cleanup }
   }
-  const context = vm.createContext({ DatabaseSync, openDatabase: () => new DatabaseSync(), openDb: () => new DatabaseSync(),
+  const context = vm.createContext({ path, DatabaseSync, openDatabase: () => new DatabaseSync(), openDb: () => new DatabaseSync(),
     initializeDatabase: () => { if (phase === 'initialize') throw failure },
     resolveProjectPath: () => 'fixture.sqlite', projectRoot: 'fixture', databasePath: 'fixture.sqlite',
     sqlitePath: 'fixture.sqlite', store: { sqlitePath: 'fixture.sqlite' }, CURRENT_EXECUTION_REGISTRY_ROOT: '.runtime/fixture',
     testHooks: null, invokeTransactionHook() {}, pending: {}, current: {}, spec: {} })
-  const helper = sf.statements.find(n => ts.isFunctionDeclaration(n) &&
-    ['closeExecutionDatabase', 'closeLifecycleDatabase', 'closeRegistryDatabase'].includes(n.name?.text))?.getText(sf) ?? ''
+  const helper = sf.statements.filter(n => ts.isFunctionDeclaration(n) &&
+    ['openRegistryDatabase', 'closeExecutionDatabase', 'closeLifecycleDatabase', 'closeRegistryDatabase'].includes(n.name?.text))
+    .map(n => n.getText(sf)).join('\n')
   const js = ts.transpileModule(`${helper}\nglobalThis.invoke = async () => { ${code} };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
   vm.runInContext(js, context, { filename: file, timeout: 1000 })
@@ -232,7 +233,7 @@ function registryReadRegion(name, primary, queryFails, closeFails) {
     },
     close() { calls.push('close'); if (closeFails) throw cleanup },
   }
-  const context = vm.createContext({ AggregateError, Error, path: { join: () => 'private.sqlite' },
+  const context = vm.createContext({ AggregateError, Error, path,
     DatabaseSync: class { constructor() { return db } },
     resolveProjectPath: () => 'private.sqlite', resolveTrustedCatalogDatabasePath: () => 'private.sqlite',
     databasePath: 'private.sqlite', projectRoot: 'fixture', CURRENT_EXECUTION_REGISTRY_ROOT: '.runtime/private',
@@ -242,7 +243,7 @@ function registryReadRegion(name, primary, queryFails, closeFails) {
       catalogArtifacts: [{ logicalPath: 'artifact', sha256: 'sha' }] }, expectedEvent: { id: 'event' },
     requireValue(value, message) { assert(value, message) },
   })
-  vm.runInContext(`${declaration('closeRegistryDatabase').getText(sf)}\nglobalThis.invoke = () => {
+  vm.runInContext(`${declaration('openRegistryDatabase').getText(sf)}\n${declaration('closeRegistryDatabase').getText(sf)}\nglobalThis.invoke = () => {
     ${statements.slice(start, end + 1).map(n => n.getText(sf)).join('\n')} };`, context, { timeout: 1000 })
   return { invoke: context.invoke, calls, cleanup }
 }

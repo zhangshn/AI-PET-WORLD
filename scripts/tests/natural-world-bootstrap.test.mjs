@@ -60,6 +60,7 @@ for (const name of moduleFiles) modules.set(path.join(root, "scripts", name + ".
 const governance = await import("../lib/real-earth-region-governance.mjs")
 modules.set(path.join(root, "scripts/lib/real-earth-region-governance.mjs"), governance)
 modules.set(path.join(root, "scripts/lib/runtime-working-directory.mjs"), await import("../lib/runtime-working-directory.mjs"))
+modules.set(path.join(root, "scripts/lib/natural-world-store-relocation.mjs"), await import("../lib/natural-world-store-relocation.mjs"))
 assert.equal(writes.length, importWriteStart, "import executed a historical writer")
 const generator = modules.get(path.join(root, "scripts/lib/natural-world-geospatial-generator.mjs"))
 const compiler = modules.get(path.join(root, "scripts/lib/natural-world-condition-compiler.mjs"))
@@ -331,9 +332,9 @@ if (process.argv[2] === "--natural-bootstrap-child") {
       if (oldStore === undefined) delete process.env.AI_PET_WORLD_RUNTIME_STORE_ROOT; else process.env.AI_PET_WORLD_RUNTIME_STORE_ROOT = oldStore
     }
   })
-  test("existing explicit compiler/no-latest and old branch guards remain present", async () => {
+  test("generation and compilation require explicit inputs and preserve production saves", async () => {
     await assert.rejects(() => compiler.compileCurrentWorldVisualConditions({ quiet: true }), /--task-manifest is required/)
-    await assert.rejects(() => generator.buildEarthGeospatialCompleteMapConditions(), /measurement-backed --v7-slot-id is required/)
+    await assert.rejects(() => generator.buildEarthGeospatialCompleteMapConditions(), /explicit natural world or replacement geometry input required/)
     assert.equal(fs.existsSync(path.join(root, "data/world-runtime", "natural-098-private-owner")), false)
     if (creation) assertNoForbiddenReads(reads.filter(p => !p.includes("provisional-visual-snapshot")))
     save(path.join(evidence, "parent-read-write-audit.json"), { reads, writes, importsRanLegacyWriters: false, fixtureCleanupPerformed: false })

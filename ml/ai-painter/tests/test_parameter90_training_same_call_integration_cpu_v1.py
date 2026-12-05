@@ -8,10 +8,11 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from same_call_source_fixture import original_bytes, prepare_source_tree
 from unittest.mock import patch
-import psutil
-_process=psutil.Process(); _process.cpu_affinity(_process.cpu_affinity()[:2])
+from cpu_test_state import prepare_same_call_cpu_module
 ROOT=Path(__file__).absolute().parents[3]
+ARCHIVE = ROOT / ".runtime/ai-painter/controller-repair-reviews/parameter90-review-20261019/same-call-production-adoption-v1/inputs/refused-attempt-programs"
 for folder in ("ml/ai-painter/scripts","ml/ai-painter/src"):
     sys.path.insert(0,str(ROOT/folder))
 import torch
@@ -23,9 +24,7 @@ SYNTHETIC_DETAILS=dict(mockedPairs=0,syntheticGScopes=0,syntheticParameterChange
 
 
 def setUpModule():
-    torch.set_num_threads(2)
-    if torch.get_num_interop_threads()!=2: torch.set_num_interop_threads(2)
-    if torch.cuda.is_initialized(): raise RuntimeError("CUDA forbidden")
+    prepare_same_call_cpu_module()
 
 
 class DummyOptimizer:
@@ -44,9 +43,8 @@ class ProfileTests(unittest.TestCase):
     def tearDown(self): self.assertFalse(torch.cuda.is_initialized())
 
     def test_pair_numerical_body_is_bound_predecessor_with_only_g_scope(self):
-        original_path=ROOT/bridge.PROFILE_SOURCE
-        self.assertEqual(hashlib.sha256(original_path.read_bytes()).hexdigest(),bridge.PROFILE_SHA)
-        old=next(n for n in ast.parse(original_path.read_bytes()).body if isinstance(n,ast.FunctionDef) and n.name=="perform_pair")
+        original = original_bytes(ROOT, ARCHIVE, bridge.PROFILE_SOURCE, bridge.PROFILE_SHA)
+        old = next(n for n in ast.parse(original).body if isinstance(n, ast.FunctionDef) and n.name == "perform_pair")
         new=next(n for n in ast.parse(Path(wired.__file__).read_bytes()).body if isinstance(n,ast.FunctionDef) and n.name=="perform_pair")
         class Normalize(ast.NodeTransformer):
             def visit_With(self,node):
@@ -192,9 +190,8 @@ class BridgeBindingTests(unittest.TestCase):
                 return raw
             def json(self,binding):return json.loads(self.read(binding))
             def unchanged(self):pass
-        reader=Reader();programs={}
-        logicals={bridge.PROFILE_SOURCE,*bridge.REQUIRED,*(p for p,s in bridge.capture.SOURCE_BINDINGS)}
-        for i,path in enumerate(sorted(logicals)):programs[str(i)]=reader.add(path,(ROOT/path).read_bytes())
+        reader = Reader()
+        programs = prepare_source_tree(self, ROOT, ARCHIVE, bridge, reader)
         model_binding=reader.add("model.json",{"graph":[]})
         image=reader.add("image.synthetic",b"not a real image")
         condition=reader.add("condition.synthetic",b"not real conditions")

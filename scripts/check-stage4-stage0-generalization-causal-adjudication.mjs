@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
+import { streamedFileSha256 as shaFile } from "./lib/streamed-file-sha256.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import {
   adjudicateStage0GeneralizationFailure,
   adjudicateStage0RealFailure,
+  readStage0PreviewBindings,
   validateBoundGeneralizationEvidence,
 } from "./lib/ai-painter-stage4-stage0-generalization-causal-adjudication.mjs"
 
@@ -19,20 +20,6 @@ const projectFile = (value) => {
   const resolved = path.resolve(root, value)
   assert.ok(resolved.startsWith(`${root}${path.sep}`), `path_outside_project:${value}`)
   return resolved
-}
-const shaFile = (value) => {
-  const hash = crypto.createHash("sha256")
-  const descriptor = fs.openSync(value, "r")
-  const buffer = Buffer.allocUnsafe(1024 * 1024)
-  try {
-    let count
-    while ((count = fs.readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, count))
-    }
-  } finally {
-    fs.closeSync(descriptor)
-  }
-  return hash.digest("hex")
 }
 
 if (process.argv.includes("--real-failure-contract")) {
@@ -65,18 +52,9 @@ function runRealFailureContract() {
   const stage0Terminal = read(projectFile(authorization.sourceEvidence.stage0Terminal.path))
   const stage0Manifest = read(projectFile(authorization.sourceEvidence.stage0Manifest.path))
   const stage0Review = read(projectFile(authorization.sourceEvidence.stage0MachineReview.path))
-  const previewBindings = stage0Review.reviews.map((row) => {
-    const preview = projectFile(row.previewPath)
-    const normalized = projectFile(row.normalizedPath)
-    const reproduction = projectFile(row.previewPath.replace("fixed-epoch-previews", "fixed-epoch-preview-reproductions"))
-    const previewSha256 = shaFile(preview)
-    return {
-      epoch: row.epoch,
-      previewManifestMatch: previewSha256 === row.previewSha256,
-      normalizedManifestMatch: shaFile(normalized) === row.normalizedSha256,
-      reproductionByteMatch: previewSha256 === shaFile(reproduction),
-    }
-  })
+  const previewBindings = readStage0PreviewBindings(
+    stage0Review.reviews, projectFile(authorization.sourceEvidence.stage0MachineReview.path), projectFile,
+  )
   const input = {
     expectedRunId: authorization.runId,
     sourceEvidence: authorization.sourceEvidence,
@@ -85,6 +63,12 @@ function runRealFailureContract() {
     stage0Review,
     previewBindings,
   }
+  const firstReview = stage0Review.reviews[0]
+  assert.throws(() => readStage0PreviewBindings(
+    [{ ...firstReview, previewPath: firstReview.normalizedPath }],
+    projectFile(authorization.sourceEvidence.stage0MachineReview.path), projectFile,
+  ), /preview outside this run's preview directory/)
+
   const decision = adjudicateStage0RealFailure(input)
   const classify = (mutate) => {
     const value = structuredClone(input)
@@ -124,6 +108,12 @@ function runRealFailureContract() {
     }) === "evidence_binding_error",
     terminal_manifest_hash_mismatch_classified_as_binding_error: classify((value) => {
       value.stage0Terminal.manifest.sha256 = "0".repeat(64)
+    }) === "evidence_binding_error",
+    repeated_preview_epoch_classified_as_binding_error: classify((value) => {
+      value.previewBindings[1] = value.previewBindings[0]
+    }) === "evidence_binding_error",
+    missing_preview_epoch_classified_as_binding_error: classify((value) => {
+      delete value.previewBindings[1]
     }) === "evidence_binding_error",
     preview_reproduction_mismatch_classified_as_binding_error: classify((value) => {
       value.previewBindings[5].reproductionByteMatch = false

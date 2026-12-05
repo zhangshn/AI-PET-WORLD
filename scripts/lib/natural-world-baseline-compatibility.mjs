@@ -1,12 +1,16 @@
-import { BASELINE_IDENTITY, BASELINE_CODE_FILES, BASELINE_SOURCE_PRODUCERS, baselineQualification,
+import { BASELINE_IDENTITY, BASELINE_CODE_FILES, BASELINE_SOURCE_PRODUCERS, TRANSACTION_157_CODE_FILES, TRANSACTION_157_PRODUCERS,
+  TRANSACTION_157_GENERATION_SHA, baselineQualification,
   baselineNeed as need, baselineSha256 as sha, baselineCanonical as canonical, baselineJson,
   baselineLogicalPath, verifyNaturalWorldBaselineProof } from './natural-world-baseline-proof.mjs'
 
 export const COMPAT_SCHEMA = 'natural-world-baseline-compatibility-selection-v1'
 export const COMPAT_ROOT = '.runtime/ai-painter/controller-repair-reviews/world-runtime-transaction-157-20261030/'
-export const COMPAT_CODES = Object.freeze([...new Set([...BASELINE_CODE_FILES,
+const readerPrograms = [
   'src/world/runtime/world-evolution-transaction.ts', 'scripts/lib/natural-world-baseline-compatibility.mjs',
-  'scripts/run-natural-world-baseline-compatibility.mjs', 'src/server/local-backup/natural-world-baseline-reader.mjs'])])
+  'scripts/run-natural-world-baseline-compatibility.mjs', 'src/server/local-backup/natural-world-baseline-reader.mjs']
+export const COMPAT_CODES = Object.freeze([...BASELINE_CODE_FILES, ...readerPrograms])
+const registeredReaderPath = COMPAT_ROOT+'compat-c07715d12153463bb5c55230bd5f1afd/result.json'
+const registeredReaderProof = '0e776594978c2dfb578e520406324c2f5fdb6c25ca1d475376c1f8ecd021be67'
 const same = (a,b) => canonical(a) === canonical(b)
 const exact = (v, names) => need(v && typeof v === 'object' && !Array.isArray(v) &&
   same(Object.keys(v).sort(), [...names].sort()), 'compat_fields')
@@ -24,7 +28,9 @@ export function verifyHistoricalBaselineArchive({previousSelectionRef,archiveMan
   const manifest=baselineJson(compatibilityBound(read,archiveManifestRef))
   need(same(manifest.priorSelection,previousSelection),'compat_previous_selection')
   const old=baselineJson(compatibilityBound(read,previousSelection.proofRef))
-  const expected=[...new Set([...BASELINE_CODE_FILES,...BASELINE_SOURCE_PRODUCERS])].sort()
+  const original157 = previousSelection.proofRef.sha256 === TRANSACTION_157_GENERATION_SHA
+  const expected = [...new Set(original157 ? [...TRANSACTION_157_CODE_FILES, ...TRANSACTION_157_PRODUCERS] :
+    [...BASELINE_CODE_FILES, ...BASELINE_SOURCE_PRODUCERS])].sort()
   need(Array.isArray(old.codeBindings)&&same(old.codeBindings.map(x=>x.path).sort(),expected),'compat_historical_code_set')
   need(Array.isArray(manifest.sources)&&manifest.sources.length===expected.length,'compat_archive_set')
   const mappings=new Map()
@@ -38,7 +44,7 @@ export function verifyHistoricalBaselineArchive({previousSelectionRef,archiveMan
   }
   const historical=verifyNaturalWorldBaselineProof({selection:previousSelection,
     read:(logical,max)=>mappings.has(logical)?mappings.get(logical):read(logical,max)})
-  return {historical,previousSelection}
+  return {historical,previousSelection,archivedBindings:old.codeBindings}
 }
 /** This is historical evidence validation plus a current reader proof, never generation replay. */
 export function verifyNaturalWorldBaselineCompatibility({selection,read}) {
@@ -48,9 +54,21 @@ export function verifyNaturalWorldBaselineCompatibility({selection,read}) {
   const p=baselineJson(compatibilityBound(read,selection.proofRef))
   exact(p,['schemaVersion','previousSelectionRef','archiveManifestRef','readerRef','processRef','currentCodeBindings','qualification','startedAtUtc','finishedAtUtc'])
   need(p.schemaVersion==='natural-world-baseline-compatibility-proof-v1'&&same(p.qualification,baselineQualification()),'compat_schema')
-  const {historical}=verifyHistoricalBaselineArchive({...p,read})
-  need(Array.isArray(p.currentCodeBindings)&&same(p.currentCodeBindings.map(r=>r.path).sort(),[...COMPAT_CODES].sort()),'compat_current_code_set')
-  for(const ref of p.currentCodeBindings) compatibilityBound(read,ref)
+  const {historical,archivedBindings}=verifyHistoricalBaselineArchive({...p,read})
+  const published157 = selection.proofRef.path === registeredReaderPath
+  const required = published157 ? [...TRANSACTION_157_CODE_FILES, ...readerPrograms] : [...COMPAT_CODES]
+  need(Array.isArray(p.currentCodeBindings)&&same(p.currentCodeBindings.map(r=>r.path).sort(),required.sort()),'compat_current_code_set')
+  for (const ref of p.currentCodeBindings) {
+    if (!published157) {
+      compatibilityBound(read,ref)
+      continue
+    }
+    // The published process attests these bytes at its recorded time. They
+    // are data only. Any new compatibility proof still binds live programs.
+    const shared = archivedBindings.some(binding => same(binding,ref))
+    const directory = shared ? 'prior-source-by-sha/' : 'reader-source-by-sha/'
+    compatibilityBound(read,{...ref,path:COMPAT_ROOT+directory+ref.sha256+'.txt'})
+  }
   const runRoot=selection.proofRef.path.slice(0,-'result.json'.length)
   need(p.readerRef.path===runRoot+'reader.json'&&p.processRef.path===runRoot+'process.json','compat_reader_location')
   const r=baselineJson(compatibilityBound(read,p.readerRef)),o=baselineJson(compatibilityBound(read,p.processRef))
@@ -68,6 +86,7 @@ export function verifyNaturalWorldBaselineCompatibility({selection,read}) {
   need(same(r.storeRef,ref),'compat_same_world'); const record=baselineJson(compatibilityBound(read,ref))
   const digests=Object.fromEntries(['worldFactsPayloadSha256','statePayloadSha256','recordContentSha256','tick','stateVersion','eventCursor'].map(k=>[k,record[k]]))
   need(same(r.digests,digests),'compat_readback')
+  if (published157) need(selection.proofRef.sha256 === registeredReaderProof,'compat_published_identity')
   return {...historical,proofRef:selection.proofRef,compatibility:{historicalProofRef:historical.proofRef,
     currentReaderRef:p.readerRef,processRef:p.processRef,readerAtUtc:r.finishedAtUtc,sourceReplay:false},
     verificationScope:'historical_generation_evidence_and_current_store_read_compatibility_only',qualification:baselineQualification()}

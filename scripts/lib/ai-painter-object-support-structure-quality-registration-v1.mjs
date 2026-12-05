@@ -16,29 +16,9 @@ export const CANDIDATE=Object.freeze({path:'data/ai-painter/system-governance/st
 export const MODEL_CAPABILITY='stage4_mvp256_dry_factorized_ecology_terrain_detail_weight_precision_v1';
 export const ARCHITECTURE='fresh_detail_precision_four_heads_independent_season_ecology_decode1_and_terrain_detail_weight_fp64_v1';
 export const NUMERIC_RULE='fp32_native_biased_conv_native_input_weight_vjp_fp64_bias_reduce_device_v1|fp32_native_biased_detail_conv_native_input_bias_vjp_fp64_unfold_matmul_weight_once_fp32_v1|decode1_conv3_fp32_native_forward_native_input_bias_vjp_original_device_fp64_unfold_matmul_weight_once_fp32_v1|terrain_full_resolution_detail_conv3_fp32_native_forward_native_input_bias_vjp_full_mask_original_device_fp64_unfold_matmul_weight_once_fp32_v1';
-export const FINAL_RGB_CAPABILITY='stage4_mvp256_dry_final_rgb_base_weight_quality24_v1';
-export const FINAL_RGB_PROFILE=Object.freeze({CAPABILITY:FINAL_RGB_CAPABILITY,
- MODEL_CAPABILITY:'stage4_mvp256_dry_factorized_ecology_final_rgb_base_weight_precision_v1',
- EXECUTION_PROFILE:'bounded_final_rgb_base_weight_quality24_v1',OUTPUT_ROOT:'.runtime/ai-painter/final-rgb-base-weight-quality-executions',
- SPECIFICATION:Object.freeze({path:SPECIFICATION.path,sha256:'318e7078b24f56734af92ba6636d63ec89ef27174866cc72ac2f4e934505b30e'}),
- EXECUTION_POLICY:Object.freeze({path:'data/ai-painter/system-governance/ai-painter-final-rgb-base-weight-quality-execution-policy-v3.json',sha256:'5479dde98dd24882309986051c86fdfba024a2b3756082a79c9c9734ad3e2de1'}),
- ARCHITECTURE:'fresh_detail_precision_four_heads_independent_season_ecology_decode1_terrain_detail_final_rgb_base_weight_fp64_v1',
- NUMERIC_RULE:NUMERIC_RULE+'|final_rgb_base_conv2_fp32_native_forward_native_input_bias_vjp_full_mask_original_device_fp64_unfold_matmul_weight_once_fp32_v1',
- previewPath:'data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v3.json',candidateSelection:'final-rgb-base-weight-quality-v1'});
-export const JOINT_CAPABILITY='stage4_mvp256_dry_joint_object_priority_quality24_v1';
-export const JOINT_LEARNING_RULE=Object.freeze({path:'data/ai-painter/system-governance/ai-painter-joint-object-priority-cpu-policy-v1.json',sha256:'ad23ad5a097fe9b4f6cc89a621a7ff763ac31340046a418b02861f2c94e59bf4'});
-export const JOINT_PROGRESS_PUBLICATION_POLICY=Object.freeze({path:'data/ai-painter/system-governance/ai-painter-progress-publication-cpu-policy-v1.json',sha256:'594e72f0f3faa0d4eb8380e64143e197bf31d6eb6567578ba5f2e762c431c1bc'});
-export const JOINT_PROFILE=Object.freeze({...FINAL_RGB_PROFILE,CAPABILITY:JOINT_CAPABILITY,
- EXECUTION_PROFILE:'bounded_joint_object_priority_quality24_v1',OUTPUT_ROOT:'.runtime/ai-painter/joint-object-priority-quality-executions',
- SPECIFICATION:Object.freeze({path:SPECIFICATION.path,sha256:'db7c2a7e530d40d0e3364aadeb8dffc9f9ff97952358b36ce3aec24b0bc71b7a'}),
- EXECUTION_POLICY:Object.freeze({path:'data/ai-painter/system-governance/ai-painter-joint-object-priority-quality-execution-policy-v3.json',sha256:'45fb11fe41c23fdd2d47e08c8dfcd184d288d8e967c72426aa1848a987f4751a'}),
- previewPath:'data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v5.json',candidateSelection:'joint-object-priority-quality-v1'});
-export const isActualClosureRoute=capability=>[FINAL_RGB_CAPABILITY,JOINT_CAPABILITY].includes(capability);
-export const gpuAdmissionSeconds=capability=>{executionRoute(capability);return isActualClosureRoute(capability)?720:600;};
-export const sourceFileCountMaximum=capability=>{executionRoute(capability);return capability===JOINT_CAPABILITY?260:256;};
+export const gpuAdmissionSeconds=capability=>{executionRoute(capability);return 600;};
+export const sourceFileCountMaximum=capability=>{executionRoute(capability);return 256;};
 export function executionRoute(capabilityVersion=CAPABILITY){
- if(capabilityVersion===FINAL_RGB_CAPABILITY)return FINAL_RGB_PROFILE;
- if(capabilityVersion===JOINT_CAPABILITY)return JOINT_PROFILE;
  assert.equal(capabilityVersion,CAPABILITY,'unknown execution identity');
  return {CAPABILITY,MODEL_CAPABILITY,EXECUTION_PROFILE,OUTPUT_ROOT,SPECIFICATION,EXECUTION_POLICY,ARCHITECTURE,NUMERIC_RULE};
 }
@@ -50,7 +30,6 @@ export function validateModelIdentity(modelIdentity){
  assert.equal(modelIdentity.graph.reduce((n,r)=>{assert.equal(r.dtype,'torch.float32');assert.ok(r.shape.every(x=>Number.isSafeInteger(x)&&x>0));assert.equal(r.elements,r.shape.reduce((a,b)=>a*b,1));return n+r.elements},0),2242687);
  assert.deepEqual(modelIdentity.graph[52],{dtype:'torch.float32',elements:20736,name:'core.core.terrain.decode_1.layers.3.weight',shape:[48,48,3,3]});
  assert.deepEqual(modelIdentity.graph[60],{dtype:'torch.float32',elements:20736,name:'core.core.terrain.full_resolution_detail.layers.3.weight',shape:[48,48,3,3]});
- if(isActualClosureRoute(modelIdentity.capabilityVersion))assert.deepEqual(modelIdentity.graph[88],{dtype:'torch.float32',elements:20736,name:'core.core.final_rgb_decoder.base.layers.2.weight',shape:[48,48,3,3]});
  assert.deepEqual(Object.keys(modelIdentity.initialState).sort(),['discriminator','generator']);
  for(const digest of Object.values(modelIdentity.initialState))assert.match(digest,/^[a-f0-9]{64}$/u);
  return modelIdentity;
@@ -62,13 +41,14 @@ export function binding(value){
  assert.equal(typeof value.path,'string');assert.ok(value.path.length<=4096&&!/[\\:\x00-\x1f\x7f]/u.test(value.path));
  assert.ok(value.path.split('/').every(p=>p&&p!=='.'&&p!=='..'));return value;
 }
-export function deriveConfiguration(candidate,{capabilityVersion=CAPABILITY,trainingPreviewPolicy=null}={}){
+export function deriveConfiguration(candidate,{capabilityVersion=CAPABILITY}={}){
  assert.equal(candidate.schemaVersion,'stage4-mvp256-dry-v24-closed-loop-candidate-v1');
  assert.equal(candidate.capabilityVersion,'stage4_mvp256_dry_v24_closed_loop_candidate_v1');
  for(const key of ['datasetManifest','trainSplit','validationSplit','dryScope','sourcePolicy','numericReview','detailReview'])binding(candidate.frozenBindings[key]);
  assert.deepEqual(candidate.scope.resolution,[256,192]);assert.equal(candidate.scope.worldCount,1);
  assert.equal(candidate.scope.subjectSplit,'validation');assert.equal(candidate.scope.waterFactPresent,false);
- const result={schema:'object-support-structure-quality-configuration-v1',capabilityVersion:CAPABILITY,modelCapabilityVersion:MODEL_CAPABILITY,
+ executionRoute(capabilityVersion);
+ return {schema:'object-support-structure-quality-configuration-v1',capabilityVersion:CAPABILITY,modelCapabilityVersion:MODEL_CAPABILITY,
   sourceAssetsCandidate:CANDIDATE,sourceAssetsUse:'data_review_and_base_schedule_only_not_execution_qualification',
   formalSpecification:CPU_CONFIGURATION_SPECIFICATION,integrationPolicy:INTEGRATION_POLICY,lossDefinition:LOSS,gradientDefinition:GRADIENT,
   executionCeiling:{...candidate.executionCeiling,epochs:24,generatorOptimizerSteps:1152,discriminatorOptimizerSteps:1152,maxWallSeconds:8400},
@@ -78,11 +58,6 @@ export function deriveConfiguration(candidate,{capabilityVersion=CAPABILITY,trai
   checkpointSelection:{...candidate.checkpointSelection,eligibleEpochs:[24],observationOnlyEpochs:[12]},captureMiB:64,captureMetadataReserveBytes:1048576,terminalReserveBytes:65536,
   freshInitializationOnly:true,historicalCheckpointMayInitialize:false,automaticResumeAllowed:false,
   optimizer:{name:'AdamW',generatorLearningRate:.0001,discriminatorLearningRate:.0001,weightDecay:.01,betas:[.9,.999],eps:1e-8}};
- if(capabilityVersion!==CAPABILITY){const route=executionRoute(capabilityVersion);binding(trainingPreviewPolicy);assert.equal(trainingPreviewPolicy.path,route.previewPath);
-  Object.assign(result,{capabilityVersion:route.CAPABILITY,modelCapabilityVersion:route.MODEL_CAPABILITY,
-   formalSpecification:route.SPECIFICATION,executionPolicy:route.EXECUTION_POLICY,trainingPreviewPolicy:{...trainingPreviewPolicy},gpuAdmissionSeconds:720});}
- if(capabilityVersion===JOINT_CAPABILITY){result.jointLearningRule={...JOINT_LEARNING_RULE};result.progressPublicationPolicy={...JOINT_PROGRESS_PUBLICATION_POLICY};}
- return result;
 }
 export function validate(input){
  const {plan,planBinding,packageBinding,modelBinding,modelIdentity}=input;
@@ -98,15 +73,13 @@ export function validate(input){
  assert.equal(packageBinding.path,'.runtime/ai-painter/autonomous-closed-loop-packages/'+plan.packageId+'/package.json');
  assert.deepEqual(plan.modelBinding,modelBinding);assert.equal(modelBinding.path,plan.outputRoot+'/model-identity.json');
  validateModelIdentity(modelIdentity);
- assert.ok(Object.keys(plan.programBindings).length>=(isActualClosureRoute(plan.capabilityVersion)?1:179)&&Object.keys(plan.programBindings).length<=sourceFileCountMaximum(plan.capabilityVersion));
+ assert.ok(Object.keys(plan.programBindings).length>=179&&Object.keys(plan.programBindings).length<=sourceFileCountMaximum(plan.capabilityVersion));
  for(const [role,item]of Object.entries(plan.programBindings)){assert.match(role,/^[A-Za-z0-9._-]{1,80}$/u);assert.ok(!['__proto__','constructor','prototype'].includes(role));binding(item);}
  const ceiling=plan.configuration.executionCeiling;
  assert.equal(plan.configuration.schema,'object-support-structure-quality-configuration-v1');
  assert.equal(plan.configuration.capabilityVersion,CAPABILITY);
- assert.deepEqual(plan.configuration.formalSpecification,isActualClosureRoute(plan.capabilityVersion)?route.SPECIFICATION:CPU_CONFIGURATION_SPECIFICATION);assert.deepEqual(plan.configuration.sourceAssetsCandidate,CANDIDATE);
- if(isActualClosureRoute(plan.capabilityVersion)){binding(plan.trainingPreviewPolicy);assert.equal(plan.trainingPreviewPolicy.path,route.previewPath);assert.deepEqual(plan.trainingPreviewPolicy,plan.configuration.trainingPreviewPolicy);assert.deepEqual(plan.executionPolicy,route.EXECUTION_POLICY);assert.deepEqual(plan.configuration.executionPolicy,route.EXECUTION_POLICY);}
- if(plan.capabilityVersion===JOINT_CAPABILITY)assert.deepEqual(plan.configuration.jointLearningRule,JOINT_LEARNING_RULE);
- else assert.equal(Object.hasOwn(plan.configuration,'jointLearningRule'),false,'joint rule cannot relabel an old route');
+ assert.deepEqual(plan.configuration.formalSpecification,CPU_CONFIGURATION_SPECIFICATION);assert.deepEqual(plan.configuration.sourceAssetsCandidate,CANDIDATE);
+ assert.equal(Object.hasOwn(plan.configuration,'jointLearningRule'),false,'joint rule cannot relabel an old route');
  assert.equal(Object.hasOwn(plan.configuration,'sourceCandidate'),false);assert.equal(plan.configuration.sourceAssetsUse,'data_review_and_base_schedule_only_not_execution_qualification');
  assert.deepEqual(plan.configuration.integrationPolicy,INTEGRATION_POLICY);assert.deepEqual(plan.configuration.lossDefinition,LOSS);assert.deepEqual(plan.configuration.gradientDefinition,GRADIENT);assert.equal(plan.configuration.modelCapabilityVersion,MODEL_CAPABILITY);
  assert.deepEqual(plan.configuration.dataUse,{train:48,validation:8,challenge:4,regression:4,weightUpdatesFrom:['train'],checkpointSelectionFrom:['validation'],challengeAndRegressionContentRead:false,sourceImageOrSplitMutation:false});

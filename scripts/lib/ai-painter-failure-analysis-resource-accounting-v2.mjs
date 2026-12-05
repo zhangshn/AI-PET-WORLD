@@ -12,9 +12,34 @@ export const FROZEN_HELPERS = Object.freeze({
   owner:"542b690b20459c445da801f17f3dc974904f35a0c81048c49bb97c04e2d2d353",
 })
 const hash=raw=>crypto.createHash("sha256").update(raw).digest("hex")
+const jsonBytes = value => Buffer.from(JSON.stringify(value, null, 2) + "\n")
 const ordered=v=>Array.isArray(v)?v.map(ordered):v&&typeof v==="object"
   ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,ordered(v[k])])):v
-const encode=v=>Buffer.from(JSON.stringify(ordered(v),null,2)+"\n")
+const encode = value => jsonBytes(ordered(value))
+
+function encodePlanned(value) {
+  const ancestors = new Set()
+  function snapshot(item) {
+    if (item === null || typeof item === "boolean" || typeof item === "string") return item
+    if (typeof item === "number" && Number.isFinite(item)) return item
+    demand(typeof item === "object" && !ancestors.has(item), "invalid_planned_json")
+    const array = Array.isArray(item)
+    const prototype = Object.getPrototypeOf(item)
+    demand(array || prototype === Object.prototype || prototype === null, "invalid_planned_json")
+    const keys = Object.keys(item)
+    if (array) demand(keys.length === item.length, "invalid_planned_json")
+    else keys.sort()
+    ancestors.add(item)
+    const copy = array ? [] : Object.create(null)
+    for (const [index, key] of keys.entries()) {
+      if (array) demand(key === String(index), "invalid_planned_json")
+      copy[key] = snapshot(item[key])
+    }
+    ancestors.delete(item)
+    return copy
+  }
+  return jsonBytes(snapshot(value))
+}
 const demand=(condition,reason)=>{if(!condition)throw new Error(reason)}
 const stamp=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String).join(":")
 const identity=s=>({device:String(s.dev),fileId:String(s.ino)})
@@ -78,23 +103,26 @@ function boundFile(file,expected,{json=false}={}) {
     // Hash arbitrary binary helper artifacts in bounded chunks; their size is
     // reported, never constrained by the diagnostic output quota.
     const hasher=crypto.createHash("sha256"),chunk=Buffer.alloc(65536)
-    let count=0,got
+    let count = 0
     const chunks=[]
-    while((got=fs.readSync(fd,chunk,0,chunk.length,null))>0) {
+    while (BigInt(count) < before.size) {
+      const length = Math.min(chunk.length, Number(before.size - BigInt(count)))
+      const got = fs.readSync(fd, chunk, 0, length, null)
+      demand(got > 0, "changed_during_read")
       hasher.update(chunk.subarray(0,got));count+=got
       if(json)chunks.push(Buffer.from(chunk.subarray(0,got)))
     }
     const raw=json?Buffer.concat(chunks):null,actual=hasher.digest("hex")
-    demand(actual===expected,"sha_mismatch")
     demand(stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before),"changed_during_read")
     demand(stamp(fs.statSync(file,{bigint:true}))===stamp(before),"changed_during_read")
+    demand(actual===expected,"sha_mismatch")
     // Semantic parsing is deliberately performed separately after byte binding.
     return {path:path.resolve(file),sha256:actual,bytes:count,identity:identity(before),stamp:stamp(before),raw}
   } finally {fs.closeSync(fd)}
 }
 const publicRow=({raw,...row})=>row
 // Both name.json.pending-ID and name.json.ID.pending are JSON witnesses.
-const isJson=p=>/\.json(?:\.pending(?:-.*)?|\.[a-f0-9-]+\.pending)?$/u.test(p)
+const isJson=p=>/\.json(?:\.pending(?:-.*)?|\.[a-f0-9-]+\.pending)?$/iu.test(p)
 
 /** Explicit diagnostic root+complete relative bindings; explicit invocation
  * started-guard and helper evidence only. Shared files must belong to this
@@ -144,21 +172,27 @@ export function accountFailureAnalysisResources({diagnosticRoot,diagnosticBindin
     }
     demand(ledger.diagnostic.actualBytes<=DIAGNOSTIC_LIMITS.outputBytes,"diagnostic_output_limit")
     diagnosticSemanticsComplete=true
-    const destinations=new Set(before)
+    // A pending file and its final report must be possible in the same directory tree.
+    const fileKey = name => process.platform === "win32" ? name.toLowerCase() : name
+    const files = new Set(before.map(fileKey))
+    const plannedDirectories = new Set()
     for(const p of planned) {
-      // Fail on silent JSON coercions (NaN/undefined/function/BigInt/cycles).
-      const check=v=>{demand(v!==undefined&&typeof v!=="function"&&typeof v!=="symbol","invalid_planned_json");
-        if(typeof v==="number")demand(Number.isFinite(v),"invalid_planned_json");
-        if(v&&typeof v==="object")for(const item of Object.values(v))check(item)}
-      check(p.value)
-      const raw=encode(p.value),pendingRaw=Object.hasOwn(p,"pendingValue")?encode(p.pendingValue):raw
-      if(Object.hasOwn(p,"pendingValue"))check(p.pendingValue)
+      const raw = encodePlanned(p.value)
+      const pendingRaw = Object.hasOwn(p, "pendingValue") ? encodePlanned(p.pendingValue) : raw
       demand(raw.length<=DIAGNOSTIC_LIMITS.jsonBytes&&pendingRaw.length<=DIAGNOSTIC_LIMITS.jsonBytes,"single_json_limit")
       demand(p.pendingPath!==undefined,"pending_witness_required")
       for(const [destination,bytes] of [[p.path,raw],[p.pendingPath,pendingRaw]]) {
-        relative(destination);scopedFile(d,destination)
-        demand(!destinations.has(destination),"duplicate_planned_or_existing_path")
-        destinations.add(destination)
+        const target = scopedFile(d, destination)
+        const key = fileKey(destination)
+        demand(!fs.existsSync(target) && !files.has(key) && !plannedDirectories.has(key),
+          "duplicate_planned_or_existing_path")
+        let parent = path.posix.dirname(key)
+        while (parent !== ".") {
+          demand(!files.has(parent), "duplicate_planned_or_existing_path")
+          plannedDirectories.add(parent)
+          parent = path.posix.dirname(parent)
+        }
+        files.add(key)
         ledger.diagnostic.planned.push({relativePath:destination,bytes:bytes.length,sha256:hash(bytes),serialized:true})
         ledger.diagnostic.plannedBytes+=bytes.length
       }
@@ -229,6 +263,14 @@ export function accountFailureAnalysisResources({diagnosticRoot,diagnosticBindin
       demand(stamp(fs.statSync(row.path,{bigint:true}))===row.stamp,"changed_during_accounting")
       demand(boundFile(row.path,row.sha256).stamp===row.stamp,"changed_during_accounting")
     }
+    // Shared evidence and the file rechecks above may take time. Confirm the
+    // diagnostic root and file list still match before marking the inventory verified.
+    ledger.diagnostic.status = "rejected"
+    const finalRoot = scope(diagnosticRoot)
+    demand(finalRoot.physical === d.physical &&
+      finalRoot.identity.device === d.identity.device && finalRoot.identity.fileId === d.identity.fileId &&
+      JSON.stringify(inventory(finalRoot)) === JSON.stringify(before), "changed_during_inventory")
+    ledger.diagnostic.status = "verified"
     ledger.resourceInventoryVerified=true
     ledger.gaps.push("shared_aggregate_cap_missing","guard_build_caps_missing",
       "live_process_resource_enforcement_unproven","stream_transport_not_proven_by_saved_bytes",

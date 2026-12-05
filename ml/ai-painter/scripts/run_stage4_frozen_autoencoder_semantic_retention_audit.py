@@ -14,6 +14,8 @@ import numpy as np
 from PIL import Image
 import torch
 
+from painter_json_publication import write_json_atomic
+
 from ai_painter.complete_world import build_complete_world_system
 
 
@@ -407,13 +409,6 @@ def sha256_file(path):
 
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def write_json_atomic(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
 
 
 if __name__ == "__main__":

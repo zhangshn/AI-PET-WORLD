@@ -42,7 +42,7 @@ export function readCurrentWorldBaseline({read,readFresh,readAtUtc,deliveryId}){
   return {...result,status:'baseline_verified',label:'本轮世界初始基线已绑定机器读回证据',worldId:result.identity.worldId,percentage:null,readAtUtc,
    reason:'已读取并核对本轮机器生成、保存及独立进程读回的绑定证据。这是初始世界基线；正式画面尚未发布，世界演化尚未接入，不代表世界持续运行或完整MVP通过。',
    readVerification:compatible
-    ?'已核对历史生成证据及当时完整源码归档，并核对当前Store独立进程读取同一存档的兼容证据。没有重新执行历史生成算法，没有推进世界。'
+    ?'已核对历史生成证据及当时完整源码归档，并核对登记时 Store 独立进程读取同一存档的兼容证据。没有重新执行历史生成算法，没有推进世界。'
     :result.readCoverage?.rawSourceBytesRehashed===false
     ?'本次GET核对存档、条件、小型侧车的实际字节及独立读回记录；未重新读取大栅格来源原件，来源完整核验依据所列机器独立读回证据。不重新运行来源生产、条件计算或保存恢复实验。'
     :'本次GET核对已登记制品实际字节与绑定身份、存档摘要及独立读回记录；不重新运行来源生产、条件计算或保存恢复实验。'}

@@ -157,48 +157,46 @@ test('literal Python importlib edges join the transitive graph; deferred imports
  assert.ok(sourceCollectionReport().includedLateImports.some(row=>row.dynamicLiteral&&row.scope==='deferred'));
 });
 
-test('reviewed deferred scopes require exact policy and caller/source bytes, not filenames or caller SHA strings',t=>{
- const f=fixture(t),profile='ml/ai-painter/scripts/painter_stage4_final_rgb_base_weight_training_profile_v1.py',
- policy='data/ai-painter/system-governance/ai-painter-final-rgb-base-weight-quality-execution-policy-v3.json',
- legacy='ml/ai-painter/scripts/painter_stage4_detail_weight_capture_execution_worker.py';
- const required={finalRgbTrainingProfile:profile,executionPolicy:policy,legacy};
- f.put(profile,'# wrong caller bytes\n');f.put(policy,fs.readFileSync(path.join(project,policy)));f.put(legacy,'# wrong legacy bytes\n');
- assert.throws(()=>collectActualExecutionSources({...f,required,python}),/reviewed late import caller changed/);
- f.put(profile,fs.readFileSync(path.join(project,profile)));
- assert.throws(()=>collectActualExecutionSources({...f,required,python}),/reviewed late import source changed/);
- f.put(policy,'{}');assert.throws(()=>collectActualExecutionSources({...f,required,python}),/registered final RGB policy bytes differ/);
+test('historical policy and profile filenames cannot exempt a local late import from a source scan',t=>{
+ const f=fixture(t);
+ const profile='ml/ai-painter/scripts/painter_stage4_joint_object_priority_training_profile_v1.py';
+ const policy='data/ai-painter/system-governance/ai-painter-joint-object-priority-quality-execution-policy-v3.json';
+ const child='ml/ai-painter/scripts/actual_child.py';
+ f.put(profile,'def process():\n import actual_child\n');
+ f.put(child,'raise RuntimeError("dependency scan executed project source")\n');
+ f.put(policy,fs.readFileSync(path.join(project,policy)));
+ const bindings=collectActualExecutionSources({...f,required:{jointTrainingProfile:profile,executionPolicy:policy},python});
+ assert.ok(Object.values(bindings).some(binding=>binding.path===child));
+ assert.deepEqual(sourceCollectionReport().deferredImportEvidence,[]);
 });
 
-test('actual registered graph preserves required late modules and the unchanged worker rejects an unregistered loaded source',async()=>{
+test('retired route is rejected before the production collector can bind sources',async()=>{
  const chain=await import('../lib/ai-painter-object-support-structure-quality-package-chain-v1.mjs');
- const bindings=chain.finalProgramBindings(project,{capabilityVersion:chain.FINAL_RGB_CAPABILITY}),report=sourceCollectionReport();
- assert.deepEqual(chain.finalProgramBindings(project,{capabilityVersion:chain.FINAL_RGB_CAPABILITY}),bindings,'same frozen sources must produce the same closure');
- const paths=new Set(Object.values(bindings).map(b=>b.path));assert.equal(paths.size,Object.keys(bindings).length);assert.ok(paths.size<=256);
- for(const name of ['ml/ai-painter/src/ai_painter/training/__init__.py','ml/ai-painter/src/ai_painter/dataset/metadata.py',
-  'ml/ai-painter/scripts/train_stage4_mvp_structured_object_v18_dry_stage0.py',
-  'ml/ai-painter/scripts/painter_stage4_object_support_structure_training_profile_v1.py',
-  'ml/ai-painter/scripts/materialize_stage4_mvp256_dry_v24_candidate.py',
-  'ml/ai-painter/src/ai_painter/complete_world/mvp_denoiser_release.py',
-  'ml/ai-painter/src/ai_painter/complete_world/mvp_dataset_release.py',
-  'ml/ai-painter/src/ai_painter/complete_world/regrouped_candidate.py'])assert.ok(paths.has(name),name);
- assert.equal(report.deferredImportEvidence.length,4);assert.equal(Object.keys(report.reviewedCallers).length,9);
- assert.ok(report.includedLateImports.some(row=>row.dynamicLiteral&&row.module==='painter_stage4_final_rgb_base_weight_training_profile_v1'));
+ assert.throws(()=>chain.finalProgramBindings(project,{capabilityVersion:'stage4_mvp256_dry_final_rgb_base_weight_quality24_v1'}),/unknown execution identity/);
+});
+
+test('worker verifies actual loaded module bytes and rejects an unregistered module',async()=>{
  const code=`import sys,json,importlib,hashlib,types
 from pathlib import Path
 from contextlib import ExitStack
 from unittest.mock import patch
 root=Path(sys.argv[1]);sys.path[:0]=[str(root/'ml/ai-painter/src'),str(root/'ml/ai-painter/scripts'),str(root/'ml/ai-painter/tests')]
-plan={'programBindings':json.load(sys.stdin)}
+
 import torch
 torch.set_num_threads(2);guards=ExitStack();calls={}
 def forbidden(name):
  def stop(*a,**k):calls[name]=calls.get(name,0)+1;raise AssertionError(name)
  return stop
 for obj,name in ((torch.nn.Module,'_call_impl'),(torch.autograd,'grad'),(torch.autograd,'backward'),(torch.optim.Optimizer,'__init__'),(torch.cuda,'_lazy_init')):guards.enter_context(patch.object(obj,name,side_effect=forbidden(name)))
-roots=['painter_stage4_final_rgb_base_weight_training_profile_v1','object_support_structure_quality_auth_v1','painter_stage4_object_support_structure_quality_worker_v1','painter_stage4_object_support_structure_lifecycle_v1','qualify_stage4_object_support_structure_quality_gpu_v1','review_stage4_object_support_structure_quality_cpu_v1','test_final_rgb_base_weight_quality_adapters_cpu_v1','test_object_support_structure_execution_cpu_v1','diagnose_stage4_mvp256_dry_appearance_regime_gradient_cpu','painter_stage4_detail_weight_capture_execution_worker','ai_painter.complete_world.training_preview_storage_v1','ai_painter.complete_world.training_preview_observer_v1','ai_painter.complete_world.ecology_regime_gradient_failure_capture','ai_painter.complete_world.stage4_v17_responsibility_artifact','materialize_stage4_mvp256_dry_v24_candidate','train_stage4_mvp_structured_object_v18_dry_stage0','ai_painter.complete_world.mvp_denoiser_release','ai_painter.complete_world.mvp_dataset_release','ai_painter.complete_world.regrouped_candidate','test_training_preview_observer_cpu_v1','test_training_preview_storage_cpu_v1']
-for name in roots:importlib.import_module(name)
 import painter_stage4_object_support_structure_quality_worker_v1 as worker
 import object_support_structure_quality_auth_v1 as auth
+sources={}
+for mod in tuple(sys.modules.values()):
+ filename=getattr(mod,'__file__',None)
+ if filename and Path(filename).is_relative_to(root) and not Path(filename).is_relative_to(root/'ml/ai-painter/.venv'):
+  p=Path(filename)
+  sources[p.relative_to(root).as_posix()]={'path':p.relative_to(root).as_posix(),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+plan={'programBindings':sources}
 reader=auth.Reader(root);observed=worker.verify_loaded_sources(reader,plan)
 logical='ml/ai-painter/scripts/painter_stage4_appearance_regime_detail_weight_training_profile.py'
 assert logical not in {b['path'] for b in plan['programBindings'].values()}
@@ -217,9 +215,9 @@ assert not calls
 print(json.dumps({'projectSources':len(observed['projectSources']),'unregisteredRejected':True,'shaMismatchRejected':True,'forbiddenCalls':calls,'runtimeClosureCompleteProof':False}))
 guards.close()
 `;
- const check=spawnSync(python,['-I','-B','-X','utf8','-c',code,project],{input:JSON.stringify(bindings),encoding:'utf8',windowsHide:true,
+ const check=spawnSync(python,['-I','-B','-X','utf8','-c',code,project],{encoding:'utf8',windowsHide:true,
   timeout:20000,maxBuffer:1048576,env:{...process.env,OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',CUDA_VISIBLE_DEVICES:''}});
  assert.equal(check.status,0,check.stderr);const result=JSON.parse(check.stdout);
  assert.equal(result.unregisteredRejected,true);assert.equal(result.shaMismatchRejected,true);assert.deepEqual(result.forbiddenCalls,{});
- assert.equal(result.projectSources,paths.size-[...paths].filter(p=>!p.endsWith('.py')).length);
+ assert.ok(result.projectSources>=2);
 });

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import CpuBackendStateCase
 from copy import deepcopy
 sys.path.insert(0, str(Path(__file__).absolute().parents[3] / "ml/ai-painter/scripts"))
 import check_stage4_appearance_regime_execution_cpu as checker
@@ -45,13 +46,9 @@ def execute_small(output, **changes):
     options.update(changes); return checker.execute(**options)
 
 
-class ExecutionCheckerTests(unittest.TestCase):
-    def setUp(self):
-        self.threads = torch.get_num_threads(); torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone(); self.flags = checker.comparison.backend_state()
-    def tearDown(self):
-        self.assertTrue(torch.equal(self.rng, torch.random.get_rng_state())); self.assertEqual(self.flags, checker.comparison.backend_state())
-        torch.set_num_threads(self.threads); self.assertFalse(torch.cuda.is_initialized())
+class ExecutionCheckerTests(CpuBackendStateCase):
+    def backend_state(self):
+        return checker.comparison.backend_state()
 
     def test_complete_artificial_four_original_losses_full107_heads_seasonal_slices(self):
         with tempfile.TemporaryDirectory() as directory:

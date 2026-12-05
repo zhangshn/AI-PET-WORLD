@@ -4,6 +4,24 @@ import fs from "node:fs"
 import path from "node:path"
 import { gunzipSync, gzipSync } from "node:zlib"
 
+export function readEarthRunManifest(root, latestPath, role) {
+  const pointer = JSON.parse(fs.readFileSync(latestPath, "utf8"))
+  if (typeof pointer.runPath !== "string" || !pointer.runPath) {
+    throw new Error(`latest pointer has no runPath: ${path.relative(root, latestPath)}`)
+  }
+  const bytes = fs.readFileSync(path.join(root, pointer.runPath))
+  const manifest = JSON.parse(bytes)
+  if (typeof manifest.runId !== "string" || !manifest.runId ||
+      (pointer.runId !== undefined && pointer.runId !== manifest.runId)) {
+    throw new Error(`source run identity mismatch: ${role}`)
+  }
+  const evidence = {
+    role, runId: manifest.runId, path: pointer.runPath,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  }
+  return { manifest, evidence }
+}
+
 export function readVerifiedRasterSource(root, relativePath, expectedSha256) {
   const file = path.join(root, relativePath)
   let compressed

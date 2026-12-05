@@ -276,12 +276,12 @@ export async function initializeCurrentExecutionRegistry({
     currentSha256,
     recordedAtUtc,
   }
+  await writeAtomicExclusiveBytes(projectRoot, `${transactionRoot}/current.staged.json`, currentBytes)
   await writeExclusiveJson(projectRoot, pendingTransactionPath, pendingTransaction)
 
   const registryRoot = resolveProjectPath(projectRoot, CURRENT_EXECUTION_REGISTRY_ROOT)
   await mkdir(registryRoot, { recursive: true })
-  const databasePath = path.join(registryRoot, "registry.sqlite")
-  const database = new DatabaseSync(databasePath)
+  const database = openRegistryDatabase(projectRoot)
   const databaseFailures = [];
   
   
@@ -296,6 +296,7 @@ export async function initializeCurrentExecutionRegistry({
       CURRENT_EXECUTION_REGISTRY_PATH,
       currentBytes,
     )
+    fsyncFile(resolveProjectPath(projectRoot, CURRENT_EXECUTION_REGISTRY_PATH))
     const committedTransaction = {
       ...pendingTransaction,
       status: "committed",
@@ -534,8 +535,8 @@ export async function prepareCurrentExecutionRegistryAdvance({
     const dependencyManifestPath = `${transactionRoot}/dependency-manifest.json`
     const normalizedDependencies = normalizeDependencyManifest(dependencyManifest)
     const registryEventBytes = Buffer.from(`${JSON.stringify(registryEvent)}\n`, "utf8")
-    await writeExclusiveBytes(projectRoot, currentStagedPath, currentBytes)
-    await writeExclusiveBytes(projectRoot, registryEventStagedPath, registryEventBytes)
+    await writeAtomicExclusiveBytes(projectRoot, currentStagedPath, currentBytes)
+    await writeAtomicExclusiveBytes(projectRoot, registryEventStagedPath, registryEventBytes)
     await writeExclusiveJson(projectRoot, dependencyManifestPath, normalizedDependencies)
     const pendingTransaction = {
     schemaVersion: REGISTRY_TRANSACTION_SCHEMA,
@@ -1139,9 +1140,13 @@ async function readRegistryBinding(projectRoot, binding, archivedNamespaces, rol
   return value
 }
 
-function verifySqliteCommit(projectRoot, registry, currentSha256) {
+function openRegistryDatabase(projectRoot, options = {}) {
   const databasePath = resolveProjectPath(projectRoot, `${CURRENT_EXECUTION_REGISTRY_ROOT}/registry.sqlite`)
-  const database = new DatabaseSync(databasePath, { readOnly: true })
+  return new DatabaseSync(path.toNamespacedPath(databasePath), options)
+}
+
+function verifySqliteCommit(projectRoot, registry, currentSha256) {
+  const database = openRegistryDatabase(projectRoot, { readOnly: true })
   const databaseFailures = []
   try {
     const revision = database.prepare(`
@@ -1172,7 +1177,7 @@ function verifySqliteCommit(projectRoot, registry, currentSha256) {
 }
 
 function verifyPreparedDatabaseRows(projectRoot, pending) {
-  const database = new DatabaseSync(resolveProjectPath(projectRoot, `${CURRENT_EXECUTION_REGISTRY_ROOT}/registry.sqlite`), { readOnly: true })
+  const database = openRegistryDatabase(projectRoot, { readOnly: true })
   const databaseFailures = []
   try {
     const transaction = database.prepare(`
@@ -1204,7 +1209,7 @@ function stagedCurrentValueForDatabase(current) {
 }
 
 function ensurePreparedDatabaseRows(projectRoot, pending, current, testHooks = null) {
-  const database = new DatabaseSync(resolveProjectPath(projectRoot, `${CURRENT_EXECUTION_REGISTRY_ROOT}/registry.sqlite`))
+  const database = openRegistryDatabase(projectRoot)
   const databaseFailures = [];
   
   let transactionStarted = false
@@ -1297,7 +1302,7 @@ async function writeAbortedPrepareRecord(
 }
 
 function commitPreparedDatabaseRows(projectRoot, pending) {
-  const database = new DatabaseSync(resolveProjectPath(projectRoot, `${CURRENT_EXECUTION_REGISTRY_ROOT}/registry.sqlite`))
+  const database = openRegistryDatabase(projectRoot)
   const databaseFailures = [];
   
   
@@ -1438,7 +1443,7 @@ async function verifyDependencyManifest(projectRoot, manifest) {
   requireValue(JSON.stringify(latestMatches[0]) === JSON.stringify(expectedEvent), "registry_dependency_latest_event_mismatch")
 
   const catalog = new DatabaseSync(
-    resolveTrustedCatalogDatabasePath(projectRoot, manifest.programEvent.catalogDatabasePath),
+    path.toNamespacedPath(resolveTrustedCatalogDatabasePath(projectRoot, manifest.programEvent.catalogDatabasePath)),
     { readOnly: true },
   )
   const databaseFailures = []
@@ -1953,27 +1958,16 @@ function resolveTrustedCatalogDatabasePath(projectRoot, value) {
 }
 
 async function writeExclusiveJson(projectRoot, relativePath, value) {
-  const absolutePath = resolveProjectPath(projectRoot, relativePath)
-  await mkdir(path.dirname(absolutePath), { recursive: true })
-  await writeFile(absolutePath, jsonBytes(value), { flag: "wx" })
-  fsyncFile(absolutePath)
-}
-
-async function writeExclusiveBytes(projectRoot, relativePath, bytes) {
-  const absolutePath = resolveProjectPath(projectRoot, relativePath)
-  await mkdir(path.dirname(absolutePath), { recursive: true })
-  await writeFile(absolutePath, bytes, { flag: "wx" })
-  fsyncFile(absolutePath)
+  await writeAtomicExclusiveBytes(projectRoot, relativePath, jsonBytes(value))
 }
 
 async function acquireWriterClaim(projectRoot, claim) {
-  const absolutePath = resolveProjectPath(projectRoot, REGISTRY_WRITER_CLAIM_PATH)
-  await mkdir(path.dirname(absolutePath), { recursive: true })
   try {
-    await writeFile(absolutePath, jsonBytes(claim), { flag: "wx" })
-    fsyncFile(absolutePath)
+    await writeAtomicExclusiveBytes(projectRoot, REGISTRY_WRITER_CLAIM_PATH, jsonBytes(claim))
   } catch (error) {
-    if (error?.code === "EEXIST") throw new Error("registry_global_writer_claim_conflict")
+    if (error?.code === "EEXIST" && error.syscall === "link") {
+      throw new Error("registry_global_writer_claim_conflict", { cause: error })
+    }
     throw error
   }
 }
@@ -2064,14 +2058,22 @@ async function writeAtomicExclusiveBytes(projectRoot, relativePath, bytes) {
   const absolutePath = resolveProjectPath(projectRoot, relativePath)
   await mkdir(path.dirname(absolutePath), { recursive: true })
   const temporaryPath = `${absolutePath}.tmp-${process.pid}-${randomUUID()}`
-  await writeFile(temporaryPath, bytes, { flag: "wx" })
-  fsyncFile(temporaryPath)
+  const handle = await open(temporaryPath, "wx")
   try {
-    // A same-directory hard link publishes the prepared bytes atomically and
-    // fails when the destination already exists. This prevents a concurrent
-    // writer from overwriting the current registry revision.
+    const errors = []
+    try {
+      await handle.writeFile(bytes)
+      await handle.sync()
+    } catch (error) {
+      errors.push(error)
+    }
+    try { await handle.close() } catch (error) { errors.push(error) }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) {
+      throw new AggregateError(errors, "Registry temporary write and close failed", { cause: errors[0] })
+    }
+    // Linking is the commit point. Readers see only fully synced bytes.
     await link(temporaryPath, absolutePath)
-    fsyncFile(absolutePath)
   } finally {
     await unlink(temporaryPath).catch(() => undefined)
   }

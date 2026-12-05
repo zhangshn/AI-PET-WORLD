@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import test from "node:test";
 import {POLICY,bindPolicy,byteBinding,validateGpuPolicy,validateWorkerTerminal,requireDeadline,directoryBytes,currentCpuAcceptance,makeOutput,proofPassed,collectPythonClosure,runCpuPreflight} from "../diagnose-ai-painter-parameter48-causal-gpu-v1.mjs";
+import {bindDiagnosticPolicy} from "../lib/owned-diagnostic-host.mjs";
 import {requireRegistryDeadline} from "../../src/server/ai-painter-current-execution-registry.mjs";
 import {frozenInactiveFunctions} from "../diagnose-ai-painter-parameter48-causal-gpu-v1.mjs";
 const policy=JSON.parse(fs.readFileSync(new URL("../../data/ai-painter/system-governance/ai-painter-parameter48-causal-gpu-policy-v1.json",import.meta.url),"utf8"));
@@ -25,7 +26,8 @@ test("old policy schema or claim cannot activate parameter48",()=>{
 bindPolicy({path:"data/ai-painter/system-governance/ai-painter-parameter48-causal-gpu-policy-v1.json",sha256:crypto.createHash("sha256").update(fs.readFileSync(new URL("../../data/ai-painter/system-governance/ai-painter-parameter48-causal-gpu-policy-v1.json",import.meta.url))).digest("hex")});
 test("byte reader request strips summary bytes without replacing path or digest",()=>{
  assert.deepEqual(byteBinding({path:"private/report.json",sha256:"a".repeat(64),bytes:42}),{path:"private/report.json",sha256:"a".repeat(64)});
- assert.throws(()=>byteBinding({path:"private/report.json",sha256:"fake",bytes:42}));});
+ assert.throws(()=>byteBinding({path:"private/report.json",sha256:"fake",bytes:42}));
+ assert.throws(()=>byteBinding({path:"private/report.json",sha256:["a".repeat(64)]}), /byte binding required/u);});
 for(const [name,change] of [
   ["other parameter",p=>p.target.parameterName="other"],
   ["other target index",p=>p.target.parameterIndex=88],
@@ -114,4 +116,17 @@ test("consumed CPU preparation fails before source or original archive access",a
   fs.writeFileSync(file,"{}",{flag:"wx"});
   await assert.rejects(runCpuPreflight(root,POLICY),/already consumed/);
  }finally{removePrivate(root);}
+});
+
+test("a malformed diagnostic identity leaves the policy available for a valid request", () => {
+  const initial = Object.freeze({path: "policy-v1.json", sha256: null});
+  const sha256 = "a".repeat(64);
+  assert.throws(() => bindDiagnosticPolicy(initial, {path: initial.path, sha256: [sha256]}),
+    /explicit policy SHA required/u);
+  const bound = bindDiagnosticPolicy(initial, {path: initial.path, sha256});
+  assert.equal(initial.sha256, null);
+  assert.deepEqual(bound, {path: initial.path, sha256});
+  assert.ok(Object.isFrozen(bound));
+  assert.throws(() => bindDiagnosticPolicy(bound, {path: initial.path, sha256: "b".repeat(64)}),
+    /policy binding cannot change/u);
 });

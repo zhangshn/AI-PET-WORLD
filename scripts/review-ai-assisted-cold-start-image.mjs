@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { findOriginalImageRecord } from "./lib/original-image-record-path.mjs"
 import sharp from "sharp"
 import { appendAiPainterProgramEvent, projectPath as ledgerProjectPath } from "./lib/ai-painter-program-event-store.mjs"
 import { refreshGameMapAutoVisualJudgeLearning } from "./lib/game-map-auto-visual-judge-learning.mjs"
@@ -15,7 +16,7 @@ const COVERAGE_BLUEPRINT_PATH = path.join(LIBRARY_ROOT, "coverage-blueprint.json
 const recordId = argumentValue("--record-id")
 const categoryId = argumentValue("--category-id") ?? "complete-maps"
 assert(recordId && /^[a-z0-9][a-z0-9_-]{1,95}$/.test(recordId), "usage: npm run review:ai-assisted-cold-start-image -- --record-id <id> [--category-id <category>]")
-const recordPath = findRecordPath(categoryId, recordId)
+const recordPath = findOriginalImageRecord(LIBRARY_ROOT, categoryId, recordId)
 assert(fs.existsSync(recordPath), "AI cold-start original image record is missing")
 const record = readJson(recordPath)
 assert(record.categoryId === categoryId, "record category mismatch")
@@ -452,29 +453,12 @@ function argumentValue(name) { const index = process.argv.indexOf(name); return 
 function minimumWaterSignalRatioFor(regionalLandscapeType) {
   return regionalLandscapeType === "tropical-mountain-stream" ? 0.02 : 0.03
 }
-function findRecordPath(targetCategoryId, targetRecordId) {
-  if (targetCategoryId === "complete-maps") return path.join(LIBRARY_ROOT, targetCategoryId, targetRecordId, "record.json")
-  const categoryRoot = path.join(LIBRARY_ROOT, targetCategoryId)
-  assert(fs.existsSync(categoryRoot), `original image category directory is missing: ${targetCategoryId}`)
-  const matches = []
-  collectRecordMatches(categoryRoot, targetRecordId, matches)
-  assert(matches.length === 1, `expected one record for ${targetCategoryId}/${targetRecordId}, found ${matches.length}`)
-  return matches[0]
-}
 function readPersistedOwnerReview(value) {
   const reviewValue = value.reviews?.ownerReviewPath
   if (!reviewValue) return null
   const reviewPath = path.resolve(ROOT, reviewValue)
   if (!fs.existsSync(reviewPath)) return null
   return readJson(reviewPath)
-}
-function collectRecordMatches(directory, targetRecordId, matches) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-    const child = path.join(directory, entry.name)
-    if (entry.name === targetRecordId && fs.existsSync(path.join(child, "record.json"))) matches.push(path.join(child, "record.json"))
-    else collectRecordMatches(child, targetRecordId, matches)
-  }
 }
 function readJson(value) { return JSON.parse(fs.readFileSync(value, "utf8")) }
 function writeJson(value, body) { fs.mkdirSync(path.dirname(value), { recursive: true }); fs.writeFileSync(value, `${JSON.stringify(body, null, 2)}\n`) }

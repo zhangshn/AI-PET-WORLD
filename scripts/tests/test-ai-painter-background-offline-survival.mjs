@@ -18,6 +18,9 @@ const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const sourceFiles = [
   "scripts/run-ai-painter-autonomous-closed-loop-package.mjs",
   "scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs",
+  "scripts/lib/ai-painter-autonomous-package-validation-v1.mjs",
+  "scripts/lib/ai-pet-world-storage.mjs",
+  "scripts/lib/runtime-working-directory.mjs",
   "scripts/lib/ai-painter-local-autonomy-governance-v3.mjs",
   "scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs",
   "scripts/lib/ai-painter-exactly-once-background-spawn-v1.mjs",

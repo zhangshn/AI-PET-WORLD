@@ -138,7 +138,7 @@ for (const packageScript of [
   assert.equal(retiredByScript.has(packageScript), true, `retired entry is not auditable: ${packageScript}`)
   const retired = retiredByScript.get(packageScript)
   assert.equal(retired.retirementDisposition, "read_only_audit_not_dispatchable")
-  assert.equal(fs.existsSync(path.join(ROOT, retired.entryFile)), true)
+  assert.equal(fs.lstatSync(path.join(ROOT, retired.entryFile), {throwIfNoEntry: false}), undefined)
   assert.equal(sha256(read(retired.entryFile)), retired.sourceSha256)
 }
 assert.equal(entryRegistry.routingPrecedence.filesystemRecencySelectionForbidden, true)

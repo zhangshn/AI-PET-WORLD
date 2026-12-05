@@ -280,7 +280,7 @@ export async function readRelevantLocalProcesses(): Promise<LocalProcessEvidence
   const command = [
     "$rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {",
     "  $_.Name -in @('python.exe','pythonw.exe','node.exe','cmd.exe') -and",
-    "  $_.CommandLine -match '(train_ai_assisted|run-ai-assisted-v7|run-ai-painter-stage4|run:ai-assisted|post-training-validation|strict-revalidation|single-sample-overfit|ai-painter-training-controller)' -and",
+    "  $_.CommandLine -match '(train_ai_assisted|run-ai-assisted-v7|run-ai-painter-stage4|run:ai-assisted|post-training-validation|strict-revalidation|single-sample-overfit)' -and",
     "  $_.CommandLine -notmatch '(check-ai-painter|check:ai-painter)'",
     "} | Select-Object @{Name='pid';Expression={$_.ProcessId}}, @{Name='parentPid';Expression={$_.ParentProcessId}}, @{Name='name';Expression={$_.Name}}, @{Name='startedAtUtc';Expression={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, @{Name='commandLine';Expression={$_.CommandLine}}",
     "ConvertTo-Json -InputObject @($rows) -Compress",

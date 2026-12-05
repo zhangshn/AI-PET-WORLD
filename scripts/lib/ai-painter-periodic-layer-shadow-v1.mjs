@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DIAGNOSTIC_PHASES as PHASES, diagnosticPhasePath as phaseFile,
+  createDiagnosticReplayPhase, createDiagnosticEvidenceReview,
   loadDiagnosticPhase as loadPhase } from "./diagnostic-phase-ledger.mjs";
 export { loadPhase };
 import { readCurrentExecutionRegistry, prepareCurrentExecutionRegistryAdvance, finalizePreparedCurrentExecutionRegistryAdvance } from "../../src/server/ai-painter-current-execution-registry.mjs";
@@ -199,13 +200,8 @@ export const preflight = context => phase(context, async request => {
   return { status: "passed", artifact };
 });
 
-export const execute = context => phase(context, async request => {
-  const result = await processResult(context.projectRoot, python(context.projectRoot), [WORKER,
-    "--source", request.sourceResult.path, "--source-sha256", request.sourceResult.sha256],
-    Math.min(240000, remainingMilliseconds(context, request)));
-  const replay = JSON.parse(result.stdout);
-  const artifact = persist(context.projectRoot, phaseFile(context, "execute"), { replay });
-  return { status: "passed", artifact };
+export const execute = createDiagnosticReplayPhase({
+  phase, worker: WORKER, runProcess: processResult, inputFlag: "--source", timeoutMs: 240000, remainingMilliseconds,
 });
 
 import { summarizeTrainingComparison } from "./ai-painter-training-result-shadow-v1.mjs";
@@ -287,12 +283,7 @@ export const validate = context => phase(context, async request => {
   return { status: "passed", artifact: persist(context.projectRoot, phaseFile(context, "validate"), summary) };
 });
 
-export const review = context => phase(context, async () => {
-  const summary = loadPhase(context, "validate");
-  return { status: "passed", artifact: persist(context.projectRoot, phaseFile(context, "review"), {
-    scope: "diagnostic_evidence_review_not_visual_judge", summary, visualQualification: "not_assessed",
-    automaticRepairAllowed: false, originalImagesRetained: true }) };
-});
+export const review = createDiagnosticEvidenceReview(phase, loadPhase);
 
 export function decidePeriodicLayers(summary,evidence) {
   assert.equal(summary?.rows?.length,12,"complete layer matrix required");

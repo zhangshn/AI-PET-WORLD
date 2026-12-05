@@ -18,12 +18,6 @@ const POLICY_PROTOCOLS = new Map([
     model: 'stage4_mvp256_dry_factorized_ecology_terrain_detail_weight_precision_v1',
     root: '.runtime/ai-painter/object-support-structure-quality-executions/',
   }],
-  ['data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v3.json', {
-    schema: 'ai-painter-training-preview-observation-policy-v3',
-    capability: 'stage4_mvp256_dry_final_rgb_base_weight_quality24_v1',
-    model: 'stage4_mvp256_dry_factorized_ecology_final_rgb_base_weight_precision_v1',
-    root: '.runtime/ai-painter/final-rgb-base-weight-quality-executions/',
-  }],
   ['data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v4.json', {
     schema: 'ai-painter-training-preview-observation-policy-v4',
     capability: 'stage4_mvp256_dry_joint_object_priority_quality24_v1',

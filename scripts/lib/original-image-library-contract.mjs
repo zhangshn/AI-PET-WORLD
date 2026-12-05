@@ -45,9 +45,9 @@ export function validateOriginalImageIntakeRequest(request) {
     check(request?.[field] === undefined || validStringArray(request[field]), failures, `${field}_invalid`)
   }
   if (request?.source?.sourceType === "openai_generated") {
-    check(request?.schemaVersion === CURRENT_ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION
-      ? isCurrentPolicyAiAssistedColdStartSource(request)
-      : isOwnerAuthorizedAiAssistedColdStartSource(request), failures, "openai_cold_start_authorization_or_provenance_missing")
+    check(request.schemaVersion === CURRENT_ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION,
+      failures, "historical_ai_cold_start_intake_retired")
+    check(isCurrentPolicyAiAssistedColdStartSource(request), failures, "openai_cold_start_authorization_or_provenance_missing")
   }
   if (request?.schemaVersion === CURRENT_ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION) {
     check(request.categoryId === "complete-maps" && isSafeOriginalImageId(request.recordId), failures, "current_intake_requires_complete_map_identity")

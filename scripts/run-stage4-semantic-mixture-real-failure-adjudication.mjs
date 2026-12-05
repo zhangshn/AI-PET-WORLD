@@ -1,16 +1,15 @@
 import assert from "node:assert/strict"
-import crypto from "node:crypto"
+import { streamedFileSha256 as shaFile } from "./lib/streamed-file-sha256.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { adjudicateStage0RealFailure } from "./lib/ai-painter-stage4-stage0-generalization-causal-adjudication.mjs"
+import { adjudicateStage0RealFailure, readStage0PreviewBindings } from "./lib/ai-painter-stage4-stage0-generalization-causal-adjudication.mjs"
 import {
   appendAiPainterProgramEvent,
   formatShanghai,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs"
-import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
-import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
+import { indexArtifactFile } from "./lib/ai-pet-world-storage-catalog.mjs"
 
 const ROOT = process.cwd()
 const IMPLEMENTATION_SCHEMA = "owner-authorized-stage4-semantic-mixture-real-failure-adjudicator-implementation-v1"
@@ -58,20 +57,6 @@ const projectFile = (value) => {
   const resolved = path.resolve(ROOT, value)
   assert.ok(resolved.startsWith(`${ROOT}${path.sep}`), `path_outside_project:${value}`)
   return resolved
-}
-const shaFile = (value) => {
-  const hash = crypto.createHash("sha256")
-  const descriptor = fs.openSync(value, "r")
-  const buffer = Buffer.allocUnsafe(1024 * 1024)
-  try {
-    let count
-    while ((count = fs.readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, count))
-    }
-  } finally {
-    fs.closeSync(descriptor)
-  }
-  return hash.digest("hex")
 }
 const readJson = (value) => JSON.parse(fs.readFileSync(value, "utf8"))
 const relative = (value) => path.relative(ROOT, value).replaceAll("\\", "/")
@@ -151,18 +136,7 @@ function codeBindings() {
 }
 
 function indexFiles(files, runId) {
-  for (const file of files) {
-    const stat = fs.statSync(file)
-    indexArtifact({
-      logicalPath: logicalProjectPath(file),
-      physicalUri: fs.realpathSync(file),
-      storageLayer: "hot",
-      runId,
-      byteSize: stat.size,
-      modifiedAtUtc: stat.mtime.toISOString(),
-      sha256: shaFile(file),
-    })
-  }
+  for (const file of files) indexArtifactFile(file, runId)
 }
 
 function finalizeImplementation() {
@@ -344,18 +318,9 @@ function loadFormalInput() {
   const stage0Terminal = readJson(projectFile(authorization.sourceEvidence.stage0Terminal.path))
   const stage0Manifest = readJson(projectFile(authorization.sourceEvidence.stage0Manifest.path))
   const stage0Review = readJson(projectFile(authorization.sourceEvidence.stage0MachineReview.path))
-  const previewBindings = stage0Review.reviews.map((row) => {
-    const preview = projectFile(row.previewPath)
-    const normalized = projectFile(row.normalizedPath)
-    const reproduction = projectFile(row.previewPath.replace("fixed-epoch-previews", "fixed-epoch-preview-reproductions"))
-    const previewSha256 = shaFile(preview)
-    return {
-      epoch: row.epoch,
-      previewManifestMatch: previewSha256 === row.previewSha256,
-      normalizedManifestMatch: shaFile(normalized) === row.normalizedSha256,
-      reproductionByteMatch: previewSha256 === shaFile(reproduction),
-    }
-  })
+  const previewBindings = readStage0PreviewBindings(
+    stage0Review.reviews, projectFile(authorization.sourceEvidence.stage0MachineReview.path), projectFile,
+  )
   return {
     expectedRunId: RUN_ID,
     sourceEvidence: authorization.sourceEvidence,

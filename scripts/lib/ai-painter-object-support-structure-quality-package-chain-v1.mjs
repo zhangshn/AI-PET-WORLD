@@ -1,21 +1,21 @@
 // OSS-BIND-01-JS: independent support-structure candidate; shared bounded IO.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 
-import {createRequire} from 'node:module';
+import {verifyObjectSupportCpuReport,readObjectSupportCpuAcceptance} from './ai-painter-review-runner.mjs';
 import {localPreparationRoute} from './ai-painter-local-prepare-v1.mjs';
 import {projectRoot,physicalRuntimeRoot} from './ai-pet-world-storage.mjs';
 import * as io from './ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
 import {CAPABILITY,MODEL_CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,OUTPUT_ROOT,SPECIFICATION,EXECUTION_POLICY,CANDIDATE,FROZEN_PLAN,
  binding,deriveConfiguration,validate,validateModelIdentity,validateTerminal,validateCompleted,
  LOSS,GRADIENT,INTEGRATION_POLICY,CPU_BASELINE_SPECIFICATION,PREVIOUS_EXECUTION_POLICY,
- FINAL_RGB_CAPABILITY,FINAL_RGB_PROFILE,JOINT_CAPABILITY,JOINT_PROFILE,JOINT_PROGRESS_PUBLICATION_POLICY,isActualClosureRoute,gpuAdmissionSeconds,sourceFileCountMaximum,executionRoute} from './ai-painter-object-support-structure-quality-registration-v1.mjs';
+ gpuAdmissionSeconds,sourceFileCountMaximum,executionRoute} from './ai-painter-object-support-structure-quality-registration-v1.mjs';
 export {CAPABILITY,MODEL_CAPABILITY,PLAN_SCHEMA,EXECUTION_PROFILE,OUTPUT_ROOT,SPECIFICATION,EXECUTION_POLICY,CANDIDATE,FROZEN_PLAN,deriveConfiguration,validateTerminal,validateCompleted};
 export const ADAPTER='scripts/run-ai-painter-object-support-structure-quality-v1.mjs';
-export {FINAL_RGB_CAPABILITY,FINAL_RGB_PROFILE,JOINT_CAPABILITY,JOINT_PROFILE,gpuAdmissionSeconds,sourceFileCountMaximum,executionRoute};
-import {JOINT_COMPONENTS,verifyJointAuthority,jointHistoryBindings,jointProvenance} from './ai-painter-joint-object-priority-quality-package-chain-v1.mjs';
-const requireSource=createRequire(import.meta.url);
+export {gpuAdmissionSeconds,sourceFileCountMaximum,executionRoute};
 export const sha=io.sha,withOutputBudget=io.withOutputBudget,directoryBytes=io.directoryBytes;
 export const ROLES={
+ evidenceReader:'ml/ai-painter/scripts/ecology_evidence_io.py',
+ cpuAcceptanceReview:'scripts/lib/ai-painter-review-runner.mjs',
  cpuNegativeInputInspector:'scripts/lib/cpu-negative-input-inspector.mjs',
 adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-object-support-structure-quality-package-chain-v1.mjs',
  frozenProjectManifest:'.runtime/ai-painter/ecology-quality-v1-repair/t-qv12-r1/ns003-original-package.json',
@@ -38,7 +38,6 @@ adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-object-support-structure-qu
  trainingProfile:'ml/ai-painter/scripts/painter_stage4_object_support_structure_training_profile_v1.py',
  managedCheckpoint:'ml/ai-painter/src/ai_painter/complete_world/object_support_structure_checkpoint_v1.py',
  ranking:'ml/ai-painter/scripts/ecology_quality_ranking_v1.py',
- checkpointTests:'ml/ai-painter/tests/test_object_support_structure_lifecycle_cpu_v1.py',
  decode1Model:'ml/ai-painter/src/ai_painter/complete_world/object_ecology_terrain_detail_weight_precision_v1.py',
  decode1Operator:'ml/ai-painter/src/ai_painter/complete_world/decode1_weight_reduction_precision_v1.py',
  decode1Bridge:'ml/ai-painter/src/ai_painter/complete_world/object_ecology_terrain_detail_weight_priority_update_v1.py',
@@ -46,7 +45,6 @@ adapter:ADAPTER,packageChain:'scripts/lib/ai-painter-object-support-structure-qu
  reviewWorker:'ml/ai-painter/scripts/review_stage4_object_support_structure_quality_cpu_v1.py',
  reviewDriver:'scripts/run-ai-painter-object-support-structure-quality-review-v1.mjs',
  reviewRecovery:'scripts/lib/ai-painter-ecology-terrain-detail-review-recovery-v1.mjs',
- reviewTests:'ml/ai-painter/tests/test_object_support_structure_execution_cpu_v1.py',
  diagnosticLoop:'ml/ai-painter/scripts/painter_stage4_ecology_regime_failure_capture.py',
  diagnosticLoopTests:'ml/ai-painter/tests/test_ecology_regime_failure_capture_cpu.py',
  localControl:'scripts/run-ai-painter-local-control-v1.mjs',
@@ -86,6 +84,7 @@ export const SUPPORT_DEPENDENCY_ROLES=Object.freeze({
  "sharedQualityReviewDriver": "scripts/run-ai-painter-ecology-terrain-detail-quality-review-v1.mjs",
  "sharedQualityLifecycle": "ml/ai-painter/scripts/painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1.py",
  "sharedQualityProfile": "ml/ai-painter/scripts/painter_stage4_ecology_terrain_detail_weight_training_profile_v1.py",
+ "checkpointMetadataSource": "ml/ai-painter/src/ai_painter/complete_world/checkpoint_metadata.py",
  "sharedQualityCheckpoint": "ml/ai-painter/src/ai_painter/complete_world/ecology_terrain_detail_weight_checkpoint_v1.py",
  "sharedQualityCapture": "ml/ai-painter/src/ai_painter/complete_world/ecology_regime_gradient_failure_capture.py",
  "sharedQualityAuth": "ml/ai-painter/scripts/ecology_terrain_detail_weight_quality_auth_v1.py",
@@ -101,14 +100,11 @@ export const LOCAL_DEPLOYMENT_DEPENDENCY_ROLES=Object.freeze({
  localOperatorDeploymentLoader:'node_modules/@next/env/dist/index.js'});
 export function requiredProgramRoles(root,capabilityVersion=CAPABILITY){
  executionRoute(capabilityVersion);
- if(capabilityVersion===CAPABILITY)return {...ROLES,...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES};
- return requireSource('./ai-painter-execution-source-closure-v1.mjs').requiredProgramRoles({root,
-  python:runtimeIdentity(root).python.absolutePath,capabilityVersion,authPath:ROLES.executionAuth});
+ return {...ROLES,...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES};
 }
 const PHASES=['preflight','execute','validate','review','adjudicate','finalize'];
 const stable=io.createRuntimeRootValidator(projectRoot,physicalRuntimeRoot);
 const inputReader=io.createRuntimeInputReader({binding,stable});
-const id=s=>[String(s.dev),String(s.ino)].join(':');
 
 
 
@@ -134,24 +130,16 @@ export function historicalSourceBinding(role,sourceBinding){
  assert.deepEqual(sourceBinding,{path:ROLES.currentExecutionRegistry,sha256:ORIGINAL_REGISTRY.sha256},'exact historical registry source required');
  return ORIGINAL_REGISTRY;
 }
-export function verifyHistoricalProgramBindings(frozen,programs,currentManifest){
- assert.equal(Object.keys(frozen).length,179,'exact historical source count required');
- for(const [role,b]of Object.entries(frozen))assert.deepEqual(programs['frozen-'+role],
-  role==='source-137'?currentManifest:historicalSourceBinding(role,b),'old role omitted/changed');
- return true;
+export function verifyHistoricalProgramBindings(frozen, programs, currentManifest) {
+  return io.verifyLegacy179ProgramBindings(frozen, programs, currentManifest, historicalSourceBinding);
 }
 export function historicalNativeTestBinding(role,binding){
  if(!['source-151','nativeTests'].includes(role))return binding;
  assert.deepEqual(binding,{path:ROLES.currentLegacyNativeTests,sha256:ORIGINAL_NATIVE_TESTS.sha256},'exact historical native test role required');
  return ORIGINAL_NATIVE_TESTS;
 }
-export function verifyNativeTestRename(original,current){
- const baseline=Buffer.from(original).toString('utf8').replaceAll('\r\n','\n'),updated=Buffer.from(current).toString('utf8').replaceAll('\r\n','\n');
- assert.equal((baseline.match(/\bmodule\b/gu)??[]).length,4,'exact four legacy test identifiers required');
- assert.equal(updated,baseline.replace(/\bmodule\b/gu,'nativeModule'),'native test change beyond identifier rename');return true;
-}
+export const verifyNativeTestRename = io.verifyLegacyNativeTestRename;
 export function finalProgramBindings(root,{capabilityVersion=CAPABILITY}={}){
- if(isActualClosureRoute(capabilityVersion))return finalRgbProgramBindings(root,capabilityVersion);
  executionRoute(capabilityVersion);
  const frozen=json(root,FROZEN_PLAN).programBindings;assert.equal(Object.keys(frozen).length,179);
  const manifest=currentProjectManifestBinding(root,frozen);
@@ -173,12 +161,12 @@ export function finalProgramBindings(root,{capabilityVersion=CAPABILITY}={}){
 }
 export function verifyProgramBindingAliases(programs,{capabilityVersion=CAPABILITY}={}){
  assert.ok(programs&&typeof programs==='object'&&!Array.isArray(programs),'program bindings required');
- assert.ok(Object.keys(programs).length>=(isActualClosureRoute(capabilityVersion)?1:179)&&Object.keys(programs).length<=sourceFileCountMaximum(capabilityVersion),'source role ceiling');
+ assert.ok(Object.keys(programs).length>=179&&Object.keys(programs).length<=sourceFileCountMaximum(capabilityVersion),'source role ceiling');
  const paths=new Map();
  for(const [role,b]of Object.entries(programs)){
   assert.match(role,/^[A-Za-z0-9._-]{1,80}$/u);
   assert.ok(!['__proto__','constructor','prototype'].includes(role),'unsafe source role');binding(b);
-  if(paths.has(b.path)){assert.equal(paths.get(b.path),b.sha256,'source alias conflict');assert.equal(isActualClosureRoute(capabilityVersion),false,'new closure requires one binding per path');}
+  if(paths.has(b.path)){assert.equal(paths.get(b.path),b.sha256,'source alias conflict');}
   paths.set(b.path,b.sha256);
  }
  return {roles:Object.keys(programs).length,uniquePaths:paths.size};
@@ -197,21 +185,15 @@ export function verifyProjectManifestTransition(original,current){
  }
  assert.deepEqual(remaining,original,'other manifest change refused');return true;
 }
-function currentProjectManifestBinding(root,frozen){
- const original=frozen['source-137'];assert.equal(original?.path,'package.json','exact historical source137 manifest required');
- const historical={path:ROLES.frozenProjectManifest,sha256:original.sha256},baseline=json(root,historical),current=bind(root,'package.json');
- verifyProjectManifestTransition(baseline,json(root,current));return current;
+function currentProjectManifestBinding(root, frozen) {
+  return io.bindLegacy179ProjectManifest(root, frozen, {
+    historicalPath: ROLES.frozenProjectManifest, json, bind, verifyTransition: verifyProjectManifestTransition,
+  });
 }
-export function verifyLocalDeploymentDependencyClosure(root,programs){
- assert.ok(programs&&typeof programs==='object'&&!Array.isArray(programs),'deployment source closure required');
- for(const [role,p]of Object.entries({...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES,...SUPPORT_DEPENDENCY_ROLES})){
-  assert.equal(programs[role]?.path,p,'deployment source role omitted/retargeted: '+role);
-  read(root,programs[role]);
- }
- return {dependenciesVerified:Object.keys({...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES,...SUPPORT_DEPENDENCY_ROLES}).length};
+export function verifyLocalDeploymentDependencyClosure(root, programs) {
+  return io.verifyDeploymentSourceRoles(root, programs, { ...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES, ...SUPPORT_DEPENDENCY_ROLES }, read);
 }
 export function validatePlan(root,plan){
- if(isActualClosureRoute(plan.capabilityVersion))return validateFinalRgbPlan(root,plan);
  assert.equal(Object.hasOwn(plan,'resourceSuccessor'),false,'caller resource successor prohibited');
  assert.deepEqual(plan.configuration,deriveConfiguration(json(root,CANDIDATE)));
  verifyExecutionPolicy(root,plan.configuration);
@@ -314,66 +296,24 @@ export function verifyExecutionPolicy(root,configuration){
  return policy;
 }
 export function verifyCpuReport(raw,request,plan){
- const {MODEL_CAPABILITY}=executionRoute(plan.capabilityVersion??request.configuration?.capabilityVersion??CAPABILITY);
- assert.equal(raw.schema,'object-support-structure-quality-entry-cpu-report-v1');assert.equal(raw.status,'passed');
- assert.ok(Number.isSafeInteger(raw.passed)&&raw.passed>=20);for(const key of ['failed','errors','skipped'])assert.equal(raw[key],0);
- assert.equal(raw.synthetic,true);assert.equal(raw.gpuInitialized,false);
- assert.deepEqual(raw.actualCalls,Object.fromEntries(['moduleForwardCalls','autogradCalls','optimizerConstructionAttempts','optimizerUpdates','cudaInitializationAttempts'].map(k=>[k,0])));
- for(const key of ['programBindings','configuration','runtimeIdentity']){assert.deepEqual(raw[key],plan[key]);assert.deepEqual(request[key],plan[key]);}
- assert.equal(Object.hasOwn(request,'modelBinding'),false,'CPU bootstrap must not import a reference identity');
- assert.equal(request.modelIdentityOutput,plan.outputRoot+'/model-identity.json');
- assert.equal(request.modelCapabilityVersion,MODEL_CAPABILITY);
- assert.equal(raw.modelBinding.path,request.modelIdentityOutput);binding(raw.modelBinding);
- if(plan.modelBinding)assert.deepEqual(raw.modelBinding,plan.modelBinding);
- validateModelIdentity(raw.initialModel);
- assert.equal(request.schema,'object-support-structure-quality-cpu-request-v1');assert.equal(request.runId,plan.runId);assert.equal(request.packageId,plan.packageId);
- assert.equal(request.outputRoot,plan.outputRoot+'/cpu-entry');assert.equal(raw.items.length,raw.passed);assert.ok(raw.items.every(x=>x.status==='passed'));
- return raw;
+ const route=executionRoute(plan.capabilityVersion??request.configuration?.capabilityVersion??CAPABILITY);
+ return verifyObjectSupportCpuReport(raw,request,plan,route.MODEL_CAPABILITY,{binding,validateModelIdentity});
 }
 export function verifyFinalAcceptance(root,plan){
- const acceptance=json(root,plan.finalCpuAcceptance);assert.equal(acceptance.schema,'object-support-structure-quality-final-cpu-acceptance-v1');
- assert.equal(acceptance.status,'passed');assert.deepEqual(acceptance.programBindings,plan.programBindings);
- const raw=json(root,acceptance.report),request=json(root,raw.request);verifyCpuReport(raw,request,plan);
- assert.deepEqual(raw.initialModel,json(root,plan.modelBinding));
- const receipt=json(root,acceptance.ownedReceipt);assert.equal(receipt.phase,'cpu');assert.equal(receipt.cleanupConfirmed,true);
- assert.equal(receipt.processCleanupConfirmed,true);
- assert.equal(receipt.ownerClosed,true);assert.equal(receipt.proof.exitCode,0);assert.equal(receipt.proof.assignedBeforeResume,true);
- assert.equal(receipt.proof.killOnJobClose,true);assert.equal(receipt.proof.activeProcessesAfterCleanup,0);
- assert.equal(receipt.cpuNegativeInputs?.fixtureLinksRemoved,true);
- assert.equal(receipt.cpuNegativeInputs.linkMetadataReserveBytes,49152);assert.equal(receipt.cpuNegativeInputs.reserveIsMeasurement,false);
- assert.equal(receipt.cpuNegativeInputs.root,plan.outputRoot+'/cpu-negative-inputs');
- assert.equal(receipt.cpuNegativeInputs.declaration.path,receipt.cpuNegativeInputs.root+'/input-declaration.json');
- const declaration=json(root,receipt.cpuNegativeInputs.declaration);assert.deepEqual(declaration.request,raw.request);
- assert.deepEqual(declaration.programBindings,plan.programBindings);assert.equal(declaration.callIdentity,receipt.guard.identity);
- const base=plan.outputRoot+'/cpu-negative-inputs',expected=[{name:'reader',path:base+'/reader-link',target:base+'/reader-target'},
-  {name:'snapshot',path:base+'/snapshot-link',target:base+'/snapshot-target'},{name:'program',path:base+'/program-project/scripts/lib',target:base+'/program-target'}];
- assert.equal(receipt.cpuNegativeInputs.links.length,3);
- for(const [i,link] of receipt.cpuNegativeInputs.links.entries()){assert.deepEqual({name:link.name,path:link.path,target:link.target},expected[i]);
-  assert.equal(link.present,false);assert.match(link.observedIdentity,/^\d+:\d+$/u);
-  assert.equal(fs.existsSync(inside(root,link.path)),false,'CPU fixture link remains');
-  const observation=json(root,bind(root,plan.outputRoot+'/cpu-entry/negative-observation-'+link.name+'.json'));
-  assert.equal(observation.callIdentity,receipt.guard.identity);assert.deepEqual(observation.request,raw.request);
-  assert.deepEqual(observation.link,{...link,present:true});}
- assert.ok(Array.isArray(receipt.cpuNegativeInputs.directoryIdentities)&&receipt.cpuNegativeInputs.directoryIdentities.length>=8);
- for(const entry of receipt.cpuNegativeInputs.directoryIdentities){assert.ok(entry.path===base||entry.path.startsWith(base+'/'));
-  const stat=fs.lstatSync(inside(root,entry.path),{bigint:true});assert.ok(stat.isDirectory()&&!stat.isSymbolicLink());
-  assert.equal(id(stat),entry.identity,'CPU input directory replaced after cleanup');}
- // Python independently verifies the exact command, native binaries and guard.
- return acceptance;
+ return readObjectSupportCpuAcceptance(root,plan,{json,bind,inside,verifyCpuReport});
 }
 export function validatePreparationNamespace(bindingValue,request,expected){
  binding(bindingValue);assert.equal(bindingValue.path,expected.outputRoot+'/local-prepare/request.json');
  assert.equal(request.schema,'ai-painter-local-prepare-request-v1');
  assert.equal(request.protocol,'ai-painter-local-control-v2');
  const route=executionRoute(request.capabilityVersion);
- assert.equal(request.candidateSelection,isActualClosureRoute(route.CAPABILITY)?route.candidateSelection:'object-support-structure-quality-v1');
+ assert.equal(request.candidateSelection,'object-support-structure-quality-v1');
  assert.equal(expected.outputRoot,route.OUTPUT_ROOT+'/'+expected.runId);
  for(const key of ['runId','packageId','outputRoot','programBindings','runtimeIdentity'])assert.deepEqual(request[key],expected[key]);
  assert.equal(request.requestId,expected.runId);assert.deepEqual(request.candidateBinding,CANDIDATE);
  assert.equal(request.executionPackage,null);assert.equal(request.automaticRetries,0);return request;
 }
 export function prepareCpuRequest({root,runId,packageId,preparationRequestBinding=null,capabilityVersion=CAPABILITY}){
- if(isActualClosureRoute(capabilityVersion))return prepareFinalRgbCpuRequest({root,runId,packageId,preparationRequestBinding,capabilityVersion});
  executionRoute(capabilityVersion);
  for(const id of [runId,packageId])assert.match(id,/^[a-z0-9][a-z0-9-]{7,127}$/u);assert.notEqual(runId,packageId);
  const candidate=json(root,CANDIDATE),outputRoot=OUTPUT_ROOT+'/'+runId,configuration=deriveConfiguration(candidate);
@@ -399,15 +339,10 @@ export function preparePlan({root,requestBinding,finalCpuAcceptance}){
  const plan={...Object.fromEntries(['runId','packageId','configuration','programBindings','datasetManifest','trainSplit','validationSplit','formalSpecification','sourceCandidate','runtimeIdentity'].map(k=>[k,request[k]])),modelBinding:raw.modelBinding,dataClosure:raw.dataClosure,
    schema:PLAN_SCHEMA,executionProfile:executionRoute(request.configuration.capabilityVersion).EXECUTION_PROFILE,executionMode:'bounded-quality-training',capabilityVersion:request.configuration.capabilityVersion,
   outputRoot,finalCpuAcceptance,historicalCheckpointMayInitialize:false,trainingRestartAllowed:false};
- if(isActualClosureRoute(plan.capabilityVersion)){
-  plan.executionPolicy={...executionRoute(plan.capabilityVersion).EXECUTION_POLICY};
-  plan.trainingPreviewPolicy=request.configuration.trainingPreviewPolicy;plan.historicalProvenance=request.historicalProvenance;
- }
  validatePlan(root,plan);verifyFinalAcceptance(root,plan);return write(root,outputRoot+'/quality-plan.json',plan);
 }
 export function makeInternalCandidate(root,planBinding){
  const plan=validatePlan(root,json(root,planBinding));verifyFinalAcceptance(root,plan);
- if(isActualClosureRoute(plan.capabilityVersion))return finalRgbInternalCandidate(root,planBinding,plan);
  return {schemaVersion:'ai-painter-autonomous-closed-loop-candidate-v1',packageIdentity:plan.packageId,capabilityVersion:CAPABILITY,
   ownerAuthorizationRequired:false,maxInfrastructureRecoveryAttempts:0,outputRoot:plan.outputRoot,
   programFiles:Object.fromEntries(Object.entries(plan.programBindings).map(([role,b])=>[role,b.path])),
@@ -417,165 +352,3 @@ export function makeInternalCandidate(root,planBinding){
 }
 const contextLoader=io.createQualityContextLoader({validatePlan,verifyFinalAcceptance,json,bind,read,PHASES,ADAPTER,expectedCapability:plan=>plan.capabilityVersion});
 export function loadContext(context){return contextLoader(context);}
-
-function finalRgbProgramBindings(root,capabilityVersion=FINAL_RGB_CAPABILITY){
- const route=executionRoute(capabilityVersion),required=requiredProgramRoles(root,capabilityVersion);
- const extras={...LOCAL_DEPLOYMENT_DEPENDENCY_ROLES,
-  localControl:ROLES.localControl,localPrepareEntry:ROLES.localPrepareEntry,localPrepare:ROLES.localPrepare,
-  stopNativeControl:ROLES.stopNativeControl,stopRequest:ROLES.stopRequest,stopExecutionBridge:ROLES.stopExecutionBridge,
-  stopHandoff:ROLES.stopHandoff,operatorSession:ROLES.operatorSession,backgroundLauncher:ROLES.backgroundLauncher,
-  exactlyOnceSpawn:ROLES.exactlyOnceSpawn,storageMapping:ROLES.storageMapping,
-  registeredEntrypoints:SUPPORT_DEPENDENCY_ROLES.registeredEntrypoints,
-  consoleTrainingPresentation:SUPPORT_DEPENDENCY_ROLES.consoleTrainingPresentation,
-  consoleTrainingHistoryAdapters:SUPPORT_DEPENDENCY_ROLES.consoleTrainingHistoryAdapters,
-  previewComponent:'ml/ai-painter/src/ai_painter/complete_world/training_preview_observer_v1.py',
-  previewTests:'ml/ai-painter/tests/test_training_preview_observer_cpu_v1.py',
-  previewStorage:'ml/ai-painter/src/ai_painter/complete_world/training_preview_storage_v1.py',
-  previewStorageTests:'ml/ai-painter/tests/test_training_preview_storage_cpu_v1.py',
-  previewPolicy:route.previewPath,
-  sourceCollector:'scripts/lib/ai-painter-execution-source-closure-v1.mjs',
-  sourceCollectorTests:'scripts/tests/ai-painter-execution-source-closure-v1.test.mjs',
-  ...(capabilityVersion===JOINT_CAPABILITY?{jointQualityNodeChain:JOINT_COMPONENTS.nodeChain,jointQualityNodeTests:JOINT_COMPONENTS.nodeTests,
-   progressPublication:JOINT_COMPONENTS.progressPublication,progressPublicationPolicy:JOINT_PROGRESS_PUBLICATION_POLICY.path}:{finalRgbNodeIntegrationTests:'scripts/tests/ai-painter-final-rgb-base-weight-integration.test.mjs'})};
- const paths=new Map(Object.entries(required).map(([role,p])=>[p,role]));
- for(const [role,p]of Object.entries(extras))if(!paths.has(p)){required[role]=p;paths.set(p,role);}
- const localRoute=localPreparationRoute(route.candidateSelection);
- assert.equal(localRoute.capability,capabilityVersion);assert.equal(localRoute.adapter,ADAPTER);
- const dynamicPaths=[localRoute.adapter,'scripts/lib/'+localRoute.chain.slice(2),'scripts/lib/'+localRoute.native.slice(2)];
- const result=requireSource('./ai-painter-execution-source-closure-v1.mjs').collectActualExecutionSources({root,
-  required,dynamicPaths,python:runtimeIdentity(root).python.absolutePath,bind:p=>bind(root,p)});
- verifyProgramBindingAliases(result,{capabilityVersion});return result;
-}
-
-export function verifyFinalRgbAuthority(root){
- const route=FINAL_RGB_PROFILE,policy=json(root,route.EXECUTION_POLICY);
- assert.equal(policy.schemaVersion,'ai-painter-final-rgb-base-weight-quality-execution-policy-v3');
- assert.deepEqual(policy.qualificationObservation,{
-  "schemaVersion": "ai-painter-gpu-qualification-timing-v1",
-  "fileName": "gpu-qualification-timing.json",
-  "enabledCapability": "stage4_mvp256_dry_final_rgb_base_weight_quality24_v1",
-  "maxFileBytes": 32768,
-  "maxStagedFileBytes": 32768,
-  "accountedWithinQualificationOutputBytes": 16777216,
-  "accountedWithinRunOutputBytes": 134217728,
-  "trustedAuthenticatedPlanAndPackageRequiredForOutput": true,
-  "beforeAuthentication": "memory_only_no_output_path_authority",
-  "measurementPoints": [
-    "initial_authentication",
-    "data_load",
-    "model_setup",
-    "cuda_setup",
-    "resource_checks",
-    "generator_forward",
-    "generator_vjp",
-    "discriminator_vjp",
-    "post_vjp_processing"
-  ],
-  "clock": "host_monotonic_elapsed_not_gpu_kernel_time",
-  "existingEventCountsOnly": true,
-  "sampleCountsFromActualProbeEntryAndCompletion": true,
-  "aggregatesAndLastEventOnly": true,
-  "tensorOrRgbStorageAllowed": false,
-  "additionalForwardCalls": 0,
-  "additionalAutogradCalls": 0,
-  "additionalOptimizerConstruction": 0,
-  "additionalCudaEvents": 0,
-  "additionalCudaSynchronization": 0,
-  "originalOperationAndSafetyCheckOrderUnchanged": true,
-  "postVjpProcessingMeaning": "combined_carrier_copy_cpu_gate_and_remaining_probe_proof_not_individually_attributed",
-  "resourceTimeMeaning": "includes_existing_gpu_synchronization_and_nested_authentication_not_pure_cpu_cost",
-  "nestedTimingsMayBeAddedAsIndependentGpuCosts": false,
-  "writeMode": "bounded_atomic_replace_inside_authenticated_output_root",
-  "writeFailure": "fail_closed_preserve_existing_primary_error_and_record_secondary_observation_error",
-  "canGrantQualification": false,
-  "reconstructUncommittedCountsAfterTimeout": false,
-  "oldRunBackfillAllowed": false,
-  "newBackendApiOrUiAllowed": false
-});
- assert.equal(policy.candidate,route.CAPABILITY);assert.equal(policy.modelCapability,route.MODEL_CAPABILITY);
- assert.equal(policy.executionProfile,route.EXECUTION_PROFILE);assert.equal(policy.outputRoot,route.OUTPUT_ROOT);
- assert.deepEqual({path:policy.formalSpecification.path,sha256:policy.formalSpecification.sha256},route.SPECIFICATION);
- assert.ok(read(root,route.SPECIFICATION).includes(Buffer.from('AI-PAINTER-SPEC-1.79')));
- const previous=policy.supersededExecutionRevision;
- assert.deepEqual(previous,{path:'data/ai-painter/system-governance/ai-painter-final-rgb-base-weight-quality-execution-policy-v2.json',
-  sha256:'6bdb8b2dac7db6f7a6d95592c5c970fa2aef82fd8e49ec90546ec64bdee6feab',
-  formalSpecificationSnapshot:{path:'data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.78-c3e55a2e.txt',
-   sha256:'c3e55a2e5419375137ee70e1697e83a05c51354fc90935053de77bad326e70b3'},oldAttemptReplayAllowed:false,oldQualificationReusable:false});
- const previousPolicy=json(root,{path:previous.path,sha256:previous.sha256});
- assert.equal(previousPolicy.schemaVersion,'ai-painter-final-rgb-base-weight-quality-execution-policy-v2');
- assert.equal(previousPolicy.formalSpecification.sha256,previous.formalSpecificationSnapshot.sha256);
- assert.ok(read(root,previous.formalSpecificationSnapshot).includes(Buffer.from('AI-PAINTER-SPEC-1.78')));
- for(const b of policy.modelBoundary.frozenCpuSources)read(root,b);
- for(const key of ['acceptance','terminal','policy','originalNormativeBytes'])read(root,policy.priorCpuEvidence[key]);
- const prior=json(root,policy.priorCpuEvidence.acceptance),terminal=json(root,policy.priorCpuEvidence.terminal);
- assert.equal(prior.status,'actual_cpu_candidate_verified_inactive');assert.equal(prior.nativeCleanupVerified,true);
- assert.equal(prior.guardReleaseVerified,true);assert.equal(terminal.status,'cpu_candidate_verified_inactive');
- const previewBinding=bind(root,route.previewPath),preview=json(root,previewBinding);
- assert.equal(preview.schemaVersion,'ai-painter-training-preview-observation-policy-v3');
- assert.equal(preview.scope.capabilityVersion,route.CAPABILITY);assert.equal(preview.scope.modelCapabilityVersion,route.MODEL_CAPABILITY);
- assert.equal(preview.scope.outputRootPrefix,route.OUTPUT_ROOT+'/');
- for(const role of ['component','tests','storage','storageTests'])read(root,preview.programBindings[role]);
- return {policy,previewBinding};
-}
-
-function routeAuthority(root,capabilityVersion){return capabilityVersion===JOINT_CAPABILITY?verifyJointAuthority(root,{read,json,bind}):verifyFinalRgbAuthority(root);}
-function finalRgbProvenance(root,policy){
- if(policy.candidate===JOINT_CAPABILITY)return jointProvenance(policy);
- const frozen=json(root,FROZEN_PLAN);assert.equal(Object.keys(frozen.programBindings).length,179);
- return {schemaVersion:'ai-painter-execution-provenance-refs-v1',frozenProgramPlan:{...FROZEN_PLAN},
-  priorCpuAcceptance:{...policy.priorCpuEvidence.acceptance},role:'immutable_historical_source_references_not_execution_permission'};
-}
-
-function prepareFinalRgbCpuRequest({root,runId,packageId,preparationRequestBinding,capabilityVersion=FINAL_RGB_CAPABILITY}){
- for(const id of [runId,packageId])assert.match(id,/^[a-z0-9][a-z0-9-]{7,127}$/u);assert.notEqual(runId,packageId);
- const route=executionRoute(capabilityVersion),{policy,previewBinding}=routeAuthority(root,capabilityVersion),candidate=json(root,CANDIDATE);
- const configuration=deriveConfiguration(candidate,{capabilityVersion:route.CAPABILITY,trainingPreviewPolicy:previewBinding});
- const outputRoot=route.OUTPUT_ROOT+'/'+runId,programBindings=finalProgramBindings(root,{capabilityVersion:route.CAPABILITY});
- const runtime=runtimeIdentity(root),directory=inside(root,outputRoot);
- if(fs.existsSync(directory)){
-  assert.ok(preparationRequestBinding);assert.deepEqual(fs.readdirSync(directory).sort(),['local-prepare']);
-  validatePreparationNamespace(preparationRequestBinding,json(root,preparationRequestBinding),{outputRoot,runId,packageId,programBindings,runtimeIdentity:runtime});
- }else assert.equal(preparationRequestBinding,null);
- return write(root,outputRoot+'/cpu-request.json',{schema:'object-support-structure-quality-cpu-request-v1',runId,packageId,
-  outputRoot:outputRoot+'/cpu-entry',configuration,programBindings,modelIdentityOutput:outputRoot+'/model-identity.json',
-  modelCapabilityVersion:route.MODEL_CAPABILITY,datasetManifest:candidate.frozenBindings.datasetManifest,
-  trainSplit:candidate.frozenBindings.trainSplit,validationSplit:candidate.frozenBindings.validationSplit,
-  formalSpecification:route.SPECIFICATION,sourceCandidate:CANDIDATE,runtimeIdentity:runtime,
-  historicalProvenance:finalRgbProvenance(root,policy)});
-}
-
-function validateFinalRgbPlan(root,plan){
- const route=executionRoute(plan.capabilityVersion),{policy,previewBinding}=routeAuthority(root,plan.capabilityVersion);
- assert.equal(plan.capabilityVersion,route.CAPABILITY);
- assert.deepEqual(plan.executionPolicy,route.EXECUTION_POLICY);
- assert.deepEqual(plan.executionPolicy,plan.configuration.executionPolicy);
- assert.deepEqual(plan.trainingPreviewPolicy,plan.configuration.trainingPreviewPolicy);
- assert.deepEqual(plan.configuration,deriveConfiguration(json(root,CANDIDATE),{capabilityVersion:route.CAPABILITY,trainingPreviewPolicy:previewBinding}));
- assert.deepEqual(plan.trainingPreviewPolicy,previewBinding);assert.deepEqual(plan.historicalProvenance,finalRgbProvenance(root,policy));
- const model=validateModelIdentity(json(root,plan.modelBinding));
- validate({plan,planBinding:{path:plan.outputRoot+'/quality-plan.json',sha256:sha(JSON.stringify(plan))},
-  packageBinding:{path:'.runtime/ai-painter/autonomous-closed-loop-packages/'+plan.packageId+'/package.json',sha256:sha('shape-only')},
-  modelBinding:plan.modelBinding,modelIdentity:model});
- verifyProgramBindingAliases(plan.programBindings,{capabilityVersion:route.CAPABILITY});
- const required=requiredProgramRoles(root,route.CAPABILITY);
- for(const [role,p]of Object.entries(required))assert.equal(plan.programBindings[role]?.path,p,'registered role omitted: '+role);
- assert.deepEqual(plan.programBindings.executionPolicy,route.EXECUTION_POLICY);
- let bytes=0;for(const b of Object.values(plan.programBindings)){const raw=read(root,b);assert.ok(raw.length<=1048576);bytes+=raw.length;assert.ok(bytes<=16777216);}
- assert.deepEqual(plan.programBindings,finalProgramBindings(root,{capabilityVersion:route.CAPABILITY}),'actual current execution closure differs');
- assert.equal(Object.hasOwn(plan,'resourceSuccessor'),false);return plan;
-}
-
-function finalRgbInternalCandidate(root,planBinding,plan){
- const route=executionRoute(plan.capabilityVersion),{policy}=routeAuthority(root,plan.capabilityVersion);
- const evidence=[planBinding,route.SPECIFICATION,route.EXECUTION_POLICY,CANDIDATE,
-  LOSS,GRADIENT,INTEGRATION_POLICY,plan.trainingPreviewPolicy,plan.modelBinding,plan.datasetManifest,plan.trainSplit,
-  plan.validationSplit,plan.finalCpuAcceptance,plan.dataClosure,
-  ...(plan.capabilityVersion===JOINT_CAPABILITY?jointHistoryBindings(policy):[FROZEN_PLAN,...policy.modelBoundary.frozenCpuSources,
-   ...['acceptance','terminal','policy','originalNormativeBytes'].map(k=>policy.priorCpuEvidence[k]),
-   {path:policy.supersededExecutionRevision.path,sha256:policy.supersededExecutionRevision.sha256},policy.supersededExecutionRevision.formalSpecificationSnapshot])];
- return {schemaVersion:'ai-painter-autonomous-closed-loop-candidate-v1',packageIdentity:plan.packageId,
-  capabilityVersion:plan.capabilityVersion,ownerAuthorizationRequired:false,maxInfrastructureRecoveryAttempts:0,outputRoot:plan.outputRoot,
-  programFiles:Object.fromEntries(Object.entries(plan.programBindings).map(([role,b])=>[role,b.path])),
-  inputEvidencePaths:[...new Set(evidence.map(b=>b.path))],
-  phaseAdapters:Object.fromEntries(PHASES.map(exportName=>[exportName,{path:ADAPTER,exportName}]))};
-}

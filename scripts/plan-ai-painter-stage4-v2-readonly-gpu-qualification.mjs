@@ -35,6 +35,7 @@ import {
   ensureStage4V2MachineTicketIssuer,
   initializeStage4V2QualificationReplayLedger,
   projectLogicalPath,
+  readJsonFromBinding,
   readJsonObject,
   registerStage4V2QualificationTicket,
   resolveProjectPath,
@@ -805,9 +806,7 @@ async function recoverPlannerRegistryPublication({
       "materialization recovery writer transaction identity is invalid");
     const pendingPath = `.runtime/ai-painter/current-execution-registry/transactions/${claim.transactionId}/transaction.pending.json`;
     const pending = readJsonObject(resolveProjectPath(root, pendingPath));
-    const staged = readJsonObject(resolveProjectPath(root, pending.currentStaged.path));
-    assert.equal(sha256File(resolveProjectPath(root, pending.currentStaged.path)), pending.currentStaged.sha256,
-      "materialization recovery staged current SHA-256 mismatch");
+    const { value: staged } = readJsonFromBinding(root, pending.currentStaged, "materialization recovery staged current");
     assert.equal(staged.capabilityVersion, STAGE4_V2_CAPABILITY,
       "materialization recovery staged capability mismatch");
     assert.equal(staged.packageId, identity.packageId,
@@ -1239,20 +1238,12 @@ function recoverCommittedQualificationMaterialization({ root, current }) {
     "committed qualification materialization package mismatch");
   assert.equal(terminal.runId, current.registry.runId,
     "committed qualification materialization run mismatch");
-  const payloadBinding = bindDeclared(root, terminal.packagePayload,
+  const { value: payload } = readJsonFromBinding(root, terminal.packagePayload,
     "committed qualification package payload");
-  const payload = readJsonObject(resolveProjectPath(root, payloadBinding.path, {
-    mustExist: true,
-    kind: "file",
-  }));
   assert.equal(payload.packageId, terminal.packageId);
   assert.equal(payload.runId, terminal.runId);
-  const ticketBinding = bindDeclared(root, terminal.preReleaseQualificationTicket,
+  const { binding: ticketBinding, value: ticket } = readJsonFromBinding(root, terminal.preReleaseQualificationTicket,
     "committed qualification ticket");
-  const ticket = readJsonObject(resolveProjectPath(root, ticketBinding.path, {
-    mustExist: true,
-    kind: "file",
-  }));
   validateStage4V2PreReleaseQualificationTicket({
     projectRoot: root,
     ticket,
@@ -1480,12 +1471,9 @@ export function collectAndVerifyParentEvidence(projectRoot, current) {
     current.registry.taskCapsule.path,
     current.registry.taskCapsule.sha256,
   );
-  const cpuTerminal = bindProjectFile(
-    projectRoot,
-    current.registry.terminalEvidence.path,
-    current.registry.terminalEvidence.sha256,
+  const { binding: cpuTerminal, value: terminal } = readJsonFromBinding(
+    projectRoot, current.registry.terminalEvidence, "CPU terminal",
   );
-  const terminal = readJsonObject(resolveProjectPath(projectRoot, cpuTerminal.path, { mustExist: true, kind: "file" }));
   assert.equal(terminal.schemaVersion, CPU_TERMINAL_SCHEMA, "V2 CPU terminal schema mismatch");
   assert.equal(terminal.executionState, "completed", "V2 CPU terminal is not complete");
   assert.equal(terminal.status, "stage4_v2_cpu_contract_acceptance_passed_inactive", "V2 CPU terminal did not pass");
@@ -1497,8 +1485,7 @@ export function collectAndVerifyParentEvidence(projectRoot, current) {
   const cpuAcceptanceReport = bindDeclared(projectRoot, terminal.cpuAcceptanceReport, "CPU acceptance report");
   const sourceAdjudicationTerminal = bindDeclared(projectRoot, terminal.sourceAdjudication?.terminal, "source adjudication terminal");
   const sourceAdjudicationClassification = bindDeclared(projectRoot, terminal.sourceAdjudication?.classification, "source adjudication classification");
-  const parentContract = bindDeclared(projectRoot, terminal.successorContract, "V2 parent contract");
-  const contract = readJsonObject(resolveProjectPath(projectRoot, parentContract.path, { mustExist: true, kind: "file" }));
+  const { binding: parentContract, value: contract } = readJsonFromBinding(projectRoot, terminal.successorContract, "V2 parent contract");
   assert.equal(contract.schemaVersion, PARENT_CONTRACT_SCHEMA, "V2 parent contract schema mismatch");
   assert.equal(contract.contractId, PARENT_CONTRACT_SCHEMA, "V2 parent contract identity mismatch");
   assert.equal(contract.architectureId, STAGE4_V2_ARCHITECTURE, "V2 parent architecture mismatch");
@@ -1507,13 +1494,12 @@ export function collectAndVerifyParentEvidence(projectRoot, current) {
   assert.equal(contract.activationGates?.trainingNow, false, "V2 parent contract already permits training");
 
   const conditionContract = bindDeclared(projectRoot, contract.conditionContract, "condition contract");
-  const datasetRelease = bindDeclared(projectRoot, contract.datasetBinding, "dataset release");
+  const { binding: datasetRelease, value: dataset } = readJsonFromBinding(projectRoot, contract.datasetBinding, "dataset release");
   const sourceManifest = bindDeclared(projectRoot, contract.datasetBinding?.sourceManifest, "dataset source manifest");
   const sourceIndex = bindDeclared(projectRoot, contract.datasetBinding?.sourceIndex, "dataset source index");
   const lossContract = bindDeclared(projectRoot, contract.lossContract, "loss contract");
   const reviewThresholdContract = bindDeclared(projectRoot, contract.reviewThresholdContract, "review threshold contract");
-  const foundationContract = bindDeclared(projectRoot, contract.foundationAssetBinding, "foundation Autoencoder contract");
-  const dataset = readJsonObject(resolveProjectPath(projectRoot, datasetRelease.path, { mustExist: true, kind: "file" }));
+  const { binding: foundationContract, value: foundation } = readJsonFromBinding(projectRoot, contract.foundationAssetBinding, "foundation Autoencoder contract");
   assert.equal(dataset.status, "verified_dataset_release", "dataset release is not verified");
   assert.equal(dataset.releaseScope?.releasedSampleCount, 64, "dataset release sample count mismatch");
   const firstTrain = selectUniqueSample(dataset, FIRST_TRAIN_SAMPLE, "train");
@@ -1528,7 +1514,6 @@ export function collectAndVerifyParentEvidence(projectRoot, current) {
     image: bindDeclared(projectRoot, fixedValidation.image, "fixed validation image"),
     conditionPack: bindDeclared(projectRoot, fixedValidation.conditionPack, "fixed validation condition pack"),
   };
-  const foundation = readJsonObject(resolveProjectPath(projectRoot, foundationContract.path, { mustExist: true, kind: "file" }));
   assert.equal(foundation.assetIdentity, contract.foundationAssetBinding.identity, "foundation asset identity mismatch");
   assert.equal(foundation.capabilityReleaseStatus, "not_released", "foundation contract must remain pre-release");
   assert.equal(foundation.lineageInterpretation?.denoiserWeightsMayBeLoaded, false, "foundation contract permits Denoiser weights");

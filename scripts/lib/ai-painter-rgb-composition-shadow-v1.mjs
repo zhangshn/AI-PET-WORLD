@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DIAGNOSTIC_PHASES as PHASES, diagnosticPhasePath as phaseFile,
+  createDiagnosticReplayPhase, createDiagnosticEvidenceReview,
   loadPassedDiagnosticPhase as loadPhase } from "./diagnostic-phase-ledger.mjs";
 export { loadPhase };
 import { readCurrentExecutionRegistry, prepareCurrentExecutionRegistryAdvance, finalizePreparedCurrentExecutionRegistryAdvance } from "../../src/server/ai-painter-current-execution-registry.mjs";
@@ -211,14 +212,8 @@ export const preflight = context => phase(context, async request => {
   return { status: "passed", artifact };
 });
 
-export const execute = context => phase(context, async request => {
-  const result = await processResult(context.projectRoot, python(context.projectRoot), [WORKER,
-    "--request", `${context.outputRoot}/diagnostic-request.json`, "--request-sha256",
-    bind(context.projectRoot,`${context.outputRoot}/diagnostic-request.json`).sha256],
-    Math.min(360000, remainingMilliseconds(context, request)));
-  const replay = JSON.parse(result.stdout);
-  const artifact = persist(context.projectRoot, phaseFile(context, "execute"), { replay });
-  return { status: "passed", artifact };
+export const execute = createDiagnosticReplayPhase({
+  phase, worker: WORKER, runProcess: processResult, inputFlag: "--request", timeoutMs: 360000, remainingMilliseconds,
 });
 
 
@@ -319,11 +314,7 @@ export const validate = context => phase(context, async request => {
   verifyBindings(context.projectRoot,[...replay.rows.map(r=>r.image),...replay.trainingControls.flatMap(r=>[r.sourceTensor,r.sourceImage])]);
   return {status:"passed",artifact:persist(context.projectRoot,phaseFile(context,"validate"),summary)};
 });
-export const review = context => phase(context, async () => {
-  return {status:"passed",artifact:persist(context.projectRoot,phaseFile(context,"review"),{
-    scope:"diagnostic_evidence_review_not_visual_judge",summary:loadPhase(context,"validate"),visualQualification:"not_assessed",
-    automaticRepairAllowed:false,originalImagesRetained:true})};
-});
+export const review = createDiagnosticEvidenceReview(phase, loadPhase);
 export function decideRgbComposition(summary,evidence){
   assert.equal(summary.rowsChecked,24);assert.equal(summary.pngBaselinesExact,26);
   assert.equal(summary.formalVisualQualification,false);assert.equal(summary.headBypassApplied,false);

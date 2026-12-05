@@ -1,5 +1,5 @@
 import { assert, assertGrid } from "./lib/live-world-grid-check.mjs";
-import { createHash } from "node:crypto";
+import { hashVisualInput } from "./lib/live-world-visual-input.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -7,24 +7,6 @@ const root = process.cwd();
 const sourceInputPath = path.join(root, "data/live-world/poc-inputs/poc-0-input.chunk.json");
 const chunkStatePath = path.join(root, "data/live-world/poc-inputs/poc-0-chunk-state.json");
 const visualInputPath = path.join(root, "data/live-world/poc-inputs/poc-0-visual-input.from-chunk-state.json");
-
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, entry]) => [key, canonicalize(entry)]),
-    );
-  }
-  return value;
-}
-
-function hashVisualInput(input) {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize({ ...input, inputPayloadHash: "" })))
-    .digest("hex");
-}
 
 const sourceInput = JSON.parse(await readFile(sourceInputPath, "utf8"));
 const chunkState = JSON.parse(await readFile(chunkStatePath, "utf8"));

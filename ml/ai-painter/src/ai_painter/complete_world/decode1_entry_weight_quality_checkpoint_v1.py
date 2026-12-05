@@ -326,13 +326,8 @@ def _references(model,critic):
         fresh=factory(condition_channel_order=model.condition_channel_order)
         fresh_critic=build_conditional_texture_discriminator()
     require(tools._graph(model)==tools._graph(fresh),"new generator complete graph differs")
-    def graph(network):
-        keys=("in_channels","out_channels","kernel_size","stride","padding","dilation","groups","padding_mode",
-              "num_groups","num_channels","eps","inplace","negative_slope")
-        return tuple((name,type(module),tuple((key,getattr(module,key)) for key in keys if hasattr(module,key)))
-            for name,module in network.named_modules(remove_duplicate=False))
     require(type(critic) is type(fresh_critic) and tools._graph(critic)==tools._graph(fresh_critic)
-        and graph(critic)==graph(fresh_critic),"critic exact graph/type differs")
+        and strict.discriminator_module_graph(critic) == strict.discriminator_module_graph(fresh_critic),"critic exact graph/type differs")
     return fresh.state_dict(),fresh_critic.state_dict()
 
 
@@ -342,19 +337,7 @@ def _state(state,reference,label):
     return strict._state(state,reference,label)
 
 
-def _restore_installation(network,snapshot):
-    _ensure_components()
-    for module,children,parameters,buffers,training in snapshot["modules"]:
-        module._modules,module._parameters,module._buffers,module.training=children,parameters,buffers,training
-    with torch.no_grad():
-        for value,original,_ in snapshot["data"]:
-            value.data=original
-        for value,needed,gradient,previous in snapshot["gradients"]:
-            value.requires_grad_(needed)
-            value.grad=gradient
-            if gradient is not None:
-                gradient.copy_(previous)
-    tools._require_original_storage(network,snapshot)
+_restore_installation = tools._restore_installation
 
 
 def validate_selection(configuration, run_id, epoch, selection, counts):

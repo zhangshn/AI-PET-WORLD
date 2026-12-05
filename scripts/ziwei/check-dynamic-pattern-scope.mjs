@@ -19,14 +19,13 @@ const overviewPath = path.join(
   "pattern-overview-panel.tsx"
 )
 const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-pattern-scope] ${message}`)
   process.exit(1)
 }
 
-for (const filePath of [clientPath, overviewPath, pageDocPath, executionDocPath]) {
+for (const filePath of [clientPath, overviewPath, pageDocPath]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
   }
@@ -35,7 +34,6 @@ for (const filePath of [clientPath, overviewPath, pageDocPath, executionDocPath]
 const clientText = readFileSync(clientPath, "utf8")
 const overviewText = readFileSync(overviewPath, "utf8")
 const pageDocText = readFileSync(pageDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 for (const marker of [
   "patternPalaces",
@@ -72,17 +70,12 @@ for (const marker of [
 }
 
 for (const marker of [
-  "格局展示动态流视角",
-  "当前流命宫",
-  "buildCurrentFlowPatternPalaces"
+  "格局面板只显示盘中命中的结果",
+  "原盘、大限、流年、流月、流日、流时的格局要分层标注"
 ]) {
   if (!pageDocText.includes(marker)) {
-    fail(`page doc is missing marker: ${marker}`)
+    fail(`PAGE_ACCEPTANCE.md is missing marker: ${marker}`)
   }
-}
-
-if (!executionDocText.includes("| 123 | P18 | 动态流格局视角切换")) {
-  fail("execution table is missing P18-123 row")
 }
 
 console.log("[check-dynamic-pattern-scope] ok")

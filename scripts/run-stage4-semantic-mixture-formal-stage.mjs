@@ -1,8 +1,8 @@
+import { readTrainingHardwareSnapshot } from "./lib/training-hardware-snapshot.mjs"
 import { acquireExclusiveFileLock } from "./lib/exclusive-file-lock.mjs"
 import crypto from "node:crypto"
 import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import sharp from "sharp"
 import { auditAiAssistedConditionAlignment } from "./lib/ai-assisted-condition-alignment.mjs"
@@ -197,7 +197,7 @@ function runLongProcess(command) {
     const capture = () => {
       const progress = read(path.join(outputDir, "progress.json"))
       const hardware = hardwareSnapshot()
-      const sample = { kind: "training_heartbeat", recordedAtUtc: new Date().toISOString(), epoch: progress?.liveProgress?.epoch ?? progress?.currentEpoch?.epoch ?? null, phase: progress?.liveProgress?.phase ?? progress?.status ?? "starting", gpuMemoryUsedMiB: hardware.gpu.memoryUsedMiB, gpuUtilizationPercent: hardware.gpu.utilizationPercent }
+      const sample = { kind: "training_heartbeat", recordedAtUtc: new Date().toISOString(), epoch: progress?.liveProgress?.epoch ?? progress?.currentEpoch?.epoch ?? null, phase: progress?.liveProgress?.phase ?? progress?.status ?? "starting", gpuMemoryUsedMiB: hardware.gpu.available ? hardware.gpu.memoryUsedMiB : null, gpuUtilizationPercent: hardware.gpu.available ? hardware.gpu.utilizationPercent : null }
       samples.push(sample)
       console.log(JSON.stringify({ kind: "stage4_formal_training_progress", runId: args.runId, stage, phase: sample.phase, epoch: sample.epoch, epochTarget: 40, gpu: hardware.gpu, recordedAtUtc: sample.recordedAtUtc }))
     }
@@ -212,7 +212,8 @@ function runLongProcess(command) {
         status: "formal_training_resource_telemetry_recorded",
         stage, runId: args.runId, sampleKind: "training_heartbeat",
         sampleCount: samples.length, samples,
-        peakGpuMemoryBytes: Math.max(...samples.map(sample => sample.gpuMemoryUsedMiB)) * 1024 * 1024,
+        peakGpuMemoryBytes: samples.length > 0 && samples.every(sample => Number.isFinite(sample.gpuMemoryUsedMiB))
+          ? Math.max(...samples.map(sample => sample.gpuMemoryUsedMiB)) * 1024 * 1024 : null,
         preflightMemoryUsedAsTrainingPeak: false,
         consoleTextUsedAsFormalEvidence: false,
         recordedAtUtc: new Date().toISOString(),
@@ -283,7 +284,9 @@ function project(value) { const absolute = resolve(value), runtime = resolve(".r
 function hash(value) { return crypto.createHash("sha256").update(fs.readFileSync(resolve(value))).digest("hex") }
 function fileHash(value, expected) { return Boolean(value && expected && fs.existsSync(resolve(value)) && hash(value) === expected) }
 function pythonEnv() { return { ...process.env, PYTHONUTF8: "1", PYTHONPATH: path.join(ROOT, "ml/ai-painter/src") } }
-function hardwareSnapshot() { const r = spawnSync("nvidia-smi", ["--query-gpu=name,driver_version,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"], { encoding: "utf8", windowsHide: true }); const v = r.status === 0 ? r.stdout.trim().split(",").map(x => x.trim()) : []; return { cpu: { model: os.cpus()[0]?.model, logicalProcessors: os.cpus().length }, memory: { totalBytes: os.totalmem(), freeBytes: os.freemem() }, gpu: { available: r.status === 0, name: v[0] ?? null, driverVersion: v[1] ?? null, memoryTotalMiB: Number(v[2] ?? 0), memoryUsedMiB: Number(v[3] ?? 0), utilizationPercent: Number(v[4] ?? 0), temperatureC: Number(v[5] ?? 0), pythonComputeProcessCount: 0, computeProcesses: [] } } }
+function hardwareSnapshot() {
+  return readTrainingHardwareSnapshot({ includeTimestamp: false })
+}
 function indexTree(root) { for (const entry of fs.readdirSync(root, { withFileTypes: true })) { const childPath = path.join(root, entry.name); if (entry.isDirectory()) indexTree(childPath); else { const info = fs.statSync(childPath); indexArtifact({ logicalPath: project(childPath), physicalUri: fs.realpathSync(childPath), storageLayer: "hot", runId: args.runId, byteSize: info.size, modifiedAtUtc: info.mtime.toISOString(), sha256: hash(childPath) }) } } }
 function event(kind, status, titleZh, detailZh, evidencePath) { appendAiPainterProgramEvent({ action: "stage4_semantic_mixture_formal_training", runId: args.runId, kind, status, title: titleZh, titleZh, detail: detailZh, detailZh, script: "scripts/run-stage4-semantic-mixture-formal-stage.mjs", currentStep: `stage4_stage_${stage}`, evidencePath, fixedTotalProgress: { completedStages: 3, totalStages: 5, percent: 60 }, finalGameMapSuccess: false, canEnterWorld: false }) }
 function fail(message) { console.error(message); process.exit(1) }

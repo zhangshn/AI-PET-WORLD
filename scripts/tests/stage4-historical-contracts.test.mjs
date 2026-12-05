@@ -70,7 +70,24 @@ test('historical semantic carrier preserves the original CPU checker and all act
   const contract = read('data/ai-painter/system-governance/stage4-authoritative-visual-semantic-carrier-model-family-contract-v1.json');
   assert.equal(contract.status, 'cpu_supported_inactive');
   assert.ok(Object.values(contract.activationGates).every(value => value === false));
-  const config = buildAuthoritativeSemanticCarrierInactiveConfig(read('ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json'));
+  const governance = 'data/ai-painter/system-governance/';
+  const tensor = read(governance + 'ai-painter-complete-map-condition-contract-v1.json').tensorContract;
+  const parent = read(governance + 'stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json');
+  const config = buildAuthoritativeSemanticCarrierInactiveConfig({
+    conditionChannels: tensor.channelCount,
+    conditionChannelOrder: tensor.channelOrder,
+    conditionChannelTypes: tensor.typePartitions,
+    conditionResizeContract: tensor.resize.contractId,
+    autoencoderArchitecture: parent.autoencoderBoundary.architecture,
+    baseChannels: parent.derivedDimensions.autoencoderBaseChannels,
+    latentChannels: contract.derivedDimensions.latentChannels,
+    latentDownsampleFactor: contract.derivedDimensions.latentDownsampleFactor,
+    denoiserBaseChannels: contract.derivedDimensions.denoiserBaseChannels,
+    predictionTarget: 'velocity_v1',
+  });
+  // Exact CPU input previously produced by the retired configuration.
+  assert.equal(crypto.createHash('sha256').update(JSON.stringify(config)).digest('hex'),
+    '291a9b603dca48ded2c1cdf681418a8a7d7ad9a09baf13245f0eb1f52ce10e89');
   assert.equal(validateAuthoritativeSemanticCarrierInactiveConfig(config), true);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'stage4-historical-contract-'));
   try {

@@ -82,12 +82,12 @@ function revision(file,r,sha){
 /** Accept only the actual grant and Store record read by the player view; return a player-safe projection, never a weather command. */
 async function project(record,fileSha256){
   try{
-    const [{createEvolutionInputReader},{readCommittedHeadBundle},{scheduledAuthority,projectScheduledHead}]=await dependencies()
+    const [{createEvolutionInputReader},{readCommittedHeadBundle},{scheduledPlayerAuthority,projectScheduledHead}]=await dependencies()
     const file=cappedReader(createEvolutionInputReader),live=file(store)
     assert.equal(live.sha256,fileSha256);assert.deepEqual(JSON.parse(live.bytes),record,'wrong or stale player Store snapshot')
     assert(record.tick>=4&&record.stateVersion===record.tick+1&&record.eventCursor===record.tick+1)
     const key=revision(file,record,fileSha256),now=Date.now()
-    const a=scheduledAuthority(process.cwd(),file),chain=chainForSnapshot(file,readCommittedHeadBundle,a.cfg,now)
+    const a=scheduledPlayerAuthority(process.cwd(),file,live.sha256),chain=chainForSnapshot(file,readCommittedHeadBundle,a.cfg,now)
     const {scheduled,head}=projectScheduledHead({root:process.cwd(),store,live,file,readBundle:readCommittedHeadBundle,...chain,a})
     assert.equal(head.live.sha256,fileSha256);assert.equal(head.receipt.tick,record.tick)
     const last=cappedReader(createEvolutionInputReader)

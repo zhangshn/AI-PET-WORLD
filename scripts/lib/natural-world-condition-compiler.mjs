@@ -1,3 +1,4 @@
+import { formatShanghaiDisplayTime as formatShanghai } from "./world-timestamps.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -643,18 +644,6 @@ function projectPath(filePath) {
   return path.relative(ROOT, path.resolve(filePath)).replace(/\\/g, "/")
 }
 
-function formatShanghai(isoTimestamp) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(isoTimestamp))
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)

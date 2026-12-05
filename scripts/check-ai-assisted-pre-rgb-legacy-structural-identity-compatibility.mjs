@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+import fs from "node:fs"
 import {
   auditPreRgbConditionGuideNovelty,
 } from "./lib/ai-assisted-pre-rgb-condition-guide-novelty.mjs"
@@ -7,10 +9,18 @@ const RUN_ROOT =
   ".runtime/ai-painter/earth-geospatial-v7-mvp-slot-condition-runs/" +
   "earth-geospatial-v7-slot-condition-v7-capacity-slot-146-2026-07-29T09-46-51-928Z/" +
   "complete-map-condition-task"
+const candidateRecordId = "ai-cold-start-v7-v7-capacity-slot-146-forested-low-mountain-v1"
+const guidePath = `${RUN_ROOT}/compiled-conditions/condition-guide.png`
+const index = JSON.parse(fs.readFileSync("data/world-samples/original-image-library/natural-home-v1/index.json", "utf8"))
+const records = index.records.filter(record => record.recordId === candidateRecordId)
+assert.equal(records.length, 1, "expected one registered slot-146 v1 reference")
+assert.equal(records[0].conditionBinding.guidePath, guidePath)
+assert(Number.isFinite(Date.parse(records[0].createdAtUtc)), "missing historical comparison time")
+
 const audit = await auditPreRgbConditionGuideNovelty({
   sourceRecordId: SLOT_ID,
-  guidePath:
-    `${RUN_ROOT}/compiled-conditions/condition-guide.png`,
+  guidePath,
+  candidateRecordId,
   blueprintPath: `${RUN_ROOT}/world-fact-blueprint.json`,
 })
 

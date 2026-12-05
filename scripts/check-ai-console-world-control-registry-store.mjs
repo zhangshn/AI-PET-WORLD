@@ -62,7 +62,6 @@ let actualWorldCount = null
 let actualStateCount = null
 let actualCommandCount = null
 let actualRegistryRevision = null
-if (worldModule && !existsSync(storePath)) worldModule.initializeAiConsoleWorldControlRegistryStore()
 if (!existsSync(storePath)) failures.push("world_control_registry_not_initialized")
 else {
   const database = new DatabaseSync(storePath, { open: true, readOnly: true })

@@ -16,8 +16,10 @@ import torch
 
 ROOT = Path(__file__).absolute().parents[3]
 sys.path.insert(0, str(ROOT / "ml/ai-painter/scripts"))
+from terrain_detail_policy_fixture import read_original_terrain_policy
 import painter_stage4_v24_dry_single_world_checkpoint_worker as shared
 from ai_painter.complete_world import ecology_terrain_detail_weight_checkpoint_v1 as codec
+from ai_painter.complete_world import stage4_v24_candidate_contract as candidate_contract
 from ai_painter.complete_world import object_ecology_terrain_detail_weight_precision_v1 as training
 from ai_painter.complete_world.native_rgb_conditional_texture_cpu import build_conditional_texture_discriminator
 
@@ -26,8 +28,10 @@ ORDER = tuple("terrain_grass terrain_water terrain_path_ground terrain_shoreline
 
 class ByteReader:
     def __init__(self):
+        snapshot = ROOT / "data/ai-painter/system-governance/document-baselines/ai-painter-spec-1.69-792bf647.txt"
         self.files = {path: (ROOT / path).read_bytes() for path in
-            (codec.CANDIDATE_PATH, codec.SPEC_PATH, codec.EXECUTION_POLICY["path"])}
+            (codec.CANDIDATE_PATH, codec.EXECUTION_POLICY["path"])}
+        self.files[codec.SPEC_PATH] = snapshot.read_bytes()
         self.observed = {}
         self.unchanged_calls = 0
 
@@ -74,7 +78,7 @@ def serialize(payload):
 class ConfigurationTests(unittest.TestCase):
     def test_current_authority_bytes_and_original_candidate_validator(self):
         reader = ByteReader()
-        with patch.object(shared, "validate_candidate_contract", wraps=shared.validate_candidate_contract) as validator:
+        with patch.object(candidate_contract, "validate_candidate_contract", wraps=candidate_contract.validate_candidate_contract) as validator:
             value = codec.derive_configuration(reader, reader.binding(codec.CANDIDATE_PATH), reader.binding(codec.SPEC_PATH))
         validator.assert_called_once()
         self.assertEqual(reader.unchanged_calls, 1)
@@ -102,7 +106,7 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "quality formal bytes"):
                 codec.derive_configuration(reader, candidate, spec)
         actual_read = reader.read
-        old_policy = (ROOT / "data/ai-painter/system-governance/ai-painter-terrain-detail-weight-quality-execution-policy-v1.json").read_bytes()
+        old_policy = read_original_terrain_policy()
         with patch.object(reader, "read", side_effect=lambda binding: old_policy if binding == codec.EXECUTION_POLICY else actual_read(binding)):
             with self.assertRaisesRegex(ValueError, "current execution policy bytes"):
                 codec.derive_configuration(reader, candidate, spec)

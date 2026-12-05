@@ -13,7 +13,7 @@ import {
   projectRoot,
   projectRuntimeRoot,
 } from "./lib/ai-pet-world-storage.mjs"
-import { closeStorageCatalog, inferRunId, openStorageCatalog, upsertStorageMeta } from "./lib/ai-pet-world-storage-catalog.mjs"
+import { artifactType, closeStorageCatalog, inferRunId, openStorageCatalog, upsertStorageMeta } from "./lib/ai-pet-world-storage-catalog.mjs"
 
 const mode = process.argv.includes("--activate") ? "activate" : process.argv.includes("--verify-only") ? "verify" : "copy"
 const requestedMigrationId = argumentValue("--migration-id")
@@ -329,13 +329,4 @@ function argumentValue(name) {
 
 function sqlString(value) {
   return `'${String(value).replace(/'/g, "''")}'`
-}
-
-function artifactType(filePath) {
-  const extension = path.extname(filePath).toLowerCase()
-  if ([".png", ".jpg", ".jpeg", ".webp"].includes(extension)) return "image"
-  if ([".pt", ".pth", ".ckpt", ".safetensors"].includes(extension)) return "checkpoint"
-  if ([".json", ".jsonl"].includes(extension)) return "record"
-  if ([".log", ".txt"].includes(extension)) return "log"
-  return "file"
 }

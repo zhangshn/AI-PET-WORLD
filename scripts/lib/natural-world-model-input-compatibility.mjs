@@ -1,6 +1,6 @@
 import { BASELINE_IDENTITY, BASELINE_SELECTION, baselineDigest, baselineSha256 } from "./natural-world-baseline-proof.mjs"
 import { COMPAT_ROOT, COMPAT_SCHEMA, verifyNaturalWorldBaselineCompatibility } from "./natural-world-baseline-compatibility.mjs"
-import { naturalWorldFactsEnvelope } from "../build-earth-geospatial-complete-map-conditions.mjs"
+import { naturalWorldFactsEnvelope } from "./natural-world-geospatial-generator.mjs"
 
 // Only the selected first-world creation proof can use historical producer bytes.
 // World data, source rasters, task sidecars and the current Store are read live.

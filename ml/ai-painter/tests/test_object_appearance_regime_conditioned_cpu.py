@@ -3,6 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 import torch
+from cpu_test_state import prepare_cpu_test
 from ai_painter.complete_world.object_appearance_regime_input_cpu import SEASONS, encode_season, validate_regime
 from ai_painter.complete_world.object_appearance_regime_conditioned_cpu import (
     build_fresh_object_appearance_regime_conditioned_cpu as build, seasonal_parameter, _REGIME)
@@ -29,13 +30,7 @@ def scene():
 
 class RegimeModelTests(unittest.TestCase):
     def setUp(self):
-        self.threads = torch.get_num_threads()
-        torch.set_num_threads(2)
-        self.rng = torch.random.get_rng_state().clone()
-
-    def tearDown(self):
-        torch.random.set_rng_state(self.rng)
-        torch.set_num_threads(self.threads)
+        self.rng = prepare_cpu_test(self)
 
     def test_encoding_and_rejections(self):
         for index, season in enumerate(SEASONS):

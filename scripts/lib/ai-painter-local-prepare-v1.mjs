@@ -12,7 +12,6 @@ import { CURRENT_ENTRYPOINT_REGISTRY_PATH, runAutonomousClosedLoop, loadPhaseAda
 import { materializeAutonomousClosedLoopPackage } from './ai-painter-autonomous-package-materializer-v1.mjs';
 import { runLocalControl as runV1 } from '../run-ai-painter-local-control-v1.mjs';
 import { write as writeBudgeted, withOutputBudget } from './ai-painter-mvp256-dry-detail-weight-capture-package-chain-v1.mjs';
-import {JOINT_CAPABILITY,JOINT_PROFILE,sourceFileCountMaximum} from './ai-painter-object-support-structure-quality-registration-v1.mjs';
 import {registeredTrainingInterfaces} from './ai-painter-decode1-entry-weight-quality-registration-v1.mjs';
 
 export const LOCAL_CONTROL_PROTOCOL = 'ai-painter-local-control-v2';
@@ -31,12 +30,6 @@ export const LOCAL_TERRAIN_DETAIL_PREPARE_REGISTRATION=Object.freeze({...LOCAL_C
 export const LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION=Object.freeze({...LOCAL_CONTROL_REGISTRATION,
  entryId:'ai-painter-local-control-v2-object-support-structure-quality-v1',
  capabilityVersion:'stage4_mvp256_dry_object_support_structure_quality24_v1',candidateSelection:'object-support-structure-quality-v1'});
-export const LOCAL_FINAL_RGB_PREPARE_REGISTRATION=Object.freeze({...LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION,
- entryId:'ai-painter-local-control-v2-final-rgb-base-weight-quality-v1',
- capabilityVersion:'stage4_mvp256_dry_final_rgb_base_weight_quality24_v1',candidateSelection:'final-rgb-base-weight-quality-v1'});
-export const LOCAL_JOINT_PREPARE_REGISTRATION=Object.freeze({...LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION,
- entryId:'ai-painter-local-control-v2-joint-object-priority-quality-v1',
- capabilityVersion:'stage4_mvp256_dry_joint_object_priority_quality24_v1',candidateSelection:'joint-object-priority-quality-v1'});
 export const LOCAL_DECODE1_ENTRY_WEIGHT_PREPARE_REGISTRATION=Object.freeze({...LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION,
  entryId:'ai-painter-local-control-v2-decode1-entry-weight-quality-v1',
  capabilityVersion:'stage4_mvp256_dry_decode1_entry_weight_quality24_v1',candidateSelection:'decode1-entry-weight-quality-v1'});
@@ -55,8 +48,6 @@ const PREPARATION_ROUTES=Object.freeze([
  Object.freeze({registration:LOCAL_DECODE1_PREPARE_REGISTRATION,capability:LOCAL_DECODE1_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/ecology-decode1-weight-quality-executions',prefix:'decode1-quality-v2-',packagePrefix:'decode1-quality-v2-package-',chain:'./ai-painter-ecology-decode1-quality-package-chain-v1.mjs',native:'./ai-painter-ecology-decode1-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-ecology-decode1-quality-v1.mjs'}),
  Object.freeze({registration:LOCAL_TERRAIN_DETAIL_PREPARE_REGISTRATION,capability:LOCAL_TERRAIN_DETAIL_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/ecology-terrain-detail-weight-quality-executions',prefix:'terrain-detail-quality-v2-',packagePrefix:'terrain-detail-quality-v2-package-',chain:'./ai-painter-ecology-terrain-detail-quality-package-chain-v1.mjs',native:'./ai-painter-ecology-terrain-detail-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-ecology-terrain-detail-quality-v1.mjs'}),
  Object.freeze({registration:LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION,capability:LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/object-support-structure-quality-executions',prefix:'object-support-quality-v1-',packagePrefix:'object-support-quality-v1-package-',chain:'./ai-painter-object-support-structure-quality-package-chain-v1.mjs',native:'./ai-painter-object-support-structure-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-object-support-structure-quality-v1.mjs'}),
- Object.freeze({registration:LOCAL_FINAL_RGB_PREPARE_REGISTRATION,capability:LOCAL_FINAL_RGB_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/final-rgb-base-weight-quality-executions',prefix:'final-rgb-base-quality-v1-',packagePrefix:'final-rgb-base-quality-v1-package-',chain:'./ai-painter-object-support-structure-quality-package-chain-v1.mjs',native:'./ai-painter-object-support-structure-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-object-support-structure-quality-v1.mjs'}),
- Object.freeze({registration:LOCAL_JOINT_PREPARE_REGISTRATION,capability:LOCAL_JOINT_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/joint-object-priority-quality-executions',prefix:'joint-object-quality-v1-',packagePrefix:'joint-object-quality-v1-package-',chain:'./ai-painter-object-support-structure-quality-package-chain-v1.mjs',native:'./ai-painter-object-support-structure-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-object-support-structure-quality-v1.mjs'}),
  Object.freeze({registration:LOCAL_DECODE1_ENTRY_WEIGHT_PREPARE_REGISTRATION,capability:LOCAL_DECODE1_ENTRY_WEIGHT_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/decode1-entry-weight-quality-executions',prefix:'decode1-entry-quality-v1-',packagePrefix:'decode1-entry-quality-v1-package-',chain:'./ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs',native:'./ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-decode1-entry-weight-quality-v1.mjs'}),
  Object.freeze({registration:LOCAL_DECODE1_ENTRY_COMPLETION_PREPARE_REGISTRATION,capability:LOCAL_DECODE1_ENTRY_COMPLETION_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/decode1-entry-weight-quality-completion-executions',prefix:'decode1-entry-completion-v1-',packagePrefix:'decode1-entry-completion-v1-package-',chain:'./ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs',native:'./ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-decode1-entry-weight-quality-v1.mjs'}),
  Object.freeze({registration:LOCAL_DECODE1_ENTRY_COMPLETION_V2_PREPARE_REGISTRATION,capability:LOCAL_DECODE1_ENTRY_COMPLETION_V2_PREPARE_REGISTRATION.capabilityVersion,outputRoot:'.runtime/ai-painter/decode1-entry-weight-quality-completion-v2-executions',prefix:'decode1-entry-completion-v2-',packagePrefix:'decode1-entry-completion-v2-package-',chain:'./ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs',native:'./ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs',adapter:'scripts/run-ai-painter-decode1-entry-weight-quality-v1.mjs'})]);
@@ -112,17 +103,7 @@ function registered(root,route=PREPARATION_ROUTES[0]) {
 export function verifyPreparationSources(root, bindings,candidateSelection=LOCAL_CONTROL_REGISTRATION.candidateSelection) {
   const route=localPreparationRoute(candidateSelection);
   need(plain(bindings) && Object.keys(bindings).length>0,'local_prepare_source_count_limit');
-  let maximum=STOP_REQUEST_LIMITS.sourceFiles;
-  if(route.capability===JOINT_CAPABILITY){
-    const registered=JOINT_PROFILE.EXECUTION_POLICY;
-    need(Object.values(bindings).some(binding=>plain(binding)&&binding.path===registered.path&&binding.sha256===registered.sha256),'local_prepare_joint_policy_binding');
-    const raw=readOwnedStopProjectFile(root,registered.path,STOP_REQUEST_LIMITS.sourceFileBytes);
-    need(hash(raw)===registered.sha256,'local_prepare_joint_policy_sha');
-    const policy=JSON.parse(raw.toString('utf8'));
-    need(policy.candidate===route.capability&&policy.phaseResources?.programFileCountMaximum===260&&policy.sourceClosure?.maximumEntries===260,'local_prepare_joint_policy_limit');
-    maximum=sourceFileCountMaximum(route.capability);
-  }
-  need(Object.keys(bindings).length<=maximum,'local_prepare_source_count_limit');
+  need(Object.keys(bindings).length<=STOP_REQUEST_LIMITS.sourceFiles,'local_prepare_source_count_limit');
   const files=new Set();let total=0;
   for(const binding of Object.values(bindings)) {
     need(plain(binding) && Object.keys(binding).sort().join(',')==='path,sha256','local_prepare_source_binding_invalid');
@@ -447,12 +428,12 @@ export async function runLocalPreparationRequest({root,relativePath,sha256}) {
 }
 
 // Injection is limited to a fresh OS-temp fixture, never a project Run or CLI.
-export async function runFinalRgbPreparationForIsolatedTests({root,relativePath,sha256,chain,native,loop,materialize,readRegistry}){
+export async function runRegisteredPreparationForIsolatedTests({root,relativePath,sha256,chain,native,loop,materialize,readRegistry}){
   const resolved=fs.realpathSync.native(root),temporary=fs.realpathSync.native(os.tmpdir());
-  need(path.dirname(resolved)===temporary && /^final-rgb-prepare-isolated-[A-Za-z0-9]+$/u.test(path.basename(resolved)),
+  need(path.dirname(resolved)===temporary && /^local-prepare-isolated-[A-Za-z0-9]+$/u.test(path.basename(resolved)),
     'local_prepare_isolated_temp_root_required');
   need(!fs.lstatSync(root).isSymbolicLink(),'local_prepare_isolated_redirect');
-  need(['final-rgb-base-weight-quality-v1','decode1-entry-weight-quality-same-call-v1'].includes(localPreparationSelectionFromRequestPath(relativePath)),
+  need(localPreparationSelectionFromRequestPath(relativePath)==='decode1-entry-weight-quality-same-call-v1',
     'local_prepare_isolated_registered_candidate_only');
   need(hash(readOwnedStopProjectFile(root,relativePath))===sha256,'local_prepare_internal_request_changed');
   const value=readJson(root,relativePath),request=readRequest(root,value.requestId);

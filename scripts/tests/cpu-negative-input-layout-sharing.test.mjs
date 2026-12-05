@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { cpuNegativeInputLayout, createCpuNegativeLinkValidator } from '../lib/cpu-negative-input-inspector.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import { cpuNegativeInputLayout, createCpuNegativeLinkValidator, verifyStoredCpuFixtureCleanup } from '../lib/cpu-negative-input-inspector.mjs'
 import * as decode from '../lib/ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs'
 import * as ecologyDecode from '../lib/ai-painter-ecology-decode1-quality-owned-native-v1.mjs'
 import * as failure from '../lib/ai-painter-ecology-failure-capture-owned-native-v1.mjs'
@@ -74,4 +76,30 @@ test('provider and stat failures propagate without wrapping or retries', () => {
   assert.equal(count, 1)
   assert.throws(() => validate('link', { isSymbolicLink: () => { throw original } }, '.', '.'), error => error === original)
   assert.equal(count, 1)
+})
+
+test('a fixture link must be removed even when its target no longer exists', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stored-cpu-cleanup-'))
+  const plan = {outputRoot: 'run', programBindings: {}}
+  const layout = cpuNegativeInputLayout(plan.outputRoot)
+  const slot = path.join(root, layout.links[0].path)
+  fs.mkdirSync(path.dirname(slot), {recursive: true})
+  t.after(() => {
+    if (fs.lstatSync(slot, {throwIfNoEntry: false})) fs.unlinkSync(slot)
+    fs.rmdirSync(path.dirname(slot))
+    fs.rmdirSync(path.join(root, plan.outputRoot))
+    fs.rmdirSync(root)
+  })
+  fs.symlinkSync(path.join(root, 'absent'), slot, 'junction')
+  const receipt = {guard: {identity: 'fixture'}, cpuNegativeInputs: {
+    root: layout.root, fixtureLinksRemoved: true, reserveIsMeasurement: false, linkMetadataReserveBytes: 49152,
+    declaration: {path: layout.root + '/input-declaration.json'},
+    links: layout.links.map(link => ({...link, present: false, observedIdentity: '1:2'}))
+  }}
+  const requestBinding = {path: 'fixture/request.json'}
+  assert.throws(() => verifyStoredCpuFixtureCleanup({root, plan, receipt, requestBinding,
+    inside: path.join,
+    json: () => ({request: requestBinding, programBindings: plan.programBindings, callIdentity: 'fixture'}),
+    bind: () => assert.fail('observations can be read only after the link is gone')
+  }), /CPU fixture link remains/)
 })

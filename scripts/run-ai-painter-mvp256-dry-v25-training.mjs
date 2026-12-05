@@ -3,20 +3,18 @@ import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
+import { BOUNDED_SUPERVISOR_PROGRAMS, createSupervisorCommand } from "./lib/mvp256-bounded-supervisor.mjs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { advanceCurrentExecutionRegistry, readCurrentExecutionRegistry } from
   "../src/server/ai-painter-current-execution-registry.mjs"
 import { inspectCandidate } from "./check-ai-painter-mvp256-dry-v25-candidate.mjs"
-import { bind, boundJson, inside, processIdentity, readBound, writeExclusive } from
-  "./run-ai-painter-mvp256-dry-v24-training.mjs"
+import { bind, boundJson, inside, readBound, writeExclusive } from "./lib/ai-painter-mvp256-dry-v24-execution-evidence.mjs"
+import { processIdentity } from "./lib/windows-process-identity.mjs"
 import { BUDGET, CAPABILITY, PLAN, validateActivationChain,
   validateBasePackage } from "./lib/ai-painter-mvp256-dry-v25-package-chain-v1.mjs"
-import { replaceHeartbeatFile, heartbeatPublicationRule } from "./lib/training-heartbeat-publication.mjs"
+import { writeOwnedHeartbeat, heartbeatFailureEvidence, heartbeatPublicationRule } from "./lib/training-heartbeat-publication.mjs"
 
-const execFileAsync = promisify(execFile)
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const POLICY_PATH = "data/ai-painter/system-governance/stage4-mvp256-dry-v25-head-dropout-execution-policy-v2.json"
 const PROPOSAL_PATH = "data/ai-painter/system-governance/stage4-mvp256-dry-v25-head-dropout-cpu-candidate-v1.json"
@@ -26,7 +24,9 @@ const GPU_QUALIFIER = "ml/ai-painter/scripts/qualify_stage4_mvp256_dry_v25_gpu.p
 const OUTPUT_PARENT = ".runtime/ai-painter/stage4-mvp256-dry-v25-executions"
 const RECOVERY_CLAIM_PATH = `${OUTPUT_PARENT}/single-heartbeat-recovery-v2-attempt-claim.json`
 const PREDECESSOR_ROOT = `${OUTPUT_PARENT}/mvp256-dry-v25-4c1335bd1cedfeeff95f8b1bf3614d4adf41d59960db077a`
-const PROGRAMS = {
+export const PROGRAMS = Object.freeze({
+  ...BOUNDED_SUPERVISOR_PROGRAMS,
+  processIdentity: "scripts/lib/windows-process-identity.mjs",
   supervisor: "scripts/run-ai-painter-mvp256-dry-v25-training.mjs",
   supervisorTests: "scripts/tests/test-ai-painter-mvp256-dry-v25-training.mjs",
   worker: WORKER,
@@ -50,7 +50,7 @@ const PROGRAMS = {
   cpuAcceptance: "scripts/run-ai-painter-mvp256-dry-v25-cpu-acceptance.mjs",
   heartbeatPublisher: "scripts/run-ai-painter-learning-capacity-experiment.mjs",
   heartbeatPublisherTests: "scripts/tests/test-ai-painter-experiment-heartbeat.mjs",
-}
+})
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex")
 const now = () => new Date().toISOString()
 
@@ -216,12 +216,7 @@ const productionRegistry = {
   read: root => readCurrentExecutionRegistry(root),
   advance: options => advanceCurrentExecutionRegistry(options),
 }
-const productionCommand = async ({ file, args, root, timeout, signal }) =>
-  execFileAsync(file, args, { cwd: root, windowsHide: true, timeout, signal,
-    maxBuffer: 16 * 1024 * 1024, encoding: "utf8",
-    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1",
-      PYTHONDONTWRITEBYTECODE: "1", OMP_NUM_THREADS: "2", MKL_NUM_THREADS: "2",
-      PYTHONPATH: path.join(root, "ml/ai-painter/src") } })
+const productionCommand = createSupervisorCommand(16 * 1024 * 1024, { includeScriptsDirectory: false })
 
 export async function preflight({ projectRoot = ROOT, registry = productionRegistry,
   command = productionCommand } = {}) {
@@ -305,33 +300,10 @@ async function advance(registry, root, { runId, packageId, outputRoot,
 }
 
 export function updateHeartbeat(root, outputRoot, identity, publicationOptions) {
-  const target = inside(root, `${outputRoot}/heartbeat.json`)
-  const heartbeat = JSON.parse(fs.readFileSync(target, "utf8"))
-  assert.equal(heartbeat.runId, identity.runId)
-  assert.equal(heartbeat.processId, identity.processId)
-  heartbeat.heartbeatAtUtc = now()
-  const temporary = `${target}.staged-${process.pid}-${crypto.randomBytes(6).toString("hex")}`
-  const descriptor = fs.openSync(temporary, "wx")
-  try { fs.writeFileSync(descriptor, `${JSON.stringify(heartbeat, null, 2)}\n`)
-    fs.fsyncSync(descriptor) }
-  finally { fs.closeSync(descriptor) }
-  return replaceHeartbeatFile(temporary, target, publicationOptions)
+  return writeOwnedHeartbeat(inside(root, `${outputRoot}/heartbeat.json`), identity, publicationOptions)
 }
 
-export function heartbeatFailureEvidence(reason) {
-  if (!reason) return null
-  return {
-    name: reason.name ?? null,
-    message: String(reason.message ?? reason),
-    stack: String(reason.stack ?? reason),
-    code: reason.code ?? null,
-    errno: reason.errno ?? null,
-    syscall: reason.syscall ?? null,
-    path: reason.path ?? null,
-    dest: reason.dest ?? null,
-    heartbeatPublication: reason.heartbeatPublication ?? null,
-  }
-}
+export { heartbeatFailureEvidence }
 
 export async function run({ projectRoot = ROOT, execute = false,
   registry = productionRegistry, command = productionCommand,

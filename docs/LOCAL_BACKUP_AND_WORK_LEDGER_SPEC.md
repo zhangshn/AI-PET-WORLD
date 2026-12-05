@@ -1,14 +1,14 @@
 # 本地项目数据总汇、备份与工作台账规格
 
-更新时间：2026-10-29 00:11:14 +08:00
+更新时间：2026-12-05 11:56:33 +08:00
 
 状态：active-local-backup-module-specification
 
-文档版本：`LOCAL-BACKUP-WORK-LEDGER-1.19`
+文档版本：`LOCAL-BACKUP-WORK-LEDGER-1.21`
 
-替代版本：`LOCAL-BACKUP-WORK-LEDGER-1.18`
+替代版本：`LOCAL-BACKUP-WORK-LEDGER-1.20`
 
-生效日期：`2026-10-26`
+生效日期：`2026-12-05`
 
 文档状态：`active_normative_target`
 
@@ -16,11 +16,7 @@
 
 治理依据：[执行治理](../AGENTS.md)、[主体职责与权威顺序](DOCUMENT_AUTHORITY_INDEX.md#gov-owner-001owner不进入本地ai正常运行状态机)（`GOV-OWNER-001`）。
 
-1.6原始字节保留于[1.6快照](../data/ai-painter/system-governance/document-baselines/local-backup-work-ledger-1.6-3154dead.txt)，仅供历史证据复核，不回写旧记录。
-
-1.7原始字节保留于[1.7快照](../data/ai-painter/system-governance/document-baselines/local-backup-work-ledger-1.7-ea50e2d1.txt)，仅供历史证据复核。
-
-1.8原始字节保留于[1.8快照](../data/ai-painter/system-governance/document-baselines/local-backup-work-ledger-1.8-04473131.txt)，旧事件与原训练证据不改写。
+1.6、1.7、1.8 的历史规格原件保存在仓外冷库。按存储目录登记的 `cold/runs/retired-backup-ledger-historical-docs-20261205/originals/` 加原逻辑路径读取；对应迁移清单记录每份原件的完整 SHA-256。旧事件及原训练证据保持原版本绑定。
 
 ## 1. 目标与范围
 
@@ -400,6 +396,6 @@ Git入口只作用于服务端核验的固定项目工作区、已配置远端�
 
 前述4MiB内部训练包特例支持独立replay-retention-fit-package-v1的mixed与balanced臂，两者必须分别精确绑定已登记不可变政策、同父权重、原48个唯一样本、200对总更新和自身outputRoot／执行身份。mixed限定149号100次与其余47图合计100次的交替轮转；balanced仅接受主体第9.22节登记的ai-painter-replay-retention-balanced-policy-v1.json、原48顺序四轮加前八份一次、149号5次及其他47图合计195次，且完整顺序与逐样本计数必须和来源split及政策一致。仅此明确Schema、精确政策和已验证内容寻址快照可使用已有4MiB额度；short臂、审核报告、其他文件或未知Schema不继承例外。不改变1MiB通用限额、8MiB累计及512文档界限、训练资源、资格门和页面JSON展示边界。
 
-1.9原始字节保存于[冻结快照](../data/ai-painter/system-governance/document-baselines/local-backup-work-ledger-1.9-6386fc17.txt)；旧事件、失败和未知历史时间保持。
+1.9原文保存在项目外冷归档，旧事件、失败和未知历史时间保持。
 
-1.10原始字节保留于[冻结快照](../data/ai-painter/system-governance/document-baselines/local-backup-work-ledger-1.10-b9b84eb7.txt)，本次兼容不改写旧训练、审核和工作事件。
+1.10原文保存在项目外冷归档，本次兼容保留旧训练、审核和工作事件。

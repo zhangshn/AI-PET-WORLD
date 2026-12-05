@@ -2,31 +2,12 @@ from __future__ import annotations
 
 from argparse import ArgumentParser
 import json
-import os
 from pathlib import Path
-import time
 
+from stage0_config_io import read_json, write_exclusive
 from ai_painter_direct_responsibility_residual_contract import (
     compile_direct_responsibility_residual_stage0_active_config,
 )
-
-
-def read_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_exclusive(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-    with temporary.open("x", encoding="utf-8", newline="\n") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    if path.exists():
-        temporary.unlink()
-        raise FileExistsError(f"output already exists: {path}")
-    os.replace(temporary, path)
 
 
 def main() -> int:

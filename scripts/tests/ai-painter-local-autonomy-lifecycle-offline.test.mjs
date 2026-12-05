@@ -11,7 +11,7 @@ import {materializeAutonomousClosedLoopPackage} from '../lib/ai-painter-autonomo
 import {launchAutonomousClosedLoopBackground} from '../lib/ai-painter-autonomous-background-launcher-v1.mjs';
 import {prepareExactlyOnceBackgroundSpawn} from '../lib/ai-painter-exactly-once-background-spawn-v1.mjs';
 import {runLocalControlV2} from '../run-ai-painter-local-control-v2.mjs';
-import { LOCAL_CONTROL_REGISTRATION, LOCAL_CONTROL_PROTOCOL, localPreparationRoute, runFinalRgbPreparationForIsolatedTests, preservePreparationFailure } from '../lib/ai-painter-local-prepare-v1.mjs'
+import { LOCAL_CONTROL_REGISTRATION, LOCAL_CONTROL_PROTOCOL, localPreparationRoute, runRegisteredPreparationForIsolatedTests, preservePreparationFailure } from '../lib/ai-painter-local-prepare-v1.mjs'
 import {initializeOwnedStopControlEvidence, submitOwnedStopIntent,
   createOwnedStopNativeControlForIsolatedTests} from '../lib/ai-painter-owned-stop-native-control-v1.mjs';
 import {issueLocalOperatorSession} from '../../src/server/ai-console-control/operator-session.ts';
@@ -53,7 +53,8 @@ export async function finalize(c){log(c,'finalize');return {status:'passed'};}
 `;
 const starter=`import fs from 'node:fs';import {launchAutonomousClosedLoopBackground} from './scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs';
 const binding=JSON.parse(fs.readFileSync('binding.json'));const receipt=await launchAutonomousClosedLoopBackground({...binding,root:process.cwd()});fs.writeFileSync('client-receipt.json',JSON.stringify({clientPid:process.pid,receipt}),{flag:'wx'});`;
-const sources=['scripts/run-ai-painter-autonomous-closed-loop-package.mjs','scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','scripts/lib/ai-painter-local-autonomy-governance-v3.mjs','scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs','scripts/lib/ai-painter-exactly-once-background-spawn-v1.mjs','data/ai-painter/system-governance/ai-painter-autonomous-closed-loop-contract-v1.json','data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json'];
+const sources=['scripts/lib/ai-painter-autonomous-package-validation-v1.mjs','scripts/lib/runtime-working-directory.mjs','scripts/lib/ai-pet-world-storage.mjs',
+  'scripts/run-ai-painter-autonomous-closed-loop-package.mjs','scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','scripts/lib/ai-painter-local-autonomy-governance-v3.mjs','scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs','scripts/lib/ai-painter-exactly-once-background-spawn-v1.mjs','data/ai-painter/system-governance/ai-painter-autonomous-closed-loop-contract-v1.json','data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json'];
 
 for(const failure of [false,true])test(`private client exits, concurrent v2 status stays read-only, ${failure?'first failure is terminal':'six phases complete'}, replay never launches`,{timeout:45000},async()=>{
   const base=fixture(failure?'f':'n');
@@ -145,7 +146,7 @@ test('stop acceptance, consumption and reason delivery cannot become cleanup or 
 
 test('v2 full preparation isolation refuses the authorized non-temp root without weakening its boundary',async()=>{
   const base=fixture('v2-isolation-boundary'),before=snapshot(base);
-  await assert.rejects(runFinalRgbPreparationForIsolatedTests({root:base}),/local_prepare_isolated_temp_root_required/);
+  await assert.rejects(runRegisteredPreparationForIsolatedTests({root:base}),/local_prepare_isolated_temp_root_required/);
   assert.deepEqual(snapshot(base),before);
 });
 
@@ -153,10 +154,10 @@ test('v2 full preparation isolation refuses the authorized non-temp root without
 // Only the CPU/native trust boundary is stubbed; preparation state/terminal IO,
 // source checks, package materialization and six-phase lifecycle are real.
 for(const failure of [false,true])test(`v2 isolated preparation survives client exit: ${failure?'CPU failure retains first error and never packages':'real materializer and lifecycle complete'}`,{timeout:30000},async()=>{
-  const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'final-rgb-prepare-isolated-')));
+  const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'local-prepare-isolated-')));
   const evidence=fixture(failure?'v2-cpu-failure':'v2-normal');
   put(evidence,'fixture-root.json',{root:temp,scope:'explicitly authorized private OS-temp fixture'});
-  const route=localPreparationRoute('final-rgb-base-weight-quality-v1'),id=route.prefix+crypto.randomUUID(),packageId=route.packagePrefix+crypto.randomUUID(),outputRoot=route.outputRoot+'/'+id;
+  const route=localPreparationRoute('decode1-entry-weight-quality-same-call-v1'),id=route.prefix+crypto.randomUUID(),packageId=route.packagePrefix+crypto.randomUUID(),outputRoot=route.outputRoot+'/'+id;
   const required=['scripts/run-ai-painter-local-control-v2.mjs','scripts/lib/ai-painter-local-prepare-v1.mjs','scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs','scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs','scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','scripts/lib/'+route.chain.slice(2),route.adapter,'src/server/ai-console-control/operator-session.ts'];
   const privateAdapter=phases.map(p=>`export async function ${p}(c){return {status:'passed',syntheticCpuOnly:true};}`).join('\n');
   const programs=Object.fromEntries(required.map((p,i)=>['source'+i,put(temp,p,p===route.adapter?privateAdapter:fs.readFileSync(path.join(project,p)))]));
@@ -170,7 +171,8 @@ for(const failure of [false,true])test(`v2 isolated preparation survives client 
   const urls=Object.fromEntries(['ai-painter-local-prepare-v1','ai-painter-autonomous-package-materializer-v1','ai-painter-autonomous-closed-loop-v1','ai-painter-autonomous-background-launcher-v1'].map(n=>[n,pathToFileURL(path.join(project,'scripts/lib',n+'.mjs')).href]));
   const driver=`import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import crypto from 'node:crypto';import {execFileSync} from 'node:child_process';
 process.chdir(${JSON.stringify(project)});
-const {runFinalRgbPreparationForIsolatedTests}=await import(${JSON.stringify(urls['ai-painter-local-prepare-v1'])});
+process.env.TEMP=process.env.TMP=process.env.TMPDIR=${JSON.stringify(os.tmpdir())};
+const {runRegisteredPreparationForIsolatedTests}=await import(${JSON.stringify(urls['ai-painter-local-prepare-v1'])});
 const {materializeAutonomousClosedLoopPackage}=await import(${JSON.stringify(urls['ai-painter-autonomous-package-materializer-v1'])});
 const {runAutonomousClosedLoop}=await import(${JSON.stringify(urls['ai-painter-autonomous-closed-loop-v1'])});
 process.env.CUDA_VISIBLE_DEVICES='';for(const k of ['OMP_NUM_THREADS','MKL_NUM_THREADS','OPENBLAS_NUM_THREADS'])process.env[k]='2';for(const k of Object.keys(process.env))if(/CODEX|OPENAI|ANTHROPIC/u.test(k))delete process.env[k];
@@ -179,7 +181,7 @@ const root=${JSON.stringify(temp)},request=${JSON.stringify(request)},rb=${JSON.
 const events=[],sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const put=(logical,value)=>{const p=path.join(root,logical);fs.mkdirSync(path.dirname(p),{recursive:true});const b=Buffer.from(JSON.stringify(value,null,2)+'\\n');fs.writeFileSync(p,b,{flag:'wx'});return {path:logical,sha256:sha(b)};};
 const held={ownedReceipt:{privateSyntheticCpuOnly:true}},original=Object.assign(Error('first_v2_private_cpu_failure'),{code:'private_v2_original',cleanupConfirmed:true});let packageCreated=false;
-try{const terminal=await runFinalRgbPreparationForIsolatedTests({root,relativePath:rb.path,sha256:rb.sha256,readRegistry:async()=>({ok:true,status:'verified',registry:{activeExecution:null}}),
+try{const terminal=await runRegisteredPreparationForIsolatedTests({root,relativePath:rb.path,sha256:rb.sha256,readRegistry:async()=>({ok:true,status:'verified',registry:{activeExecution:null}}),
 chain:{ROLES:{cpuHarness:'inert-cpu.py'},inside:(_r,p)=>path.join(root,p),bind:(_r,p)=>({path:p,sha256:sha(fs.readFileSync(path.join(root,p)))}),finalProgramBindings:()=>programs,runtimeIdentity:()=>request.runtimeIdentity,
 prepareCpuRequest:o=>{assert.deepEqual(o.preparationRequestBinding,rb);events.push('cpu_request');return put(request.outputRoot+'/cpu-request.json',{synthetic:true});},
 

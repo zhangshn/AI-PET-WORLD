@@ -20,10 +20,7 @@ from ai_painter.complete_world import training_preview_observer_v1 as memory
 
 POLICY_PATH = "data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v2.json"
 POLICY_SCHEMA = "ai-painter-training-preview-observation-policy-v2"
-POLICY_V3_PATH = "data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v3.json"
-FINAL_RGB_CAPABILITY = "stage4_mvp256_dry_final_rgb_base_weight_quality24_v1"
 FINAL_RGB_MODEL_CAPABILITY = "stage4_mvp256_dry_factorized_ecology_final_rgb_base_weight_precision_v1"
-FINAL_RGB_RUN_PREFIX = ".runtime/ai-painter/final-rgb-base-weight-quality-executions/"
 POLICY_V4_PATH = "data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v4.json"
 POLICY_V5_PATH = "data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v5.json"
 JOINT_CAPABILITY = "stage4_mvp256_dry_joint_object_priority_quality24_v1"
@@ -105,7 +102,6 @@ class TrainingPreviewStorage:
         self.mapping = files.RuntimeMap.current(Path(root))
         self.policy_binding, self.plan_binding, self.package_binding = map(_binding, (policy, plan, execution_package))
         routes = {POLICY_PATH: (POLICY_SCHEMA, RUN_PREFIX),
-                  POLICY_V3_PATH: ("ai-painter-training-preview-observation-policy-v3", FINAL_RGB_RUN_PREFIX),
                   POLICY_V4_PATH: ("ai-painter-training-preview-observation-policy-v4", JOINT_RUN_PREFIX),
                   POLICY_V5_PATH: ("ai-painter-training-preview-observation-policy-v5", JOINT_RUN_PREFIX)}
         _require(self.policy_binding["path"] in routes, "registered exact preview policy path required")
@@ -148,14 +144,7 @@ class TrainingPreviewStorage:
     def _validate_registration(self):
         policy, plan, package = self.policy, self.plan, self.package
         _require(policy.get("schemaVersion") == self.policy_schema, "preview policy schema")
-        if self.policy_binding["path"] == POLICY_V3_PATH:
-            _require(plan.get("capabilityVersion") == FINAL_RGB_CAPABILITY
-                     and plan.get("configuration", {}).get("modelCapabilityVersion") == FINAL_RGB_MODEL_CAPABILITY
-                     and policy.get("scope", {}).get("capabilityVersion") == FINAL_RGB_CAPABILITY
-                     and policy["scope"].get("modelCapabilityVersion") == FINAL_RGB_MODEL_CAPABILITY
-                     and policy["scope"].get("outputRootPrefix") == FINAL_RGB_RUN_PREFIX,
-                     "preview v3 exact final RGB identity/scope required")
-        elif self.policy_binding["path"] in (POLICY_V4_PATH, POLICY_V5_PATH):
+        if self.policy_binding["path"] in (POLICY_V4_PATH, POLICY_V5_PATH):
             _require(plan.get("capabilityVersion") == JOINT_CAPABILITY
                      and plan.get("configuration", {}).get("modelCapabilityVersion") == FINAL_RGB_MODEL_CAPABILITY
                      and policy.get("scope", {}).get("capabilityVersion") == JOINT_CAPABILITY

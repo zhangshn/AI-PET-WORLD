@@ -1,4 +1,8 @@
-import {environment,emptyRegistry,gpuObservation,processIdentity,publishDiagnosticRegistry} from "./lib/owned-diagnostic-host.mjs";
+import {resolveProjectPythonModule} from "./lib/project-python-module-resolution.mjs";
+import {
+  createDiagnosticAbortCheck, diagnosticByteBinding as byteBinding, isDiagnosticSha256, resolveGradientDiagnosticPolicy,
+  bindDiagnosticPolicy, environment, emptyRegistry, gpuObservation, processIdentity, publishDiagnosticRegistry,
+} from "./lib/owned-diagnostic-host.mjs";
 import {createDiagnosticEvidenceOutput} from "./lib/owned-diagnostic-output.mjs";
 import {createDiagnosticAccounting,directoryBytes} from "./lib/owned-diagnostic-accounting.mjs";
 // One authenticated zero-update diagnostic; no training, repair or retry.
@@ -15,10 +19,9 @@ import {readCurrentExecutionRegistry} from "../src/server/ai-painter-current-exe
 const SELF=fileURLToPath(import.meta.url);
 const ROOT=path.resolve(path.dirname(SELF),"..");
 export let POLICY=Object.freeze({path:"data/ai-painter/system-governance/ai-painter-parameter88-causal-gpu-policy-v1.json",sha256:null});
-export function bindPolicy(binding){
-  assert.equal(binding?.path,POLICY.path); assert(/^[a-f0-9]{64}$/.test(binding.sha256),"explicit policy SHA required");
-  if(POLICY.sha256!==null)assert.equal(binding.sha256,POLICY.sha256,"policy binding cannot change");
-  POLICY=Object.freeze({path:binding.path,sha256:binding.sha256}); return POLICY;
+export function bindPolicy(binding) {
+  POLICY = bindDiagnosticPolicy(POLICY, binding);
+  return POLICY;
 }
 const digest=b=>crypto.createHash("sha256").update(b).digest("hex");
 const CAPABILITY="parameter88_causal_zero_update_v1";
@@ -36,6 +39,8 @@ const OWN=[
   "ml/ai-painter/tests/test_parameter88_causal_observation_v1.py",
   "ml/ai-painter/src/ai_painter/complete_world/parameter60_causal_restore_v1.py",
   "scripts/tests/ai-painter-parameter88-causal-gpu.test.mjs",
+  "scripts/lib/project-python-module-resolution.mjs",
+  "scripts/lib/owned-diagnostic-host.mjs",
 ];
 const RESERVE=65536;
 export function validateGpuPolicy(p){
@@ -43,7 +48,7 @@ export function validateGpuPolicy(p){
   assert.equal(p.status,"registered_one_shot_zero_update_diagnostic_not_training");
   assert.equal(p.formalSpecification.path,"docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md");
   assert(/^AI-PAINTER-SPEC-1[.][0-9]+$/.test(p.formalSpecification.version));
-  assert(/^[a-f0-9]{64}$/.test(p.formalSpecification.sha256));
+  assert(isDiagnosticSha256(p.formalSpecification.sha256));
   assert.equal(p.scope.failureSampleId,"ai-cold-start-v7-v7-capacity-slot-169-forested-low-mountain-v2");
   assert.equal(p.scope.sampleSplit,"train"); assert.equal(p.scope.sampleCount,1);
   assert.deepEqual(p.scope.resolution,[256,192]);
@@ -75,10 +80,7 @@ export function validateGpuPolicy(p){
   return true;
 }
 export function requireDeadline(deadline,now=Date.now()){assert(now<deadline,"diagnostic total wall budget exhausted");}
-export function byteBinding(binding){
-  assert(binding&&typeof binding.path==="string"&&/^[a-f0-9]{64}$/.test(binding.sha256),"byte binding required");
-  return {path:binding.path,sha256:binding.sha256};
-}
+export {byteBinding};
 
 export function createOwnedAccounting(root,absolute,policy){
   return createDiagnosticAccounting({directoryBytes})(root,absolute,policy);
@@ -123,15 +125,6 @@ json.dump(result,sys.stdout,separators=(',',':'))`;
   const dynamic=new Set(["ml/ai-painter/src/ai_painter/complete_world/parameter88_causal_restore_v1.py",
     "ml/ai-painter/scripts/diagnose_parameter88_causal_gpu_v1.py",
     "ml/ai-painter/src/ai_painter/complete_world/parameter60_causal_restore_v1.py"]);
-  function resolve(importer,specifier){
-    const dots=specifier.match(/^[.]+/)?.[0].length??0,parts=specifier.replace(/^[.]+/,"").split(".");
-    let bases;
-    if(dots){let base=path.posix.dirname(importer);for(let n=1;n<dots;n++)base=path.posix.dirname(base);bases=[path.posix.join(base,...parts)];}
-    else bases=[path.posix.join("ml/ai-painter/scripts",...parts),path.posix.join("ml/ai-painter/src",...parts)];
-    for(const base of bases)for(const candidate of [base+".py",base+"/__init__.py"])
-      if(fs.existsSync(path.join(root,candidate)))return candidate;
-    return null;
-  }
   while(pending.length){
     requireDeadline(deadline);const logical=pending.shift();if(seen.has(logical))continue;seen.add(logical);
     assert(seen.size<=256,"Python import closure count limit");
@@ -152,7 +145,7 @@ json.dump(result,sys.stdout,separators=(',',':'))`;
         // still be present in this closure or the Python worker fails closed.
         assert(dynamic.has(logical)||expected,"unregistered new dynamic Python import: "+logical);continue;
       }
-      assert.equal(imported.kind,"python_static");const target=resolve(logical,imported.specifier);if(!target)continue;pending.push(target);
+      assert.equal(imported.kind,"python_static");const target=resolveProjectPythonModule(root,logical,imported.specifier).file;if(!target)continue;pending.push(target);
       let folder=path.posix.dirname(target);
       while(folder.startsWith("ml/ai-painter/src/")){
         const init=folder+"/__init__.py";if(fs.existsSync(path.join(root,init)))pending.push(init);folder=path.posix.dirname(folder);
@@ -161,27 +154,10 @@ json.dump(result,sys.stdout,separators=(',',':'))`;
   }
   requireDeadline(deadline);return [...result.values()];
 }
-export function resolvePolicy(root,deadline=Date.now()+120000){
-  assert(/^[a-f0-9]{64}$/.test(POLICY.sha256??""),"policy must be explicitly bound");
-  const reader=createReader(root),policy=reader.bound(POLICY);validateGpuPolicy(policy);
-  reader.bytes(policy.formalSpecification.path,policy.formalSpecification.sha256);
-  reader.bytes(policy.designBinding.path,policy.designBinding.sha256);
-  const evidence=policy.sourceEvidence.map(b=>reader.bound(b));
-  const manifest=evidence[policy.sourceEvidence.findIndex(b=>b.path.endsWith("/gradient-failure/manifest.json"))];
-  assert.equal(manifest.context.sampleId,policy.scope.failureSampleId);
-  assert.equal(manifest.context.split,"train");
-  const lineage=new Map();
-  for(const b of collectPythonClosure(root,reader,manifest.context.programBindings,policy.sourceAlgorithmBindings,deadline))lineage.set(b.path,b);
-  for(const item of policy.sourceAlgorithmBindings)reader.bytes(item.binding.path,item.binding.sha256);
-  for(const logical of OWN){const bytes=reader.bytes(logical);assert(bytes.length<=1048576,"program individual byte limit");lineage.set(logical,{path:logical,sha256:digest(bytes)});}
-  assert(lineage.size<=256,"program count limit");
-  assert([...lineage.values()].reduce((n,b)=>n+reader.bytes(b.path,b.sha256).length,0)<=16777216,"program total byte limit");
-  reader.bytes(policy.sourceTensorArchive.path,policy.sourceTensorArchive.sha256);
-  for(const b of Object.values(policy.sourceSampleBindings))reader.bytes(b.path,b.sha256);
-  const python=path.join(root,"ml/ai-painter/.venv/Scripts/python.exe");
-  const interpreter={path:python,sha256:digest(fs.readFileSync(python))};
-  reader.verifyStable();
-  return {reader,policy,lineage:[...lineage.values()],python,interpreter};
+export function resolvePolicy(root, deadline = Date.now() + 120000) {
+  return resolveGradientDiagnosticPolicy(root, deadline, {
+    binding: POLICY, createReader, validateGpuPolicy, collectPythonClosure, ownSources: OWN, digest,
+  });
 }
 export function makeOutput(root,prefix,policy){
   const runId=prefix+"-"+crypto.randomUUID(),logical=policy.outputRoot+"/"+runId,absolute=path.join(root,logical);
@@ -305,7 +281,6 @@ export async function runGpuDiagnostic(root=ROOT,policyBinding=POLICY){
   const common={projectRoot:root,capabilityVersion:CAPABILITY,packageId,taskId:runId,taskKind:"zero_update_causal_diagnostic",
     taskGoal:"Observe the exact failed G phase without updates; stop with two independent diagnostic conclusions.",
     priority:1,runId,lifecycleStage:"numerical_diagnosis",taskCapsulePath:capsule.path,nextMachineAction:null,deadlineUnixMs:deadline};
-  let lastGpuCheck=0;
   try{
     const identity=processIdentity(),activeBase={schemaVersion:"ai-painter-current-active-execution-lock-v1",
       capabilityVersion:CAPABILITY,packageId,runId,processId:process.pid,processStartIdentity:identity};
@@ -323,15 +298,9 @@ export async function runGpuDiagnostic(root=ROOT,policyBinding=POLICY){
     result=await runParameter60OwnedWorker(python,["-B",path.join(root,policy.workerPath),"--request",requestBinding.path,"--request-sha256",requestBinding.sha256],
       {cwd:root,env:environment(root,false),timeout:deadline-Date.now()-policy.resources.finalizationReserveMs,maxBuffer:policy.resources.maxStreamBytes,
         onSpawn:accounting.observe,
-        abortReason:()=>{
-          if(heartbeatError)return "diagnostic heartbeat persistence failure";
-          if(Date.now()>=deadline-policy.resources.finalizationReserveMs)return "diagnostic execution and cleanup budget exhausted";
-          accounting.requireBudget();
-          if(Date.now()-lastGpuCheck>=policy.resources.temperaturePollMs){
-            lastGpuCheck=Date.now();const now=gpuObservation();
-            if(now.uuid!==gpu.uuid||now.temperatureC>=policy.resources.maximumTemperatureC)return "GPU identity or temperature guard";
-          }return null;
-        }});
+        abortReason: createDiagnosticAbortCheck({
+          heartbeatFailed: () => heartbeatError, deadline, policy, accounting, gpu, observeGpu: gpuObservation,
+        })});
     liveReceipt=result.ownedReceipt;
     const value=JSON.parse(result.stdout);assert.equal(value.runId,runId);validateWorkerTerminal(value,false);proofPassed(liveReceipt);
     if(value.status==="diagnostic_failed_closed")throw Object.assign(new Error(value.error?.message??"diagnostic worker failed closed"),{ownedReceipt:liveReceipt,stdout:result.stdout,stderr:result.stderr});

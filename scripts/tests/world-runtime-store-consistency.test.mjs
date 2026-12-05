@@ -7,6 +7,7 @@ import path from "node:path"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
+import {isRelocatedCommittedWorldPath} from "../lib/natural-world-store-relocation.mjs"
 import ts from "typescript"
 
 // Load the actual adapters with a private cwd and guarded filesystem calls.
@@ -91,6 +92,7 @@ function fixture(t, kind) {
       if (id === "../../../scripts/lib/runtime-working-directory.mjs") return {
         runtimeWorkingDirectory: () => privateRoot, resolveRuntimePath: path.resolve,
       }
+      if (id === "../../../scripts/lib/natural-world-store-relocation.mjs") return {isRelocatedCommittedWorldPath}
       if (id === "node:fs/promises") return guarded
       if (id === "node:fs") return { existsSync: (target) => { assertPrivate(target); return fs.existsSync(target) } }
       if (id === "./runtime-path-security") return {

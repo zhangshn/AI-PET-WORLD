@@ -4,13 +4,14 @@ from argparse import ArgumentParser
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
 import time
 
 import torch
+
+from painter_json_publication import write_ticket_consumption as write_exclusive, write_atomic
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[2]
@@ -88,27 +89,6 @@ def state_sha256(module):
         digest.update(name.encode("utf-8"))
         digest.update(tensor_sha256(value).encode("ascii"))
     return digest.hexdigest()
-
-
-def write_atomic(value: Path, payload):
-    value.parent.mkdir(parents=True, exist_ok=True)
-    temporary = value.with_name(f".{value.name}.{os.getpid()}.tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, value)
-
-
-def write_exclusive(value: Path, payload):
-    value.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(value, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-    try:
-        os.write(descriptor, (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def validate_ticket(ticket, ticket_path, consumption, output):

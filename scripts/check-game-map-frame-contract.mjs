@@ -59,14 +59,10 @@ const materialProcessingSources = readdirSync(materialSlotDirectory)
 
 const localDetailTraining = read("ml/ai-painter/scripts/train_natural_home_local_detail_models.py")
 const objectAlphaConfig = read("ml/ai-painter/configs/training_natural_home_local_details_v42_object_alpha.json")
-const materialSlotRepairDataset = read("ml/ai-painter/scripts/prepare_game_map_material_slot_repair_dataset.py")
-const materialSlotRepairConfig = read("ml/ai-painter/configs/training_natural_home_local_details_v44_material_slot_repair.json")
-const materialSlotRepairAssembler = read("scripts/assemble-game-map-material-slot-v44-model-root.mjs")
 const materialQualityJudge = read("scripts/judge-current-game-map-material-quality.mjs")
 const materialPackWriter = read("scripts/build-current-game-map-approved-material-pack.mjs")
 const compositeRuntimeWriter = read("scripts/write-current-game-map-composite-runtime-frame.mjs")
 const dictionaryContract = read("scripts/lib/world-visual-dictionary-contract.mjs")
-const runtimePipelineRunner = read("scripts/run-current-game-map-material-slot-v46-runtime-pipeline.mjs")
 const gameWorldFrameGate = read("ml/ai-painter/scripts/judge_natural_home_game_world_frame.py")
 const gameWorldFrameGateCheck = read("scripts/check-natural-home-game-world-frame-gate.mjs")
 
@@ -238,19 +234,6 @@ check(
     dictionaryContract.includes("ACTIVE_SINGLE_MAP_DOCUMENTS") &&
     dictionaryContract.includes("REQUIRED_TASK_PACKAGE_FIELDS") &&
     dictionaryContract.includes("REQUIRED_DIRECTOR_OUTPUT_FIELDS")
-)
-check(
-  "Runtime training archive loads dictionary contract",
-  runtimePipelineRunner.includes("loadWorldVisualDictionaryContract") &&
-    runtimePipelineRunner.includes("dictionaryContract") &&
-    runtimePipelineRunner.includes("tryLoadWorldVisualDictionaryContract")
-)
-check(
-  "Runtime training archive plans contaminated grass material repair",
-  runtimePipelineRunner.includes("strict-grass-material-contamination") &&
-    runtimePipelineRunner.includes("grass_material_water_contamination_suspected") &&
-    runtimePipelineRunner.includes("grass_material_path_fragment_suspected") &&
-    runtimePipelineRunner.includes("grass_material_blue_object_fragment_suspected")
 )
 check(
   "Complete game-world gate writes dictionary contract",
@@ -645,33 +628,6 @@ check(
     materialQualityJudge.includes('report?.status === "material_slot_inference_completed"') &&
     materialQualityJudge.includes('report.tags.includes("game_map_material_slot_inference")') &&
     materialQualityJudge.includes('report.tags.includes("completed")')
-)
-check(
-  "P7-11 Material slot repair dataset uses same-source target and masks, not program drawing",
-  materialSlotRepairDataset.includes("game-map-material-slot-repair-dataset-v1") &&
-    materialSlotRepairDataset.includes("same_source_target_png_and_masks_v1_only") &&
-    materialSlotRepairDataset.includes("notProgramDrawing") &&
-    materialSlotRepairDataset.includes("notWorldRuntimeFrame") &&
-    materialSlotRepairDataset.includes("grass_forest") === false &&
-    materialSlotRepairDataset.includes("ImageDraw") === false &&
-    materialSlotRepairConfig.includes("training-natural-home-local-details-v44-material-slot-repair") &&
-    materialSlotRepairConfig.includes('"notProgramDrawing": true') &&
-    packageJson.includes('"prepare:game-map-material-slot-v44-repair"') &&
-    packageJson.includes('"train:game-map-material-slot-v44-grass"') &&
-    packageJson.includes('"train:game-map-material-slot-v44-road"') &&
-    packageJson.includes('"train:game-map-material-slot-v44-rock-object"')
-)
-check(
-  "P7-11 Material slot V44 uses combined checkpoint root for local inference",
-  materialSlotRepairAssembler.includes("game-map-material-slot-combined-model-root-v1") &&
-    materialSlotRepairAssembler.includes("rock_object") &&
-    materialSlotRepairAssembler.includes("copy_existing_local_checkpoints_and_overlay_repaired_categories") &&
-    materialSlotRepairAssembler.includes("notProgramDrawing") &&
-    packageJson.includes('"assemble:game-map-material-slot-v44-model-root"') &&
-    packageJson.includes('"run:game-map-material-slot-inference:v44-local"') &&
-    packageJson.includes("natural-home-local-detail-v44-material-slot-repair-combined") &&
-    packageJson.includes("--reference-dataset-root .runtime") &&
-    packageJson.includes("game-map-material-slot-v44-repair-dataset")
 )
 check(
   "P7-8 Material quality judge measures real image bytes",

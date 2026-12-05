@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {spawnSync} from 'node:child_process'
+import {spawn,spawnSync} from 'node:child_process'
 import {pathToFileURL} from 'node:url'
 import {boundaryPolicyBinding,boundaryTraining} from '../lib/ai-painter-replay-retention-fit-v1.mjs'
-import {REPLAY_REVIEW_POLICY,REPLAY_REVIEW_POLICY_SHA,REPLAY_REVIEW_DYNAMIC_HELPER,HISTORICAL_SOURCE_BASELINE,TARGET,validateReviewPolicy,validateReviewSource,selectCurrentSource,metricChanges,numericSummary,absoluteDelta,classifyReplayRetention,describeReplayRetention,MAX_REVIEW_JSON_BYTES,encodeReviewJson,expandInferenceManifest,reviewRowShard} from '../lib/ai-painter-replay-retention-review-v1.mjs'
+import {REPLAY_REVIEW_POLICY,REPLAY_REVIEW_POLICY_SHA,REPLAY_REVIEW_DYNAMIC_HELPER,HISTORICAL_SOURCE_BASELINE,TARGET,validateReviewPolicy,validateReviewSource,selectCurrentSource,metricChanges,numericSummary,absoluteDelta,classifyReplayRetention,describeReplayRetention,MAX_REVIEW_JSON_BYTES,encodeReviewJson,expandInferenceManifest,reviewRowShard,throwReplayReviewFailure,observeReplayReviewWorker,saveReviewWorkerStreams} from '../lib/ai-painter-replay-retention-review-v1.mjs'
 
 const clone=v=>JSON.parse(JSON.stringify(v))
 const policyBytes=fs.readFileSync(REPLAY_REVIEW_POLICY),policy=JSON.parse(policyBytes)
@@ -250,4 +250,118 @@ test('actual preflight policy conflict writes bounded failure without registry o
  assert.equal(failure.registered,false);assert.equal(failure.visualOutcome,'unknown');assert.equal(failure.status,'replay_retention_review_preflight_failed');assert.match(failure.error,/frozen review policy changed/)
  assert.equal(fs.existsSync(path.join(root,'.runtime/ai-painter/current-execution-registry')),false)
  assert.equal(fs.existsSync(path.join(root,path.dirname(binding.path),'worker-lease.json')),false)
+})
+
+test('review failure preserves the execution evidence when the registry also fails', async () => {
+  const executionError = new Error('review failed')
+  const registryError = new Error('registry revision changed')
+  const evidence = { path: 'review/failure.json', sha256: 'a'.repeat(64) }
+  const rejectCommit = async (...args) => {
+    assert.deepEqual(args, [evidence, 'failed_closed', 'replay_retention_review_execution_failed'])
+    throw registryError
+  }
+  await assert.rejects(throwReplayReviewFailure(executionError, evidence, rejectCommit), error => {
+    assert(error instanceof AggregateError)
+    assert.deepEqual(error.errors, [executionError, registryError])
+    assert.equal(error.cause, executionError)
+    assert.equal(error.reviewFailureEvidence, evidence)
+    return true
+  })
+  for (const commit of [null, async () => {}]) {
+    await assert.rejects(throwReplayReviewFailure(executionError, evidence, commit), error => {
+      assert.equal(error, executionError)
+      assert.equal(error.reviewFailureEvidence, evidence)
+      return true
+    })
+  }
+})
+
+test('review worker decodes split UTF8 at the exact combined output budget', async () => {
+  const child = spawn(process.execPath, ['-e', "process.stdout.write(Buffer.from([0xe5]));setTimeout(()=>{process.stdout.write(Buffer.from([0x9c,0xb0]));process.stderr.write('!')},50)"], { windowsHide: true })
+  let lease, closed = false
+  const streams = await observeReplayReviewWorker(child, { maximumBytes: 4, recordLease: pid => { lease = pid }, requestStop: assert.fail, onClose: () => { closed = true } })
+  assert.equal(lease, child.pid)
+  assert.equal(closed, true)
+  assert.deepEqual(streams, { exitCode: 0, stdout: '地', stderr: '!' })
+})
+
+test('review worker counts both streams after overflow and requests shutdown once', async () => {
+  const child = spawn(process.execPath, ['-e', "process.stdout.write('abcd');process.stderr.write('efgh');setTimeout(()=>process.stderr.write('ij'),20)"], { windowsHide: true })
+  const stops = []
+  const streams = await observeReplayReviewWorker(child, { maximumBytes: 3, recordLease: () => {}, requestStop: error => stops.push(error.message), onClose: () => {} })
+  assert.deepEqual(stops, ['review stream limit'])
+  assert.deepEqual(streams, { exitCode: 0, stdoutBytes: 4, stderrBytes: 6, maximumBytes: 3, truncated: true })
+  assert.doesNotThrow(() => encodeReviewJson(streams))
+})
+
+test('review worker preserves the platform spawn error without creating a lease', async () => {
+  const child = spawn(path.resolve('missing-worker-' + randomUUID()), [], { windowsHide: true })
+  const closed = new Promise(resolve => child.once('close', resolve))
+  let closeObserved = false
+  await assert.rejects(observeReplayReviewWorker(child, { maximumBytes: 8, recordLease: assert.fail, requestStop: assert.fail, onClose: () => { closeObserved = true } }), { code: 'ENOENT' })
+  await closed
+  assert.equal(closeObserved, true)
+})
+
+test('review worker keeps observing its process after lease publication fails', async () => {
+  const child = spawn(process.execPath, ['-e', "process.stdout.write('ok')"], { windowsHide: true })
+  const closed = new Promise(resolve => child.once('close', resolve))
+  const leaseError = new Error('private lease write failed')
+  let closeObserved = false
+  await assert.rejects(observeReplayReviewWorker(child, { maximumBytes: 8, recordLease: () => { throw leaseError }, requestStop: assert.fail, onClose: () => { closeObserved = true } }), error => error === leaseError)
+  await closed
+  assert.equal(closeObserved, true)
+})
+
+test('worker evidence preserves short and truncated stream records unchanged', () => {
+  for (const record of [
+    { exitCode: 0, stdout: '{}', stderr: '' },
+    { exitCode: null, stdoutBytes: 2, stderrBytes: 9, maximumBytes: 8, truncated: true },
+  ]) {
+    const put = (file, value) => {
+      assert.equal(file, 'private/worker-streams.json')
+      assert.deepEqual(value, record)
+      return 'saved'
+    }
+    assert.equal(saveReviewWorkerStreams(record, { outputRoot: 'private', put, budget: assert.fail }), 'saved')
+  }
+})
+
+test('worker evidence round-trips escaped and multi-part UTF8 output under the original file limit', () => {
+  for (const stderr of ['\n'.repeat(MAX_REVIEW_JSON_BYTES / 2), '地'.repeat(Math.ceil(MAX_REVIEW_JSON_BYTES / 3))]) {
+    const files = new Map()
+    let checks = 0
+    const put = (file, content) => {
+      const bytes = Buffer.isBuffer(content) ? content : encodeReviewJson(content)
+      assert(bytes.length <= MAX_REVIEW_JSON_BYTES)
+      assert(!files.has(file))
+      files.set(file, bytes)
+      return { path: file, sha256: createHash('sha256').update(bytes).digest('hex') }
+    }
+    const record = { exitCode: 0, stdout: '{}', stderr }
+    const ref = saveReviewWorkerStreams(record, { outputRoot: 'private', put, budget: () => { checks++ } })
+    const manifest = JSON.parse(files.get(ref.path))
+    assert.equal(manifest.schemaVersion, 'review-worker-stream-parts-v1')
+    assert.equal(checks, files.size)
+    for (const channel of ['stdout', 'stderr']) {
+      const data = Buffer.concat(manifest[channel].parts.map(part => {
+        const raw = files.get(part.path)
+        assert.equal(raw.length, part.bytes)
+        assert.equal(createHash('sha256').update(raw).digest('hex'), part.sha256)
+        return raw
+      }))
+      assert.equal(data.length, manifest[channel].bytes)
+      assert.equal(data.toString('utf8'), record[channel])
+    }
+  }
+})
+
+test('worker stream manifest is published only after all its parts pass the output budget', () => {
+  const written = []
+  const error = Error('output budget exceeded')
+  assert.throws(() => saveReviewWorkerStreams({ exitCode: 1, stdout: 'a'.repeat(MAX_REVIEW_JSON_BYTES + 1), stderr: '' }, {
+    outputRoot: 'private', put(file) { written.push(file); return { path: file } },
+    budget() { if (written.length) throw error },
+  }), caught => caught === error)
+  assert.deepEqual(written, ['private/worker-stdout-0.log'])
 })

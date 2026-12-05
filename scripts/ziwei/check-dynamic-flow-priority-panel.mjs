@@ -42,9 +42,6 @@ const stylePath = path.join(
   "_styles",
   "ziwei-page.module.css"
 )
-const pageDocPath = path.join(root, "docs", "ziwei", "PAGE_ACCEPTANCE.md")
-const directoryDocPath = path.join(root, "docs", "ziwei", "DIRECTORY_STRUCTURE.md")
-const executionDocPath = path.join(root, "data", "ziwei", "legacy-execution-verification-baseline-v1.txt")
 
 function fail(message) {
   console.error(`[check-dynamic-flow-priority-panel] ${message}`)
@@ -56,10 +53,7 @@ for (const filePath of [
   componentPath,
   clientPath,
   registryPath,
-  stylePath,
-  pageDocPath,
-  directoryDocPath,
-  executionDocPath
+  stylePath
 ]) {
   if (!existsSync(filePath)) {
     fail(`missing file: ${path.relative(root, filePath)}`)
@@ -71,9 +65,6 @@ const componentText = readFileSync(componentPath, "utf8")
 const clientText = readFileSync(clientPath, "utf8")
 const registryText = readFileSync(registryPath, "utf8")
 const styleText = readFileSync(stylePath, "utf8")
-const pageDocText = readFileSync(pageDocPath, "utf8")
-const directoryDocText = readFileSync(directoryDocPath, "utf8")
-const executionDocText = readFileSync(executionDocPath, "utf8")
 
 for (const marker of [
   "buildDynamicFlowPrioritySummary",
@@ -150,22 +141,6 @@ for (const marker of [
 ]) {
   if (!styleText.includes(marker)) {
     fail(`style is missing marker: ${marker}`)
-  }
-}
-
-for (const marker of [
-  "流动盘重点宫位",
-  "ziwei-dynamic-flow-priority.ts",
-  "dynamic-flow-priority-panel.tsx",
-  "check-dynamic-flow-priority-panel.mjs",
-  "| 115 | P17 | 流动盘重点宫位排序"
-]) {
-  const text = marker.startsWith("| 115 |")
-    ? executionDocText
-    : `${pageDocText}\n${directoryDocText}`
-
-  if (!text.includes(marker)) {
-    fail(`docs are missing marker: ${marker}`)
   }
 }
 

@@ -1,3 +1,5 @@
+import { verifyStage4EvidenceBinding } from "./lib/stage4-evidence-paths.mjs"
+import { parseReviewOptions } from "./lib/command-line-options.mjs"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -33,7 +35,7 @@ const PROFESSIONAL_AUDITOR = {
 }
 
 
-const args = parseArgs(process.argv.slice(2))
+const args = parseReviewOptions(process.argv.slice(2))
 const candidateManifestBinding = {
   path: required(args, "candidate-manifest").replaceAll("\\", "/"),
   sha256: required(args, "candidate-manifest-sha256"),
@@ -236,16 +238,6 @@ process.stdout.write(`${JSON.stringify({
 }, null, 2)}\n`)
 
 
-function parseArgs(values) {
-  const parsed = new Map()
-  for (let index = 0; index < values.length; index += 2) {
-    assert.ok(values[index]?.startsWith("--"), "invalid argument")
-    assert.ok(values[index + 1] && !values[index + 1].startsWith("--"), `missing value for ${values[index]}`)
-    parsed.set(values[index].slice(2), values[index + 1])
-  }
-  return parsed
-}
-
 function required(values, name) {
   const value = values.get(name)
   assert.ok(value, `--${name} is required`)
@@ -265,12 +257,7 @@ function readBoundJson(binding, role) {
 }
 
 function verifyBinding(binding, role) {
-  assert.ok(binding && typeof binding === "object", `${role} binding missing`)
-  assert.match(binding.sha256 ?? "", /^[a-f0-9]{64}$/u, `${role} SHA-256 invalid`)
-  const absolute = inside(binding.path)
-  assert.equal(fs.statSync(absolute).isFile(), true, `${role} is not a file`)
-  assert.equal(sha256File(absolute), binding.sha256, `${role} SHA-256 mismatch`)
-  return absolute
+  return verifyStage4EvidenceBinding(ROOT, binding, role)
 }
 
 function sha256File(value) {

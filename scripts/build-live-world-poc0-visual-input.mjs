@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hashVisualInput, visualEntityFromWorldEntity } from "./lib/live-world-visual-input.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -6,38 +6,6 @@ const root = process.cwd();
 const sourceInputPath = path.join(root, "data/live-world/poc-inputs/poc-0-input.chunk.json");
 const chunkStatePath = path.join(root, "data/live-world/poc-inputs/poc-0-chunk-state.json");
 const outputPath = path.join(root, "data/live-world/poc-inputs/poc-0-visual-input.from-chunk-state.json");
-
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, entry]) => [key, canonicalize(entry)]),
-    );
-  }
-  return value;
-}
-
-function hashVisualInput(input) {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize({ ...input, inputPayloadHash: "" })))
-    .digest("hex");
-}
-
-function visualEntityFromWorldEntity(entity) {
-  return {
-    entityId: entity.entityId,
-    entityType: entity.entityType,
-    stage: entity.lifecycle.stage,
-    tileX: entity.tileX,
-    tileY: entity.tileY,
-    widthTiles: entity.widthTiles,
-    heightTiles: entity.heightTiles,
-    blocksMovement: entity.collision.blocksMovement,
-    sourceRuleId: entity.sourceRuleId,
-  };
-}
 
 function buildVisualInput(chunkState, sourceInput) {
   const terrainMask = chunkState.tiles.map((row) => row.map((tile) => tile.terrainType));

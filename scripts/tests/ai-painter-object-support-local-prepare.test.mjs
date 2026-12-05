@@ -8,7 +8,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {LOCAL_CONTROL_REGISTRATION as DEFAULT_V2, LOCAL_OBJECT_SUPPORT_PREPARE_REGISTRATION as V2,
   localPreparationRoute, localPreparationSelectionFromRequestPath, parseLocalPrepareArguments,
   verifyPreparationSources, projectLocalPreparationStopTarget, runLocalPreparationRequest,
-  LOCAL_FINAL_RGB_PREPARE_REGISTRATION, LOCAL_DECODE1_ENTRY_WEIGHT_PREPARE_REGISTRATION, runFinalRgbPreparationForIsolatedTests}
+  LOCAL_DECODE1_ENTRY_WEIGHT_PREPARE_REGISTRATION, runRegisteredPreparationForIsolatedTests}
   from '../lib/ai-painter-local-prepare-v1.mjs';
 import {LOCAL_CONTROL_REGISTRATION as DEFAULT_V1, LOCAL_OBJECT_SUPPORT_CONTROL_REGISTRATION as V1,
   validateLocalStartPackage, runLocalControlForIsolatedTests} from '../run-ai-painter-local-control-v1.mjs';
@@ -198,18 +198,18 @@ test('v1 new capability submits only a private synthetic stop intent and never c
 // The existing isolated preparation hook exercises the shared object/final-RGB/
 // joint implementation. Its CPU and native trust boundary are explicit stubs;
 // the lifecycle, adapter loading, SHA checks and terminal file IO are real.
-async function cleanupPreparationFixture(t, nativePhase='training', candidateSelection=LOCAL_FINAL_RGB_PREPARE_REGISTRATION.candidateSelection) {
-  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'final-rgb-prepare-isolated-')));
+async function cleanupPreparationFixture(t, nativePhase='training', candidateSelection='decode1-entry-weight-quality-same-call-v1') {
+  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'local-prepare-isolated-')));
   t.after(()=>{
     assert.equal(path.dirname(base),fs.realpathSync.native(os.tmpdir()));
-    assert.match(path.basename(base),/^final-rgb-prepare-isolated-[A-Za-z0-9]+$/u);
+    assert.match(path.basename(base),/^local-prepare-isolated-[A-Za-z0-9]+$/u);
     fs.rmSync(base,{recursive:true,force:true});
   });
   const selected=localPreparationRoute(candidateSelection);
   const runId=selected.prefix+randomUUID(),packageId=selected.packagePrefix+randomUUID(),outputRoot=selected.outputRoot+'/'+runId;
   const adapterSource='export const fixture={};\n'+PHASES.map(phase=>
     `export async function ${phase}(){if(fixture.phase==='${phase}'){fixture.before?.();throw fixture.error;}return {status:'passed'};}\n`).join('');
-  const files=[LOCAL_FINAL_RGB_PREPARE_REGISTRATION.entryFile,LOCAL_FINAL_RGB_PREPARE_REGISTRATION.adapterFile,
+  const files=[selected.registration.entryFile,selected.registration.adapterFile,
     'scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs','scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs',
     'scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','scripts/lib/'+selected.chain.slice(2),selected.adapter,
     'src/server/ai-console-control/operator-session.ts'];
@@ -286,7 +286,7 @@ runNative:async()=>{events.push('cpu');if(nativePhase==='cpu'){retainFailure(cpu
 
 test('same-call route passes its exact preparation binding before native CPU startup',async t=>{
   const f=await cleanupPreparationFixture(t,'cpu','decode1-entry-weight-quality-same-call-v1');
-  await assert.rejects(runFinalRgbPreparationForIsolatedTests(f.stubs),error=>error===f.error);
+  await assert.rejects(runRegisteredPreparationForIsolatedTests(f.stubs),error=>error===f.error);
   assert.deepEqual(f.events,['cpu_request','cpu']);
   assert.equal(f.terminal().cleanupConfirmed,true);
   assert.equal(f.terminal().executionPackage,null);
@@ -295,7 +295,7 @@ test('same-call route passes its exact preparation binding before native CPU sta
 test('preparation propagates verified same-call CPU, qualification, training and review cleanup while preserving failure',async t=>{
   for(const phase of ['cpu','qualification','training','review']){
     const f=await cleanupPreparationFixture(t,phase);
-    await assert.rejects(runFinalRgbPreparationForIsolatedTests(f.stubs),error=>error===f.error);
+    await assert.rejects(runRegisteredPreparationForIsolatedTests(f.stubs),error=>error===f.error);
     const terminal=f.terminal();assert.equal(terminal.status,'failed_closed');assert.equal(terminal.cleanupConfirmed,true);
     assert.equal(terminal.originalErrorCode,'EIO');assert.match(terminal.detail,/synthetic_native_primary_failure/);
     assert.deepEqual(terminal.nativeFailureEvidence,f.error.receiptBinding);assert.equal(terminal.checkpointSaved,false);
@@ -326,7 +326,7 @@ test('preparation refuses missing, forged, mutated, foreign and uncleaned receip
   };
   for(const [name,mutate] of Object.entries(cases)){
     const f=await cleanupPreparationFixture(t);f.adapter.before=()=>mutate(f);
-    await assert.rejects(runFinalRgbPreparationForIsolatedTests(f.stubs),error=>error===f.error,name);
+    await assert.rejects(runRegisteredPreparationForIsolatedTests(f.stubs),error=>error===f.error,name);
     assert.equal(f.terminal().cleanupConfirmed,false,name);assert.equal(f.terminal().status,'failed_closed',name);
     assert.equal(f.terminal().originalErrorCode,'EIO',name);assert.equal(f.terminal().automaticRetries,0,name);
   }
@@ -337,13 +337,13 @@ test('real native private receipt gate rejects synthetic disk proof and caller c
   const f=await cleanupPreparationFixture(t);
   f.stubs.native.requireLiveOwnedReceipt=native.requireLiveOwnedReceipt;
   f.stubs.native.currentNativeFailureScope=native.currentNativeFailureScope;
-  await assert.rejects(runFinalRgbPreparationForIsolatedTests(f.stubs),error=>error===f.error);
+  await assert.rejects(runRegisteredPreparationForIsolatedTests(f.stubs),error=>error===f.error);
   assert.equal(f.receipt.cleanupConfirmed,true);assert.equal(f.terminal().cleanupConfirmed,false);
 });
 
 test('a returned failed lifecycle without a current native error cannot inherit prior CPU cleanup',async t=>{
   const f=await cleanupPreparationFixture(t);
   f.stubs.loop=async()=>({state:'failed_closed',cleanupConfirmed:true});
-  await assert.rejects(runFinalRgbPreparationForIsolatedTests(f.stubs),/local_prepare_quality_loop_failed_closed/);
+  await assert.rejects(runRegisteredPreparationForIsolatedTests(f.stubs),/local_prepare_quality_loop_failed_closed/);
   assert.equal(f.terminal().cleanupConfirmed,false);assert.equal(f.terminal().nativeFailureEvidence,null);
 });
