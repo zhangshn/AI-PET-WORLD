@@ -8,6 +8,30 @@ import {createRequire} from 'node:module';
 import {collectActualExecutionSources as supportCollect} from '../lib/ai-painter-execution-source-closure-v1.mjs';
 import {collectActualExecutionSources as decodeCollect} from '../lib/ai-painter-decode1-entry-weight-quality-source-closure-v1.mjs';
 
+test('installed Sharp ESM retains upstream engine checks and identical review pixels', async t => {
+  const require = createRequire(import.meta.url);
+  const upstream = require('sharp');
+  const {default: reviewed} = await import('../lib/review-image-runtime.mjs');
+  assert.equal(reviewed.versions.sharp, upstream.versions.sharp);
+  const raw = {width: 2, height: 2, channels: 4};
+  const rgba = Buffer.from([0, 127, 255, 0, 30, 60, 90, 255, 20, 40, 80, 127, 1, 2, 3, 255]);
+  const input = await upstream(rgba, {raw}).png().toBuffer();
+  for (const transform of [
+    pipeline => pipeline.metadata(),
+    pipeline => pipeline.removeAlpha().resize(5, 4, {fit: 'fill', kernel: 'nearest'}).raw().toBuffer({resolveWithObject: true}),
+    pipeline => pipeline.resize(8, 8, {kernel: 'nearest'}).png().toBuffer(),
+  ]) assert.deepEqual(await transform(reviewed(input)), await transform(upstream(input)));
+
+  const {default: runtime} = await import('../../node_modules/sharp/dist/libvips.mjs');
+  const installer = require('../../node_modules/sharp/dist/libvips.cjs');
+  const version = Object.getOwnPropertyDescriptor(process.versions, 'node');
+  t.after(() => Object.defineProperty(process.versions, 'node', version));
+  for (const value of ['19.9.9', '20.8.99', '20.9.0-rc.1', '20.9.0', '20.10.0', '24.0.0-rc.1', '24.14.0']) {
+    Object.defineProperty(process.versions, 'node', {...version, value});
+    assert.deepEqual(runtime.isUnsupportedNodeRuntime(), installer.isUnsupportedNodeRuntime(), value);
+  }
+});
+
 for (const [name, collect] of [['support', supportCollect], ['decode', decodeCollect]]) {
   for (const [extension, source] of [
     ['jsx', 'import "./child.cjs"; export const view = <section />;'],
@@ -41,7 +65,7 @@ for (const [name, collect] of [['support', supportCollect], ['decode', decodeCol
     const root = path.resolve(import.meta.dirname, '../..');
     const bind = relative => ({path: relative,
       sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, relative))).digest('hex')});
-    const manifest = createRequire(path.join(root, 'package.json'))('sharp/package.json');
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/sharp/package.json'), 'utf8'));
     const entries = manifest.version.startsWith('0.34.') ? ['node_modules/sharp/lib/utility.js']
       : ['node_modules/sharp/dist/utility.mjs', 'node_modules/sharp/dist/utility.cjs'];
     for (const entry of entries) {

@@ -1,17 +1,43 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import assert from 'node:assert/strict'
-import * as decode1 from '../lib/ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs'
-import * as decode1Package from '../lib/ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs'
-import * as ecologyDecode1 from '../lib/ai-painter-ecology-decode1-quality-owned-native-v1.mjs'
-import * as ecologyDecode1Package from '../lib/ai-painter-ecology-decode1-quality-package-chain-v1.mjs'
-import * as failureCapture from '../lib/ai-painter-ecology-failure-capture-owned-native-v1.mjs'
-import * as failureCapturePackage from '../lib/ai-painter-ecology-failure-capture-package-chain-v1.mjs'
-import * as ecology from '../lib/ai-painter-ecology-quality-owned-native-v1.mjs'
-import * as ecologyPackage from '../lib/ai-painter-ecology-quality-package-chain-v1.mjs'
-import * as terrainDetail from '../lib/ai-painter-ecology-terrain-detail-quality-owned-native-v1.mjs'
-import * as terrainDetailPackage from '../lib/ai-painter-ecology-terrain-detail-quality-package-chain-v1.mjs'
-import * as support from '../lib/ai-painter-object-support-structure-quality-owned-native-v1.mjs'
-import * as supportPackage from '../lib/ai-painter-object-support-structure-quality-package-chain-v1.mjs'
+// Configure a private storage mapping before the real admission modules bind their roots.
+const originalProject = process.cwd()
+const originalDataRoot = process.env.AI_PET_WORLD_DATA_ROOT
+const temporaryRoot = fs.realpathSync(os.tmpdir())
+const sandbox = fs.mkdtempSync(path.join(temporaryRoot, 'apw-proof-boundaries-'))
+const project = path.join(sandbox, 'project')
+const dataRoot = path.join(sandbox, 'data')
+const physicalRuntime = path.join(dataRoot, 'hot', 'runtime')
+fs.mkdirSync(project)
+fs.mkdirSync(physicalRuntime, {recursive:true})
+fs.symlinkSync(physicalRuntime, path.join(project, '.runtime'), process.platform === 'win32' ? 'junction' : 'dir')
+process.chdir(project)
+process.env.AI_PET_WORLD_DATA_ROOT = dataRoot
+after(() => {
+  process.chdir(originalProject)
+  if (originalDataRoot === undefined) delete process.env.AI_PET_WORLD_DATA_ROOT
+  else process.env.AI_PET_WORLD_DATA_ROOT = originalDataRoot
+  assert.equal(path.dirname(fs.realpathSync(sandbox)), temporaryRoot)
+  assert(path.basename(sandbox).startsWith('apw-proof-boundaries-'))
+  fs.unlinkSync(path.join(project, '.runtime'))
+  fs.rmSync(sandbox, {recursive:true})
+})
+
+const decode1 = await import('../lib/ai-painter-decode1-entry-weight-quality-owned-native-v1.mjs')
+const decode1Package = await import('../lib/ai-painter-decode1-entry-weight-quality-package-chain-v1.mjs')
+const ecologyDecode1 = await import('../lib/ai-painter-ecology-decode1-quality-owned-native-v1.mjs')
+const ecologyDecode1Package = await import('../lib/ai-painter-ecology-decode1-quality-package-chain-v1.mjs')
+const failureCapture = await import('../lib/ai-painter-ecology-failure-capture-owned-native-v1.mjs')
+const failureCapturePackage = await import('../lib/ai-painter-ecology-failure-capture-package-chain-v1.mjs')
+const ecology = await import('../lib/ai-painter-ecology-quality-owned-native-v1.mjs')
+const ecologyPackage = await import('../lib/ai-painter-ecology-quality-package-chain-v1.mjs')
+const terrainDetail = await import('../lib/ai-painter-ecology-terrain-detail-quality-owned-native-v1.mjs')
+const terrainDetailPackage = await import('../lib/ai-painter-ecology-terrain-detail-quality-package-chain-v1.mjs')
+const support = await import('../lib/ai-painter-object-support-structure-quality-owned-native-v1.mjs')
+const supportPackage = await import('../lib/ai-painter-object-support-structure-quality-package-chain-v1.mjs')
 
 // Exercise the actual admission functions, without launching an owner or
 // creating any execution package, registry record, file or GPU process.
@@ -40,10 +66,10 @@ for (const [name, native, chain] of [
 }
 
 
-import {validateParameter60NativeProof as frozenProof} from '../lib/ai-painter-parameter60-owned-worker-v1.mjs'
-import {validateParameter60NativeProof as qualificationProofV2} from '../lib/ai-painter-decode1-entry-qualification-owned-worker-v2.mjs'
-import {validateParameter60NativeProof as qualificationProofV3} from '../lib/ai-painter-decode1-entry-qualification-owned-worker-v3.mjs'
-import {validateParameter60NativeProof as qualificationProofV4} from '../lib/ai-painter-decode1-entry-qualification-owned-worker-v4.mjs'
+const {validateParameter60NativeProof: frozenProof} = await import('../lib/ai-painter-parameter60-owned-worker-v1.mjs')
+const {validateParameter60NativeProof: qualificationProofV2} = await import('../lib/ai-painter-decode1-entry-qualification-owned-worker-v2.mjs')
+const {validateParameter60NativeProof: qualificationProofV3} = await import('../lib/ai-painter-decode1-entry-qualification-owned-worker-v3.mjs')
+const {validateParameter60NativeProof: qualificationProofV4} = await import('../lib/ai-painter-decode1-entry-qualification-owned-worker-v4.mjs')
 
 test('qualification proof versions preserve legacy identity, closure and byte-limit decisions',()=>{
   const variants=[qualificationProofV2,qualificationProofV3,qualificationProofV4]
@@ -71,8 +97,6 @@ test('qualification proof versions preserve legacy identity, closure and byte-li
 })
 
 
-import fs from 'node:fs'
-import path from 'node:path'
 
 const inspectorVersions=[['decode1',decode1],['ecology-decode1',ecologyDecode1],['failure-capture',failureCapture],['ecology',ecology],['terrain-detail',terrainDetail],['support',support]]
 test('CPU input inspectors retain independent class identities across versions',()=>{
@@ -134,13 +158,13 @@ test(`CPU inspector ${version} retains observation boundaries: ${mode}`,t=>{
   }
 })
 
-import {proofPassed as sharedDiagnosticProof} from '../lib/ai-painter-parameter60-owned-worker-v1.mjs'
-import {proofPassed as diagnostic0} from '../diagnose-ai-painter-parameter0-training-causal-gpu-v1.mjs'
-import {proofPassed as diagnostic48v1} from '../diagnose-ai-painter-parameter48-causal-gpu-v1.mjs'
-import {proofPassed as diagnostic48v2} from '../diagnose-ai-painter-parameter48-causal-gpu-v2.mjs'
-import {proofPassed as diagnostic60} from '../diagnose-ai-painter-parameter60-causal-gpu.mjs'
-import {proofPassed as diagnostic88} from '../diagnose-ai-painter-parameter88-causal-gpu-v1.mjs'
-import {proofPassed as diagnostic90} from '../diagnose-ai-painter-parameter90-causal-gpu-v1.mjs'
+const {proofPassed: sharedDiagnosticProof} = await import('../lib/ai-painter-parameter60-owned-worker-v1.mjs')
+const {proofPassed: diagnostic0} = await import('../diagnose-ai-painter-parameter0-training-causal-gpu-v1.mjs')
+const {proofPassed: diagnostic48v1} = await import('../diagnose-ai-painter-parameter48-causal-gpu-v1.mjs')
+const {proofPassed: diagnostic48v2} = await import('../diagnose-ai-painter-parameter48-causal-gpu-v2.mjs')
+const {proofPassed: diagnostic60} = await import('../diagnose-ai-painter-parameter60-causal-gpu.mjs')
+const {proofPassed: diagnostic88} = await import('../diagnose-ai-painter-parameter88-causal-gpu-v1.mjs')
+const {proofPassed: diagnostic90} = await import('../diagnose-ai-painter-parameter90-causal-gpu-v1.mjs')
 
 test('six diagnostic entries retain the same native receipt validation function', () => {
   for (const check of [diagnostic0, diagnostic48v1, diagnostic48v2, diagnostic60, diagnostic88, diagnostic90]) {

@@ -102,7 +102,7 @@ function load(file){if(file.endsWith('.mjs'))return require(file);return compile
 const service=compile('src/server/local-backup/service.ts'),auth=compile('src/server/ai-console-control/operator-session.ts')
 const routes={journal:compile('src/app/api/local-backup/journal/route.ts'),runs:compile('src/app/api/local-backup/runs/route.ts'),summary:compile('src/app/api/local-backup/summary/route.ts'),events:compile('src/app/api/local-backup/work-events/route.ts')}
 function req(url,options={}){return new Request(`http://localhost:3000${url}`,{...options,headers:{host:'localhost:3000',...options.headers}})}
-test('real API authentication, no generic machine event POST, size and hostile origin/host',async()=>{
+test('real API authentication, no generic machine event POST, size and hostile origin/host',async t=>{
  const f=fixture();service.store=()=>f.store;const before=fileSnapshot(f.root)
  assert.equal((await routes.summary.GET(req('/api/local-backup/summary'))).status,200);assert.deepEqual(fileSnapshot(f.root),before)
  assert.equal((await routes.journal.GET(req('/api/local-backup/journal?date=2026-10-22'))).status,200)
@@ -118,7 +118,11 @@ test('real API authentication, no generic machine event POST, size and hostile o
  const saved=await put(journal());assert.equal(saved.status,200);assert.equal((await saved.json()).record.revision,1);assert.equal((await put(journal())).status,409)
  assert.equal((await put(journal(),{origin:'http://example.com'})).status,403);assert.equal((await put(journal(),{host:'example.com'})).status,403);assert.equal((await put(journal(),{'x-forwarded-host':'example.com'})).status,403);assert.equal((await put(journal(),{'x-ai-console-csrf':'bad'})).status,403)
  assert.equal((await put(journal({completedText:'x'.repeat(66000)}))).status,413)
+ // The disconnected installation lives in this private case, independent of the checkout.
+ fs.mkdirSync(path.join(f.parent,'.runtime','local-backup'),{recursive:true})
+ const cwd=t.mock.method(process,'cwd',()=>f.parent)
  const denied=await routes.runs.POST(req('/api/local-backup/runs',{method:'POST',headers,body:JSON.stringify({scopeId:'project-associated-roots-v1',idempotencyKey:'test',expectedModuleRevision:0})}));assert.equal(denied.status,503);assert.equal((await denied.json()).reasonCode,'production_backup_adapter_not_connected');assert.equal(f.store.runs(new URLSearchParams()).total,0)
+ cwd.mock.restore()
  assert.equal((await routes.summary.GET(req('/api/local-backup/summary',{headers:{host:'example.com'}}))).status,403)
 })
 test.after(()=>{

@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(SCRIPT_DIR, "..")
-const CONTRACT_PATH = "data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1.json"
-const CONTRACT_SHA256 = "0bd33d11175f33e7b2fc684d84e1dc9e837d4c26d0961b4ac5f7e26c6c8534ea"
+const CONTRACT_PATH = "data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json"
+const CONTRACT_SHA256 = "5c0b333db3a2109d3fbbb20e1a59c93cc031190780ecf80ee6cbcb24676a12dd"
 const ARCHITECTURE_ID = "stage4_full_resolution_typed_semantic_transport_rgb_responsibility_v2"
 const CHECKPOINT_PATH = ".runtime/ai-painter/project-owned-complete-world-model-ai-assisted-v2/ai-assisted-complete-world-training-v2-2026-07-15T00-36-47-418Z/complete-world-ai-assisted-autoencoder.pt"
 const CHECKPOINT_SHA256 = "5867e9ea29b61f1dd59e835bdb4ace3afaeea3ca234eed82bab2f7790e5e43ba"
@@ -17,7 +17,7 @@ const MANIFEST_SHA256 = "e03a7a118e3f3b550745f3a1ebeeef376cd2fbb950fb360ad2b19f6
 const MODEL_FACTORY_PATH = "ml/ai-painter/src/ai_painter/complete_world/model.py"
 const MODEL_FACTORY_SHA256 = "22d4d980be37b2c706c6ba7dbe5deb7d0f2f7a060e11af19024f96ffd2aa6bd0"
 const LOADING_PROOF_PROGRAM_PATH = "ml/ai-painter/scripts/ai_painter_stage4_semantic_transport_v2_trainer_support.py"
-const LOADING_PROOF_PROGRAM_SHA256 = "d331417e87f544194e3efb631f4b4ed5d187cbc75d1990bb7b4e32b5e8826adf"
+const LOADING_PROOF_PROGRAM_SHA256 = "d14684f8ebc6fd7e0c3a60ea52c00cd05450a78c0e6abe98837362c628a10860"
 
 function sha256Bytes(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex")
@@ -201,8 +201,8 @@ function validateStaticQualificationAndFutureEvidence(contract) {
 }
 
 async function validateContract(contract, { verifyContractBytes = false } = {}) {
-  assert.equal(contract.schemaVersion, "ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1")
-  assert.equal(contract.contractId, "ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1")
+  assert.equal(contract.schemaVersion, "ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2")
+  assert.equal(contract.contractId, "ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2")
   assert.equal(contract.status, "cpu_supported_inactive")
   assert.equal(contract.immutable, true)
   assert.equal(contract.architectureId, ARCHITECTURE_ID)

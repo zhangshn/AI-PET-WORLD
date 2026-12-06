@@ -7,7 +7,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { isAbsolute, join} from 'node:path'
 
-import sharp from "sharp"
+import sharp, { type OverlayOptions } from "sharp"
 
 import type {
   GameMapCompositeManifest,
@@ -76,7 +76,7 @@ export async function composeGameMapRuntimeOutput(input: {
   const frameHeight = Math.ceil(
     Math.max(...manifest.tileChunks.map((chunk) => chunk.bounds.y + chunk.bounds.height))
   )
-  const compositeInputs: sharp.OverlayOptions[] = []
+  const compositeInputs: OverlayOptions[] = []
   const auditItems: GameMapRuntimeCompositorAuditItem[] = []
 
   const orderedSlots = [...manifest.visualUnitSlots].sort((left, right) => {

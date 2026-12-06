@@ -17,7 +17,7 @@ const files = {
   candidateStore: "src/world/world-visual-painter/ai-image-candidate/visual-candidate-store.ts",
   worldPage: "src/app/world/world-live-runtime-page.tsx",
   mapFrameStore: "src/world/game-map-frame/game-map-runtime-frame-store.ts",
-  approvedApi: "src/app/api/world/visual/approved/route.ts",
+  playerImage: "src/app/api/world/game-map-runtime-frame/image/route.ts",
   judgeApi: "src/app/api/world/visual/judge/route.ts",
   integrity: "src/app/api/world/visual/integrity/route.ts",
   status: "src/app/api/world/visual/status/route.ts",
@@ -60,9 +60,9 @@ const checks = [
     "gameWorldDisplayBoundaryPassed"
   ),
   assertIncludes(
-    "Approved API runtime gate uses game-world display boundary",
-    source.approvedApi,
-    "gameWorldDisplayBoundaryPassed"
+    "玩家图像入口要求完整世界帧已通过正式审核",
+    source.playerImage,
+    "compositeOutput.tags.includes(WORLD_FORMAL_JUDGE_REQUIRED_TAG)"
   ),
   assertIncludes(
     "玩家页面从实际存档读取世界身份",
@@ -280,9 +280,9 @@ const checks = [
     "productionDisplayAllowed: false"
   ),
   assertIncludes(
-    "Approved API 暴露生产展示阻断",
-    source.approvedApi,
-    "productionDisplayAllowed: false"
+    "自然世界图像入口使用玩家身份校验",
+    source.playerImage,
+    "readNaturalPlayerFrameResponse(request,worldId)"
   ),
   assertIncludes(
     "Integrity API 暴露生产展示阻断",

@@ -17,11 +17,11 @@ ARCHITECTURE_ID = (
     "stage4_full_resolution_typed_semantic_transport_rgb_responsibility_v2"
 )
 TRAINER_SUPPORT_CONTRACT_ID = (
-    "stage4-semantic-transport-v2-trainer-loss-support-contract-v1"
+    "stage4-semantic-transport-v2-trainer-loss-support-contract-v2"
 )
 TRAINER_SUPPORT_CONTRACT_PATH = (
     "data/ai-painter/system-governance/"
-    "stage4-semantic-transport-v2-trainer-loss-support-contract-v1.json"
+    "stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json"
 )
 FORMAL_OBJECTIVE_CONTRACT_PATH = (
     "data/ai-painter/system-governance/"
@@ -617,7 +617,7 @@ def validate_stage4_semantic_transport_v2_trainer_contract(
             "denoiserLossWeights in frozen contract order)"
         ),
         "aggregation": "one scalar; no V2-only additive term",
-        "implementation": "ml/ai-painter/scripts/train_ai_assisted_conditional_denoiser.py:18231-18342",
+        "implementation": "ml/ai-painter/scripts/train_ai_assisted_conditional_denoiser.py:17970-18081",
         "implementationSha256": program_bindings["trainer"]["sha256"],
     }:
         raise ValueError("Stage 4 V2 composite formula binding changed")

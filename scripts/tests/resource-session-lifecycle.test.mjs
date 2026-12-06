@@ -215,13 +215,7 @@ test('resource initial and final write failures are not replaced by a fabricated
   assert([...final.files.keys()].some(file=>file.endsWith('current-session.json')))
 })
 
-const legacyLockTargets = [
-  ['scripts/run-stage4-semantic-mixture-formal-stage.mjs', null, 'runId'],
-]
-function legacyLockFixture([file], mode) {
-  const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-  const fn = sf.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'acquireLock')
-  assert(fn)
+function exclusiveLockFixture(mode) {
   const primary = Object.assign(new Error(`private ${mode}`), { code: mode === 'open-collision' ? 'EEXIST' : 'EIO' })
   const closeError = new Error('private close failure')
   const fd = mode === 'descriptor-zero' ? 0 : 41
@@ -241,51 +235,47 @@ function legacyLockFixture([file], mode) {
     unlinkSync() { if (mode === 'unlink-failure') throw primary; deletes++; bytes = null },
     rmSync() { this.unlinkSync() },
   }
-  const readJson = () => { try { return JSON.parse(readBytes()) } catch { return null } }
   const helperPath = 'scripts/lib/exclusive-file-lock.mjs'
   const helperTree = ts.createSourceFile(helperPath, fs.readFileSync(helperPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const helper = helperTree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'acquireExclusiveFileLock')
   assert(helper)
   const acquireExclusiveFileLock = new Function('fs', helper.getText(helperTree).replace(/^export /u, '') + ';return acquireExclusiveFileLock;')(io)
-  const invoke = new Function('fs', 'path', 'process', 'MODEL_ROOT', 'LOCK_PATH', 'lockPath', 'chainId', 'runId', 'args', 'stage', 'readJson', 'read', 'acquireExclusiveFileLock', `${fn.getText(sf)};return acquireLock;`)(io, path, { pid: 123 }, 'private-root', 'private-lock', 'private-lock', 'private-run', 'private-run', { runId: 'private-run' }, 0, readJson, readJson, acquireExclusiveFileLock)
+  const lockBytes = JSON.stringify({ pid: 123, runId: 'private-run' })
+  const invoke = () => acquireExclusiveFileLock('private-lock', lockBytes)
   return { invoke, primary, closeError, state: () => ({ bytes, closes, deletes, owner }),
     replace(kind, original) { bytes = original; if (kind === 'inode') ino++; if (kind === 'device') device++; if (kind === 'symlink') symlink = true; if (kind === 'directory') regular = false; if (kind === 'content') bytes = JSON.stringify({ ...JSON.parse(bytes), extra: 'foreign-change' }); if (kind === 'missing') bytes = null },
   }
 }
-for (const target of legacyLockTargets) {
-  for (const mode of ['success', 'descriptor-zero', 'open-collision', 'write-failure', 'write-close-failure', 'stat-failure', 'close-failure',
-    'replacement-inode', 'replacement-device', 'replacement-content', 'replacement-symlink', 'replacement-directory', 'missing', 'second-release', 'lstat-failure', 'read-failure', 'unlink-failure']) {
-    test(`legacy lock ${target[1] ?? 'semantic-mixture'}: ${mode}`, () => {
-      const f = legacyLockFixture(target, mode)
-      if (['open-collision', 'write-failure', 'write-close-failure', 'stat-failure', 'close-failure'].includes(mode)) {
-        assert.throws(f.invoke, error => {
-          if (mode === 'write-close-failure') { assert.equal(error.name, 'AggregateError'); assert.deepEqual(Array.from(error.errors), [f.primary, f.closeError]); assert.equal(error.cause, f.primary); return true }
-          return error === (mode === 'close-failure' ? f.closeError : f.primary)
-        })
-        assert.equal(f.state().closes, mode === 'open-collision' ? 0 : 1)
-        assert.equal(f.state().deletes, 0)
-        assert.notEqual(f.state().bytes, null)
-        return
-      }
-      const release = f.invoke(), original = f.state().bytes, payload = JSON.parse(original)
-      assert.equal(payload.pid, 123); assert.equal(payload[target[2]], 'private-run')
-      if (target[1]) { assert.equal(payload.schemaVersion, target[1]); assert(!Number.isNaN(Date.parse(payload.createdAtUtc))) }
-      else assert.equal(payload.stage, 0)
-      if (mode.startsWith('replacement-')) f.replace(mode.slice(12), original)
-      if (mode === 'missing') f.replace('missing', original)
-      if (['lstat-failure', 'read-failure', 'unlink-failure'].includes(mode)) {
-        assert.throws(release, error => error === f.primary)
-        assert.equal(f.state().bytes, original); assert.equal(f.state().deletes, 0)
-      } else {
-        release()
-        if (mode.startsWith('replacement-')) { assert.notEqual(f.state().bytes, null); assert.equal(f.state().deletes, 0) }
-        else if (mode === 'missing') assert.equal(f.state().deletes, 0)
-        else assert.equal(f.state().deletes, 1)
-        if (mode === 'second-release') { f.replace('inode', original); release(); assert.equal(f.state().bytes, original); assert.equal(f.state().deletes, 1) }
-      }
-      assert.equal(f.state().closes, 1)
-    })
-  }
+for (const mode of ['success', 'descriptor-zero', 'open-collision', 'write-failure', 'write-close-failure', 'stat-failure', 'close-failure',
+  'replacement-inode', 'replacement-device', 'replacement-content', 'replacement-symlink', 'replacement-directory', 'missing', 'second-release', 'lstat-failure', 'read-failure', 'unlink-failure']) {
+  test(`shared exclusive lock: ${mode}`, () => {
+    const f = exclusiveLockFixture(mode)
+    if (['open-collision', 'write-failure', 'write-close-failure', 'stat-failure', 'close-failure'].includes(mode)) {
+      assert.throws(f.invoke, error => {
+        if (mode === 'write-close-failure') { assert.equal(error.name, 'AggregateError'); assert.deepEqual(Array.from(error.errors), [f.primary, f.closeError]); assert.equal(error.cause, f.primary); return true }
+        return error === (mode === 'close-failure' ? f.closeError : f.primary)
+      })
+      assert.equal(f.state().closes, mode === 'open-collision' ? 0 : 1)
+      assert.equal(f.state().deletes, 0)
+      assert.notEqual(f.state().bytes, null)
+      return
+    }
+    const release = f.invoke(), original = f.state().bytes, payload = JSON.parse(original)
+    assert.deepEqual(payload, { pid: 123, runId: 'private-run' })
+    if (mode.startsWith('replacement-')) f.replace(mode.slice(12), original)
+    if (mode === 'missing') f.replace('missing', original)
+    if (['lstat-failure', 'read-failure', 'unlink-failure'].includes(mode)) {
+      assert.throws(release, error => error === f.primary)
+      assert.equal(f.state().bytes, original); assert.equal(f.state().deletes, 0)
+    } else {
+      release()
+      if (mode.startsWith('replacement-')) { assert.notEqual(f.state().bytes, null); assert.equal(f.state().deletes, 0) }
+      else if (mode === 'missing') assert.equal(f.state().deletes, 0)
+      else assert.equal(f.state().deletes, 1)
+      if (mode === 'second-release') { f.replace('inode', original); release(); assert.equal(f.state().bytes, original); assert.equal(f.state().deletes, 1) }
+    }
+    assert.equal(f.state().closes, 1)
+  })
 }
 
 for (const scenario of ['normal', 'substituted', 'same-inode', 'repeat-release']) {

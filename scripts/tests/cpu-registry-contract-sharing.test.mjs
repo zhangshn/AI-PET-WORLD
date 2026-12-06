@@ -237,7 +237,7 @@ test('bad child consumption is recorded while the actual SQLite handle still clo
 
 import ts from 'typescript'
 for (const kind of ['decode1-entry-weight-quality', 'object-support-structure-quality']) {
-  test(`${kind}: source checks retain each admitted capability independently`, () => {
+  test(`${kind}: source checks retain each admitted capability independently`, t => {
     const file = `scripts/lib/ai-painter-${kind}-owned-native-v1.mjs`
     const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const declarations = tree.statements.filter(ts.isVariableStatement).flatMap(n => [...n.declarationList.declarations])
@@ -248,7 +248,11 @@ for (const kind of ['decode1-entry-weight-quality', 'object-support-structure-qu
     const options = classBinding.initializer.arguments[0]
     assert(options.properties.some(n => n.name?.getText(tree) === 'validateRequest'
       && n.initializer?.getText(tree) === 'validateCpuRegistryKeeperRequest'))
-    const calls = [], admitted = [], root = process.cwd()
+    const calls = [], admitted = []
+    const sandbox = fs.mkdtempDisposableSync(path.join(fs.realpathSync(os.tmpdir()), 'cpu-route-test-'))
+    t.after(() => sandbox.remove())
+    const root = sandbox.path
+    fs.mkdirSync(path.join(root, '.runtime'))
     for (const version of ['version-a', 'version-b']) {
       const route = {CAPABILITY: version, SPECIFICATION: {path: version, sha256: 'a'.repeat(64)}, OUTPUT_ROOT: '.runtime/' + version}
       const entryRoot = route.OUTPUT_ROOT + '/private-run/cpu-entry'

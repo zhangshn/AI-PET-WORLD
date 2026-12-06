@@ -1,0 +1,52 @@
+diff --git a/node_modules/sharp/dist/libvips.mjs b/node_modules/sharp/dist/libvips.mjs
+--- a/node_modules/sharp/dist/libvips.mjs
++++ b/node_modules/sharp/dist/libvips.mjs
+@@ -5,13 +5,15 @@
+ 
+ import { spawnSync } from 'node:child_process';
+ import { createHash } from 'node:crypto';
+-import semver from 'semver';
++import SemVer from 'semver/classes/semver.js';
++import coerce from 'semver/functions/coerce.js';
++import parse from 'semver/functions/parse.js';
+ import detectLibc from 'detect-libc';
+ import pkg from '../package.json' with { type: 'json' };
+ 
+ /* node:coverage ignore next */
+ const minimumLibvipsVersionLabelled = process.env.npm_package_config_libvips || pkg.config.libvips;
+-const minimumLibvipsVersion = semver.coerce(minimumLibvipsVersionLabelled).version;
++const minimumLibvipsVersion = coerce(minimumLibvipsVersionLabelled).version;
+ 
+ const prebuiltPlatforms = [
+   'darwin-arm64', 'darwin-x64',
+@@ -80,7 +82,11 @@
+ 
+ const isUnsupportedNodeRuntime = () => {
+   if (process.release?.name === 'node' && process.versions) {
+-    if (!semver.satisfies(process.versions.node, pkg.engines.node)) {
++    // This release declares one inclusive minimum and excludes prereleases.
++    const minimum = /^>=(\d+\.\d+\.\d+)$/.exec(pkg.engines.node);
++    if (!minimum) throw new Error('Unsupported sharp Node.js engine range');
++    const found = parse(process.versions.node);
++    if (!found || found.prerelease.length || found.compare(minimum[1]) < 0) {
+       return { found: process.versions.node, expected: pkg.engines.node };
+     }
+   }
+@@ -106,7 +112,7 @@
+ const yarnLocator = () => {
+   try {
+     const identHash = sha512(`imgsharp-libvips-${buildPlatformArch()}`);
+-    const npmVersion = semver.coerce(pkg.optionalDependencies[`@img/sharp-libvips-${buildPlatformArch()}`], {
++    const npmVersion = coerce(pkg.optionalDependencies[`@img/sharp-libvips-${buildPlatformArch()}`], {
+       includePrerelease: true
+     }).version;
+     return sha512(`${identHash}npm:${npmVersion}`).slice(0, 10);
+@@ -191,7 +197,7 @@
+   }
+   const globalVipsVersion = globalLibvipsVersion();
+   /* node:coverage ignore next */
+-  return !!globalVipsVersion && semver.gte(globalVipsVersion, minimumLibvipsVersion);
++  return !!globalVipsVersion && new SemVer(globalVipsVersion).compare(minimumLibvipsVersion) >= 0;
+ };
+ 
+ export default {

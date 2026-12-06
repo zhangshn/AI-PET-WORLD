@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -23,6 +24,11 @@ export function historicalProofFixture(t, projectRoot, records, substitutions = 
 
 export function stageHistoricalProofInputs(projectRoot, root, records, substitutions = []) {
   const copies = new Map()
+  function publish(destination, logical, sha256, bytes) {
+    fs.mkdirSync(path.dirname(destination), { recursive: true })
+    fs.writeFileSync(destination, bytes, { flag: "wx" })
+    copies.set(logical, sha256)
+  }
   function copy(binding) {
     let { path: logical, sha256 } = binding
     const substitute = substitutions.find(([original, snapshot]) => original === logical && snapshot.sha256 === sha256)
@@ -48,10 +54,19 @@ export function stageHistoricalProofInputs(projectRoot, root, records, substitut
         throw error
       }
       if (createHash("sha256").update(bytes).digest("hex") !== sha256) continue
-      fs.mkdirSync(path.dirname(destination), { recursive: true })
-      fs.writeFileSync(destination, bytes, { flag: "wx" })
-      copies.set(logical, sha256)
+      publish(destination, logical, sha256, bytes)
       return
+    }
+    if (/^(?:scripts|src|ml|docs|data)\//u.test(logical)) {
+      // V25–V27 share this local historical tree. Each record still specifies its own SHA.
+      const blob = spawnSync("git", ["show", `6131acbb46574f67cfc688ecfd9b5c5fcf106ba7:${logical}`], {
+        cwd: projectRoot, windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
+      })
+      if (blob.status === 0 && createHash("sha256").update(blob.stdout).digest("hex") === sha256) {
+        publish(destination, logical, sha256, blob.stdout)
+        return
+      }
     }
     assert.fail(`missing historical bytes for ${logical} (${sha256})`)
   }

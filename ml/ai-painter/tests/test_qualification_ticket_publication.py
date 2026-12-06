@@ -15,7 +15,7 @@ for source_folder in ("scripts", "src"):
     if source_path not in sys.path:
         sys.path.insert(0, source_path)
 
-from run_stage4_direct_clean_latent_readonly_gpu_qualification import write_json_exclusive as clean
+from painter_json_publication import write_json_exclusive
 from run_stage4_isolated_responsibility_component_readonly_gpu_qualification import write_json_exclusive as isolated
 from run_stage4_direct_responsibility_residual_readonly_gpu_qualification import write_exclusive as direct
 from run_stage4_native_condition_encoder_readonly_gpu_qualification import write_exclusive as encoder
@@ -24,14 +24,14 @@ from run_stage4_route_counterfactual_compositor_readonly_gpu_qualification impor
 
 
 def write_receipt(writer, path, value):
-    if writer in (clean, isolated):
+    if writer in (write_json_exclusive, isolated):
         writer(path=path, value=value)
     else:
         writer(value=path, payload=value)
 
 
 class QualificationTicketPublicationTests(unittest.TestCase):
-    writers = (clean, isolated, direct, encoder, residual, route)
+    writers = (write_json_exclusive, isolated, direct, encoder, residual, route)
 
     def test_failed_serialization_can_retry_same_path(self):
         for writer in self.writers:
@@ -70,7 +70,7 @@ class QualificationTicketPublicationTests(unittest.TestCase):
                 fsync(descriptor)
 
             with ThreadPoolExecutor(max_workers=1) as pool, patch.object(os, 'fsync', delayed_sync):
-                future = pool.submit(clean, target, {'once': True})
+                future = pool.submit(write_json_exclusive, target, {'once': True})
                 try:
                     self.assertTrue(sync_entered.wait(timeout=10))
                     self.assertFalse(target.exists())

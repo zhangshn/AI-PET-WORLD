@@ -26,11 +26,18 @@ export function readFrozenHydrologyFixture(root, kind) {
   return readPinned(root, {commit: FROZEN_COMPILER.commit, ...bindings[kind]});
 }
 
-function readPinned(root, binding) {
+// Both legacy suites verify the published parent contract in an isolated fixture.
+export function readFrozenStage4ParentBinding(root, {path, sha256}, lineage = false) {
+  const limit = sha256 === 'a0c56725542f9e0e36958b5941e3f70b440cf036add924f8d5ee9c54dc55f33d' ? 1129786 : 1024 * 1024;
+  const commit = lineage ? '154c26124f1b8fe1444bc66e7877f99d0a9912ed' : 'da35e56550b45563521b9157a1a366613d6a8716';
+  return readPinned(root, {commit, path, sha256}, limit);
+}
+
+function readPinned(root, binding, maxBuffer = 1024 * 1024) {
   let bytes;
   try {
     bytes = execFileSync('git', ['show', `${binding.commit}:${binding.path}`],
-      { cwd: root, windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+      { cwd: root, windowsHide: true, timeout: 10000, maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (cause) {
     throw new Error(`Pinned historical fixture unavailable: ${binding.commit}:${binding.path}; fetch the frozen Git history (CI checkout fetch-depth: 0). Current source cannot substitute historical bytes.`, { cause });
   }

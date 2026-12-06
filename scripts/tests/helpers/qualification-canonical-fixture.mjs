@@ -2,8 +2,41 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import {spawnSync} from 'node:child_process'
+import childProcess, {spawnSync} from 'node:child_process'
+import {syncBuiltinESMExports} from 'node:module'
 import {coldRunsRoot} from '../../lib/ai-pet-world-storage.mjs'
+
+// The immutable record names its Windows interpreter. Parse that one recorded
+// path with the issuing platform's syntax while running CPU-only fixtures.
+export function useFrozenPolicyPathSyntax(t, policy) {
+  if (process.platform === 'win32') return
+  const interpreter = policy.nodeInterpreter.path
+  assert.match(interpreter, /^[A-Za-z]:[\\/]/u)
+  const hostIsAbsolute = path.isAbsolute
+  t.mock.method(path, 'isAbsolute', file =>
+    file === interpreter ? path.win32.isAbsolute(file) : hostIsAbsolute(file))
+}
+
+// Frozen hosts select a Windows interpreter. The fixture runs their original
+// AST program with the host Python, without provisioning a qualification host.
+export function useFixtureAstInterpreter(t, root) {
+  const frozen = path.join(root, 'ml/ai-painter/.venv/Scripts/python.exe')
+  if (fs.existsSync(frozen)) return
+  const system = process.platform === 'win32' ? 'python' : 'python3'
+  const run = childProcess.execFileSync
+  const mock = t.mock.method(childProcess, 'execFileSync', (executable, args, options) => {
+    if (executable !== frozen) return run(executable, args, options)
+    assert.deepEqual(args.slice(0, 2), ['-B', '-c'])
+    assert.equal(args.length, 3)
+    assert(args[2].startsWith('import ast,json,'))
+    return run(system, args, options)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+}
 
 // Historical test bytes only: never import, execute, restore, or grant eligibility.
 export const canonicalFixtureIdentity = Object.freeze({

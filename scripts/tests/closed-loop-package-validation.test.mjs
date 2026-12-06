@@ -577,6 +577,27 @@ process.stdout.write(JSON.stringify({status:'passed',systemCalls,recordingCalls,
   assert.equal(JSON.parse(child.stdout).status,'passed');
 });
 
+// These foreground tests exercise log and namespace handling. Windows reads the
+// real CIM identity. A private POSIX fixture answers only the same self-PID query.
+function foregroundObserverEnvironment(fixture) {
+  if (process.platform === 'win32') return process.env;
+  const directory = fs.mkdtempSync(path.join(fixture.outside, 'identity-query-'));
+  const query = `#!/usr/bin/env node
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const pid = process.ppid;
+const expected = "$p=Get-CimInstance Win32_Process -Filter 'ProcessId = " + pid +
+  "';if($null -eq $p){throw 'own creation identity unavailable'};$p.CreationDate.ToUniversalTime().ToString('o')";
+assert.deepEqual(process.argv.slice(2), ['-NoProfile', '-NonInteractive', '-Command', expected]);
+const started = execFileSync('ps', ['-p', String(pid), '-o', 'lstart='], {
+  encoding: 'utf8', env: {...process.env, LC_ALL: 'C', TZ: 'UTC'}
+}).trim();
+process.stdout.write(new Date(started + ' UTC').toISOString());
+`;
+  fs.writeFileSync(path.join(directory, 'powershell.exe'), query, {mode: 0o700});
+  return {...process.env, PATH: directory + path.delimiter + process.env.PATH};
+}
+
 for (const mode of ['normal', 'registered runtime', 'before startup', 'during capture', 'during terminal', 'during buffered flush'])
 test('background observer root identity: ' + mode, t => {
   const f=publicationFixture(t);
@@ -621,7 +642,7 @@ if(moving){
 assert(!child.stderr.includes(secret));
 process.stdout.write(JSON.stringify({status:'passed',mode,foregroundChildExit:child.status,realBackgroundProcesses:0}));
 `;
-  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000,env:{...process.env,AI_PET_WORLD_DATA_ROOT:f.outside}});
+  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000,env:{...foregroundObserverEnvironment(f),AI_PET_WORLD_DATA_ROOT:f.outside}});
   assert.equal(child.error,undefined);assert.equal(child.status,0,child.stderr);
   assert.equal(JSON.parse(child.stdout).status,'passed');
 });
@@ -664,7 +685,7 @@ if(expected)for(const e of terminal.logCloseErrors)assert(['stdout','stderr'].in
 assert.equal(terminal.cleanupConfirmed,false);assert.equal(terminal.lifecycleCompletionProved,false);assert.equal(terminal.checkpointSaved,false);
 process.stdout.write(JSON.stringify({status:'passed',mode,foregroundChildExit:child.status,realBackgroundProcesses:0}));
 `;
-  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000});
+  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000,env:foregroundObserverEnvironment(f)});
   assert.equal(child.error,undefined);assert.equal(child.status,0,child.stderr);
   assert.equal(JSON.parse(child.stdout).status,'passed');
 });
@@ -700,7 +721,7 @@ if(!good)assert.match(terminal.error.message,mode==='throw after partial'?/priva
 assert.equal(terminal.cleanupConfirmed,false);assert.equal(terminal.lifecycleCompletionProved,false);
 process.stdout.write(JSON.stringify({status:'passed',mode,foregroundChildExit:child.status,realBackgroundProcesses:0}));
 `;
-  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000});
+  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:f.root,windowsHide:true,encoding:'utf8',timeout:30000,env:foregroundObserverEnvironment(f)});
   assert.equal(child.error,undefined);assert.equal(child.status,0,child.stderr);
   assert.equal(JSON.parse(child.stdout).status,'passed');
 });

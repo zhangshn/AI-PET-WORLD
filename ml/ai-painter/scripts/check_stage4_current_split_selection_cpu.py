@@ -1,5 +1,6 @@
 """Verify an inactive Stage4 CPU subject against actual selected dataset tensors."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from ai_painter_stage4_semantic_transport_v2_trainer_support import (
 from stage4_split_isolated_smoke import selected_indices
 
 
-def verify(root, binding):
+def verify(root, binding, current_config_sha=None):
     component = bound_json(root, binding)
     if component["schemaVersion"] != "ai-painter-stage4-split-isolated-smoke-contract-v2":
         raise ValueError("Unsupported split component definition")
@@ -23,7 +24,20 @@ def verify(root, binding):
         raise ValueError("Expected an inactive component")
     read_bound(root, component["baseConfig"])
     config = build_stage4_semantic_transport_v2_cpu_inactive_config(root)
-    if digest(canonical_bytes(config)) != component["derivedCpuConfigSha256"]:
+    config_sha = digest(canonical_bytes(config))
+    original = config
+    if current_config_sha is not None:
+        if config_sha != current_config_sha:
+            raise ValueError("Current CPU configuration SHA mismatch")
+        parent = bound_json(root, component["parentCapability"])
+        historical = parent["lossContract"]
+        contract = bound_json(root, historical)
+        original = deepcopy(config)
+        original["training"]["stage4SemanticTransportV2TrainerSupport"].update(
+            contractId=contract["contractId"], contractPath=historical["path"],
+            contractSha256=historical["sha256"],
+        )
+    if digest(canonical_bytes(original)) != component["derivedCpuConfigSha256"]:
         raise ValueError("Derived CPU configuration differs from the registered selection")
     samples = []
     for split in ("train", "validation"):
@@ -53,13 +67,14 @@ def verify(root, binding):
         })
     if samples[0]["sampleId"] == samples[1]["sampleId"]:
         raise ValueError("Train and validation selections overlap")
-    return {"sourceContract": binding, "samples": samples, "derivedCpuConfigSha256": component["derivedCpuConfigSha256"]}
+    return {"sourceContract": binding, "samples": samples, "derivedCpuConfigSha256": config_sha}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contract", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--current-config-sha256")
     args = parser.parse_args()
     torch.set_num_threads(1)
-    print(json.dumps(verify(Path.cwd(), {"path": args.contract, "sha256": args.sha256}), allow_nan=False))
+    print(json.dumps(verify(Path.cwd(), {"path": args.contract, "sha256": args.sha256}, args.current_config_sha256), allow_nan=False))

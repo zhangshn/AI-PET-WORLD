@@ -111,6 +111,35 @@ assert.equal(snapshot.machineReview.sourceSha256, terminalReviewBinding.sha256)
 machineReview = { availability: "available", passed: report.candidatePassCount,
   failed: report.candidateFailCount, target: report.candidateCount,
   evidenceSha256: terminalReviewBinding.sha256 }
+} else if (registryRead.currentTaskTerminal?.schemaVersion === "ai-painter-replay-retention-review-terminal-v1") {
+  const binding = registryRead.currentTaskTerminal.report
+  const bytes = await readProjectFile(binding.path)
+  assert.equal(sha256(bytes), binding.sha256)
+  const report = JSON.parse(bytes)
+  assert.equal(report.schemaVersion, "ai-painter-replay-retention-review-result-v1")
+  assert.equal(report.reviewId, registry.runId)
+  assert.equal(report.sourceRunId, registryRead.currentTaskTerminal.sourceRunId)
+  let passed = 0
+  const ids = new Set()
+  for (const {sampleId, split, binding: rowBinding} of report.rowBindings) {
+    const rowBytes = await readProjectFile(rowBinding.path)
+    assert.equal(sha256(rowBytes), rowBinding.sha256)
+    const row = JSON.parse(rowBytes)
+    assert.equal(row.reviewId, report.reviewId)
+    assert.equal(row.sampleId, sampleId)
+    assert.equal(row.split, split)
+    assert.ok(!ids.has(sampleId))
+    ids.add(sampleId)
+    assert.equal(typeof row.absolute.candidatePassed, "boolean")
+    if (row.absolute.candidatePassed) passed++
+  }
+  const projected = snapshot.machineReview
+  assert.equal(projected.availability, "available")
+  assert.equal(projected.sourceSha256, binding.sha256)
+  assert.equal(projected.completedReviewCount, ids.size)
+  assert.equal(projected.previewPassCount, passed)
+  assert.equal(projected.previewFailCount, ids.size - passed)
+  machineReview = {availability: "available", passed, failed: ids.size - passed, target: ids.size, evidenceSha256: binding.sha256}
 } else if (timelineBinding !== undefined) {
 assert.ok(timelineBinding && typeof timelineBinding === "object", "malformed timeline binding")
 const timelineBytes = await readProjectFile(timelineBinding.path)

@@ -1,14 +1,14 @@
 # AI Painter 正式主体规格
 
-更新时间：2026-12-05 19:04:39 +08:00
+更新时间：2026-12-06 00:55:56 +08:00
 
 状态：active-long-term-module-specification
 
-文档版本：`AI-PAINTER-SPEC-1.167`
+文档版本：`AI-PAINTER-SPEC-1.168`
 
-生效日期：`2026-12-05`
+生效日期：`2026-12-06`
 
-替代版本：`AI-PAINTER-SPEC-1.166`
+替代版本：`AI-PAINTER-SPEC-1.167`
 
 文档状态：`active_normative_target`
 
@@ -1236,10 +1236,10 @@ v3仅登记诊断器设备摘要兼容修正后的同范围独立观测，数学
 | Stage4 V2 64份数据发布合同 | [`ai-painter-stage4-v2-mvp64-dataset-release-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json) | 原64份父数据身份；固定从116条来源索引选择64条、48/8/4/4。单条train纠错后的不可变发布采用来源规格第8.3节，不覆盖本合同，不授予模型、GPU或执行资格 |
 | V7迁移期23通道顺序、类型和缩放快照 | 仓外冷归档，原逻辑路径 `ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json` | 已退役未发布实现的历史复核输入；现行条件合同已独立物化，当前程序不得再读取本文件建立条件、训练或运行身份 |
 | Stage4全分辨率类型化语义传输与RGB责任后继合同 | [`stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json`](../../data/ai-painter/system-governance/stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json) | `cpu_supported_inactive`后继能力父合同；以`declared_shared_substrate`登记共享底座和七个隔离责任命名空间，并冻结条件、数据、Loss、审核、基础资产及CPU验收前置门；不表示GPU资格、训练通过或能力发布 |
-| Stage4 V2 现行 CPU 独立验收 | [现行 CPU 登记](../../data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v1.json) | 保留父能力的 `cpu_supported_inactive` 状态。现行源码以独立身份核验五项前置、父模型 CPU 回归及三个组件各自固定的训练和验证样本。核验按完整文件摘要、配置及实际图像与条件张量读回；冻结版本按原合同复核。CPU 验收保持 GPU、训练、发布门关闭。 |
-| Stage4 V2 Trainer与正式Loss支持合同 | [`stage4-semantic-transport-v2-trainer-loss-support-contract-v1.json`](../../data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v1.json) | 逐项登记正式V6复合Loss的公式、权重、形状、遮罩、归一化、实现和测试血缘；V2只复用已登记目标，不增加加权Loss，也不把审核阈值或失败像素作为训练目标 |
+| Stage4 V2 现行 CPU 独立验收 | [现行 CPU 登记](../../data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v2.json) | 保留父能力的 `cpu_supported_inactive` 状态。现行源码以独立身份核验五项前置、父模型 CPU 回归及三个组件各自固定的训练和验证样本。核验按完整文件摘要、配置及实际图像与条件张量读回；旧 V9 统一预览和验证内核 Smoke 已退役。现行登记独立绑定 Trainer Loss、基础资产加载校验程序及派生配置。三个组件的历史样本和数值配置均按原摘要核对，历史执行按原源码身份复核。CPU 验收保持 GPU、训练、发布门关闭。 |
+| Stage4 V2 Trainer与正式Loss支持合同 | [`stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json`](../../data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json) | 逐项登记正式V6复合Loss的公式、权重、形状、遮罩、归一化、实现和测试血缘；V2只复用已登记目标，不增加加权Loss，也不把审核阈值或失败像素作为训练目标 |
 | Stage4 V2机器审核阈值合同 | [`ai-painter-stage4-v2-machine-review-threshold-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-machine-review-threshold-contract-v1.json) | 登记专业画面、道路、水文、岸线和四类对象的正式阈值、适用条件、比较符、聚合和失败码；审核边界必须从真实不可变文件与执行包血缘重算，不接受调用方自报身份 |
-| Stage4 V2项目基础Autoencoder谱系合同 | [`ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v1.json) | 只把指定项目资产登记为跨候选冻结基础能力；CPU阶段仅校验路径、文件SHA、结构与加载程序，不反序列化权重；未来加载、训练前和训练后必须补齐相同状态SHA及优化器排除证据 |
+| Stage4 V2项目基础Autoencoder谱系合同 | [`ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json) | 只把指定项目资产登记为跨候选冻结基础能力；CPU阶段仅校验路径、文件SHA、结构与加载程序，不反序列化权重；未来加载、训练前和训练后必须补齐相同状态SHA及优化器排除证据 |
 | 条件包与清单检查器 | [`scripts/check-current-world-visual-conditions.mjs`](../../scripts/check-current-world-visual-conditions.mjs) | 当前机器验证入口 |
 | 本地系统与外部执行边界 | 本文第10至12节及[`local-ai-operating-responsibility-contract-v3.json`](../../data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json) | V3机器合同、CPU治理核心与政策边界记录程序已建立；不产生Owner等待状态 |
 | 自主能力运行与内部票据 | 本文第10至13节及[`ai-painter-capability-runtime-autonomy-contract-v3.json`](../../data/ai-painter/system-governance/ai-painter-capability-runtime-autonomy-contract-v3.json) | 机器发布核验、签名内部票据和持久防重放核心；不得解释为已发布模型能力 |

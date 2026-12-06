@@ -100,8 +100,9 @@ test('Runtime retains its own data-image, world, tick, review and composed-frame
   assert.equal(gate.productionDisplayAllowed, false)
 })
 
-test('both image APIs and Runtime consume the shared display and fact comparison policy', () => {
-  for (const file of ['src/app/api/world/visual/approved/route.ts', 'src/app/api/world/visual/status/route.ts', 'src/world/world-visual-painter/runtime-frame/runtime-frame-gate.ts']) {
+test('the status API and Runtime consume the shared display and fact comparison policy', () => {
+  assert.equal(fs.existsSync('src/app/api/world/visual/approved/route.ts'), false, 'standalone ApprovedFrame must not be served')
+  for (const file of ['src/app/api/world/visual/status/route.ts', 'src/world/world-visual-painter/runtime-frame/runtime-frame-gate.ts']) {
     const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const importNode = ast.statements.find(n => ts.isImportDeclaration(n) && n.moduleSpecifier.text.endsWith('/approved-frame-display-policy'))
     assert(importNode, file)

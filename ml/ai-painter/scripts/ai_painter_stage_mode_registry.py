@@ -22,12 +22,6 @@ V8_STAGE4_PREFLIGHT_STATUS = "owner_authorized_v8_stage4_single_sample_smoke_pre
 V8_STAGE4_SMOKE_STATUS = "owner_authorized_v8_stage4_single_sample_gpu_smoke"
 V9_STAGE4_INACTIVE_STATUS = "v9_stage4_object_semantic_decoder_alignment_cpu_supported_inactive"
 V9_STAGE4_SMOKE_STATUS = "owner_authorized_v9_stage4_single_sample_gpu_smoke"
-V9_STAGE4_UNIFIED_PREVIEW_SMOKE_STATUS = (
-    "owner_authorized_v9_stage4_unified_preview_pipeline_single_sample_gpu_smoke"
-)
-V9_STAGE4_VALIDATION_KERNEL_SMOKE_STATUS = (
-    "owner_authorized_v9_stage4_validation_kernel_single_sample_gpu_smoke"
-)
 STRUCTURE_FACT_FIRST_STAGE4_INACTIVE_STATUS = (
     "stage4_structure_fact_first_dual_stage_cpu_supported_inactive"
 )
@@ -320,8 +314,6 @@ FORMAL_MODE_REGISTRY = ModeRegistry(
         ModeSpec("v8_stage4_smoke", V8_STAGE4_SMOKE_STATUS, _V8, 4, "single_sample_smoke", "legacy_v8_stage4_adapter", "validation", True),
         ModeSpec("v9_stage4_inactive", V9_STAGE4_INACTIVE_STATUS, _V9, 4, "cpu_inactive", "legacy_v9_stage4_adapter", "validation", False),
         ModeSpec("v9_stage4_smoke", V9_STAGE4_SMOKE_STATUS, _V9, 4, "single_sample_smoke", "legacy_v9_stage4_adapter", "validation", True),
-        ModeSpec("v9_stage4_unified_preview_smoke", V9_STAGE4_UNIFIED_PREVIEW_SMOKE_STATUS, _V9, 4, "single_sample_smoke", "legacy_v9_stage4_adapter", "validation", True),
-        ModeSpec("v9_stage4_validation_kernel_smoke", V9_STAGE4_VALIDATION_KERNEL_SMOKE_STATUS, _V9, 4, "single_sample_smoke", "legacy_v9_stage4_adapter", "validation", True),
         ModeSpec(
             "structure_fact_first_stage4_inactive",
             STRUCTURE_FACT_FIRST_STAGE4_INACTIVE_STATUS,

@@ -4,12 +4,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import {spawnSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {pythonExecutionImportAst} from '../lib/python-execution-imports.mjs'
 import {collectActualExecutionSources as collectGeneral} from '../lib/ai-painter-execution-source-closure-v1.mjs'
 import {collectActualExecutionSources as collectDecode} from '../lib/ai-painter-decode1-entry-weight-quality-source-closure-v1.mjs'
 
-const python = path.resolve('ml/ai-painter/.venv/Scripts/python.exe')
+const windows = process.platform === 'win32'
+const projectPython = path.resolve('ml/ai-painter/.venv', windows ? 'Scripts/python.exe' : 'bin/python')
+const command = process.env.AI_PAINTER_PYTHON || (fs.existsSync(projectPython) ? projectPython : windows ? 'python' : 'python3')
+const python = execFileSync(command, ['-I', '-B', '-c', 'import sys; print(sys.executable)'], {encoding:'utf8'}).trim()
+assert(path.isAbsolute(python))
 function parse(source, deferredSurface = {}) {
   const run = spawnSync(python, ['-I', '-B', '-X', 'utf8', '-c', pythonExecutionImportAst], {
     input: JSON.stringify([{path: 'private.py', source: source + "\nraise RuntimeError('must not execute')\n", deferredSurface}]),

@@ -45,6 +45,8 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 | challenge | 4 | 独立未见条件验证，训练期不得读取内容或指标 |
 | regression | 4 | 历史失败回归，不能参与权重选择 |
 
+Stage4 V2 的离线 CPU 验收先读取父发布包的 64 条样本并复核原件摘要，再分别从 train 和 validation 解码一条指定样本，核对图像与条件张量。验收回执须分别记录完整性读取和张量选择的范围。此验收不更新权重，也不选择 Checkpoint。训练期间仍按上表隔离各 split。
+
 当前Stage4后继候选的机器发布合同为[`ai-painter-stage4-v2-mvp64-dataset-release-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json)。该合同明确区分116条来源总索引与64条训练发布子集，并以来源索引中的`v7CapacityContributions`原数组顺序逐条匹配`samples`，重算每张RGB、条件包和容量贡献证据的SHA-256。字段名中的`v7`仅是既有来源Schema的一部分，不构成V7模型、旧训练入口、旧Owner字段或历史运行的当前资格。当前读取器只能消费发布合同的64条`samples`；禁止按目录时间、`latest`、数字槽位或历史配置推断活动数据。
 
 后续增强容量为 128 张，目标 split 为 `96/16/8/8`。扩容不改变单条资格、去重、来源或审核门槛；达到机器数据发布资格后，由本地系统按训练计划自主决定是否形成新能力版本。

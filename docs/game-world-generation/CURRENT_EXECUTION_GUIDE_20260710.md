@@ -1,6 +1,6 @@
 # AI-PET-WORLD 唯一模块计划表
 
-更新时间：2026-12-05 04:31:49 +08:00
+更新时间：2026-12-05 23:03:02 +08:00
 
 状态：active-module-plan
 
@@ -142,7 +142,7 @@ WorldFacts是世界事实权威。条件、模型RGB、审核与Runtime的职责
 
 以下是本表九模块目标的完整叶子展开，按LB-PROGRESS-006计数。只有叶子交付项进入分母，父模块、重复依赖、诊断尝试和测试数量不另计；此处不保存完成状态或运行日志。当前自然世界先行、人物与动物后置的实施边界不因全产品计划展开而改变。
 
-每项的组件、生产采用、质量或整链范围以deliverable和doneWhen为准；共有能力按主归属交付，其他模块依赖引用。条件依赖写于requirementRefs，只在对应人物／动物／疾病子范围适用，不反向阻塞自然先行或人物最小行动。生命模型训练归模块6，不从模块2静态地图质量继承。
+dependsOn 表示工作项的实施先后顺序。最终验收按 doneWhen 核对适用模块的独立与集成证据。每项的组件、生产采用、质量或整链范围以deliverable和doneWhen为准；共有能力按主归属交付，其他模块依赖引用。条件依赖写于requirementRefs，只在对应人物／动物／疾病子范围适用，不反向阻塞自然先行或人物最小行动。生命模型训练归模块6，不从模块2静态地图质量继承。
 
 工作项版本：`work-plan-141-v1`。这段机器展开是唯一计划的一部分，不是第二计划源；实时完成、剩余、证据及比例由受限状态投影给出。
 
@@ -153,7 +153,7 @@ WorldFacts是世界事实权威。条件、模型RGB、审核与Runtime的职责
 {"id":"PLAN-01-003","moduleId":"1","title":"历史规范不可变读取","deliverable":"历史规范按原始字节和用途读取，与现行规范隔离。","doneWhen":"精确SHA／大小绑定、缺原件不回退、篡改和读取竞态拒绝等既有读取器测试通过；环境未执行反例单独保留。","dependsOn":["PLAN-01-001"],"requirementRefs":["AI-PAINTER-SPEC §17","DIRECTORY_STRUCTURE document-baselines"]},
 {"id":"PLAN-01-004","moduleId":"1","title":"现行合同全量程序符合","deliverable":"当前正式规范适用要求与程序、测试、运行证据的完整对应。","doneWhen":"全部适用要求有同基线机器符合证明，整份符合汇总无未满足或未判定项。","dependsOn":["PLAN-01-001","PLAN-01-002","PLAN-01-003"],"requirementRefs":["AI-PAINTER-SPEC §17.2/17.3"]},
 {"id":"PLAN-02-001","moduleId":"2","title":"合法64图训练发布与用途身份","deliverable":"真实64张发布身份、逐文件来源与许可可复算；48/8/4/4用途和顺序冻结；不得把116条来源总索引当64发布样本","doneWhen":"按现行来源策略重算批准基础发布的64图成员、逐文件摘要、来源身份及48/8/4/4用途顺序；后继活动选择和模型画质另验。","dependsOn":[],"requirementRefs":["AI-PAINTER-SPEC-1.158§8","AI-PAINTER-SPEC-1.158AP-TRAIN-002","来源规格§2"]},
-{"id":"PLAN-02-002","moduleId":"2","title":"训练与独立评估隔离","deliverable":"固定validation/challenge/regression不更新或选择训练权重；同源序列与实体分组隔离；污染或篡改拒绝","doneWhen":"固定validation/challenge/regression不更新或选择训练权重；同源序列与实体分组隔离；污染或篡改拒绝","dependsOn":["PLAN-02-001"],"requirementRefs":["AI-PAINTER-SPEC-1.158AP-TRAIN-002/004","AI-PAINTER-SPEC-1.158§18.6 MVP-VIS-07"]},
+{"id":"PLAN-02-002","moduleId":"2","title":"训练与独立评估隔离","deliverable":"仅 train 可更新权重。validation 可用于指标和 Checkpoint 选择，具体实验可进一步限制。challenge 与 regression 不参与训练或选择。同源序列与实体分组隔离，污染或篡改拒绝","doneWhen":"仅 train 可更新权重。validation 可用于指标和 Checkpoint 选择，具体实验可进一步限制。challenge 与 regression 不参与训练或选择。同源序列与实体分组隔离，污染或篡改拒绝","dependsOn":["PLAN-02-001"],"requirementRefs":["AI-PAINTER-SPEC-1.158AP-TRAIN-002/004","AI-PAINTER-SPEC-1.158§18.6 MVP-VIS-07"]},
 {"id":"PLAN-02-003","moduleId":"2","title":"训练条件与逐责任接口","deliverable":"23通道身份及几何、对象和最终RGB责任映射明确；逐类条件反事实响应和梯度可达；不改变WorldFacts","doneWhen":"23通道身份及几何、对象和最终RGB责任映射明确；逐类条件反事实响应和梯度可达；不改变WorldFacts","dependsOn":["PLAN-02-001"],"requirementRefs":["AI-PAINTER-SPEC-1.158§6四段接口","AI-PAINTER-SPEC-1.158AP-PHASE-001/002.a/003.a/004.a"]},
 {"id":"PLAN-02-004","moduleId":"2","title":"原生完整RGB技术输出","deliverable":"本地模型从真实新世界条件直接产1024×768完整RGB；无放大拼接；绑定输入、模型与实际图像SHA","doneWhen":"本地模型从真实新世界条件直接产1024×768完整RGB；无放大拼接；绑定输入、模型与实际图像SHA","dependsOn":["PLAN-02-003"],"requirementRefs":["AI-PAINTER-SPEC-1.158AP-OUT-001","AI-PAINTER-SPEC-1.158§18.5"]},
 {"id":"PLAN-02-005","moduleId":"2","title":"完整原生训练的资源与数值准入","deliverable":"完整模型规定的全部前向和五梯度在预算内完成；原门全部核验；资源停止/随机状态/清理证据真实","doneWhen":"完整模型规定的全部前向和五梯度在预算内完成；原门全部核验；资源停止/随机状态/清理证据真实","dependsOn":["PLAN-02-003"],"requirementRefs":["AI-PAINTER-SPEC-1.158§9.25-9.27","AI-PAINTER-SPEC-1.158§18.5 只读GPU资格"]},

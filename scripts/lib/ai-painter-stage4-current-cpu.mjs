@@ -21,7 +21,7 @@ const prerequisiteFields = {
 
 export function verifyCurrentCpu(root, registration, registrationSha256) {
   const reader = createReader(root);
-  assert.equal(registration.schemaVersion, "stage4-v2-current-cpu-acceptance-v1");
+  assert.equal(registration.schemaVersion, "stage4-v2-current-cpu-acceptance-v2");
   assert.equal(registration.status, "cpu_supported_inactive");
   assert.deepEqual(registration.activation, { training: false, gpu: false, release: false });
   const programs = new Map(registration.programBindings.map(b => [b.path, b.sha256]));
@@ -62,6 +62,28 @@ export function verifyCurrentCpu(root, registration, registrationSha256) {
     assert.ok(["node", "python"].includes(command));
     requireBound(args[0]);
     prerequisites[id] = JSON.parse(run(command === "node" ? process.execPath : python, args).stdout);
+    if (id === "foundation_autoencoder_lineage") {
+      const current = registration.foundationLineageContract;
+      const definition = reader.bound(current);
+      const output = prerequisites[id];
+      assert.equal(current.path, "data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json");
+      assert.equal(output.contractPath, current.path);
+      assert.equal(output.contractSha256, current.sha256);
+      assert.equal(output.checkpointSha256, definition.checkpoint.sha256);
+      assert.equal(output.loadingProofProgramSha256, programs.get(output.loadingProofProgramPath));
+      assert.equal(output.checkpointDeserialized, false);
+      assert.equal(output.staticQualificationOnly, true);
+    }
+    if (id === "trainer_loss_support") {
+      const current = registration.trainerLossContract;
+      const definition = reader.bound(current);
+      assert.equal(current.path, "data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json");
+      assert.equal(definition.programBindings.trainer.sha256, programs.get(definition.programBindings.trainer.path));
+      assert.equal(definition.programBindings.trainerSupport.sha256, programs.get(definition.programBindings.trainerSupport.path));
+      assert.equal(prerequisites[id].contractPath, current.path);
+      assert.equal(prerequisites[id].contractSha256, current.sha256);
+      assert.equal(prerequisites[id].contractId, definition.contractId);
+    }
   }
   for (const test of testModules) requireBound(test.replaceAll(".", "/") + ".py");
   const regression = run(python, ["-B", "-m", "unittest", ...testModules]);
@@ -83,9 +105,10 @@ export function verifyCurrentCpu(root, registration, registrationSha256) {
     const lineage = reader.bound(component.compilerLineage);
     for (const entry of [...component.programBindings, ...Object.values(lineage.effectiveProgramBindings),
       ...lineage.evaluatorBindings]) requireBound(entry.path);
-    const receipt = JSON.parse(run(python, ["-B", selectionChecker, "--contract", binding.path, "--sha256", binding.sha256]).stdout);
+    const receipt = JSON.parse(run(python, ["-B", selectionChecker, "--contract", binding.path, "--sha256", binding.sha256,
+      "--current-config-sha256", registration.derivedCpuConfigSha256]).stdout);
     assert.deepEqual(receipt.sourceContract, binding);
-    assert.equal(receipt.derivedCpuConfigSha256, component.derivedCpuConfigSha256);
+    assert.equal(receipt.derivedCpuConfigSha256, registration.derivedCpuConfigSha256);
     assert.deepEqual(receipt.samples, registration.expectedSamples);
     subjects.push({ ...subject("component", binding), ...receipt });
   }

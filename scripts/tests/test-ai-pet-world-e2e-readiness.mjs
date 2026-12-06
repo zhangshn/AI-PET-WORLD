@@ -31,7 +31,7 @@ test("package separates configuration preflight from the E2E entry", () => {
   assert.equal(pkg.scripts["test:e2e"], "playwright test")
 })
 
-for (const baseUrl of [undefined, "   ", "not-a-url", "file:///tmp/world"]) {
+for (const baseUrl of [undefined, "   ", "not-a-url", "file:///tmp/world", "https://localhost", "http://example.invalid", "https://example.invalid"]) {
   test(`preflight rejects missing or invalid URL: ${JSON.stringify(baseUrl)}`, () => {
     const { status, result } = run(baseUrl)
     assert.equal(status, 2)

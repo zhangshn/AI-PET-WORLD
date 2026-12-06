@@ -1,6 +1,6 @@
 import {createQualificationEvidenceWriter} from '../lib/owned-diagnostic-output.mjs';
 import {createDiagnosticAccounting} from "../lib/owned-diagnostic-accounting.mjs";
-import {readQualificationCanonicalFixture} from './helpers/qualification-canonical-fixture.mjs';
+import {readQualificationCanonicalFixture, useFixtureAstInterpreter, useFrozenPolicyPathSyntax} from './helpers/qualification-canonical-fixture.mjs';
 import {createQualificationProcessIdentity} from '../lib/windows-process-identity.mjs';
 import {createQualificationSourceReader} from '../lib/qualification-source-reader.mjs';
 import {resolveOwnedStopProjectDirectory} from '../lib/ai-painter-owned-stop-request-v1.mjs';
@@ -45,6 +45,8 @@ function workerFixture(mode){const gpu=mode==='gpu_qualify';const counts={forwar
     stateDigestBefore:digest,stateDigestAfter:copy(digest),modelIdentity:{capabilityVersion:MODEL,parameterCount:108,parameterElements:2242687,graph,initialState:copy(digest)},
     cpuAffinity:[0,1],sampleIds,completedSampleIds:gpu?copy(sampleIds):[],cudaInitialized:gpu,
     ...(!gpu?{componentTests:{status:'passed',testsRun:3,failures:0,errors:0,skipped:0,realModelAutograd:false}}:{})};}
+
+test.beforeEach(t => useFrozenPolicyPathSyntax(t, p));
 
 test('exact registered route and immutable package stay qualification-only',()=>{
   validatePolicy(p);assert.equal(p.capabilityVersion,CAPABILITY);validatePackage(packageFixture(),p);assert.deepEqual(bindPolicy(bound),bound);
@@ -179,13 +181,15 @@ function closureFixture(){const profile='ml/ai-painter/scripts/painter_stage4_jo
   const q=copy(p);q.sourceAlgorithmBindings=[];const original={profile:{path:profile,sha256:hash(source)}},reads=[];
   const reader={bound:()=>({context:{programBindings:original}}),bytes(name,sha){reads.push(name);const raw=Buffer.from(code.get(name)??'');if(sha!==undefined)assert.equal(hash(raw),sha);return raw;},verifyStable(){}};
   return {q,reader,code,reads};}
-test('synthetic closure walks actual Node imports/provider manifest and includes boundary test without tensors',()=>{
+test('synthetic closure walks actual Node imports/provider manifest and includes boundary test without tensors',t=>{
+  useFixtureAstInterpreter(t, ROOT);
   const f=closureFixture(),rows=collectSourceClosure(ROOT,f.reader,f.q,Date.now()+30000),names=rows.map(row=>row.path);
   assert(names.includes('node_modules/@babel/parser/package.json'));assert(names.some(name=>name.startsWith('node_modules/@babel/parser/')&&name.endsWith('.js')));
   assert(names.includes('scripts/tests/ai-painter-qualification-owned-worker-boundary-v4.test.mjs'));assert(rows.length<=256);
   assert(!f.reads.some(name=>name.endsWith('.pt')||name.endsWith('.png')));assert(rows.preparationStreamBytes>0);
 });
-test('new arbitrary dynamic loader is rejected, only the exact fixed TEST loader is closed',()=>{
+test('new arbitrary dynamic loader is rejected, only the exact fixed TEST loader is closed',t=>{
+  useFixtureAstInterpreter(t, ROOT);
   const f=closureFixture();f.code.set(p.implementations.worker,'import importlib\nimportlib.import_module(untrusted)\n');
   assert.throws(()=>collectSourceClosure(ROOT,f.reader,f.q,Date.now()+30000),/dynamic/);
   const fixture=closureFixture();fixture.code.set(p.implementations.worker,"import importlib.util\nTEST = 'ml/ai-painter/tests/test_decode1_entry_gpu_qualification_cpu_v4.py'\ndef preparation_abi_tests(reader):\n return importlib.util.spec_from_file_location('_decode1_entry_qualification_abi_tests',reader.path(TEST))\n");

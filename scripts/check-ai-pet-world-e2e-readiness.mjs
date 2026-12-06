@@ -6,7 +6,7 @@ const browserBaseUrl = process.env.AI_PET_WORLD_E2E_BASE_URL?.trim() || null
 let validBaseUrl = false
 try {
   const url = new URL(browserBaseUrl)
-  validBaseUrl = ["http:", "https:"].includes(url.protocol)
+  validBaseUrl = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
 } catch {
   // Missing or malformed configuration is reported below, without network I/O.
 }
@@ -23,7 +23,7 @@ const result = {
     ? "Browser suite availability and URL configuration checked only; run test:e2e for actual browser execution."
     : passed
       ? "URL syntax and local route existence checked only; server reachability and browser behavior were not tested."
-      : "A valid HTTP(S) base URL and the local world route are required for configuration preflight.",
+      : "A local HTTP loopback base URL and the local world route are required for configuration preflight.",
   browserBaseUrl,
   appRouteExists,
   configurationReady,

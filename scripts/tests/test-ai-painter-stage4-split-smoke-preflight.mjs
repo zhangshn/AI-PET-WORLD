@@ -9,7 +9,7 @@ import test from "node:test";
 import { preflightSplitSmoke, inspectSplitSmokeComponent } from "../lib/ai-painter-stage4-split-smoke-preflight.mjs";
 import { STAGE4_CORE_CHECK_IDENTITIES, stage4CoreArgsForComponent } from "../check-ai-painter-stage4-core.mjs";
 import { readSplitSmokeCpuComponent } from "../check-ai-painter-stage4-split-smoke-component.mjs";
-import { FROZEN_COMPILER, readFrozenCompilerFixture } from "./helpers/stage4-frozen-condition-compiler.mjs";
+import { FROZEN_COMPILER, readFrozenStage4ParentBinding } from "./helpers/stage4-frozen-condition-compiler.mjs";
 
 const PROJECT = fileURLToPath(new URL("../../", import.meta.url));
 const CONTRACT = "data/ai-painter/system-governance/stage4-split-isolated-smoke-v1-d996ea91c73e7bcdf6c119fabe12d11d7e74a4d116e7e3e3de53faf350dd3dca.json";
@@ -82,8 +82,8 @@ function fixture(t, { v2 = false } = {}) {
     // Test the historical protocol against its exact historical compiler in an
     // isolated fixture, not against moving working-tree bytes. No production
     // reader gets a fallback and every frozen digest is still enforced.
-    const bytes = b.path === FROZEN_COMPILER.path
-      ? readFrozenCompilerFixture(PROJECT) : fs.readFileSync(path.join(PROJECT, b.path));
+    const current = fs.readFileSync(path.join(PROJECT, b.path));
+    const bytes = sha(current) === b.sha256 ? current : readFrozenStage4ParentBinding(PROJECT, b);
     assert.equal(sha(bytes), b.sha256, `production frozen bytes changed: ${b.path}`);
     write(root, b.path, bytes);
   }
@@ -95,7 +95,8 @@ function fixture(t, { v2 = false } = {}) {
     contract.schemaVersion = "ai-painter-stage4-split-isolated-smoke-contract-v2";
     contract.compilerLineage = write(root, graphPath, graphBytes);
     for (const b of [...Object.values(graph.effectiveProgramBindings), ...graph.evaluatorBindings]) {
-      const content = fs.readFileSync(path.join(PROJECT, b.path));
+      const source = fs.readFileSync(path.join(PROJECT, b.path));
+      const content = sha(source) === b.sha256 ? source : readFrozenStage4ParentBinding(PROJECT, b, true);
       assert.equal(sha(content), b.sha256);
       write(root, b.path, content);
     }

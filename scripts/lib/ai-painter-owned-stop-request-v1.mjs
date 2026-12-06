@@ -143,7 +143,9 @@ function parseInput(raw) {
 export const validateOwnedStopInput = parseInput;
 export function readOwnedStopProjectFile(projectRoot, relativePath, maximum = L.sourceFileBytes) {
   need(Number.isSafeInteger(maximum) && maximum > 0 && maximum <= L.sourceFileBytes, 'stop_read_bound_invalid');
-  return boundedRead(rootScope(projectRoot, true), relativePath, maximum);
+  const logical = relative(relativePath);
+  const usesRuntime = logical.split('/')[0].toLowerCase() === '.runtime';
+  return boundedRead(rootScope(projectRoot, usesRuntime), logical, maximum);
 }
 export function resolveOwnedStopProjectDirectory(projectRoot, relativePath) {
   const scope = rootScope(projectRoot, true), file = locate(scope, relativePath);

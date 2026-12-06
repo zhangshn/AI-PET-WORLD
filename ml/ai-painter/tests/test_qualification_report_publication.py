@@ -16,7 +16,7 @@ for source_folder in ("scripts", "src"):
         sys.path.insert(0, source_path)
 
 from run_stage4_controlled_structure_arm_readonly_gpu_qualification import write_json_atomic as controlled
-from run_stage4_direct_clean_latent_readonly_gpu_qualification import write_json_atomic as clean
+from painter_json_publication import write_synced_report
 from run_stage4_isolated_responsibility_component_readonly_gpu_qualification import write_json_atomic as isolated
 from run_stage4_terrain_parameter_graph_boundary_adjudication import write_json_atomic as graph
 from run_stage4_direct_responsibility_residual_readonly_gpu_qualification import write_atomic as direct
@@ -30,7 +30,7 @@ from run_stage4_per_class_worst_sample_reference_feature_structure_gpu_qualifica
 from run_stage4_frozen_autoencoder_semantic_retention_audit import write_json_atomic as frozen
 from run_stage4_multisample_capacity_gradient_interference_readonly_diagnostic import write_json_atomic as multisample
 
-durable_writers = (controlled, clean, isolated, graph, direct, encoder, residual, route)
+durable_writers = (controlled, write_synced_report, isolated, graph, direct, encoder, residual, route)
 telemetry_writers = (epoch, rollout, per_class, features, frozen, multisample)
 
 
@@ -74,7 +74,7 @@ class QualificationReportPublicationTests(unittest.TestCase):
                 replace(staged, destination)
 
             with patch.object(os, 'replace', sharing_delay):
-                write_report(clean, target, {'version': 1})
+                write_report(write_synced_report, target, {'version': 1})
             self.assertEqual(len(attempts), 2)
             self.assertEqual(attempts[0], attempts[1])
             self.assertEqual(json.loads(target.read_bytes()), {'version': 1})
@@ -93,7 +93,7 @@ class QualificationReportPublicationTests(unittest.TestCase):
             with patch.object(os, "close", wraps=real_close) as close:
                 with patch.object(os, "fdopen", fail_wrap):
                     with self.assertRaises(OSError) as caught:
-                        write_report(clean, target, {"version": 2})
+                        write_report(write_synced_report, target, {"version": 2})
             self.assertEqual(len(calls), 1)
             if not close.called:
                 real_close(calls[0])
@@ -128,7 +128,7 @@ class QualificationReportPublicationTests(unittest.TestCase):
             with patch.object(os, "fdopen", FailingClose), patch.object(os, "fsync", side_effect=first), \
                     patch.object(Path, "unlink", side_effect=PermissionError("cannot remove staging")):
                 with self.assertRaises(OSError) as caught:
-                    write_report(clean, target, {"version": 2})
+                    write_report(write_synced_report, target, {"version": 2})
             self.assertIs(caught.exception, first)
             self.assertEqual(target.read_bytes(), b'{"version":1}')
             pending, = target.parent.glob(".painter-*.tmp")
@@ -146,7 +146,7 @@ class QualificationReportPublicationTests(unittest.TestCase):
             with patch.object(os, "replace", side_effect=failure), \
                     patch.object(Path, "unlink", side_effect=PermissionError("staging is locked")):
                 with self.assertRaises(PermissionError) as caught:
-                    write_report(clean, target, {"version": 2})
+                    write_report(write_synced_report, target, {"version": 2})
             self.assertIs(caught.exception, failure)
             pending, = target.parent.glob(".painter-*.tmp")
             self.assertIn(str(pending), failure.__notes__[0])
@@ -171,7 +171,7 @@ class QualificationReportPublicationTests(unittest.TestCase):
 
             with patch.object(os, 'replace', collide), ThreadPoolExecutor(max_workers=2) as pool:
                 jobs = [pool.submit(write_report, writer, target, {'version': i + 1})
-                        for i, writer in enumerate((controlled, clean))]
+                        for i, writer in enumerate((controlled, write_synced_report))]
                 for job in jobs:
                     job.result(timeout=10)
             self.assertEqual(len(set(staged_paths)), 2)

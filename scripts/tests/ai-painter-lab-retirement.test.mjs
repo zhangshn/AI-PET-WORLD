@@ -21,13 +21,22 @@ test('live source and scripts do not import the retired Lab or its private modul
   assert.equal(result.status, 1, result.stdout || result.stderr)
 })
 test('single-asset review routes are absent and current review and training routes remain', () => {
-  for (const file of ['assets/[assetId]/[view]/route.ts', 'candidate-reviews/route.ts', 'quality-samples/[sampleId]/image/route.ts']) {
+  for (const file of [
+    'assets/[assetId]/[view]/route.ts', 'candidate-reviews/route.ts', 'quality-samples/[sampleId]/image/route.ts',
+    'bootstrap-inference/route.ts', 'component-readiness/preview/route.ts', 'discrete-assets/[view]/route.ts',
+    'local-assets/[view]/route.ts', 'multiscene-inference/[variant]/route.ts', 'natural-home/[view]/route.ts',
+    'rgb-refiner-inference/route.ts', 'structure-guided-inference/[view]/route.ts',
+    'dataset/scenes/[sampleId]/image/route.ts', 'dataset/scenes/route.ts', 'generated-results/[resultId]/image/route.ts',
+    'original-images/stream/route.ts', 'training-progress/stream/route.ts',
+    'world-visual-dictionary-trials/image/route.ts', 'world-visual-dictionary-trials/route.ts',
+  ]) {
     assert.equal(fs.existsSync(path.join(root, 'src/app/api/ai-painter', file)), false, file)
   }
   for (const file of [
     'src/app/api/ai-painter/original-images/[categoryId]/[recordId]/owner-review/route.ts',
     'src/app/api/ai-console/control/training/route.ts',
     'src/app/api/ai-painter/current-training/route.ts',
+    'src/app/api/ai-painter/training-progress/route.ts',
   ]) {
     assert.ok(fs.statSync(path.join(root, file)).isFile(), file)
   }

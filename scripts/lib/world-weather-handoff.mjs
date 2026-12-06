@@ -3,13 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
+import { featureSha } from './world-initialized-evolution.mjs'
 import { BASELINE_IDENTITY, baselineSha256 } from './natural-world-baseline-proof.mjs'
 import { createEvolutionInputReader, EVOLUTION_STORE } from './natural-world-evolution-input.mjs'
 import { readCommittedHeadBundle } from './natural-world-current-head-baseline.mjs'
-import { scheduledAuthority, checkScheduledLedger } from './natural-world-scheduled-head.mjs'
-import { readScheduledWeatherHistory, WEATHER_NEXT_VERSION, WEATHER_EPOCH } from './world-weather-scheduled-history.mjs'
+import { scheduledPlayerAuthority, checkScheduledLedger } from './natural-world-scheduled-head.mjs'
+import { WEATHER_NEXT_VERSION, WEATHER_EPOCH } from './world-weather-scheduled-history.mjs'
 import { loadAndValidateReleasedCapabilityBinding, TRUSTED_RELEASE_REGISTRY_PATH } from './ai-painter-autonomous-package-decision-core-v3.mjs'
-import { validateProjectCommandBackgroundReceipt } from './ai-painter-autonomous-background-launcher-v1.mjs'
+import { preMigrationWeatherCommand } from './natural-world-store-relocation.mjs'
+import { readArchivedProjectCommandReceipt, validateProjectCommandBackgroundReceipt } from './ai-painter-autonomous-background-launcher-v1.mjs'
 
 const service = '.runtime/ai-painter/world-weather-service/' + BASELINE_IDENTITY.worldId
 const database = service + '/accounting/accounting.sqlite'
@@ -121,6 +123,61 @@ function registryPosition(root, reg, authority) {
     inspected, eligible: false }
 }
 
+function readCompletedHistory(root, read, live, cfg) {
+  const record = parse(live)
+  assert.equal(record.tick, 30)
+  assert.equal(live.sha256, '690f3ae2d6882391323fa8403e9c2a27ccb6a718de758619aedd7e5941f58b6f')
+  const step = service + '/steps/30'
+  const input = read(step + '/input.json'), output = read(step + '/output.json')
+  const payload = parse(input), result = parse(output)
+  const head = readCommittedHeadBundle(read, root, EVOLUTION_STORE, live, payload.before.fileSha256)
+  assert.equal(head.event.evidence.inputRef.id, input.path)
+  assert.equal(head.event.evidence.inputRef.sha256, input.sha256)
+  assert.equal(head.event.evidence.outputRef.id, output.path)
+  assert.equal(head.event.evidence.outputRef.sha256, output.sha256)
+  assert.equal(result.inputSha256, input.sha256)
+  assert.equal(result.checkpointSha256, cfg.model.sha256)
+  assert.equal(result.historyValueSha256, featureSha(payload.history))
+  assert.deepEqual(payload.identity, BASELINE_IDENTITY)
+  assert.equal(payload.verifiedTrace.length, 29)
+  // The final committed model input binds the prior 29 verified steps. Read each
+  // original transaction and model result again against this sealed trace.
+  let previous
+  for (const [index, row] of payload.verifiedTrace.entries()) {
+    assert.equal(row.tick, index + 1)
+    assert.match(row.businessKey, /^[a-f0-9]{64}$/u)
+    assert.match(row.fileSha256, /^[a-f0-9]{64}$/u)
+    assert.match(row.eventSha256, /^[a-f0-9]{64}$/u)
+    const prefix = EVOLUTION_STORE + '.evolution/' + row.businessKey + '.'
+    const event = parse(read(prefix + row.eventSha256 + '.event.json'))
+    const stored = read(prefix + row.fileSha256 + '.record.json')
+    assert.equal(stored.sha256, row.fileSha256)
+    const bundle = readCommittedHeadBundle(read, root, EVOLUTION_STORE, stored, event.before.expectedFileSha256)
+    assert.equal(bundle.eventSha, row.eventSha256)
+    if (previous) {
+      assert.equal(bundle.before.sha256, previous.fileSha256)
+      assert.equal(event.previousEventSha256, previous.eventSha256)
+    }
+    assert.equal(event.evidence.capabilityRef.version, row.modelVersion)
+    assert.equal(read(event.evidence.inputRef.id).sha256, row.inputSha256)
+    assert.equal(event.evidence.inputRef.sha256, row.inputSha256)
+    assert.equal(read(event.evidence.outputRef.id).sha256, row.outputSha256)
+    assert.equal(event.evidence.outputRef.sha256, row.outputSha256)
+    previous = row
+  }
+  assert.equal(previous.fileSha256, head.before.sha256)
+  assert.equal(previous.eventSha256, head.event.previousEventSha256)
+  const {tick, stateVersion, eventCursor, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256} = record
+  const before = {tick, stateVersion, eventCursor, fileSha256: live.sha256, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256}
+  const {businessKey} = head.event
+  const verifiedTrace = [...payload.verifiedTrace, {tick, businessKey, eventSha256: head.eventSha, inputSha256: input.sha256,
+    outputSha256: output.sha256, modelVersion: head.event.evidence.capabilityRef.version, fileSha256: live.sha256}]
+  const history = {before, head: {businessKey, eventSha256: head.eventSha}, verifiedTrace, identity: payload.identity,
+    originalCutoffUtc: payload.originalCutoffUtc, maximumValidatedForecastDays: payload.maximumValidatedForecastDays,
+    historyValueSha256: featureSha([...payload.history.slice(1), result.values])}
+  return {history, head}
+}
+
 export async function inspectWorldWeatherHandoff(...args) {
   assert.equal(args.length, 0, 'fixed production handoff inspection takes no arguments')
   const root = process.cwd(), sources = new Map()
@@ -137,15 +194,9 @@ export async function inspectWorldWeatherHandoff(...args) {
   }
   noJournal()
   const live = read(EVOLUTION_STORE), registry = read(TRUSTED_RELEASE_REGISTRY_PATH)
-  const history = await readScheduledWeatherHistory()
-  assert.equal(history.before.fileSha256, live.sha256)
-  assert.equal(history.before.tick, 30)
-  const authority = scheduledAuthority(root, read)
+  const authority = scheduledPlayerAuthority(root, read, live.sha256)
   const { cfg } = authority
-  const previous = history.verifiedTrace.find(e => e.tick === 29)
-  assert(previous, 'missing previous day-29 weather record')
-  const head = readCommittedHeadBundle(read, root, EVOLUTION_STORE, live, previous.fileSha256)
-  assert.equal(head.eventSha, history.head.eventSha256)
+  const { history, head } = readCompletedHistory(root, read, live, cfg)
   const marker = read(service + '/accounting/identity.json'), account = read(service + '/accounting/contract.json')
   const ledger = frozenLedger(root, read)
   const usage = checkScheduledLedger(authority, ledger, parse(account), parse(marker), head)
@@ -154,7 +205,10 @@ export async function inspectWorldWeatherHandoff(...args) {
   const name = 'scheduled-weather-v5-production-' + last, launchDir = service + '/launches/' + name
   const terminal = read(launchDir+'/background-process-terminal.json'), completed = read(service+'/completed-'+last+'.json')
   const end = parse(completed), exit = parse(terminal), launch = parse(read(launchDir+'/launch-receipt.json'))
-  validateProjectCommandBackgroundReceipt({ root, launchIdentity: name, runnerPath: cfg.entry.path, runnerArgs: ['--serve',String(last)], receiptRoot: service + '/launches', receipt: launch })
+  const command = { root, launchIdentity: name, runnerPath: cfg.entry.path, runnerArgs: ['--serve',String(last)], receiptRoot: service + '/launches', receipt: launch }
+  const archive = preMigrationWeatherCommand(EVOLUTION_STORE, history.before.tick, head.markerSha, last)
+  if (archive) readArchivedProjectCommandReceipt(command, archive)
+  else validateProjectCommandBackgroundReceipt(command)
   assert.equal(end.status, 'cumulative_lifetime_exhausted')
   assert.deepEqual(end.after, history.before)
   assert.equal(end.parent.serverPid, launch.processId)

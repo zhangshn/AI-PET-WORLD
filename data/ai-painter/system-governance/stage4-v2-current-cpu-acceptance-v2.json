@@ -1,0 +1,382 @@
+{
+  "schemaVersion": "stage4-v2-current-cpu-acceptance-v2",
+  "status": "cpu_supported_inactive",
+  "activation": {
+    "training": false,
+    "gpu": false,
+    "release": false
+  },
+  "parent": {
+    "path": "data/ai-painter/system-governance/stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json",
+    "sha256": "9e4eb98a1bdcc4afe03aa7fcecfb8350ddaff8030a62e143c289461d7041eef3"
+  },
+  "components": [
+    {
+      "path": "data/ai-painter/system-governance/stage4-split-isolated-smoke-v2-5e5401aeb2a031342607dc404eb6547cfb3097871927964f0b169553a3021a0a.json",
+      "sha256": "618f63949f25a5488cfc1b5496a5d273ba8f296b54d4684a17f622fcc3865470"
+    },
+    {
+      "path": "data/ai-painter/system-governance/stage4-split-isolated-smoke-v2-69ac81fd0285f534e3fc81606968fcf73d5f23ae577e44a355367f32c3713689.json",
+      "sha256": "ad7e8dbb20a395655b6d5880759db8b4361c7819446516be062a9c2f6fd51723"
+    },
+    {
+      "path": "data/ai-painter/system-governance/stage4-split-isolated-smoke-v2-e97be8de208cd34c3406cb2d637d39f6896d1d5cdd31e86225afae634956ca85.json",
+      "sha256": "b0b4d996077e1a8afc28f4beea4415f47e06ee3c3b17b33b6f07793abafd60b9"
+    }
+  ],
+  "expectedSamples": [
+    {
+      "split": "train",
+      "sampleId": "ai-cold-start-v7-v7-capacity-slot-190-wet-season-drainage-hollow-v7",
+      "datasetSelectionSha256": "e9cf3be3266bb1d2ccaddbfb79471a3ae88dad3a9e3ced20f9e35913318d52da",
+      "imageTensorSha256": "2371f3155e35c49263e11e92609577003724ca3fe9fbb3a330dfe2a78cfd82ea",
+      "conditionsTensorSha256": "2f1ac6e1df26106b032461ee3563826c4118a23ebbd2251b0d6195dcc84b4374"
+    },
+    {
+      "split": "validation",
+      "sampleId": "ai-cold-start-v7-v7-capacity-slot-194-wet-season-drainage-hollow-v6",
+      "datasetSelectionSha256": "1d9e12e7477918de871cc082264ebc46dd8e0b860b4b6c841fb3d34b29b27f7a",
+      "imageTensorSha256": "112ad1951b9cb32f5282433c4cb73ddf13c0cf75cbbf7ae79981208275d7154f",
+      "conditionsTensorSha256": "47affdbd6652c9b7ae7e9ee681cc52014774cc9c212193ad654b59a57b057639"
+    }
+  ],
+  "programBindings": [
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_authorization_policy.py",
+      "sha256": "ce7240ce3330fe236683f965cebd78ad5d54086b3bf519d9693960d0e97f74a8"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_direct_clean_latent_contract.py",
+      "sha256": "c1d670012bea4de0d45315fc025c369a62eaa88a904759526bbff83ede2d97f4"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_direct_responsibility_residual_contract.py",
+      "sha256": "5e5d742fda3bebb1640fb02f8f344b35e5a1051a13810f6d0b6d8ccd2ff031ee"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_execution_grant.py",
+      "sha256": "72006eb2b4203ca8f9e28b09aaf6aa2ca4a84c50f3ae6b3df76587d92e823722"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_full_backbone_spatial_affine_contract.py",
+      "sha256": "8204c94201973178b419317185e3fcd2d206541cdd02702cc5cbaf297517870a"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_joint_condition_local_transport_contract.py",
+      "sha256": "270a47c00938932d421f0aa8e9743555ac09a31b2ab64cb53e4bd3405fc08b47"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_native_condition_encoder_contract.py",
+      "sha256": "fccee52e46941c7de901495e58e2bc2f95231c92b49472a331dd64359d0ad16e"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_native_responsibility_residual_contract.py",
+      "sha256": "aceb1b5f30c3f269e2242d50b14cde4c122661230f71f41d68e03770f604e762"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_preview_reproduction.py",
+      "sha256": "d01c0a7915ba49690e78583da9a4fd29de411f6eff65b1e9ee7d383f09ed2803"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_route_counterfactual_compositor_contract.py",
+      "sha256": "e35034e180b7cebba880d131ffe1da4aef7e39bee9be81f0291e113ac07350ce"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_spatial_affine_decoder_contract.py",
+      "sha256": "991ea78c74441ff2ba21ff448e7102a75e503ed82a2a11ffbfc78f45267f6257"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_stage4_semantic_transport_v2_trainer_support.py",
+      "sha256": "d14684f8ebc6fd7e0c3a60ea52c00cd05450a78c0e6abe98837362c628a10860"
+    },
+    {
+      "path": "ml/ai-painter/scripts/ai_painter_stage_mode_registry.py",
+      "sha256": "bca818b5fff246729603cd6f4cc2381e57f6445b6c44fa5930e67e450649b50d"
+    },
+    {
+      "path": "ml/ai-painter/scripts/check_stage4_current_split_selection_cpu.py",
+      "sha256": "6d7b11b3c8d93728629ee83cbd3e8b055734724929da8119388f46cdd7eab1d1"
+    },
+    {
+      "path": "ml/ai-painter/scripts/check_stage4_semantic_transport_v2_trainer_support_cpu.py",
+      "sha256": "5907dd2aa7375d331ff53c8cd4a20013ba07ed4e23783b6b7650ff5c6846582f"
+    },
+    {
+      "path": "ml/ai-painter/scripts/check_typed_condition_resize_behavior.py",
+      "sha256": "da041974c99fb2eed6c444180530b545b0c0cd4efd2c8961e8c831bca6f4c93c"
+    },
+    {
+      "path": "ml/ai-painter/scripts/stage4_split_isolated_smoke.py",
+      "sha256": "6087d7f807983f583930e1f1ef90ea64d61078a7af8679e9d2a28893865d12d7"
+    },
+    {
+      "path": "ml/ai-painter/scripts/train_ai_assisted_conditional_denoiser.py",
+      "sha256": "5947cbe11628f5a3ea4356af681e340114fedc74a18994b0e1906a33723c017f"
+    },
+    {
+      "path": "ml/ai-painter/scripts/train_stage4_direct_clean_latent_smoke.py",
+      "sha256": "38ad76b1014d1431174feb8cb1dc691a0bfc6e39698ef831e7da4b738d0b54bc"
+    },
+    {
+      "path": "ml/ai-painter/scripts/train_stage4_direct_clean_latent_stage0.py",
+      "sha256": "9a5f6722c04e1640cdd950a86fff4c8307c6ae79d4213f38e57cb5f3039a16d0"
+    },
+    {
+      "path": "ml/ai-painter/scripts/train_stage4_isolated_responsibility_component_smoke.py",
+      "sha256": "8410ca666c9af46701f89625c3ae3ceb06109f0fbb1915b324a375d113034244"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/__init__.py",
+      "sha256": "f6aa5e22608ae309a6362da1e432f98f2794fd63e2fed32bf12d8944c38d3d53"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/dataset.py",
+      "sha256": "52ac6a0f903e5b3e6b30a1542401a174d29d335dde52f4e1a3bf25726254e898"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/diffusion.py",
+      "sha256": "2b1b5fa94178b4f47c5f395dbce86870490b37d31dd25f7448f5a7ac5487e3a4"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/live_progress.py",
+      "sha256": "b1d9a47d7a03a081b6d4782cffb27766277ea91c680d8de1383e7ee114c33348"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/model.py",
+      "sha256": "22d4d980be37b2c706c6ba7dbe5deb7d0f2f7a060e11af19024f96ffd2aa6bd0"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/mvp_dataset_release.py",
+      "sha256": "70f46ff04bee530c444924633b63f25ae80e22fefbcdaadd9d13e40e9eb43053"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/mvp_denoiser_release.py",
+      "sha256": "170472a9bde5243d30d1dc41b4bbbe2629fb78019d01eda4044a177000058580"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/regrouped_candidate.py",
+      "sha256": "8619332f4837b846feec7a978be2ba576c87583b23a00e1bced0c6b0fc08cf87"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py",
+      "sha256": "70719b2644e72ecccd744c710a7a9fdeaeb7138a1002f2d9a81fa7b60c9e64d4"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/split_release.py",
+      "sha256": "d6e05cf98a7902592d1b6518968eedb72961a57872d67a6e0695a4572101d7ea"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/split_training.py",
+      "sha256": "71b91e93e5cb1cb6b973d0761491cb885293225596a6467ca7b11543cba0c526"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/stage4_checkpoint_boundary_gate.py",
+      "sha256": "c92ecd5897caf3c72801d991de225925e05fbaea10b108ae3423a774c8d2716a"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/stage4_formal_review_input.py",
+      "sha256": "ee1c4994c73fa3f479c49b9d79540e302549a01ad9f259a0d968a9aa13fc7371"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/stage4_semantic_transport_v2.py",
+      "sha256": "8cf06a8d3e32ae830151d35aa237710eab8d6aa651c2647058b5821ffe198e97"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/training/torch_runtime.py",
+      "sha256": "17bf5c5315466b7656b04e3e32d10f4d5e5595f0bb4db4c4a0dddb66027dbcc3"
+    },
+    {
+      "path": "ml/ai-painter/tests/test_stage4_full_backbone_spatial_affine_conditioned_denoiser.py",
+      "sha256": "ce6e7b3d04ccff67720e387f2a6962564b5abbf521e3d6ec60bc4f3972b5c081"
+    },
+    {
+      "path": "ml/ai-painter/tests/test_stage4_joint_condition_local_transport.py",
+      "sha256": "39319b9a67e689cbfb78959922f99a90c875787a3513afe06ae9c9e8e83634df"
+    },
+    {
+      "path": "ml/ai-painter/tests/test_stage4_semantic_transport_v2.py",
+      "sha256": "8cc50ed0a0a11f529446b5a482a4f1423708498a4c55f1a48d521b069b478086"
+    },
+    {
+      "path": "ml/ai-painter/tests/test_stage4_semantic_transport_v2_trainer_support.py",
+      "sha256": "5e27cfa7b9c27c24d9b9bda3bf4c34852a4f8d3d65fa153796c29e060a678c4d"
+    },
+    {
+      "path": "scripts/check-ai-painter-contract-semantic-alignment.mjs",
+      "sha256": "9b47fba9acae3acb7a25074910c0bb443bdca59ad9ba7599f10ee0911ef5db58"
+    },
+    {
+      "path": "scripts/check-ai-painter-stage4-full-resolution-typed-semantic-transport-rgb-responsibility.mjs",
+      "sha256": "5b91b36f1a02a3bdc6cdda088fccb49576fa8d20f046e065e00132c39c009998"
+    },
+    {
+      "path": "scripts/check-ai-painter-stage4-v2-machine-review-threshold-contract.mjs",
+      "sha256": "6643825feb3ed684192d7afc963c685474b9dab27e28824c2bc5f5b99e0e8901"
+    },
+    {
+      "path": "scripts/check-ai-painter-stage4-v2-mvp64-dataset-release.mjs",
+      "sha256": "8adbbcb8eb79b8246866ee3ca2f24d66d821e6a2d3515daa4d57bbbad8cb9f63"
+    },
+    {
+      "path": "scripts/check-ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract.mjs",
+      "sha256": "5a3d7d25cdf0984f5dfb46c0ca557f75d98c4ee17ae62ba306928d08c1c63516"
+    },
+    {
+      "path": "scripts/check-current-world-visual-conditions.mjs",
+      "sha256": "c23acf310de715603ee26095cc10131f7a0d9337e3c049616b98c1ed5fab6dcd"
+    },
+    {
+      "path": "scripts/compile-current-world-visual-conditions.mjs",
+      "sha256": "828e447033788a13150c1de1b43ef8cb604ae6d313c52fda626491e8b7b0b01c"
+    },
+    {
+      "path": "scripts/lib/ai-painter-capability-scope-admission.mjs",
+      "sha256": "281c99276ba1d9c0131ded4107c6ae95ba08ea18a55f4ab5abcf7bfce5cb825e"
+    },
+    {
+      "path": "scripts/lib/ai-painter-program-event-store.mjs",
+      "sha256": "ab0f342fe89f3bf21f37651e5b3cd60499f145d06b1df9aabd4935e3ce8a87e3"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-condition-compiler-lineage.mjs",
+      "sha256": "4283d08a027a6330d20d5cb78b316dfe1e37ed5436126001a9df2ab6a4aed770"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-current-cpu.mjs",
+      "sha256": "89051c6c366ec3a39da7f047ecb44ab7db013999e8b8052ed5d05e69e42b0427"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-dataset-audit.mjs",
+      "sha256": "a137047df1190aeb4a60bce02761e9a8a10d48e7be19ba34d7e127db750a13eb"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-historical-exposure.mjs",
+      "sha256": "1cc86ee21e5f9ad10875c32c7b0633ebc03a95aa619e789a0ce86622f9b3b80c"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-historical-geometry.mjs",
+      "sha256": "5d8d77ae7395ea98d2f1e45e58cc1d8a6ef8629aeb595ef9b13ace89041318c7"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-split-smoke-preflight.mjs",
+      "sha256": "082a92ecee93d642528ca04fa47ab3fa7ee9dcceb6a6608743d4c4d037a1945c"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-v2-screen-review-contract-boundary.mjs",
+      "sha256": "71574b70a04b54e63714c7a783cb52bb6e7cb576cab963536cdbc42e8c02911b"
+    },
+    {
+      "path": "scripts/lib/ai-painter-training-ledger-event-analysis.mjs",
+      "sha256": "09c5941065419416f9cb251ab6215fe26cfaa8f99783236dfa14fca3d632479f"
+    },
+    {
+      "path": "scripts/lib/ai-pet-world-storage-catalog.mjs",
+      "sha256": "2278e8378375c76e9f00e91d72e67e98553089afb741e90ab07635b66e93d193"
+    },
+    {
+      "path": "scripts/lib/ai-pet-world-storage.mjs",
+      "sha256": "7acada0001da844124e3f43d101d0a4eb4e656e457c7eb2ee791a2c8c0a5fde9"
+    },
+    {
+      "path": "scripts/lib/anonymous-route-naturalness.mjs",
+      "sha256": "041dd2664ab81c7ab61e7f43e3c4ac01e6dc4bf0afedda041fb6807f8cbecce7"
+    },
+    {
+      "path": "scripts/lib/anonymous-water-naturalness.mjs",
+      "sha256": "4028ab67228f6df22abe3f4d4050bd2b39bf5456b0f142cbde7079e9e9e3040c"
+    },
+    {
+      "path": "scripts/lib/atomic-file-publication.mjs",
+      "sha256": "22df241c81be73a22bae3c0a9b69dcb8b8b03cdb3ca6f643c7e669723f061da7"
+    },
+    {
+      "path": "scripts/lib/complete-map-semantic-topology-signature.mjs",
+      "sha256": "ff16ac4a67acad8719c198984d8f87f6931b557cf82142ae075bca87bab9df29"
+    },
+    {
+      "path": "scripts/lib/current-world-condition-raster.mjs",
+      "sha256": "49e06032c80e5b20131213d731e19b2b6d1a86679e7aa421c09f58b760053e3d"
+    },
+    {
+      "path": "scripts/lib/measurement-derived-coarse-hydrology.mjs",
+      "sha256": "b052ec95998fa09fe983b17336cf4dabf44becdaebb634f2c1be87d717bc0216"
+    },
+    {
+      "path": "scripts/lib/measurement-driven-anonymous-topology.mjs",
+      "sha256": "7483186fc5230815953a81b86bddcfdd73362c28ce5a0321930890bf4389362c"
+    },
+    {
+      "path": "scripts/lib/natural-world-composition.mjs",
+      "sha256": "2a49d2fdf7013d2feecc75213be48eac7ae4bde529d166b912eabb2a76f8dc61"
+    },
+    {
+      "path": "scripts/lib/natural-world-condition-compiler.mjs",
+      "sha256": "8ba7fd7f89bc9638e5b648de21b00777113fc094adec2772c820e0911bff0c07"
+    },
+    {
+      "path": "scripts/lib/natural-world-geometry.mjs",
+      "sha256": "91067ee9ccf31ddd8ae17fa2c5e327f58b9baa12e95b2e658aa5e48a6589b006"
+    },
+    {
+      "path": "scripts/lib/natural-world-geospatial-generator.mjs",
+      "sha256": "9da2d6f1a3e515cc34b9729d5f4f7976acf8a9daacb6c2c4e22032a16c93c09d"
+    },
+    {
+      "path": "scripts/lib/natural-world-hydrology.mjs",
+      "sha256": "f3615994321e8cbffe297eee9e3b4ea3505419cb6b9344b2966aad1b7f9c13f6"
+    },
+    {
+      "path": "scripts/lib/natural-world-producer-files.mjs",
+      "sha256": "ee4913647a7cff9a8f096c5e5d3d5e596cae916c276d172fc53515f8ea0ae1eb"
+    },
+    {
+      "path": "scripts/lib/natural-world-visual-manifest.mjs",
+      "sha256": "ab4c5828e391329bb8c6be88acdfb33b3cc029e2d76e6ce529568ef55337c013"
+    },
+    {
+      "path": "scripts/lib/natural-world-visual-task.mjs",
+      "sha256": "404d5eae28ba392073d0cdbf9a90db0d84548df7e8306968d92652e533eedf10"
+    },
+    {
+      "path": "scripts/lib/real-earth-region-governance.mjs",
+      "sha256": "239c25a1e31dc4b793fa883bf9b1d1b001b0acf49fdcc5c2fa95c02d08455c9b"
+    },
+    {
+      "path": "scripts/lib/runtime-working-directory.mjs",
+      "sha256": "53ed290d3bf7fddbece751051594c3ec5a94a6f371f909f7415aa4a65a2a7599"
+    },
+    {
+      "path": "scripts/lib/streamed-file-sha256.mjs",
+      "sha256": "eb322b461f0c9b9008786366ae3820c751598de517fb2fb1d733503b6cfd8785"
+    },
+    {
+      "path": "scripts/lib/world-timestamps.mjs",
+      "sha256": "41ea3deb1e8a2099017040f33a7b9f2345e942590b04a227330257b363f995a8"
+    },
+    {
+      "path": "scripts/lib/world-visual-dictionary-contract.mjs",
+      "sha256": "b3fc284fe38540b7c2b5241a05e31008696aa50be00c8bc390b0f7f015e52ea7"
+    },
+    {
+      "path": "scripts/run-ai-painter-stage4-v2-cpu-contract-acceptance.mjs",
+      "sha256": "f8809b507234c08b348c5304d1ad4761765e0929123a561e5773d0f1af19d2ce"
+    },
+    {
+      "path": "scripts/test-ai-painter-stage4-v2-cpu-contract-acceptance.mjs",
+      "sha256": "e4e2f8da821767a331deb1aca2b3815fa141940c23db8311e5b75c23a954d634"
+    },
+    {
+      "path": "src/server/read-handle.mjs",
+      "sha256": "a4759d30efdae3af4444fd7c4796a63d06dacd0ff9740c9280003518fbf5b6ca"
+    }
+  ],
+  "trainerLossContract": {
+    "path": "data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json",
+    "sha256": "bdff0bd80688dceca31b583e826d159e4e6b24f0099c78b7ade6a90f8a349138"
+  },
+  "foundationLineageContract": {
+    "path": "data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json",
+    "sha256": "5c0b333db3a2109d3fbbb20e1a59c93cc031190780ecf80ee6cbcb24676a12dd"
+  },
+  "derivedCpuConfigSha256": "e6e45f54b5457729c334c7c35120475651921eb68e05bae3f114e98c469f0b99"
+}
