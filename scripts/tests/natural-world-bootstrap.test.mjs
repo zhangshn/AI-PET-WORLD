@@ -171,6 +171,52 @@ if (process.argv[2] === "--natural-bootstrap-child") {
     save(path.join(outputRoot, "independent-process-and-channel-proof.json"), { a: { pid: a.pid, proofPath: a.proofPath }, b: { pid: b.pid, proofPath: b.proofPath },
       fileSha256: b.result.fileSha256, factHash: result.factHash, sourcePackageIdentity: generated.sourcePackageIdentity, channelProof, noForbiddenHistoricalInputs: true })
   })
+  test("object masks and source IDs follow the same class selection, including empty classes", async () => {
+    for (const kinds of [["rock", "shrub", "tree", "grass_detail"], ["tree"], ["rock"]]) {
+      const dir = privateDir("class-sources")
+      fs.mkdirSync(dir)
+      const objects = kinds.map((kind, i) => ({
+        objectId: `fixture-${i}-${kind}`, kind, footprint: { x: i, y: 0, width: 1, height: 1 },
+      }))
+      const region = { sourceId: "field", kind: "grass", polygon: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }] }
+      const spatialLayers = { terrainRegions: [region], walkableRegions: [region], collisionRegions: [region], objectFootprints: objects }
+      const identity = { worldId: "fixture-world", regionId: "fixture-region", tick: 0, factHash: hash(JSON.stringify(spatialLayers)) }
+      const visual = { ...identity, manifestId: "fixture-facts", passed: true, visualFacts: [] }
+      visual.manifestSha256 = hash(JSON.stringify(visual))
+      const visualPath = path.join(dir, "visual.json")
+      save(visualPath, visual)
+      const directorPath = path.join(dir, "director.json")
+      save(directorPath, {})
+      const task = {
+        ...identity, schemaVersion: "runtime-frame-generation-task-v1", taskId: "fixture-task",
+        dictionaryVersionId: "fixture-dictionary", datasetReleaseIdentity: "fixture-release",
+        outputSize: { frameScope: "complete_runtime_frame", width: 1024, height: 768 },
+        spatialLayers, directorPlan: {}, previousFailures: [],
+        sourceBindings: { directorOutputPath: directorPath, visualFactManifestPath: binding(visualPath).path,
+          visualFactManifestId: visual.manifestId, visualFactManifestSha256: visual.manifestSha256 },
+      }
+      task.taskSha256 = hash(JSON.stringify(task))
+      const taskPath = path.join(dir, "objects.json"), manifestPath = path.join(dir, "objects-manifest.json")
+      save(taskPath, task)
+      save(manifestPath, { ...identity, taskId: task.taskId, taskSha256: task.taskSha256, taskPath, directorPath,
+        dictionaryVersionId: task.dictionaryVersionId, datasetReleaseIdentity: task.datasetReleaseIdentity })
+      const compiled = await compiler.compileCurrentWorldVisualConditions({ taskManifestPath: manifestPath, quiet: true })
+      const pack = read(compiled.conditionPackPath)
+      for (const [id, selected] of [
+        ["object_footprints", objects], ["object_tree", objects.filter(o => o.kind === "tree")],
+        ["object_rock", objects.filter(o => o.kind === "rock")],
+        ["object_vegetation", objects.filter(o => ["shrub", "grass_detail"].includes(o.kind))],
+      ]) {
+        const channel = pack.channels.find(c => c.id === id)
+        assert.deepEqual(channel.sourceRefs, selected.map(o => o.objectId), id)
+        const mask = await sharp(fs.readFileSync(channel.path)).greyscale().raw().toBuffer()
+        const expected = Buffer.alloc(1024 * 768)
+        for (const object of selected) expected[object.footprint.x] = 255
+        assert(mask.equals(expected), id)
+      }
+    }
+  })
+
   test("same real measurement and seed reproduce; a fresh seed changes geometry; captured RNG continues exact sequence", async () => {
     assert(creation, "real bootstrap setup failed")
     const start = reads.length

@@ -7,7 +7,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const registrationFile = "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v2.json";
 const bytes = readFileSync(registrationFile);
 const registrationSha256 = digest(bytes);
-assert.equal(registrationSha256, "e1fa1d61abf8a4ee2c5c9e2763d66f82ed6676193171e82424a2dd9318db2075", "Stage4 current CPU registration SHA mismatch");
+assert.equal(registrationSha256, "c9cc8f31233eccc034c2770e5d14995f28c13aa78bdc8e30e11e1798d01a7d43", "Stage4 current CPU registration SHA mismatch");
 const registration = JSON.parse(bytes);
 const evaluator = "scripts/lib/ai-painter-stage4-current-cpu.mjs";
 const binding = registration.programBindings.find(b => b.path === evaluator);

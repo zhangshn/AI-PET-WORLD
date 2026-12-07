@@ -5,7 +5,7 @@ import ts from 'typescript'
 import * as geometry from '../lib/natural-world-geometry.mjs'
 import { createNaturalWorldHydrology } from '../lib/natural-world-hydrology.mjs'
 import { createNaturalWorldComposition } from '../lib/natural-world-composition.mjs'
-import { buildVariableWidthCorridorPolygons, NATURAL_WORLD_PRODUCER_FILES } from '../lib/natural-world-geospatial-generator.mjs'
+import { buildEarthGeospatialCompleteMapConditions, buildVariableWidthCorridorPolygons, NATURAL_WORLD_PRODUCER_FILES } from '../lib/natural-world-geospatial-generator.mjs'
 
 test('composition places measured objects outside forbidden regions and fails when no space is available', () => {
   const unused = () => { throw Error('unexpected composition dependency') }
@@ -115,4 +115,24 @@ test('seeded sampling preserves the established sequence and consumes exactly on
   assert.equal(geometry.randomInt(5, 15, b), Math.floor(5 + 0.7872516233474016 * 11))
   assert.equal(geometry.jitter(40, 8, b), Math.round(40 + (0.1785435655619949 * 2 - 1) * 8))
   assert.equal(b(), 0.49531551403924823)
+})
+
+test('the measured southern dry path covers its declared port in both native gameplay layers', async () => {
+  const naturalWorldInput = {
+    schemaVersion: 'natural-world-bootstrap-input-v1',
+    ownerId: 'mvp-natural-owner-001', playerId: 'mvp-natural-player-001', worldId: 'mvp-natural-world-001',
+    worldSeed: 'mvp-natural-world-001-seed-v1', regionId: 'mvp-natural-region-001',
+    worldProfileId: 'mainland-southeast-asia-tropical-monsoon-natural-home-v1', createdAtUtc: '2026-10-29T07:11:53.915Z'
+  }
+  const { geometry: map, connectivity } = await buildEarthGeospatialCompleteMapConditions({ naturalWorldInput })
+  const ports = connectivity.edgePorts.filter(port => port.regionId === naturalWorldInput.regionId && port.kind === 'path')
+  assert.equal(ports.length, 1)
+  assert.deepEqual(ports[0].boundaryPosition, { x: 524, y: 768 })
+  assert.deepEqual(map.pathCenterline.at(-1), ports[0].boundaryPosition)
+  assert.equal(map.hasWater, false)
+  const sample = { x: 524.5, y: 767.5 }
+  const contains = region => geometry.pointInPolygon(sample, region.polygon)
+  assert(map.terrainRegions.some(region => region.kind === 'path_ground' && contains(region)))
+  assert(map.walkableRegions.some(contains))
+  assert.equal(map.collisionRegions.some(contains), false)
 })

@@ -54,7 +54,7 @@ export function naturalWorldFactsEnvelope(proposal) {
     regionId: proposal.identity.regionId, tick: proposal.tick,
     payload: Object.fromEntries(["terrainRegions", "objectFootprints", "walkableRegions", "collisionRegions"].map(k => [k, structuredClone(proposal.geometry[k])])) };
 }
-/** Replaying exact current source and generation, rather than trusting release flags. */
+/** Verify the bound producer bytes before replaying the current generation. */
 export async function verifyNaturalWorldFactRelease({ root = process.cwd(), binding }) {
   assertNatural(fs.realpathSync(root) === fs.realpathSync(process.cwd()), "natural producer requires declared project cwd");
   const inputReads = [];
@@ -455,12 +455,28 @@ function buildV7SlotGameGeometry({
       layoutProfile,
       connectivityBlueprint,
     );
-    pathPolygon = ribbonPolygonVariable(
-      route.points,
-      buildNaturalRouteHalfWidths(route.points.length, random),
-      WIDTH,
-      HEIGHT,
-    );
+    const halfWidths = buildNaturalRouteHalfWidths(route.points.length, random);
+    pathPolygon = ribbonPolygonVariable(route.points, halfWidths, WIDTH, HEIGHT);
+    if (!hasWater) {
+      // Keep the declared end width across the edge. Clamping the two normal
+      // offsets independently leaves a slanted cap short of an oblique port.
+      const connection = currentPathBoundaryConnection(connectivityBlueprint);
+      const endpoint = route.points.at(-1);
+      assert(endpoint.x === connection.point.x && endpoint.y === connection.point.y,
+        "route endpoint differs from its declared path port");
+      const side = connection.boundarySide;
+      const verticalEdge = side === "east" || side === "west";
+      const edge = { east: WIDTH, west: 0, north: 0, south: HEIGHT }[side];
+      const normal = verticalEdge ? "x" : "y", tangent = verticalEdge ? "y" : "x";
+      const radius = halfWidths.at(-1);
+      const limit = verticalEdge ? HEIGHT : WIDTH;
+      assert(endpoint[normal] === edge && radius > 0 && endpoint[tangent] - radius > 0 &&
+        endpoint[tangent] + radius < limit, "path end cap exceeds its declared boundary");
+      const leftOffset = side === "east" || side === "north" ? radius : -radius;
+      const last = route.points.length - 1;
+      pathPolygon[last] = { ...endpoint, [tangent]: Math.round(endpoint[tangent] + leftOffset) };
+      pathPolygon[last + 1] = { ...endpoint, [tangent]: Math.round(endpoint[tangent] - leftOffset) };
+    }
   }
   const pathCenterline = route.points;
   const entranceBounds = route.entranceBounds;
@@ -779,6 +795,8 @@ function currentPathBoundaryConnection(connectivityBlueprint) {
   return {
     edgePortId: pathPort.edgePortId,
     boundarySide: pathPort.boundarySide,
+    ...(!naturalSources && !landscapeRequiresVisibleWater(V7_SLOT_CONTEXT.assignment.regionalLandscapeType)
+      ? { boundaryPosition: structuredClone(pathPort.boundaryPosition) } : {}),
     point: {
       x: pathPort.boundaryPosition.x,
       y: pathPort.boundaryPosition.y,

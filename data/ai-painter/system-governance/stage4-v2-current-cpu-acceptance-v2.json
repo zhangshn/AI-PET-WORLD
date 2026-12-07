@@ -311,7 +311,7 @@
     },
     {
       "path": "scripts/lib/natural-world-condition-compiler.mjs",
-      "sha256": "8ba7fd7f89bc9638e5b648de21b00777113fc094adec2772c820e0911bff0c07"
+      "sha256": "0fd140bc8b439952d2ea0a33061504c329a2a504621786cef3537870138df73a"
     },
     {
       "path": "scripts/lib/natural-world-geometry.mjs",
@@ -319,7 +319,7 @@
     },
     {
       "path": "scripts/lib/natural-world-geospatial-generator.mjs",
-      "sha256": "9da2d6f1a3e515cc34b9729d5f4f7976acf8a9daacb6c2c4e22032a16c93c09d"
+      "sha256": "8628f1a377ae033fd7b8ac3530de8d5bf4bc9f740aca5bcb99e8967326826186"
     },
     {
       "path": "scripts/lib/natural-world-hydrology.mjs",

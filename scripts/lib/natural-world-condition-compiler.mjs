@@ -176,14 +176,15 @@ for (const kind of terrainKinds) {
 }
 binaryMasks.set("walkable", rasterizePolygons(walkableRegions, width, height))
 binaryMasks.set("collision", rasterizePolygons(collisionRegions, width, height))
-binaryMasks.set("object_footprints", rasterizeFootprints(objectFootprints, width, height))
-binaryMasks.set("object_tree", rasterizeFootprints(objectFootprints.filter((item) => item.kind === "tree"), width, height))
-binaryMasks.set("object_rock", rasterizeFootprints(objectFootprints.filter((item) => item.kind === "rock"), width, height))
-binaryMasks.set("object_vegetation", rasterizeFootprints(
-  objectFootprints.filter((item) => !["tree", "rock"].includes(item.kind)),
-  width,
-  height,
-))
+const objectGroups = new Map([
+  ["object_footprints", objectFootprints],
+  ["object_tree", objectFootprints.filter((item) => item.kind === "tree")],
+  ["object_rock", objectFootprints.filter((item) => item.kind === "rock")],
+  ["object_vegetation", objectFootprints.filter((item) => !["tree", "rock"].includes(item.kind))],
+])
+for (const [id, objects] of objectGroups) {
+  binaryMasks.set(id, rasterizeFootprints(objects, width, height))
+}
 
 const presetHomeSiteFact = visualFacts.visualFacts?.find((fact) => ["visual_center", "home_center"].includes(fact.semanticType))
 assert(!presetHomeSiteFact, "preset_home_site_or_construction_clearing_forbidden")
@@ -593,7 +594,8 @@ function binarySemantics(id) {
 
 function sourceRefsForBinary(id, currentTask) {
   if (id === "focal_area") return ["owner-locked-initial-world-no-preset-home-site-20260723"]
-  if (id.startsWith("object_")) return currentTask.spatialLayers.objectFootprints.map((item) => item.objectId)
+  const objects = objectGroups.get(id)
+  if (objects) return objects.map((item) => item.objectId)
   if (id === "walkable") return currentTask.spatialLayers.walkableRegions.map((item) => item.sourceId ?? item.id)
   if (id === "collision") return currentTask.spatialLayers.collisionRegions.map((item) => item.sourceId ?? item.id)
   const kind = id.replace(/^terrain_/, "")
