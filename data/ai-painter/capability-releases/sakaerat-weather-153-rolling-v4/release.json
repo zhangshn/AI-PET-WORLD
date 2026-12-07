@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "ai-painter-capability-release-v2",
+  "capabilityScope": "world_evolution",
+  "capabilityReleaseIdentity": "sakaerat-weather-153-rolling-v4",
+  "status": "released",
+  "modelCapabilityVersion": "sakaerat-weather-153-rolling-v4",
+  "runtimeAutonomyPolicy": {
+    "contractId": "ai-painter-capability-runtime-autonomy-contract-v3",
+    "path": "data/ai-painter/system-governance/ai-painter-capability-runtime-autonomy-contract-v3.json",
+    "sha256": "fac804ce6090f3dbb110203205a034dfc3bd1f25de982edafd649f4013895a9c",
+    "allowedInternalActions": [],
+    "maxInfrastructureRecoveryAttempts": 0
+  },
+  "bindings": {
+    "datasetRelease": {
+      "identity": "weather-data-688d3fa83c0ca0b0ae2cab3309bd3114b6a37ef8ceee76eed8baa702e6798d9b",
+      "path": "data/world-samples/dataset-packages/sakaerat-daily-weather-153-v1/dataset-package.json",
+      "sha256": "7f1e677c7efc74e0c31faff1a01c4823d6d66a570179b032810e771f69977b17"
+    },
+    "modelArtifact": {
+      "identity": "sakaerat-weather-model-153",
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-environment-humidity-153-20261029/model-run-v1/checkpoint.pt",
+      "sha256": "36a5e5973228295f38392b50680868331caab7b1588e3fc10f54d2f084ce05c8"
+    },
+    "reviewContract": {
+      "identity": "sakaerat-weather-153-rolling-v4",
+      "path": "data/ai-painter/system-governance/mvp-natural-world-weather-policy-v4.json",
+      "sha256": "df425fd6d1fd6c47f3cb3cdb5bf92d90f7e5bbfc3ce97f9ca951c49fa4ecac1e"
+    },
+    "runtimeInterfaceContract": {
+      "identity": "sakaerat-rolling-weather-runtime-v4",
+      "path": "data/ai-painter/system-governance/sakaerat-rolling-weather-runtime-v4.json",
+      "sha256": "32f0194571efa79763213ad7da9182bfd37615187aec28b75e965bc3bd8ba78c"
+    },
+    "conditionContract": {
+      "identity": "sakaerat-rolling-history-input",
+      "path": "scripts/lib/world-rolling-weather-input.mjs",
+      "sha256": "784531f06962b77dda2fa7e32864a04ed4f5f3fb279ccfe24a863924aa260218"
+    }
+  },
+  "machineReleaseAdjudication": {
+    "path": "data/ai-painter/capability-releases/sakaerat-weather-153-rolling-v4/machine-release-adjudication.json",
+    "sha256": "b679b14ef7f2cb047f75011f0a0f329044fb844ea24654ec57a2bff2d762e436"
+  },
+  "ticketIssuer": null,
+  "programLineage": {
+    "runner": "93be031650b68e46472bb7d91ace48c604ffd0e4dd4e4b98a3fedeca3f104689",
+    "entry": "9f7b17e61cefdda16ffb3601cf888362df59f159dceca1d465f9db813248d9c9",
+    "worker": "05fc8a812165deac47373adc6a4d4008ae422aabdf13519274d114b90a0096eb",
+    "rollingInput": "784531f06962b77dda2fa7e32864a04ed4f5f3fb279ccfe24a863924aa260218",
+    "sharedForecast": "01f6c20ae2b4911c4d1f976e9bb1fd4fe19d863f68fbd9a4eda4567935d8ef98"
+  },
+  "outputRoot": null,
+  "createdBy": "local_ai_capability_release_orchestrator",
+  "ownerDecisionUsed": false,
+  "recordedAtUtc": "2026-11-02T20:07:17.533Z"
+}

@@ -331,11 +331,11 @@
     },
     {
       "path": "scripts/lib/natural-world-visual-manifest.mjs",
-      "sha256": "ab4c5828e391329bb8c6be88acdfb33b3cc029e2d76e6ce529568ef55337c013"
+      "sha256": "2b5ea8993193b5339c5de62df29746b2767fba0ca08c1061467952f90bf9d840"
     },
     {
       "path": "scripts/lib/natural-world-visual-task.mjs",
-      "sha256": "404d5eae28ba392073d0cdbf9a90db0d84548df7e8306968d92652e533eedf10"
+      "sha256": "2bafb4a6fe9d0281118a68f570b032213ca1bf7d869b4c2d54b29e90716f7c48"
     },
     {
       "path": "scripts/lib/real-earth-region-governance.mjs",

@@ -907,7 +907,7 @@ check(
     !currentExecutionGuide.includes("SHA-256=") &&
     !currentExecutionGuide.includes("当前唯一下一步")
 )
-check("Complete-world command remains owned by package scripts", packageJson.includes('"run:complete-game-world"'))
+check("World creation uses the Runtime gateway", read("src/app/api/world/create/route.ts").includes("await createRuntimeWorldFromCreateWorldInput("))
 check(
   "World image route rehashes served bytes",
   worldImageRoute.includes('createHash("sha256")') &&

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "ai-painter-machine-capability-release-adjudication-v1",
+  "capabilityScope": "world_evolution",
+  "adjudicatedStage": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-runtime-v3/evidence/006-machine_release_adjudicated.json",
+    "sha256": "82fd2bc5689c3d181a61f85bf7a60cb44551ad898c09d2ab2dfb57086b9d043a"
+  },
+  "adjudicationId": "machine-adjudication-sakaerat-weather-153-runtime-v3",
+  "status": "released",
+  "writerIdentity": "local_ai_capability_release_orchestrator",
+  "capabilityReleaseIdentity": "sakaerat-weather-153-runtime-v3",
+  "bindingSetSha256": "09ae4ca613136a1603ef6b3341a2d21127497e356d943d3bdf0514bd9f954f6f",
+  "policyContractSha256": "fac804ce6090f3dbb110203205a034dfc3bd1f25de982edafd649f4013895a9c",
+  "programLineageSha256": "38d5dc0c513b6183de2f7abdc5f579de6912b89ee977f039af72b4787cf49609",
+  "lifecycleState": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-runtime-v3/state.json",
+    "sha256": "9d4bec3a604dcd4cd3ba87d1ce949fd7fbc33dd66452bfc05e14f66050b5e3db"
+  },
+  "evidence": [
+    {
+      "path": "data/ai-painter/system-governance/mvp-natural-world-weather-policy-v3.json",
+      "sha256": "f788ac81f9b0d3bb9188e802b9a890ffd0d00ac7ccafe2052244328c3deb3d01"
+    },
+    {
+      "path": "data/ai-painter/system-governance/sakaerat-first-committed-weather-runtime-v3.json",
+      "sha256": "d75ab622e3b420f3ec3ebd3eb0eeceebb83c61d370141e7b1d09ff838ef679c2"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-first-evolution-executor-180-20261103/qualification/run/result.json",
+      "sha256": "1bed75d7512797933288156e8d46a5828760f43c3156151e081263e4d9f5b6f6"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-first-evolution-runtime-185-20261103/qualification-evidence.json",
+      "sha256": "981f2acde15a27c5d19acf0c2b99ab626b6e6a3c697ab0c77b73e8cbbe4e5964"
+    }
+  ],
+  "ownerDecisionUsed": false,
+  "recordedAtUtc": "2026-11-02T19:30:59.787Z"
+}

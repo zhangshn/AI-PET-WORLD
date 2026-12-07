@@ -1,97 +1,73 @@
 import fs from "node:fs"
 import path from "node:path"
+import { createHash } from "node:crypto"
+import { parseArgs } from "node:util"
+import { ALLOWED_SPLITS } from "./lib/complete-map-training-sample-contract.mjs"
+import { ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION, validateOriginalImageIntakeRequest } from "./lib/original-image-library-contract.mjs"
 
 const ROOT = process.cwd()
 const OUTPUT_ROOT = path.join(ROOT, ".runtime", "ai-painter", "project-owned-sample-intake")
-const pointer = readJson(".runtime/ai-painter/world-visual-generation-task-packages/latest.json")
-assert(pointer?.taskPath, "current world visual task package is missing")
-const task = readJson(pointer.taskPath)
-const conditionPackPath = path.join(path.dirname(resolveProjectPath(pointer.taskPath)), "compiled-conditions", "condition-pack.json")
-assert(fs.existsSync(conditionPackPath), "current 23-channel condition pack is missing")
-const conditionPack = JSON.parse(fs.readFileSync(conditionPackPath, "utf8"))
-assert(conditionPack.taskId === task.taskId, "condition pack is not bound to current task")
+const { values } = parseArgs({ options: {
+  task: { type: "string" }, split: { type: "string" }, "source-type": { type: "string", default: "owner_created" },
+} })
+assert(values.task && values.split, "supply the fixed --task and its registered --split")
+const split = values.split
+assert(ALLOWED_SPLITS.has(split), "unsupported sample split")
+const sourceType = values["source-type"]
+assert(["owner_created", "commissioned_full_assignment"].includes(sourceType), "unsupported artist source type")
 
-const timestamp = new Date().toISOString()
-const intakeId = `project-owned-sample-intake-${timestamp.replace(/[:.]/g, "-")}`
-const intakeDir = path.join(OUTPUT_ROOT, intakeId)
-const templatePath = path.join(intakeDir, "registration-request-template.json")
+const taskPath = values.task
+const task = readJson(taskPath)
+const packPath = projectPath(path.join(path.dirname(resolveProjectPath(taskPath)), "compiled-conditions", "condition-pack.json"))
+const pack = readJson(packPath)
+assert(pack.taskId === task.taskId && pack.taskSha256 === task.taskSha256 && pack.worldId === task.worldId
+  && pack.dictionaryVersionId === task.dictionaryVersionId && pack.channels?.length === 23, "condition pack differs from the fixed task")
+const library = readJson("data/world-samples/original-image-library/natural-home-v1/library.json")
+const snapshotPath = library.provisionalVisualSnapshotPath
+const snapshot = readJson(snapshotPath)
+assert(snapshot.worldProfileId === task.worldProfileId, "visual snapshot and task world profiles differ")
+
+const commissioned = sourceType === "commissioned_full_assignment"
 const template = {
-  schemaVersion: "complete-map-sample-registration-request-v1",
-  templateStatus: "requires_original_rgb_review_and_ip_evidence",
-  sampleType: "complete_map_positive",
-  sourceType: "owner_created",
-  imagePath: "REQUIRED_PROJECT_OWNED_COMPLETE_MAP_RGB.png",
-  sourcePath: "REQUIRED_ORIGINAL_LAYERED_SOURCE_FILE.psd",
-  sourceLicense: {
-    status: "project_owned",
-    rightsHolderId: "REQUIRED_LEGAL_RIGHTS_HOLDER_ID",
+  schemaVersion: ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION,
+  categoryId: "complete-maps",
+  title: "REQUIRED_ORIGINAL_IMAGE_TITLE",
+  imagePath: "REQUIRED_ORIGINAL_COMPLETE_MAP.png",
+  classification: { mapScope: "complete-natural-home-map" },
+  source: {
+    sourceType,
+    creationMethod: commissioned ? "commissioned_original_full_assignment" : "project_owner_original_human_created",
+    rightsHolder: "REQUIRED_RIGHTS_HOLDER_ID",
+    thirdPartyContentUsed: false, thirdPartyGenerativeModelUsed: false, copiedFromExistingWork: false,
   },
-  dictionaryVersionId: task.dictionaryVersionId,
-  split: "train",
-  blueprintHash: task.taskSha256,
-  conditionHashes: conditionPack.channels.map((channel) => channel.sha256),
-  conditionPackPath: projectPath(conditionPackPath),
-  directorPlanId: task.directorPlan?.planId ?? task.taskId,
-  taskPackageId: task.taskId,
-  trainingUsage: "positive",
-  machineReviewStatus: "pending_machine_review",
-  ownerReviewStatus: "pending_owner_review",
-  ownerApproval: { status: "pending_owner_review" },
-  visualTags: ["REQUIRED_AFTER_VISUAL_REVIEW"],
-  qualityTags: ["REQUIRED_AFTER_VISUAL_REVIEW"],
-  independentTrainingEligible: true,
-  trainingDataProvenance: "independent-training-eligible",
-  ipProvenance: {
-    policyVersion: "strict-project-owned-training-data-v1",
-    rightsHolderId: "REQUIRED_LEGAL_RIGHTS_HOLDER_ID",
-    creationMethod: "project_owner_original_human_created",
-    thirdPartyContentUsed: false,
-    thirdPartyGenerativeModelUsed: false,
-    copiedFromExistingWork: false,
-    worldwideCommercialRights: true,
-    modelTrainingRights: true,
-    derivativeWorksRights: true,
-    transferAndSublicenseRights: true,
-    evidencePaths: ["REQUIRED_ORIGINAL_CREATION_EVIDENCE_FILE"],
-    reviewStatus: "pending_owner_ip_review",
-    reviewedBy: "REQUIRED_OWNER_REVIEWER_ID",
-    reviewedAtUtc: null,
+  worldBinding: {
+    worldId: task.worldId, tick: task.tick, taskPackageId: task.taskId, worldProfileId: snapshot.worldProfileId,
+    snapshotId: snapshot.snapshotId, snapshotPath, snapshotIsFinal: snapshot.isFinal, biomeType: snapshot.biomeType,
   },
-  requiredBeforeRegistration: [
-    "replace all REQUIRED_* placeholders with project files or legal identities",
-    "complete machine review",
-    "complete owner visual review",
-    "complete owner IP provenance review",
-    "do not change third-party flags to false unless evidence proves the claim",
-  ],
-  generatedAtUtc: timestamp,
-  generatedAtAsiaShanghai: formatShanghai(timestamp),
-  automaticStorage: true,
+  conditionBinding: { split, taskId: task.taskId, task: binding(taskPath), conditionPack: binding(packPath) },
+  conditionFiles: [projectPath(resolveProjectPath(taskPath)), packPath],
+  layerFiles: ["REQUIRED_LAYERED_SOURCE_FILE.psd"],
+  rightsFiles: commissioned ? ["REQUIRED_CREATION_EVIDENCE", "REQUIRED_WRITTEN_ASSIGNMENT"] : ["REQUIRED_CREATION_EVIDENCE"],
 }
-
+const failures = validateOriginalImageIntakeRequest(template)
+assert(failures.length === 0, failures.join(", "))
+const timestamp = new Date().toISOString()
 fs.mkdirSync(OUTPUT_ROOT, { recursive: true })
-fs.mkdirSync(intakeDir, { recursive: false })
+const intakeDir = fs.mkdtempSync(path.join(OUTPUT_ROOT, "project-owned-sample-intake-"))
+const templatePath = path.join(intakeDir, "original-image-intake-request-template.json")
 writeJson(templatePath, template)
-writeJson(path.join(OUTPUT_ROOT, "latest.json"), {
-  schemaVersion: "project-owned-sample-intake-latest-v1",
-  intakeId,
-  status: template.templateStatus,
-  taskId: task.taskId,
-  conditionPackId: conditionPack.conditionPackId,
-  templatePath: projectPath(templatePath),
-  generatedAtUtc: timestamp,
-  generatedAtAsiaShanghai: template.generatedAtAsiaShanghai,
-  automaticStorage: true,
-})
+const output = {
+  schemaVersion: "project-owned-sample-intake-latest-v1", status: "pending_original_intake",
+  intakeId: path.basename(intakeDir), generatedAtUtc: timestamp, generatedAtAsiaShanghai: formatShanghai(timestamp),
+  taskId: task.taskId, conditionPackId: pack.conditionPackId, split, templatePath: projectPath(templatePath),
+  automaticStorage: true, registeredSampleCreated: false,
+}
+console.log(JSON.stringify(output, null, 2))
 
-console.log(JSON.stringify({
-  status: template.templateStatus,
-  intakeId,
-  taskId: task.taskId,
-  conditionPackId: conditionPack.conditionPackId,
-  templatePath: projectPath(templatePath),
-  registeredSampleCreated: false,
-}, null, 2))
+function binding(value) {
+  const file = resolveProjectPath(value)
+  return { path: projectPath(file), sha256: createHash("sha256").update(fs.readFileSync(file)).digest("hex") }
+}
 
 function readJson(value) {
   return JSON.parse(fs.readFileSync(resolveProjectPath(value), "utf8"))

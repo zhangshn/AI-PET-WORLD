@@ -30,7 +30,6 @@ function handleFatalError(error) {
   handlingFatalError = true
   const preserveCurrentEvidence = activeRequest?.schemaVersion === CURRENT_ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION
   if (!preserveCurrentEvidence && activeStagingDirectory && fs.existsSync(activeStagingDirectory)) fs.rmSync(activeStagingDirectory, { recursive: true, force: true })
-  if (!preserveCurrentEvidence && !indexCommitted && activeFinalDirectory && fs.existsSync(activeFinalDirectory)) fs.rmSync(activeFinalDirectory, { recursive: true, force: true })
   const rejectionId = `original-image-intake-rejected-${startedAtUtc.replace(/[:.]/g, "-")}`
   const rejection = {
     schemaVersion: "original-image-intake-rejection-v1",
@@ -44,7 +43,7 @@ function handleFatalError(error) {
     reason: error instanceof Error ? error.message : String(error),
     recordCreated: indexCommitted,
     indexUpdated: indexCommitted,
-    ...(preserveCurrentEvidence ? { preservedStagingDirectory: activeStagingDirectory ? projectPath(activeStagingDirectory) : null,
+    ...(preserveCurrentEvidence || activeFinalDirectory ? { preservedStagingDirectory: activeStagingDirectory ? projectPath(activeStagingDirectory) : null,
       preservedRecordDirectory: activeFinalDirectory ? projectPath(activeFinalDirectory) : null } : {}),
     automaticStorage: true,
   }
@@ -83,6 +82,32 @@ assert(visualSnapshot.snapshotId === request.worldBinding.snapshotId, "visual sn
 assert(visualSnapshot.worldProfileId === request.worldBinding.worldProfileId, "visual snapshot worldProfileId does not match request")
 assert(visualSnapshot.biomeType === request.worldBinding.biomeType, "visual snapshot biomeType does not match request")
 assert(visualSnapshot.isFinal === request.worldBinding.snapshotIsFinal, "visual snapshot finality does not match request")
+const artistBinding = request.schemaVersion === "original-image-intake-request-v1"
+  && request.categoryId === "complete-maps" && Object.hasOwn(request.conditionBinding ?? {}, "split")
+  ? request.conditionBinding : null
+if (artistBinding) {
+  assert(["train", "validation", "challenge", "regression"].includes(artistBinding.split), "invalid bound sample split")
+  const packRef = artistBinding.conditionPack
+  const packBytes = fs.readFileSync(resolveProjectPath(packRef.path))
+  assert(sha256(packBytes) === packRef.sha256, "bound condition pack digest differs")
+  const pack = JSON.parse(packBytes)
+  assert(pack.taskId === artistBinding.taskId && pack.worldProfileId === visualSnapshot.worldProfileId
+    && pack.channels?.length === 23, "bound condition pack and task differ")
+  for (const key of ["worldId", "tick"]) {
+    if (request.worldBinding[key] != null) assert(request.worldBinding[key] === pack[key], "bound world " + key + " differs")
+  }
+  assert(request.conditionFiles?.includes(packRef.path), "bound condition pack missing from intake evidence")
+  if (artistBinding.task) {
+    const taskRef = artistBinding.task
+    assert(pack.sourceBindings.taskPackagePath === taskRef.path && request.conditionFiles.includes(taskRef.path),
+      "bound task missing from condition evidence")
+    const taskBytes = fs.readFileSync(resolveProjectPath(taskRef.path))
+    assert(sha256(taskBytes) === taskRef.sha256, "bound task digest differs")
+    const task = JSON.parse(taskBytes)
+    assert(task.taskId === pack.taskId && task.taskSha256 === pack.taskSha256 && task.worldId === pack.worldId,
+      "bound task identity differs")
+  }
+}
 const sourceImagePath = resolveProjectPath(request.imagePath)
 assert(fs.existsSync(sourceImagePath) && fs.statSync(sourceImagePath).isFile(), "source image does not exist")
 const imageBytes = fs.readFileSync(sourceImagePath)
@@ -138,6 +163,40 @@ if (duplicate) {
       recordPath: duplicate.recordPath, imageSha256, formalTrainingSampleCreated: false }, null, 2))
     process.exit(0)
   }
+  if (artistBinding || Object.hasOwn(storedRecord.conditionBinding ?? {}, "split")) {
+    assert(artistBinding && storedRecord.conditionBinding?.split === artistBinding.split
+      && storedRecord.conditionBinding.taskId === artistBinding.taskId
+      && storedRecord.conditionBinding.conditionPack?.sha256 === artistBinding.conditionPack.sha256
+      && storedRecord.source?.sourceType === request.source.sourceType
+      && storedRecord.source?.rightsHolder === request.source.rightsHolder,
+    "duplicate original has a different intake purpose or source")
+    const archivedDirectory = path.dirname(resolveProjectPath(duplicate.recordPath))
+    const readArchived = filePath => {
+      const relative = path.relative(fs.realpathSync(archivedDirectory), fs.realpathSync(filePath))
+      assert(relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative),
+        "duplicate original evidence is outside its record")
+      return fs.readFileSync(filePath)
+    }
+    assert(readArchived(resolveProjectPath(storedRecord.requestPath)).equals(requestBytes),
+      "duplicate original has a different intake request")
+    const archivedImage = readArchived(path.resolve(archivedDirectory, storedRecord.originalImage.path))
+    assert(storedRecord.originalImage.sha256 === imageSha256 && archivedImage.length === storedRecord.originalImage.byteLength
+      && sha256(archivedImage) === imageSha256, "duplicate original archived image differs")
+    for (const [group, inputs] of Object.entries({
+      layers: request.layerFiles, conditions: request.conditionFiles, rights: request.rightsFiles, reviews: request.reviewFiles,
+    })) {
+      const entries = storedRecord.copiedArtifacts?.[group]
+      assert(Array.isArray(entries) && entries.length === (inputs?.length ?? 0), "duplicate original evidence list differs")
+      for (const [index, item] of entries.entries()) {
+        const bytes = readArchived(resolveProjectPath(item.path))
+        assert(item.originalPath === projectPath(resolveProjectPath(inputs[index])) && bytes.length === item.byteLength
+          && sha256(bytes) === item.sha256, "duplicate original archived evidence differs")
+      }
+    }
+    console.log(JSON.stringify({ status: "already_intaked", recordId: storedRecord.recordId,
+      recordPath: duplicate.recordPath, imageSha256, formalTrainingSampleCreated: false }, null, 2))
+    process.exit(0)
+  }
   const hydratedRecords = existingIndex.records.map((item) => item.recordId === duplicate.recordId
     ? hydrateIndexRecord(item, storedRecord)
     : item)
@@ -150,7 +209,6 @@ if (duplicate) {
 assert(!fs.existsSync(recordDirectory), `record directory already exists: ${projectPath(recordDirectory)}`)
 assert(!fs.existsSync(stagingDirectory), `staging directory already exists: ${projectPath(stagingDirectory)}`)
 activeStagingDirectory = stagingDirectory
-activeFinalDirectory = recordDirectory
 
 const copiedArtifacts = {
   layers: copyEvidenceFiles(request.layerFiles, path.join(stagingDirectory, "layers"), path.join(recordDirectory, "layers")),
@@ -158,9 +216,15 @@ const copiedArtifacts = {
   rights: copyEvidenceFiles(request.rightsFiles, path.join(stagingDirectory, "rights"), path.join(recordDirectory, "rights")),
   reviews: copyEvidenceFiles(request.reviewFiles, path.join(stagingDirectory, "reviews"), path.join(recordDirectory, "reviews")),
 }
+if (artistBinding) {
+  for (const source of [artistBinding.conditionPack, artistBinding.task].filter(Boolean)) {
+    const copied = copiedArtifacts.conditions.find(item => item.originalPath === projectPath(resolveProjectPath(source.path)))
+    assert(copied?.sha256 === source.sha256, "bound evidence changed during original intake")
+  }
+}
 fs.mkdirSync(path.dirname(stagingImagePath), { recursive: true })
-fs.copyFileSync(sourceImagePath, stagingImagePath, fs.constants.COPYFILE_EXCL)
-fs.copyFileSync(requestPath, stagingRequestPath, fs.constants.COPYFILE_EXCL)
+fs.writeFileSync(stagingImagePath, imageBytes, { flag: "wx" })
+fs.writeFileSync(stagingRequestPath, requestBytes, { flag: "wx" })
 
 const createdAtUtc = new Date().toISOString()
 const blocked = isBlockedOriginalImageSource(request)
@@ -197,7 +261,6 @@ const record = {
   classification: request.classification,
   reviews: {
     machineReviewStatus: "not_started",
-    ...(currentPolicyIntake ? {} : { ownerReviewStatus: "pending_review" }),
     ipReviewStatus: currentPolicyIntake ? "provenance_evidence_bound_review_pending"
       : blocked ? "blocked_by_source" : "pending_review",
   },
@@ -266,26 +329,50 @@ if (currentSourceVerification) {
   currentSourceVerification.verifyStable()
   assert(sha256(fs.readFileSync(stagingImagePath)) === imageSha256, "stored source bytes differ")
   assert(sha256(fs.readFileSync(stagingRequestPath)) === sha256(requestBytes), "archived intake request differs")
+}
+function publishOriginal() {
   assert((fs.existsSync(indexPath) ? sha256(fs.readFileSync(indexPath)) : null) === existingIndexSha256,
     "original library index changed during intake; candidate evidence retained")
+  commitStagingDirectory(stagingDirectory, recordDirectory)
+  activeFinalDirectory = recordDirectory
+  activeStagingDirectory = null
+  writeJsonAtomic(indexPath, nextIndex)
+  indexCommitted = true
+  updateLibraryManifest(libraryManifestPath, nextIndex.records, createdAtUtc)
+  activeFinalDirectory = null
+  appendJsonLine(path.join(LIBRARY_ROOT, "events.jsonl"), {
+    schemaVersion: "original-image-library-event-v1",
+    action: "original_image_intaked",
+    recordId,
+    categoryId: record.categoryId,
+    status: record.status,
+    imageSha256,
+    recordPath: record.recordPath,
+    createdAtUtc,
+    createdAtAsiaShanghai: record.createdAtAsiaShanghai,
+  })
 }
-commitStagingDirectory(stagingDirectory, recordDirectory)
-activeStagingDirectory = null
-writeJsonAtomic(indexPath, nextIndex)
-updateLibraryManifest(libraryManifestPath, nextIndex.records, createdAtUtc)
-indexCommitted = true
-activeFinalDirectory = null
-appendJsonLine(path.join(LIBRARY_ROOT, "events.jsonl"), {
-  schemaVersion: "original-image-library-event-v1",
-  action: "original_image_intaked",
-  recordId,
-  categoryId: record.categoryId,
-  status: record.status,
-  imageSha256,
-  recordPath: record.recordPath,
-  createdAtUtc,
-  createdAtAsiaShanghai: record.createdAtAsiaShanghai,
-})
+
+if (artistBinding) {
+  const { registryRecordFiles, withRegistryWriter } = await import("./lib/complete-map-training-sample-registry.mjs")
+  const registryBase = path.join(ROOT, "data/world-samples/registry")
+  const { dictionaryVersionId } = readJson(resolveProjectPath("data/world-visual-data-dictionary/latest.json"))
+  assert(typeof dictionaryVersionId === "string" && /^[a-z0-9][a-z0-9._-]+$/i.test(dictionaryVersionId), "invalid active dictionary identity")
+  await withRegistryWriter(path.join(registryBase, dictionaryVersionId), () => {
+    for (const version of fs.readdirSync(registryBase, { withFileTypes: true })) {
+      if (!version.isDirectory()) continue
+      for (const file of registryRecordFiles(path.join(registryBase, version.name, "records"))) {
+        const row = readJson(file)
+        if (row.imageSha256 === imageSha256 || row.taskPackageId === artistBinding.taskId) {
+          assert(row.split === artistBinding.split, "original purpose conflicts with existing sample registration")
+        }
+      }
+    }
+    publishOriginal()
+  })
+} else {
+  publishOriginal()
+}
 
 console.log(JSON.stringify({
   status: "original_image_intaked",
@@ -333,7 +420,7 @@ function copyEvidenceFiles(values, stagingRoot, finalRoot) {
     const safeName = `${String(index + 1).padStart(3, "0")}-${path.basename(sourcePath)}`
     const stagingPath = path.join(stagingRoot, safeName)
     const finalPath = path.join(finalRoot, safeName)
-    fs.copyFileSync(sourcePath, stagingPath, fs.constants.COPYFILE_EXCL)
+    fs.writeFileSync(stagingPath, bytes, { flag: "wx" })
     return { path: projectPath(finalPath), originalPath: projectPath(sourcePath), sha256: sha256(bytes), byteLength: bytes.length }
   })
 }

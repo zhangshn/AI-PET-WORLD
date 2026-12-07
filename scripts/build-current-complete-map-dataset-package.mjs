@@ -11,12 +11,24 @@ if (process.argv.length > 2 && process.argv.slice(2).some(arg=>arg.startsWith("-
 }
 
 const ROOT = process.cwd()
+const [option, taskManifestPath, ...extra] = process.argv.slice(2)
+assert(option === "--task-manifest" && taskManifestPath && extra.length === 0, "supply a fixed --task-manifest for the dataset")
+const taskManifest = readRequiredJson(taskManifestPath)
+assert(taskManifest.schemaVersion === "world-visual-generation-task-manifest-v1", "unsupported task manifest")
+const taskBytes = fs.readFileSync(resolveProjectPath(taskManifest.taskPath))
+const directorBytes = fs.readFileSync(resolveProjectPath(taskManifest.directorPath))
+const { taskSha256, ...taskBody } = JSON.parse(taskBytes)
+assert(taskBody.taskId === taskManifest.taskId && taskSha256 === taskManifest.taskSha256
+  && sha256(JSON.stringify(taskBody)) === taskSha256, "task identity differs from the manifest")
+assert(sha256(JSON.stringify(JSON.parse(directorBytes))) === taskManifest.directorSha256, "director differs from the manifest")
+const conditionPath = path.join(path.dirname(resolveProjectPath(taskManifest.taskPath)), "compiled-conditions", "manifest.json")
+const conditionBytes = fs.readFileSync(conditionPath)
+assert(JSON.parse(conditionBytes).taskSha256 === taskSha256, "compiled conditions belong to a different task")
 const OUTPUT_ROOT = path.join(ROOT, "data", "world-samples", "dataset-packages")
 const auditPointer = readRequiredJson("data/world-samples/dataset-blueprints/latest-natural-home-complete-map-audit.json")
 const audit = readRequiredJson(auditPointer.auditPath)
 const dictionaryPointer = readRequiredJson("data/world-visual-data-dictionary/latest.json")
 const dictionaryPath = resolveProjectPath(dictionaryPointer.dictionaryPath)
-const taskPointer = readOptionalJson(".runtime/ai-painter/world-visual-generation-task-packages/latest.json")
 const timestamp = new Date().toISOString()
 const packageId = `natural-home-complete-map-${dictionaryPointer.dictionaryVersionId}-${timestamp.replace(/[:.]/g, "-")}`
 const packageDir = path.join(OUTPUT_ROOT, packageId)
@@ -28,6 +40,8 @@ const samples = []
 for (const [classification, validated] of Object.entries(audit.validatedSamples)) {
   for (const item of validated) {
     const record = readRequiredJson(item.recordPath)
+    assert(record.sampleType !== "complete_map_positive", "historical positive approval is ineligible for current packaging")
+    assert(record.sampleType !== "negative_sample", "historical owner rejection is ineligible for current packaging")
     samples.push({
       classification,
       sampleId: item.sampleId,
@@ -74,12 +88,9 @@ fs.mkdirSync(snapshotDir, { recursive: true })
 const dictionarySnapshotPath = path.join(snapshotDir, "world-visual-dictionary.json")
 fs.copyFileSync(dictionaryPath, dictionarySnapshotPath)
 
-const taskSnapshot = snapshotOptional(taskPointer?.taskPath, path.join(snapshotDir, "generation-task-package.json"))
-const directorSnapshot = snapshotOptional(taskPointer?.directorPath, path.join(snapshotDir, "world-director-output.json"))
-const conditionManifestSource = taskPointer?.taskPath
-  ? path.join(path.dirname(resolveProjectPath(taskPointer.taskPath)), "compiled-conditions", "manifest.json")
-  : null
-const conditionSnapshot = snapshotOptional(conditionManifestSource, path.join(snapshotDir, "compiled-condition-manifest.json"))
+const taskSnapshot = snapshotBytes(taskBytes, path.join(snapshotDir, "generation-task-package.json"))
+const directorSnapshot = snapshotBytes(directorBytes, path.join(snapshotDir, "world-director-output.json"))
+const conditionSnapshot = snapshotBytes(conditionBytes, path.join(snapshotDir, "compiled-condition-manifest.json"))
 const reviewSnapshotPath = path.join(snapshotDir, "review-gates.json")
 writeJson(reviewSnapshotPath, buildReviewSnapshot())
 
@@ -199,16 +210,12 @@ function buildReviewSnapshot() {
     schemaVersion: "complete-map-review-gate-snapshot-v1",
     createdAtUtc: timestamp,
     files: files.map((file) => snapshotRecord(resolveProjectPath(file))),
-    ownerFinalReviewRequired: true,
-    machineReviewCannotOverrideOwner: true,
+    requiredPositiveEvidence: ["machine_qualified_positive", "datasetReleaseIdentity", "machineReviewChain"],
   }
 }
 
-function snapshotOptional(sourcePath, destinationPath) {
-  if (!sourcePath) return null
-  const resolved = resolveProjectPath(sourcePath)
-  if (!fs.existsSync(resolved)) return null
-  fs.copyFileSync(resolved, destinationPath)
+function snapshotBytes(bytes, destinationPath) {
+  fs.writeFileSync(destinationPath, bytes, { flag: "wx" })
   return snapshotRecord(destinationPath)
 }
 

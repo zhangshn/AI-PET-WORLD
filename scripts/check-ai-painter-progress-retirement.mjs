@@ -31,12 +31,13 @@ assert.equal(fs.existsSync(path.join(sharedApiRoot, "task-console", "route.ts"))
 assert.ok(fs.existsSync(sharedApiRoot), "shared AI Painter APIs must remain available for non-retired consumers");
 for (const requiredApi of [
   "current-training/route.ts",
-  "original-images/[categoryId]/[recordId]/owner-review/route.ts",
+  "original-images/[categoryId]/[recordId]/route.ts",
 ]) {
   assert.ok(fs.existsSync(path.join(sharedApiRoot, ...requiredApi.split("/"))), `shared API removed: ${requiredApi}`);
 }
 
 for (const retiredApi of [
+  "original-images/[categoryId]/[recordId]/owner-review/route.ts",
   "assets/[assetId]/[view]/route.ts",
   "candidate-reviews/route.ts",
   "quality-samples/[sampleId]/image/route.ts",

@@ -86,6 +86,12 @@ for (const file of candidateRecordFiles) {
   if (!record) continue
   const classifications = classifyRecord(record)
   if (classifications.length === 0) continue
+  if (["complete_map_positive", "negative_sample"].includes(record.sampleType)) {
+    historicalOrNonIndependentRecords.push({ classification: classifications[0], recordPath: projectPath(file),
+      sampleId: record.sampleId, reasons: [record.sampleType === "complete_map_positive"
+        ? "historical_positive_without_current_machine_qualification" : "historical_owner_rejection"] })
+    continue
+  }
   const checked = await validateSampleRecord(record, file, currentDictionaryVersion)
   for (const classification of classifications) {
     if (checked.valid) {
@@ -266,10 +272,6 @@ async function validateSampleRecord(record, recordPath, dictionaryVersionId) {
 }
 
 function hasRequiredReview(record) {
-  if (record.sampleType === "complete_map_positive") return record.ownerApproval?.status === "approved"
-  if (record.sampleType === "negative_sample") {
-    return Boolean(record.rejectedBy) && record.mustNotTrainAsPositive === true && nonEmpty(record.failureCodes)
-  }
   if (record.sampleType === "machine_negative") {
     return record.machineReviewStatus === "machine_rejected" && record.ownerReviewStatus === "not_reached_machine_failed" && record.rejectedBy === "complete_map_machine_review" && record.mustNotTrainAsPositive === true && nonEmpty(record.failureCodes)
   }
@@ -279,10 +281,6 @@ function hasRequiredReview(record) {
 }
 
 function hasRequiredLabels(record) {
-  if (record.sampleType === "complete_map_positive") return nonEmpty(record.visualTags) && nonEmpty(record.qualityTags)
-  if (record.sampleType === "negative_sample") {
-    return nonEmpty(record.failureCodes) && nonEmpty(record.failureRegions) && nonEmpty(record.rootCauses) && Boolean(record.nextTrainingTask)
-  }
   if (record.sampleType === "machine_negative") {
     return nonEmpty(record.failureCodes) && nonEmpty(record.failureRegions) && nonEmpty(record.rootCauses) && Boolean(record.nextTrainingTask)
   }

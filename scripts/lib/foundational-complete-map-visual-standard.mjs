@@ -119,7 +119,6 @@ export async function buildFoundationalCompleteMapVisualStandard(index) {
     historicalCompleteMapRgbReferenceCount: 0,
     directSourceImagePathsExposedToGenerator: false,
     automaticStorage: true,
-    ownerReviewStillRequiredForEveryGeneratedImage: true,
   }
 }
 

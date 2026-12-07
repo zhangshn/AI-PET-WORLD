@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "ai-painter-machine-capability-release-adjudication-v1",
+  "capabilityScope": "world_evolution",
+  "adjudicatedStage": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-rolling-v4/evidence/006-machine_release_adjudicated.json",
+    "sha256": "79e4b4ef4affcde873fd370c75aeb8967a4344a0fad8e79c0652c44ab3bef4f4"
+  },
+  "adjudicationId": "machine-adjudication-sakaerat-weather-153-rolling-v4",
+  "status": "released",
+  "writerIdentity": "local_ai_capability_release_orchestrator",
+  "capabilityReleaseIdentity": "sakaerat-weather-153-rolling-v4",
+  "bindingSetSha256": "aa6afac3a8ed405824e2a545443e02089b7a4e480b1215dbe475844de45f10cd",
+  "policyContractSha256": "fac804ce6090f3dbb110203205a034dfc3bd1f25de982edafd649f4013895a9c",
+  "programLineageSha256": "28ea012668615c67c654ae6862476266366d365c3bf0fe6573493d6e48fa3e74",
+  "lifecycleState": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-rolling-v4/state.json",
+    "sha256": "008f68b1ffc138e464bff92f0d8ffe476c19691343601c043224966431334ef2"
+  },
+  "evidence": [
+    {
+      "path": "data/ai-painter/system-governance/mvp-natural-world-weather-policy-v4.json",
+      "sha256": "df425fd6d1fd6c47f3cb3cdb5bf92d90f7e5bbfc3ce97f9ca951c49fa4ecac1e"
+    },
+    {
+      "path": "data/ai-painter/system-governance/sakaerat-rolling-weather-runtime-v4.json",
+      "sha256": "32f0194571efa79763213ad7da9182bfd37615187aec28b75e965bc3bd8ba78c"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-server-rolling-schedule-190-20261103/qualification-evidence.json",
+      "sha256": "64c49d65a766051d3f881960d0feeb95a55a128e65b23519f9357572c7d1c458"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-rolling-runtime-193-20261103/qualification/completed-1.json",
+      "sha256": "40b18241d21ae2f113575b7d72f179a60d278cd1bfe961c28e025dd9ddd88d3c"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-rolling-runtime-193-20261103/qualification-evidence.json",
+      "sha256": "3bb5a1971fc368c81346679e6e51d4048de50c92496d9ee6c453608befcbe2c7"
+    }
+  ],
+  "ownerDecisionUsed": false,
+  "recordedAtUtc": "2026-11-02T20:07:17.533Z"
+}

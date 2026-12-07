@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import test from "node:test"
 import sharp from "sharp"
-import { fixture } from "./helpers/original-image-source-fixture.mjs"
+import { fixture, runIntake } from "./helpers/original-image-source-fixture.mjs"
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const programs = ["scripts/intake-original-image.mjs", "scripts/lib/original-image-library-contract.mjs",
@@ -106,4 +106,50 @@ test("guide-only candidate rejects a forged parent, wrong use, facts, guide, con
  },/actual target pixels/)
  const unchanged=JSON.parse(fs.readFileSync(path.join(f.root,f.library,"index.json")))
  assert.equal(unchanged.records.length,0)
+})
+
+test("a split-bound original retry requires the intact archived image and evidence", async t => {
+  const f = await fixture(t)
+  f.put("data/world-visual-data-dictionary/latest.json", { dictionaryVersionId: "fixture-v1" })
+  const pack = JSON.parse(fs.readFileSync(path.join(f.root, f.pack.path)))
+  const conditionPack = f.put(f.pack.path, { ...pack, worldProfileId: f.request.worldBinding.worldProfileId })
+  const request = {
+    schemaVersion: "original-image-intake-request-v1",
+    categoryId: "complete-maps",
+    recordId: "private-challenge-case",
+    title: "Isolated challenge intake fixture",
+    imagePath: f.image.path,
+    classification: f.request.classification,
+    worldBinding: f.request.worldBinding,
+    source: {
+      sourceType: "owner_created", creationMethod: "isolated_fixture", rightsHolder: "fixture-only",
+      thirdPartyContentUsed: false, thirdPartyGenerativeModelUsed: false, copiedFromExistingWork: false,
+    },
+    conditionBinding: { split: "challenge", taskId: pack.taskId, conditionPack },
+    conditionFiles: [conditionPack.path],
+  }
+  const intake = () => runIntake({ ...f, request })
+  const first = intake()
+  assert.equal(first.status, 0, first.stderr)
+  const recordPath = path.join(f.root, JSON.parse(first.stdout).recordPath)
+  const record = JSON.parse(fs.readFileSync(recordPath))
+  assert.equal(record.independentTrainingEligible, false)
+  const indexPath = path.join(f.root, f.library, "index.json")
+  const originalIndex = fs.readFileSync(indexPath)
+  for (const [file, expected] of [
+    [path.join(path.dirname(recordPath), record.originalImage.path), /archived image differs/],
+    [path.join(f.root, record.copiedArtifacts.conditions[0].path), /archived evidence differs/],
+  ]) {
+    const original = fs.readFileSync(file)
+    fs.appendFileSync(file, Buffer.from([0]))
+    const failed = intake()
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, expected)
+    assert.deepEqual(fs.readFileSync(indexPath), originalIndex)
+    fs.writeFileSync(file, original)
+  }
+  const replay = intake()
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.equal(JSON.parse(replay.stdout).status, "already_intaked")
+  assert.deepEqual(fs.readFileSync(indexPath), originalIndex)
 })

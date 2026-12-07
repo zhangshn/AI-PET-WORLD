@@ -32,21 +32,6 @@ export function createImmutableJsonWriter({ resolvePath = value => value, descri
   }
 }
 
-export function createVerifiedJsonBindingReader(resolvePath, projectPath) {
-  return (binding, role) => {
-    assert.match(binding?.sha256 ?? "", /^[a-f0-9]{64}$/u, role + " SHA-256 invalid")
-    const file = resolvePath(binding.path)
-    assert.ok(fs.statSync(file).isFile(), role + " is not a file")
-    const bytes = fs.readFileSync(file)
-    const sha256 = createHash("sha256").update(bytes).digest("hex")
-    assert.equal(sha256, binding.sha256, role + " SHA-256 mismatch")
-    return {
-      value: JSON.parse(bytes.toString("utf8")),
-      binding: { path: projectPath(file), sha256, byteSize: bytes.length },
-    }
-  }
-}
-
 export function writeOrVerifyJsonFile(target, value, { createParent = true, differenceMessage = "closure record differs" } = {}) {
   const json = JSON.stringify(value, null, 2)
   if (json === undefined) throw new TypeError("Evidence must be a JSON value")

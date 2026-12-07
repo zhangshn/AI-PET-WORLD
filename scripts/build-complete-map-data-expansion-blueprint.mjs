@@ -21,7 +21,7 @@ const generatedAt = new Date().toISOString();
 const blueprint = {
   schemaVersion: "complete-map-data-expansion-blueprint-v1",
   blueprintId: "natural-home-complete-map-v0.2",
-  status: "blocked_missing_owner_approved_positive_frames",
+  status: "blueprint_defined",
   generatedAt,
   timestampLocal: new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Shanghai",
@@ -91,7 +91,7 @@ const blueprint = {
       layer: "professional_review",
       required: "readability, palette coherence, route readability, land-water readability, artifact suppression",
       currentStatus: "available_as_rules_needs_more_labeled_failures",
-      requiredEvidence: ["machine-review-report", "owner-review-record", "failure-codes"],
+      requiredEvidence: ["machine-review-report", "dataset-release-identity", "failure-codes"],
     },
     {
       layer: "failure_backwrite",
@@ -124,7 +124,7 @@ const blueprint = {
     },
   ],
   stopRules: [
-    "Do not mark generated candidate as approved positive without owner approval.",
+    "A positive training target requires its machine qualification, review chain, and dataset release identity.",
     "Do not treat local material-slot images as complete-map positive samples.",
     "Do not train final complete-map model from unlabeled rejected frames.",
     "Do not bypass dictionary, director, review, and failure backwrite snapshots.",

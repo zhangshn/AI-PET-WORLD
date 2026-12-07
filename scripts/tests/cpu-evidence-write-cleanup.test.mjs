@@ -3,7 +3,7 @@ import * as v24Recovery from '../run-ai-painter-mvp256-dry-v24-training-recovery
 import { publishFileAtomic } from "../lib/atomic-file-publication.mjs"
 import fs from 'node:fs'
 import os from 'node:os'
-import { createImmutableReviewWriter, createVerifiedJsonBindingReader, writeOrVerifyJsonFile } from '../lib/immutable-json-evidence.mjs'
+import { createImmutableReviewWriter, readReviewEvidence, writeOrVerifyJsonFile } from '../lib/immutable-json-evidence.mjs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -227,34 +227,24 @@ function privateEvidenceFolder(t) {
   return root
 }
 
-for (const script of reconciliationScripts) {
-  test(script + ' reads each bound JSON payload once', t => {
-    const file = 'scripts/' + script + '.mjs'
-    const source = fs.readFileSync(file, 'utf8')
-    assert.match(source, /import \{ createVerifiedJsonBindingReader \} from "\.\/lib\/immutable-json-evidence\.mjs"/u)
-    assert.match(source, /const readBinding = createVerifiedJsonBindingReader\(inside, projectPath\)/u)
-    const root = privateEvidenceFolder(t)
-    const make = Function('ROOT', 'assert', 'path', 'createVerifiedJsonBindingReader',
-      declaration(file, 'inside') + '\n' + declaration(file, 'projectPath') + '\nreturn createVerifiedJsonBindingReader(inside, projectPath)')
-    const read = make(root, assert, path, createVerifiedJsonBindingReader)
-    const input = path.join(root, 'object.json')
-    const bytes = Buffer.from('{"name":"石头"}\r\n')
-    fs.writeFileSync(input, bytes)
-    const original = fs.readFileSync
-    const counter = t.mock.method(fs, 'readFileSync', (...args) => original(...args))
-    const expected = sha(bytes)
-    assert.deepEqual(read({ path: input, sha256: expected }, 'fixture'), {
-      value: { name: '石头' }, binding: { path: 'object.json', sha256: expected, byteSize: bytes.length },
-    })
-    assert.equal(counter.mock.callCount(), 1)
-    assert.throws(() => read({ path: input, sha256: '0'.repeat(64) }, 'fixture'), /fixture SHA-256 mismatch/u)
-    assert.throws(() => read({ path: input, sha256: '' }, 'fixture'), /fixture SHA-256 invalid/u)
-    assert.throws(() => read({ path: root, sha256: expected }, 'fixture'), /fixture is not a file/u)
-    const invalid = Buffer.from('{')
-    fs.writeFileSync(input, invalid)
-    assert.throws(() => read({ path: 'object.json', sha256: sha(invalid) }, 'fixture'), SyntaxError)
-  })
-}
+test('retired reconciliation writers cannot be dispatched', () => {
+  for (const script of reconciliationScripts) {
+    assert.equal(fs.lstatSync('scripts/' + script + '.mjs', {throwIfNoEntry: false}), undefined)
+  }
+})
+
+test('the current evidence reader returns the exact bytes after one verified read', t => {
+  const root = privateEvidenceFolder(t)
+  const file = 'object.json'
+  const bytes = Buffer.from('{"name":"石头"}\r\n')
+  fs.writeFileSync(path.join(root, file), bytes)
+  const original = fs.readFileSync
+  const counter = t.mock.method(fs, 'readFileSync', (...args) => original(...args))
+  assert.deepEqual(readReviewEvidence(root, {path: file, sha256: sha(bytes)}), bytes)
+  assert.equal(counter.mock.callCount(), 1)
+  assert.throws(() => readReviewEvidence(root, {path: file, sha256: '0'.repeat(64)}), /changed evidence/u)
+  assert.throws(() => readReviewEvidence(root, {path: '../object.json', sha256: sha(bytes)}))
+})
 
 for (const script of closureScripts) {
   test(script + ' retries interrupted publication and preserves existing evidence', t => {

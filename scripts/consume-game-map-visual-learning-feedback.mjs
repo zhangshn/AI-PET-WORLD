@@ -63,7 +63,6 @@ const record = {
     consumedBy: ["world_visual_generation_task_package", "future_complete_world_visual_inference", "future_professional_visual_judge"],
     mayChangeWorldFacts: false,
     mayApproveFinalMap: false,
-    ownerReviewStillRequired: true,
     automaticStorage: true,
   },
 }

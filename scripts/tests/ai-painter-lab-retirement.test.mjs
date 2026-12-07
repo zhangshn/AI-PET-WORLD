@@ -27,18 +27,24 @@ test('single-asset review routes are absent and current review and training rout
     'local-assets/[view]/route.ts', 'multiscene-inference/[variant]/route.ts', 'natural-home/[view]/route.ts',
     'rgb-refiner-inference/route.ts', 'structure-guided-inference/[view]/route.ts',
     'dataset/scenes/[sampleId]/image/route.ts', 'dataset/scenes/route.ts', 'generated-results/[resultId]/image/route.ts',
+    'original-images/[categoryId]/[recordId]/owner-review/route.ts',
     'original-images/stream/route.ts', 'training-progress/stream/route.ts',
     'world-visual-dictionary-trials/image/route.ts', 'world-visual-dictionary-trials/route.ts',
   ]) {
     assert.equal(fs.existsSync(path.join(root, 'src/app/api/ai-painter', file)), false, file)
   }
   for (const file of [
-    'src/app/api/ai-painter/original-images/[categoryId]/[recordId]/owner-review/route.ts',
+    'src/app/api/ai-painter/original-images/[categoryId]/[recordId]/route.ts',
     'src/app/api/ai-console/control/training/route.ts',
     'src/app/api/ai-painter/current-training/route.ts',
     'src/app/api/ai-painter/training-progress/route.ts',
   ]) {
     assert.ok(fs.statSync(path.join(root, file)).isFile(), file)
+  }
+})
+test('original owner-review writer and runner are retired', () => {
+  for (const file of ['scripts/record-ai-assisted-cold-start-owner-review.mjs', 'src/server/ai-painter-owner-review-runner.ts']) {
+    assert.equal(fs.existsSync(path.join(root, file)), false, file)
   }
 })
 test('task snapshot restores the eight original Lab page files exactly', {

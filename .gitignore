@@ -25,6 +25,8 @@ __pycache__/
 # testing
 /coverage
 /.test-output/
+/tmp/node-compile-cache/
+/tmp/m7-region-*/
 
 # next.js
 /.next/
@@ -47,6 +49,18 @@ yarn-error.log*
 data/*
 !data/ai-painter/
 data/ai-painter/*
+# Immutable release records read by the tracked capability registry.
+!data/ai-painter/capability-releases/
+data/ai-painter/capability-releases/**
+!data/ai-painter/capability-releases/sakaerat-weather-153-runtime-v3/
+!data/ai-painter/capability-releases/sakaerat-weather-153-rolling-v4/
+!data/ai-painter/capability-releases/sakaerat-weather-153-scheduled-v5/
+!data/ai-painter/capability-releases/sakaerat-weather-153-runtime-v3/release.json
+!data/ai-painter/capability-releases/sakaerat-weather-153-runtime-v3/machine-release-adjudication.json
+!data/ai-painter/capability-releases/sakaerat-weather-153-rolling-v4/release.json
+!data/ai-painter/capability-releases/sakaerat-weather-153-rolling-v4/machine-release-adjudication.json
+!data/ai-painter/capability-releases/sakaerat-weather-153-scheduled-v5/release.json
+!data/ai-painter/capability-releases/sakaerat-weather-153-scheduled-v5/machine-release-adjudication.json
 !data/ai-painter/system-governance/
 data/ai-painter/system-governance/*
 !data/ai-painter/system-governance/stage4-formal-diffusion-objective-and-checkpoint-contract-v1.json

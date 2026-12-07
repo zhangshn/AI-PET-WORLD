@@ -9,12 +9,15 @@ import { logicalProjectPath } from "./lib/ai-pet-world-storage.mjs"
 const ROOT = process.cwd()
 const taskArg = argumentValue("--task")
 const conditionArg = argumentValue("--condition-pack")
-const latest = taskArg ? null : readJson(".runtime/ai-painter/world-visual-generation-task-packages/latest.json")
-const taskPath = resolveProjectPath(taskArg ?? latest.taskPath)
+assert(taskArg, "supply the fixed world generation --task")
+const taskPath = resolveProjectPath(taskArg)
 const task = readJson(taskPath)
 const taskDir = path.dirname(taskPath)
 const conditionPackPath = resolveProjectPath(conditionArg ?? path.join(taskDir, "compiled-conditions", "condition-pack.json"))
 const conditionPack = readJson(conditionPackPath)
+assert(task.taskId && task.taskSha256 && conditionPack.taskId === task.taskId
+  && conditionPack.taskSha256 === task.taskSha256 && conditionPack.worldId === task.worldId
+  && conditionPack.dictionaryVersionId === task.dictionaryVersionId, "condition pack differs from the fixed task")
 const width = conditionPack.canvas.width
 const height = conditionPack.canvas.height
 const channelMap = new Map(conditionPack.channels.map((channel) => [channel.id, channel]))

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "ai-painter-machine-capability-release-adjudication-v1",
+  "capabilityScope": "world_evolution",
+  "adjudicatedStage": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-scheduled-v5/evidence/006-machine_release_adjudicated.json",
+    "sha256": "ca1aa70935d3ff0c34f0987d5541cffebe8acc560ab5c1581c433752573fd414"
+  },
+  "adjudicationId": "machine-adjudication-sakaerat-weather-153-scheduled-v5",
+  "status": "released",
+  "writerIdentity": "local_ai_capability_release_orchestrator",
+  "capabilityReleaseIdentity": "sakaerat-weather-153-scheduled-v5",
+  "bindingSetSha256": "22dffaa3c069646092ebbb8c76353d497f7fed02e8b04db2f8551f9e8228243a",
+  "policyContractSha256": "fac804ce6090f3dbb110203205a034dfc3bd1f25de982edafd649f4013895a9c",
+  "programLineageSha256": "b1004583cc73e157a3d0d42817214e042f31784da0c57e80670555ba7cd98d34",
+  "lifecycleState": {
+    "path": ".runtime/ai-painter/capability-lifecycle/sakaerat-weather-153-scheduled-v5/state.json",
+    "sha256": "e6dae70b6047623ba38c82a86e43925b7020e13067c233c5677cd1f5595598ca"
+  },
+  "evidence": [
+    {
+      "path": "data/ai-painter/system-governance/mvp-natural-world-weather-policy-v5.json",
+      "sha256": "cbc5c8ced8f734fb58590f07de469412d52d4bcfc5dc0d30bc9731cef6265300"
+    },
+    {
+      "path": "data/ai-painter/system-governance/sakaerat-scheduled-weather-runtime-v5.json",
+      "sha256": "06ca46513e23e188288630f55a59b6eb267386126dd6434b022ac8e6d92a625c"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-service-lease-206-20261103/current-readonly-input.json",
+      "sha256": "0a0e5116a20a02c260cbf8c44e2b2deab7c6c4650ac7e5b7d28479813aed0928"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-service-scheduled-runtime-210-20261103/qualification-evidence.json",
+      "sha256": "9d06f9bfc9bc2522b039d3f36817ef179607bd11f517b3ec6bd1f54e5ba2aeb6"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-service-scheduled-runtime-210-20261103/qualification/completed-2.json",
+      "sha256": "986ba083b0d2c6cf565a6fd1bad5b48d8527f2bd286a8b0cfb288f9315ca4584"
+    },
+    {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-service-scheduled-runtime-210-20261103/qualification/checkpoint-1.json",
+      "sha256": "544fffeed70ebb009b53865d0628b74938790de644d1ca8f77f694f2b8201703"
+    }
+  ],
+  "ownerDecisionUsed": false,
+  "recordedAtUtc": "2026-11-02T21:32:17.043Z"
+}

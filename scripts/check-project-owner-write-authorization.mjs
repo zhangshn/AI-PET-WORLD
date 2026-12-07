@@ -16,9 +16,6 @@ const routeRoot = path.join(root, "src", "app", "api")
 const allowedReadOnlyMutationHandlers = new Set([
   "src/app/api/ziwei/full-chart/route.ts",
 ])
-const expectedAuthorizedRoutes = new Map([
-  ["src/app/api/ai-painter/original-images/[categoryId]/[recordId]/owner-review/route.ts", "ai_painter.original_image.owner_review"],
-])
 const playerSessionRoute = "src/app/api/world/player-session/route.ts"
 const localOperatorRoutes = new Set([
   "src/app/api/ai-console/control/commands/route.ts",
@@ -41,17 +38,9 @@ const mutationRoutes = listFiles(routeRoot)
 
 assert.deepEqual(
   mutationRoutes,
-  [playerSessionRoute, ...expectedAuthorizedRoutes.keys(), ...localOperatorRoutes, ...allowedReadOnlyMutationHandlers].sort(),
+  [playerSessionRoute, ...localOperatorRoutes, ...allowedReadOnlyMutationHandlers].sort(),
   "Every mutation-shaped API handler must be explicitly classified",
 )
-
-for (const [route, action] of expectedAuthorizedRoutes) {
-  const source = fs.readFileSync(path.join(root, route), "utf8")
-  assert.match(source, /claimOwnerWriteAuthorization\s*\(/u, `${route} must claim Owner authorization`)
-  assert.ok(source.includes(action), `${route} must bind action ${action}`)
-  assert.match(source, /target:\s*\{/u, `${route} must bind a concrete target`)
-  assert.match(source, /payload:\s*/u, `${route} must bind the write payload`)
-}
 
 for (const route of localOperatorRoutes) {
   const source = fs.readFileSync(path.join(root, route), "utf8")

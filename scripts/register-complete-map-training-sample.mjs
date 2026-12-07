@@ -51,20 +51,47 @@ const dictionaryPointer = readJson(resolveProjectPath("data/world-visual-data-di
 const dictionaryVersionId = dictionaryPointer.dictionaryVersionId
 const requestFailures = validateRegistrationRequest(request, dictionaryVersionId)
 assert(requestFailures.length === 0, `sample registration rejected: ${requestFailures.join(", ")}`)
+const registryRoot = path.join(ROOT, "data", "world-samples", "registry", dictionaryVersionId)
+const historicalOwnerDecision = ["complete_map_positive", "negative_sample"].includes(request.sampleType)
+const historicalNotice = request.sampleType === "complete_map_positive"
+  ? "historical positive approval cannot issue current qualification; submit the original to intake:original-image"
+  : "historical owner rejection cannot create a current negative; use the applicable machine review"
+if (historicalOwnerDecision) {
+  const recorded = registryRecordFiles(path.join(registryRoot, "records")).some(file => {
+    const row = readJson(file)
+    return row.sampleType === request.sampleType && (!request.sampleId || row.sampleId === request.sampleId)
+      && isDeepStrictEqual(readJson(resolveProjectPath(row.sourceRegistrationRequestPath)), request)
+  })
+  assert(recorded, historicalNotice)
+}
+const originalIndex = path.join(ROOT, "data/world-samples/original-image-library/natural-home-v1/index.json")
+function checkOriginalPurpose(imageSha) {
+  if (historicalOwnerDecision || !fs.existsSync(originalIndex)) return
+  const { records } = readJson(originalIndex)
+  for (const row of records) {
+    const binding = row.conditionBinding
+    if (row.categoryId !== "complete-maps" || !binding?.split || binding.split === request.split) continue
+    const sameArchivedImage = row.originalImage?.path && row.relativeDirectory
+      && sourceImagePath === path.resolve(ROOT, row.relativeDirectory, row.originalImage.path)
+    assert(!(sameArchivedImage || binding.taskId === request.taskPackageId || (imageSha && row.originalImage?.sha256 === imageSha)),
+      "registered split conflicts with bound original purpose")
+  }
+}
+const sourceImagePath = resolveProjectPath(request.imagePath)
+checkOriginalPurpose(null)
 const independentEvidence = request.independentTrainingEligible === true
   ? validateAndHashIndependentEvidence(request, dictionaryVersionId)
   : null
 
-const sourceImagePath = resolveProjectPath(request.imagePath)
 assert(fs.existsSync(sourceImagePath) && fs.statSync(sourceImagePath).isFile(), "source image does not exist")
 const imageBytes = fs.readFileSync(sourceImagePath)
 const imageSha256 = sha256(imageBytes)
+checkOriginalPurpose(imageSha256)
 const imagePerceptualHash = await differenceHash(imageBytes)
 const extension = path.extname(sourceImagePath).toLowerCase() === ".jpeg" ? ".jpg" : path.extname(sourceImagePath).toLowerCase()
 const sampleId = request.sampleId ?? `sample-${request.sampleType}-${imageSha256.slice(0, 16)}`
 assert(/^[a-z0-9][a-z0-9._-]{5,127}$/i.test(sampleId), "sampleId contains unsupported characters or length")
 
-const registryRoot = path.join(ROOT, "data", "world-samples", "registry", dictionaryVersionId)
 const imagePath = path.join(registryRoot, "images", `${imageSha256}${extension}`)
 const recordPath = path.join(registryRoot, "records", `${sampleId}.json`)
 const requestArchivePath = path.join(registryRoot, "requests", `${sampleId}.json`)
@@ -93,6 +120,7 @@ const recordFailures = validateRegisteredSampleRecord(record, dictionaryVersionI
 assert(recordFailures.length === 0, `normalized sample record rejected: ${recordFailures.join(", ")}`)
 
 const result = await withRegistryWriter(registryRoot, async () => {
+  checkOriginalPurpose(imageSha256)
   const records = registryRecordFiles(path.join(registryRoot, "records")).map(readJson)
   const existing = records.find(row => row.sampleId === sampleId)
   if (existing) {
@@ -110,6 +138,8 @@ const result = await withRegistryWriter(registryRoot, async () => {
     completeRegistrationJournal(registryRoot, records, null, verifyRecovery)
     return { status: "already_registered", sampleId, recordPath: projectPath(recordPath), imageSha256 }
   }
+  // Only an exact replay above can reuse an archived Owner decision.
+  assert(!historicalOwnerDecision, historicalNotice)
   completeRegistrationJournal(registryRoot, records, null, verifyRecovery)
   for (const existing of records) {
     assert(existing.imageSha256 !== imageSha256, `image already registered as sampleId=${existing.sampleId}`)
