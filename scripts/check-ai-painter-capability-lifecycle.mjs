@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -159,6 +160,28 @@ try {
   );
   negative += 1;
 
+  const readStatus = (version) => spawnSync(process.execPath, [
+    path.join(projectRoot, "scripts/run-ai-painter-capability-lifecycle.mjs"),
+    "--action", "status", "--capability-version", version,
+  ], { cwd: fixtureRoot, encoding: "utf8" });
+  const older = readStatus(spec.capabilityVersion);
+  assert.equal(older.status, 0, older.stderr);
+  assert.equal(JSON.parse(older.stdout).state, "rejected");
+  assert.equal(JSON.parse(older.stdout).evidenceScope, null); positive += 1;
+  const limited = candidate("capability-cpu-locality-fixture", source);
+  const registered = createCapabilityCandidate(limited, { root: fixtureRoot });
+  assert.equal(JSON.parse(readStatus(limited.capabilityVersion).stdout).state, "change_candidate");
+  const scope = { device: "cpu", stage: 0, trainingGranted: false, released: false };
+  const targetState = "isolated_implementation";
+  const stage = advanceCapabilityLifecycle({ root: fixtureRoot, capabilityVersion: limited.capabilityVersion,
+    targetState, evidence: { ...evidence(limited.capabilityVersion, targetState, source), evidenceScope: scope } });
+  const verified = readStatus(limited.capabilityVersion);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.deepEqual(JSON.parse(verified.stdout).evidenceScope, scope); positive += 1;
+  fs.appendFileSync(path.join(registered.candidateRoot, stage.latestEvidence.path), " ");
+  const altered = readStatus(limited.capabilityVersion);
+  assert.notEqual(altered.status, 0);
+  assert.match(altered.stderr, /digest mismatch/); negative += 1;
   validateCapabilityLifecycleContract(fixtureRoot); positive += 1;
   process.stdout.write(`${JSON.stringify({ status: "passed", positive, negative, ownerInLifecycle: false, optionalGpuQualificationVerified: true, persistentTransitionsVerified: true }, null, 2)}\n`);
 } finally {

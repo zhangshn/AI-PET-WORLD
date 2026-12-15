@@ -174,6 +174,29 @@ test('56 sharded rows use real SHA metadata, bounded JSON and separate native/pa
   t.diagnostic(JSON.stringify({ scope: 'CPU_metadata_fixture_no_model_or_image_bytes', jsonBytes: record.detailCoverage.byteLength,
     jsonFiles: record.detailCoverage.documentCount, artifacts: record.artifacts.length, rows: record.samples.length }))
 })
+test('asynchronous 56-row read resumes at the exact binding and matches the synchronous work ledger', async t => {
+  const f = await replayFixture(t)
+  if (!f) return
+  const {readReplayRetentionWorkEvidence} = await import('../../src/server/local-backup/replay-retention-work-evidence.mjs')
+  const expected = readReplayRetentionWorkEvidence(f)
+  const prepared = [], visited = []
+  const read = (path, sha) => { visited.push(path); return f.read(path, sha) }
+  const prepareShard = async ref => {
+    await Promise.resolve()
+    assert.equal(f.read(ref.path, ref.sha256).sha256, ref.sha256)
+    prepared.push(ref.path)
+  }
+  const actual = await readReplayRetentionWorkEvidence({terminal:f.terminal, read, prepareShard})
+  assert.deepEqual(actual, expected)
+  assert.deepEqual(prepared, visited.filter(path => prepared.includes(path)))
+  assert.deepEqual(prepared.filter(path => f.rowBindings.some(row => row.binding.path === path)),
+    f.rowBindings.map(row => row.binding.path))
+  const changed = f.rowBindings[31].binding
+  await assert.rejects(readReplayRetentionWorkEvidence({terminal:f.terminal, read, prepareShard:async ref => {
+    if (ref.path === changed.path) f.entries.delete(ref.path)
+  }}), /fixture_missing_or_hash/)
+})
+
 test('new 56 review rejects missing shard before publishing any successful projection', async t => {
   const f = await replayFixture(t); if (!f) return
   f.entries.delete(f.rowBindings[31].binding.path)

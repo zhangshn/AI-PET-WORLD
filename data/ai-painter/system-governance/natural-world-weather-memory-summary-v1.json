@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "natural-world-weather-memory-recipe-v1",
+  "version": "weather-memory-v1",
+  "days": 7,
+  "fields": [
+    "PRECTOTCORR",
+    "RH2M",
+    "T2M",
+    "WS2M"
+  ],
+  "units": [
+    "mm/day",
+    "%",
+    "C",
+    "m/s"
+  ],
+  "summarizerRef": {
+    "id": "scripts/lib/world-weather-memory-summary.mjs",
+    "version": "seven-day-weather-memory-v1",
+    "sha256": "1da746f2b5c1b0fe2ed3c40264affa6789594d49dea9fb3aeab8eeed09ca7968"
+  },
+  "sourceValidationRef": {
+    "id": "scripts/lib/world-weather-handoff.mjs",
+    "version": "day30-committed-weather-handoff-v1",
+    "sha256": "85515c372d6f6f2820fa5e76ce54fc8e7dae0ee8ef806595283c78c4171f69bb"
+  },
+  "sourceDependencies": [
+    {
+      "path": "scripts/lib/natural-world-current-head-baseline.mjs",
+      "sha256": "250f37d52cec47e3cc32e7172c689d44df1f108261701df99151a1c6d0df2a6a"
+    },
+    {
+      "path": "scripts/lib/natural-world-road-maintenance.mjs",
+      "sha256": "2b0e28d229fa1e44b266602c10e3b45d13f52b95c37e571b783eb410c3b5afdd"
+    },
+    {
+      "path": "scripts/lib/natural-world-road-coordinate-adapter.mjs",
+      "sha256": "c7c6d43b83f3023e52cc05af8295d8cbbaf2dc2fba9b47c3eb75dfd19d06dd82"
+    },
+    {
+      "path": "scripts/lib/natural-world-evolution-input.mjs",
+      "sha256": "61f040a7e332d6159a03155a6eaf6057cb306d342386b0e894d926559af40666"
+    },
+    {
+      "path": "scripts/lib/natural-world-baseline-proof.mjs",
+      "sha256": "e858fbe83946d51cac94bd0f17a4332c10ba7ba89db391c29969c7427ae1b604"
+    },
+    {
+      "path": "scripts/lib/world-initialized-evolution.mjs",
+      "sha256": "1adc3cf1b55e0446746273266351f6cd19dd98ab3173cf9442a8b9ebf2bd63a0"
+    },
+    {
+      "path": "scripts/lib/natural-world-scheduled-head.mjs",
+      "sha256": "83b2ab5d3c3ff6dfa44f6d831bb5b4c2afe37c5696a32e24f43430c3e7ab0984"
+    },
+    {
+      "path": "scripts/lib/world-weather-history-selection.mjs",
+      "sha256": "d327f12479ce032cfccc792f153548b644f3a3f2381dc3a5374ebf26d2c6557d"
+    }
+  ]
+}

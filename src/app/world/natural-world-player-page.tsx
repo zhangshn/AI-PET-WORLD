@@ -4,6 +4,8 @@ import { readNaturalPlayerView } from "@/world/runtime/natural-player-view"
 import { NaturalWorldSessionForm } from "./natural-world-session-form"
 import styles from "./natural-world-player.module.css"
 
+const changeMagnitude = new Intl.NumberFormat("zh-CN", {maximumSignificantDigits:3, useGrouping:false})
+
 export async function NaturalWorldPlayerPage({worldId,historyCursor}:{worldId:string; historyCursor?:string | string[]}) {
   const grant=await authorizeWorldPlayerRead(await headers(),worldId)
   if (!grant.ok) {
@@ -21,14 +23,17 @@ export async function NaturalWorldPlayerPage({worldId,historyCursor}:{worldId:st
     {view ? <>
       <h1>首区 · 第 {view.tick} 个模拟日</h1>
       <p>游戏账号 {grant.username}　世界 {view.worldId}</p>
-      <p>模拟日期 {view.date??"尚未建立"}　已保存 {view.eventCount} 条事件</p>
+      <p>存档结算日（UTC） {view.date??"尚未建立"}　存档版本 {view.stateVersion}　已保存 {view.eventCount} 条事件</p>
+      {view.weather && <p>{view.weather.sourceLabel ?? "首区存档天气"}{view.weather.dayUtc && <> · 天气所属日（UTC） {view.weather.dayUtc}</>}</p>}
+      {!view.weather && <p>当前存档没有可核验的天气读数。</p>}
       {view.weather && <dl className={styles.conditions}>
-        <div><dt>气温</dt><dd>{view.weather.temperature.toFixed(2)} °C</dd></div>
-        <div><dt>相对湿度</dt><dd>{view.weather.humidity.toFixed(2)}%</dd></div>
-        <div><dt>日降雨量</dt><dd>{Number(view.weather.rain.toPrecision(3))} mm</dd></div>
-        <div><dt>风速</dt><dd>{view.weather.wind.toFixed(2)} m/s</dd></div>
+        <div><dt>{view.weather.labels.temperature}</dt><dd>{view.weather.temperature.toFixed(2)} °C</dd></div>
+        <div><dt>{view.weather.labels.humidity}</dt><dd>{view.weather.humidity.toFixed(2)}%</dd></div>
+        <div><dt>{view.weather.labels.rain}</dt><dd>{Number(view.weather.rain.toPrecision(3))} {view.weather.labels.rainUnit}</dd></div>
+        <div><dt>{view.weather.labels.wind}</dt><dd>{view.weather.wind.toFixed(2)} m/s</dd></div>
+        {view.weather.referenceDaylightHours != null && <div><dt>地区气候参考点的天文日长</dt><dd>{view.weather.referenceDaylightHours.toFixed(2)} 小时</dd></div>}
       </dl>}
-      <p>{view.lastEvent==="evolution"?"最近一次变化由服务器上的天气模型计算并保存。":view.lastEvent==="maintenance"?"最近一次记录为首区初始化。":"世界已建立。"}</p>
+      <p>{view.lastEvent==="evolution"?"最近一次世界变化已由服务器计算并保存。":view.lastEvent==="maintenance"?"最近一次记录为世界维护，模拟时间未推进。":"世界已建立。"}</p>
       {view.weatherProgress && <section aria-label="天气计算状态">
         <h2>天气计算状态</h2>
         {view.weatherProgress.status==="exhausted" ? <p>
@@ -37,7 +42,7 @@ export async function NaturalWorldPlayerPage({worldId,historyCursor}:{worldId:st
           天气已计算到第 {view.weatherProgress.day} 个模拟日。本轮验证范围内还剩 {view.weatherProgress.daysRemaining} 个模拟日。
         </p> : view.weatherProgress.status==="stopped" ? <p>
           天气服务已在第 {view.weatherProgress.day} 个模拟日停止推进。
-        </p> : <p>当前存档的天气计算状态暂时无法核对。</p>}
+        </p> : <p>暂时无法核验服务器天气服务的运行状态。</p>}
         {view.date && view.weather && view.history?.status==="available" &&
           <p>仍可查看这个世界已保存的模拟日期、天气和历史记录。</p>}
       </section>}
@@ -50,10 +55,19 @@ export async function NaturalWorldPlayerPage({worldId,historyCursor}:{worldId:st
         </> : <>
           <p>共保存 {view.eventCount} 条，{historyCursor === undefined ? "以下为最近" : "本页显示"} {view.history.entries.length} 条，按模拟时间倒序排列。</p>
           <ol>{view.history.entries.map(entry=><li key={entry.cursor}>
-            <strong>{entry.date} · 第 {entry.tick} 天</strong>
+            <strong>结算于 {entry.date}（UTC） · 第 {entry.tick} 天</strong>
             <p>{entry.kind==="maintenance"?"世界维护":"世界演化"} · 已记录 {entry.changeCount} 项变化</p>
-            {entry.weather.length>0 && <p>{entry.weather.map(w=>w.label+" "+Number(w.value.toPrecision(3))+" "+w.unit).join("，")}</p>}
+            {entry.weatherDayUtc && <p>天气所属日（UTC） {entry.weatherDayUtc}</p>}
+            {entry.weather.length>0 && <p>{entry.weatherSource && entry.weatherSource+" · "}{entry.weather.map(w=>w.label+" "+Number(w.value.toPrecision(3))+" "+w.unit).join("，")}</p>}
+            {entry.dailyComparison && <details open={entry.cursor === view.eventCount}>
+              <summary>与前一日（{entry.dailyComparison.previousDayUtc} UTC）相比</summary>
+              <p>{entry.dailyComparison.differences.map(({label,delta,unit}) => delta === 0
+                ? label+"持平" : label+(delta > 0 ? "增加 " : "减少 ")+changeMagnitude.format(Math.abs(delta))+" "+unit).join("，")}</p>
+              {entry.dailyComparison.modelOutputLinked && <p>这条世界记录关联了本地天气模型对当天的计算结果。</p>}
+            </details>}
           </li>)}</ol>
+          {view.history.earlierSavedCount !== undefined &&
+            <p>另有 {view.history.earlierSavedCount} 条更早的已保存事件，超出本次可核验的记录范围。</p>}
           <nav aria-label="世界记录翻页">
             {view.history.newer !== undefined && <a href={historyLink(view.history.newer)}>查看较新记录</a>}
             {view.history.newer !== undefined && view.history.older && "　"}

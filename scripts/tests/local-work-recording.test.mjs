@@ -56,6 +56,20 @@ test('controller takeover fixes new report identity while preserving the origina
  assert.equal((await ctx.recordCodex({...next,reporter:previous},'codex-controller')).recorded,false)
  const summary=ctx.ledger.summary(new URLSearchParams()).records[0];assert.equal(summary.validationPassed,0);assert.equal(summary.acceptanceCompleted,0)
 })
+test('the two controller chats can submit the same local report key under their own identities',async()=>{
+ const f=fixture(),ctx=f.make(),value=input(f,ctx)
+ const first=await ctx.recordCodex(value,'codex-controller')
+ const second=await ctx.recordCodex(value,'codex-controller-2')
+ assert.equal(first.recorded,true)
+ assert.equal(second.recorded,true)
+ assert.notEqual(first.eventIds[0],second.eventIds[0])
+ const restored=ctx.ledger.find(second.eventIds[0])
+ assert.deepEqual(restored.reporter,{id:'codex-controller-2',name:'总控|文档、调度与验收2',threadId:'01a16ccd-a67b-7ae0-b614-a0415398ae0b'})
+ assert.equal(restored.sourceCategory,'codex')
+ assert.equal(restored.acceptanceStatus,'unknown')
+ assert.equal((await ctx.recordCodex(value,'codex-controller-2')).replayed,true)
+})
+
 test('Codex source, reporter, sequence, literal microseconds and attribution are trusted separately',async()=>{
   const f=fixture(),ctx=f.make(),value=input(f,ctx)
   const result=await ctx.recordCodex(value,'codex-migration');assert.equal(result.recorded,true,JSON.stringify(result))

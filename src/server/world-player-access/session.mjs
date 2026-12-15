@@ -14,8 +14,14 @@ function admitted(url){
 }
 function requestOrigin(request,write=false){
   const url=new URL(request.url);
-  const host=request.headers.get("host");
-  if(host && host.toLowerCase()!==url.host.toLowerCase())throw originError();
+  const host=request.headers.get("host")?.toLowerCase();
+  if(host && host!==url.host){
+    // Next.js may expose a numeric loopback URL as localhost. Keep the browser's
+    // exact authority for Origin checks and session binding, including its port.
+    const suffix=url.port ? ":"+url.port : "";
+    if(url.hostname!=="localhost" || (host!=="127.0.0.1"+suffix && host!=="[::1]"+suffix))throw originError();
+    url.host=host;
+  }
   const origin=admitted(url);
   const site=request.headers.get("sec-fetch-site");
   if(write && (request.headers.get("origin")!==origin || (site!==null&&site!=="same-origin")))throw originError();

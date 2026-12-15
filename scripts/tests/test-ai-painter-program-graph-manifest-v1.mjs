@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as acorn from "acorn";
+import { worldEvolutionProfiles } from "../lib/ai-painter-capability-scope-admission.mjs";
 
 import {
   buildAiPainterProgramGraphManifest,
@@ -39,6 +40,16 @@ await test("qualification and Smoke profiles include declared reboot recovery an
   for (const builder of [buildStage4V2QualificationProgramGraph, buildStage4V2SmokeProgramGraph]) {
     const graph = builder({ projectRoot: root,
       programLineage: { registry: bindProjectFile(root, registryPath) } });
+    const world = graph.nonLiteralDynamicDispatches.find(
+      ({ importer }) => importer.path === "scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs",
+    );
+    assert.equal(world.siteCount, 2);
+    const expected = worldEvolutionProfiles.map(profile => path.posix.join("scripts/lib", profile.module));
+    assert.deepEqual(world.targets.map(target => target.path).sort(), expected.sort());
+    for (const target of world.targets) {
+      const file = graph.files.find(item => item.path === target.path);
+      assert.equal(file.sha256, bindProjectFile(root, target.path).sha256);
+    }
     assert.ok(graph.dynamicSuccessors.some(({ path: value }) => value === recoveryPath));
     assert.ok(graph.imports.some(({ from, to, kind }) => from === registryPath
       && to === recoveryInputPath && kind === "dynamic_literal"));

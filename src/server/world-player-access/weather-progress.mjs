@@ -79,19 +79,24 @@ function revision(file,r,sha){
   }
   return hash(JSON.stringify(keys))
 }
-/** Accept only the actual grant and Store record read by the player view; return a player-safe projection, never a weather command. */
-async function project(record,fileSha256){
+// The read-only snapshot verifier also supports a restored Store with the
+// original weather service evidence. The player route supplies neither paths nor readers.
+export async function readCommittedWeatherProgress(record,fileSha256,storeRoot=process.cwd(),openFiles=cappedReader){
   try{
-    const [{createEvolutionInputReader},{readCommittedHeadBundle},{scheduledPlayerAuthority,projectScheduledHead}]=await dependencies()
-    const file=cappedReader(createEvolutionInputReader),live=file(store)
+    const [{createEvolutionInputReader},{readCommittedHeadBundle,readRoadMaintenanceHead,verifyRoadMaintenanceParent},{scheduledPlayerAuthority,projectScheduledHead}]=await dependencies()
+    const file=openFiles(createEvolutionInputReader),live=file(store)
     assert.equal(live.sha256,fileSha256);assert.deepEqual(JSON.parse(live.bytes),record,'wrong or stale player Store snapshot')
-    assert(record.tick>=4&&record.stateVersion===record.tick+1&&record.eventCursor===record.tick+1)
-    const key=revision(file,record,fileSha256),now=Date.now()
-    const a=scheduledPlayerAuthority(process.cwd(),file,live.sha256),chain=chainForSnapshot(file,readCommittedHeadBundle,a.cfg,now)
-    const {scheduled,head}=projectScheduledHead({root:process.cwd(),store,live,file,readBundle:readCommittedHeadBundle,...chain,a})
-    assert.equal(head.live.sha256,fileSha256);assert.equal(head.receipt.tick,record.tick)
-    const last=cappedReader(createEvolutionInputReader)
-    assert.equal(last(store).sha256,fileSha256);assert.equal(revision(last,record,fileSha256),key)
+    const road=readRoadMaintenanceHead(file,storeRoot,store,live)
+    const weather=road?.before??live,weatherRecord=road?JSON.parse(weather.bytes):record
+    assert(weatherRecord.tick>=4&&weatherRecord.stateVersion===weatherRecord.tick+1&&weatherRecord.eventCursor===weatherRecord.stateVersion)
+    const key=revision(file,weatherRecord,weather.sha256),now=Date.now()
+    const a=scheduledPlayerAuthority(process.cwd(),file,weather.sha256),chain=chainForSnapshot(file,readCommittedHeadBundle,a.cfg,now)
+    const {scheduled,head}=projectScheduledHead({root:process.cwd(),store,live:weather,file,readBundle:readCommittedHeadBundle,...chain,a})
+    assert.equal(head.live.sha256,weather.sha256);assert.equal(head.receipt.tick,record.tick)
+    if(road)verifyRoadMaintenanceParent(file,road,head)
+    const last=openFiles(createEvolutionInputReader),latest=last(store)
+    assert.equal(latest.sha256,fileSha256);assert.equal(revision(last,weatherRecord,weather.sha256),key)
+    if(road)verifyRoadMaintenanceParent(last,readRoadMaintenanceHead(last,storeRoot,store,latest),head)
     const done=scheduled.status==='completed_exhausted'&&scheduled.serverExit?.code===0,stopped=scheduled.status==='stopped'
     // An outstanding accounting slot alone does not establish that the service is alive.
     if(!done&&!stopped)return unavailable()
@@ -106,6 +111,6 @@ export async function readNaturalPlayerWeatherProgress(grant,{record,fileSha256}
   let key
   try{key=[grant.ownerId,grant.playerId,grant.worldId,fileSha256,hash(JSON.stringify(record))].join('|')}catch{return unavailable()}
   if(pending?.key===key)return {...await pending.read}
-  const read=project(record,fileSha256);pending={key,read}
+  const read=readCommittedWeatherProgress(record,fileSha256);pending={key,read}
   try{return {...await read}}finally{if(pending?.read===read)pending=null}
 }

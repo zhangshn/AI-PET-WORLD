@@ -64,11 +64,11 @@ export async function verifySourceCorrectionPublication({ root, request }) {
     reviewScope: "retained_mvp_source_components_only", omittedAuditsClaimedPassed: false }
 }
 
-export async function publishSourceCorrectionDataset({ root, request }) {
+export async function publishSourceCorrectionDataset({ root, request }, verify = verifySourceCorrectionPublication) {
   assert.equal(request.operation, "publish")
-  await verifySourceCorrectionPublication({ root, request })
   const verificationRequest = { schemaVersion: request.schemaVersion, operation: "verify",
     candidateManifest: request.candidateManifest, sourceReview: request.sourceReview }
+  await verify({ root, request: verificationRequest })
   const bytes = Buffer.from(JSON.stringify(verificationRequest, null, 2) + "\n")
   const directory = ".runtime/ai-painter/source-correction-publications/" + sha(bytes)
   fs.mkdirSync(path.join(root, directory), { recursive: true })

@@ -117,6 +117,29 @@ test("one invitation has one winner under concurrency; duplicate name does not b
   assert.equal((await f.call({action:"enroll",invite:expired,username:"新玩家四",password:p})).status,403);
 });
 
+test("framework-normalized local URLs retain the browser origin for login and reentry",async t=>{
+  const f=await fixture(t), username="loopback-player",pass=password();
+  await f.store().enroll(f.store().issueInvite().invite,username,pass);
+  const canonical="http://localhost:31337";
+  for(const host of ["127.0.0.1:31337","[::1]:31337"]){
+    const origin="http://"+host;
+    const login=await f.handlers.POST(new Request(canonical+"/api/world/player-session",{
+      method:"POST",headers:{host,origin,"content-type":"application/json"},
+      body:JSON.stringify({action:"login",username,password:pass}),
+    }));
+    assert.equal(login.status,200);
+    const cookie=login.headers.get("set-cookie").split(";")[0];
+    const pageHeaders=new Headers({host,cookie});
+    assert.equal(authorizeWithStore(pageHeaders,WORLD_ID,f.store).ok,true);
+    assert.equal(authorizeWithStore(new Request(canonical+"/world",{headers:pageHeaders}),WORLD_ID,f.store).ok,true);
+    assert.equal(authorizeWithStore(new Headers({host:"localhost:31337",cookie}),WORLD_ID,f.store).ok,false);
+  }
+  for(const host of ["127.0.0.1:31338","outside.example:31337"]){
+    const result=await f.handlers.GET(new Request(canonical+"/api/world/player-session",{headers:{host}}));
+    assert.equal(result.status,403);
+  }
+});
+
 test("origin, body, transport and rate limits cannot become game credentials",async t=>{
   const f=await fixture(t),pass=password(),invitation=f.store().issueInvite();
   const login={action:"login",username:"test-player",password:pass};

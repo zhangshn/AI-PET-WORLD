@@ -1,6 +1,8 @@
 import { aiConsoleModules } from "@/shared/ai-console/ai-console-catalog"
 import { getAiConsoleWorkspaces } from "@/shared/ai-console/ai-console-workspace-catalog"
 import { createNotConnectedProjection, createProjection, type AiConsoleProjectionResult } from "./projection-contract"
+import { scheduledWeatherPolicyPath } from "@/world/environment/scheduled-weather-fields"
+import { worldParameterRecords } from "./world-parameter-dictionary"
 
 type DictionaryRecord = {
   dictionaryEntryId: string
@@ -14,7 +16,7 @@ type DictionaryRecord = {
   dictionaryRevision: number
 }
 
-const dictionaryRevision = 1
+const dictionaryRevision = 4
 const dataGovernanceRevision = 1
 
 const releaseGateRecords = [
@@ -105,6 +107,9 @@ function dictionaryProvenance() {
     evidenceReferences: [
       "docs/ai-console/AI_CONSOLE_DATA_DICTIONARY_AND_API_CONTRACT.md",
       "src/shared/ai-console/ai-console-workspace-catalog.ts",
+      "docs/ARCHITECTURE.md",
+      "src/server/ai-console/world-parameter-dictionary.ts",
+      scheduledWeatherPolicyPath,
     ],
     trustStatus: "verified_registry" as const,
   }
@@ -155,15 +160,20 @@ export async function queryAiConsoleDataProjection(workspaceSlug: string, select
   if (workspaceSlug !== "dictionary") return createNotConnectedProjection()
 
   const provenance = dictionaryProvenance()
-  const allFields = fieldRecords()
-  let records: readonly DictionaryRecord[]
+  if (selectedView === "世界基础参数") {
+    return createProjection({ ...provenance, records: worldParameterRecords(dictionaryRevision) })
+  }
+  const worldFields = worldParameterRecords(dictionaryRevision)
+    .filter(field => field.canonicalName !== null)
+  const allFields = [...fieldRecords(), ...worldFields]
+  let records: readonly Record<string, unknown>[]
   let dataStatus: "connected" | "partial" = "connected"
   let reasonCode: string | null = null
 
   if (selectedView === "实体目录") {
     records = entityRecords()
   } else if (selectedView === "枚举与单位") {
-    records = allFields.filter((record) => record.dataType === "enum" || record.dataType === "scalar")
+    records = allFields.filter(record => record.dataType === "enum" || record.dataType === "scalar" || ("unit" in record && record.unit !== null))
     dataStatus = "partial"
     reasonCode = "unit_registry_not_connected"
   } else {

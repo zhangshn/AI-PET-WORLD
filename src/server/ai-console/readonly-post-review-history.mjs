@@ -113,7 +113,10 @@ export async function readReadonlyPostReviewEvidence({ terminal, runId,
         storage.validateReplayRetentionFitPackage(r.value, read)
         validatedLargeFits.add(r.sha256)
       }
-      validated = validator({ terminal, read }); break
+      // The 56-row report has hundreds of verified shards. Continue from each
+      // binding instead of replaying the preceding audit on every cache miss.
+      validated = await validator({ terminal, read, prepareShard: load })
+      break
     }
     catch (error) {
       if (error instanceof NeededRead) { await load(error.binding); continue }

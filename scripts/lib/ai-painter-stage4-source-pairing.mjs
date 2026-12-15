@@ -4,7 +4,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import sharp from 'sharp';
-import {createReader, explicitFile} from './ai-painter-stage4-dataset-audit.mjs';
+import {classifySourceRelation} from './ai-painter-mvp-source-isolation.mjs';
+import {createReader, explicitFile, validateMembership} from './ai-painter-stage4-dataset-audit.mjs';
 import {deriveNaturalHydrology} from '../build-earth-geospatial-soil-hydrology.mjs';
 import {rasterizePolygons, rasterizeFootprints, fillBounds}
   from './current-world-condition-raster.mjs';
@@ -631,8 +632,7 @@ export function inspectRetryLineage(reader, checkedRows, selectedSampleIds) {
   rows, declaredRetryReferenceToSelectedSampleCount: 0,
   historicalFeedbackPresent: rows.some(row => row.failureReviewBound),
   projectControlledCrossSampleFeedbackExcluded: rows.every(row =>
-    row.failedFeedbackSameCapacitySlot === true
-      || row.retryRequestSameCapacitySlot === true),
+    row.failedFeedbackSameCapacitySlot === true),
   generatorTransportVerified: false, trainingAllowed: false};
 }
 
@@ -708,7 +708,7 @@ export function inspectSharedStylePrior(reader, checkedRows, selectedSampleIds) 
 
 // This verifies immutable current bytes and the recorded per-sample sequence.
 // It does not reconstruct the historical source program or grant data eligibility.
-export async function inspectSourcePairing(root, manifestBinding, sourcePlanBinding) {
+export async function inspectSourcePairing(root, manifestBinding, sourcePlanBinding, compareBinding = null) {
   const reader = createReader(root);
   reader.bytes('scripts/lib/ai-painter-stage4-source-pairing.mjs');
   reader.bytes('scripts/lib/ai-painter-stage4-dataset-audit.mjs');
@@ -721,6 +721,9 @@ export async function inspectSourcePairing(root, manifestBinding, sourcePlanBind
     'exact source plan binding required');
   const sourcePlan = reader.bound(sourcePlanBinding);
   const manifest = reader.bound(manifestBinding);
+  if (manifest.schemaVersion === 'ai-painter-stage4-source-correction-release-v1')
+    return inspectFormal229SourcePairing(root, reader, manifest, manifestBinding, sourcePlan, sourcePlanBinding, compareBinding);
+  assert(!compareBinding, 'historical use comparison requires formal229 as the actual ancestor');
   assert.equal(manifest.schemaVersion, 'ai-painter-stage4-regrouped64-review-candidate-v1');
   assert.equal(manifest.qualification?.trainingAllowed, false);
   const source = reader.bound(manifest.sourceIndex);
@@ -744,8 +747,8 @@ export async function inspectSourcePairing(root, manifestBinding, sourcePlanBind
   const conditionReplays = [];
   for (const row of source.samples) {
     const checked = inspectPairingRow(reader, row);
-    shortestGapMs = Math.min(shortestGapMs, checked.gapMs);
     const {gapMs, styleDeclaration, retryDeclaration, ...record} = checked;
+    shortestGapMs = Math.min(shortestGapMs, gapMs);
     rows.push(record);
     styleDeclarations.push({sampleId: row.sampleId, imageSha256: row.image.sha256,
       styleDeclaration});
@@ -799,4 +802,279 @@ export async function inspectSourcePairing(root, manifestBinding, sourcePlanBind
       crossSampleFeedbackExcluded: false,
       fullSemanticAlignmentVerified: false, trainingAllowed: false, gpuAllowed: false},
     inputReceipts: reader.receipts()};
+}
+
+// The final formal229 seal authenticates its predecessor chain. Only metadata
+// is read here: training and validation rows bind real uses to source RGB SHA.
+function inspectFormal229Uses(reader, policySha, rows) {
+  const root = '.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-formal-229/segments';
+  const sampleById = new Map(rows.map(row => [row.sampleId, row]));
+  const uses = new Map(rows.map(row => [row.sampleId, {updates: 0, developmentEpochs: []}]));
+  const epochs = new Map();
+  let sealSha = '54216352bfd3b57347534691a2aecb1800b411124cc25df963547e12630c215e';
+  for (let segment = 48; segment >= 1; segment--) {
+    const seal = reader.json(root + '/' + String(segment).padStart(2, '0') + '/seal.json', sealSha);
+    assert.equal(seal.segment, segment);
+    const result = reader.bound(seal.result);
+    assert.equal(result.policySha256, policySha);
+    assert.equal(result.segment, segment);
+    const pairs = reader.bytes(result.pairLedger.path, result.pairLedger.sha256)
+      .toString('utf8').trim().split(/\r?\n/u).map(JSON.parse);
+    assert.deepEqual(pairs, result.trainingRows);
+    assert.equal(pairs.length, 24);
+    for (const {ledger, position, image} of pairs) {
+      const row = sampleById.get(ledger.sampleId);
+      assert.equal(row?.split, 'train', 'non-train actual optimizer input');
+      assert.equal(position.sampleId, row.sampleId);
+      assert.equal(position.epoch, Math.ceil(segment / 2));
+      assert.equal(ledger.generator, 1);
+      assert.equal(ledger.discriminator, 1);
+      assert.deepEqual(image, row.image);
+      if (!epochs.has(position.epoch)) epochs.set(position.epoch, new Set());
+      epochs.get(position.epoch).add(row.sampleId);
+      uses.get(row.sampleId).updates++;
+    }
+    if ([24, 48].includes(segment)) {
+      const evaluation = result.validation;
+      assert.equal(evaluation.epoch, segment / 2);
+      assert.equal(evaluation.eligibility, segment === 48 ? 'sole_selection_candidate' : 'observation_only');
+      assert.deepEqual(evaluation.rows.map(r => r.sampleId), rows.filter(r => r.split === 'validation').map(r => r.sampleId));
+      for (const observed of evaluation.rows) {
+        const row = sampleById.get(observed.sampleId);
+        assert.deepEqual(observed.sourceImage, row.image);
+        assert.deepEqual(observed.conditionPack, row.conditionPack);
+        uses.get(row.sampleId).developmentEpochs.unshift(evaluation.epoch);
+      }
+    } else assert.equal(result.validation ?? null, null);
+    sealSha = seal.previousSealSha256;
+  }
+  assert.equal(sealSha, null);
+  assert.equal(epochs.size, 24);
+  for (const samples of epochs.values()) assert.equal(samples.size, 48);
+  return uses;
+}
+
+function inspectRegisteredSource(reader, row, contribution, manifest, contract) {
+  const record = reader.bound(row.sourceRecord);
+  assert.equal(record.recordId, row.sampleId);
+  assert.equal(record.originalImage.sha256, row.image.sha256);
+  if (!row.sourceCorrection) {
+    assert.equal(contribution.recordId, row.sampleId);
+    assert.equal(contribution.ownerReviewPath, record.reviews.ownerReviewPath);
+    const review = reader.json(contribution.ownerReviewPath, contribution.ownerReviewSha256);
+    assert.equal(review.recordId, row.sampleId);
+    assert.equal(review.imageSha256, row.image.sha256);
+    assert.equal(review.decision, 'owner_approved');
+    assert.equal(review.aiAssistedColdStartEligible, true);
+    return {type: record.source.sourceType, rightsDeclaration: record.source.rightsHolder,
+      review: contribution.ownerReviewSha256, coldStartEligible: true,
+      independentTrainingEligible: review.independentTrainingEligible};
+  }
+  const intake = reader.bound(row.sourceCorrection);
+  const prior = reader.bound(intake.sourceDerivation.parentCorrectionRecord);
+  const review = reader.bound(manifest.identityPayload.sourceReview);
+  assert.equal(row.split, 'train');
+  assert.equal(intake.split, row.split);
+  assert.equal(intake.sourceDerivation.kind, 'same_train_edit');
+  assert.equal(intake.sourceDerivation.originalTrainSampleId, row.parentSampleId);
+  assert.equal(prior.originalImage.sha256, intake.sourceDerivation.editTarget.sha256);
+  reader.bytes(intake.sourceDerivation.editTarget.path, prior.originalImage.sha256);
+  assert.equal(review.recordId, row.sampleId);
+  assert.equal(review.imageSha256, row.image.sha256);
+  assert.equal(review.status, 'review_passed');
+  return {type: intake.sourceDerivation.kind, rightsDeclaration: record.source.rightsHolder,
+    originalTrainSampleId: row.parentSampleId, editSource: prior.recordId,
+    editSourceSha256: prior.originalImage.sha256, review: manifest.identityPayload.sourceReview.sha256,
+    separateSourceLicenseQualified: intake.sourceLicenseQualified,
+    relation: classifySourceRelation(contract, {kind:'same_or_transformed_rgb_target'})};
+}
+
+function inspectChallengeRequest(reader, row, task) {
+  const record = reader.bound(row.sourceRecord);
+  assert.equal(record.recordId, row.sampleId);
+  const normalization = reader.json(record.source.normalizationManifestPath);
+  const prompt = reader.json(normalization.promptEvidencePath, normalization.promptEvidenceSha256);
+  const result = reader.json(path.posix.join(path.posix.dirname(normalization.promptEvidencePath), 'generation-result.json'));
+  assert.equal(result.promptEvidenceSha256, normalization.promptEvidenceSha256);
+  assert.equal(result.promptEvidencePath, normalization.promptEvidencePath);
+  assert.equal(result.outputRecordId, row.sampleId);
+  assert.equal(result.generatedImageSourceSha256, record.source.rawGeneratedImageSha256);
+  assert.equal(result.normalizedImageSha256, row.image.sha256);
+  assert.equal(normalization.normalizedImageSha256, row.image.sha256);
+  assert.equal(prompt.taskPackageId, task.taskId);
+  assert.equal(prompt.conditionPackPath, row.conditionPack.path);
+  assert.deepEqual(result.referenceImagePaths, [record.conditionBinding.guidePath]);
+  assert.deepEqual(result.referenceImageRoles, ['authoritative_semantic_condition_guide']);
+  assert.equal(prompt.conditionGuideSha256, record.conditionBinding.guideSha256);
+  reader.bytes(record.conditionBinding.guidePath, record.conditionBinding.guideSha256);
+  return {promptSha256: normalization.promptEvidenceSha256, resultId: result.requestId,
+    localGuideSha256: record.conditionBinding.guideSha256, normalization: normalization.transformation,
+    priorRequestCount: result.sequenceGate.priorRequestCount, retryDeclared: prompt.retryRepairProfile != null,
+    previousTaskFailureCount: task.previousFailures.length, generatorTransportVerified: false};
+}
+
+// A corrected release has a different genealogy from a regrouping proposal.
+// Bind this run to the actual release named in the frozen training policy.
+async function inspectFormal229SourcePairing(root, reader, manifest, manifestBinding, sourcePlan, sourcePlanBinding, compareBinding) {
+  assert.equal(sourcePlanBinding.sha256, 'bea651460926eb3c8c6b8dc96ea9ea29d1af1384bb2027bdba8f7050d50c71ce', 'formal229 public measurement plan differs');
+  const policySha = '3f00ea5bb99997ddbdd4f051b424bd9177b1305591504874394370be461887e1';
+  const policy = reader.json('data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json', policySha);
+  assert.equal(policy.sourceRelease.path, manifestBinding.path);
+  assert.equal(policy.sourceRelease.sha256, manifestBinding.sha256);
+  assert.equal(policy.origin, 'fresh_stage0_no_parent');
+  const rows = reader.bound(manifest.sourceIndex).samples;
+  assert.equal(rows.length, 64);
+  for (const [split, count] of Object.entries(COUNTS)) {
+    const expected = rows.filter(r => r.split === split).map(r => r.sampleId);
+    assert.equal(expected.length, count);
+    assert.deepEqual(reader.bound(manifest.splits[split]).sampleIds, expected);
+  }
+  const uses = inspectFormal229Uses(reader, policySha, rows);
+  const pool = reader.json(sourcePlan.candidateWindowsPath, sourcePlan.candidateWindowsSha256);
+  const rawMeasurement = await replayBoundRawMeasurement(root, reader, sourcePlan);
+  const hydrology = replayBoundPublicHydrology(reader, sourcePlan);
+  const landCover = replayBoundNaturalLandCover(reader, sourcePlan);
+  const evidence = sourcePlan.sourceEvidence;
+  const elevation = float32Le(gunzipSync(reader.bytes(evidence.elevationPath, evidence.elevationSha256),
+    {maxOutputLength: 1024 * 768 * 4}), 1024 * 768);
+  reader.bytes('scripts/lib/ai-painter-mvp-source-isolation.mjs');
+  const contract = reader.json('data/ai-painter/system-governance/ai-painter-mvp-source-isolation-classification-contract-v1.json');
+  const raster = (name, size) => {
+    const result = gunzipSync(reader.bytes(evidence[name + 'Path'], evidence[name + 'Sha256']), {maxOutputLength: size});
+    assert.equal(result.length, size);
+    return result;
+  };
+  const cover = raster('reconstructedNaturalLandCover', 1024 * 768);
+  const removal = raster('combinedHumanRemovalMask', 1024 * 768);
+  const slope = float32Le(raster('slope', 256 * 192 * 4), 256 * 192);
+  const drainage = raster('drainageLikelihood', 256 * 192);
+  const firstSource = reader.bound(rows[0].regionSource).sourceProvenance;
+  const sourceRegistry = reader.json(firstSource.sourceRegistryPath, firstSource.sourceRegistrySha256);
+  const licensedOperands = rawMeasurement.inputReceipts.map(ref => {
+    const item = sourceRegistry.sources.find(s => s.sourceId === ref.sourceId);
+    assert.equal(item.cachePath, ref.path);
+    assert.equal(item.cacheSha256, ref.sha256);
+    assert.equal(item.cacheByteSize, ref.bytes);
+    assert(item.license && item.attribution && item.provider);
+    return {...ref, role: item.role, license: item.license, attribution: item.attribution};
+  });
+  const samples = rows.map(row => {
+    const region = reader.bound(row.regionSource);
+    const geo = region.sourceProvenance;
+    assert.equal(geo.sourceRegistryPath, firstSource.sourceRegistryPath);
+    assert.equal(geo.sourceRegistrySha256, firstSource.sourceRegistrySha256);
+    const plan = reader.json(geo.measurementWindowPlanPath, geo.measurementWindowPlanSha256);
+    assert.equal(plan.candidateWindowsSha256, sourcePlan.candidateWindowsSha256);
+    assert.equal(plan.candidateWindowsPath, sourcePlan.candidateWindowsPath);
+    const assignment = plan.assignments.find(s => s.slotId === row.capacitySlotId);
+    const candidate = pool.candidates.find(c => c.candidateId === assignment.measurementWindowId);
+    const contribution = reader.bound(row.contribution ?? row.parentContributionForLineageOnly);
+    const condition = reader.bound(row.conditionPack);
+    assert.equal(condition.sourceBindings.taskPackagePath, contribution.taskPackagePath);
+    const task = reader.json(contribution.taskPackagePath, contribution.taskPackageSha256);
+    assert.equal(task.worldId, row.grouping.worldId);
+    assert.equal(task.taskSha256, condition.taskSha256);
+    const facts = reader.json(task.sourceBindings.naturalizedWorldFactsPath, task.sourceBindings.naturalizedWorldFactsSha256);
+    assert.equal(facts.v7SlotBinding.slotId, row.capacitySlotId);
+    assert.equal(facts.v7SlotBinding.measurementWindowPlanSha256, geo.measurementWindowPlanSha256);
+    assert.equal(facts.v7SlotBinding.measurementFingerprint, candidate.fingerprints.direct);
+    assert.deepEqual(facts.v7SlotBinding.sourcePixelWindow, candidate.sourcePixelWindow);
+    assert.deepEqual(facts.v7SlotBinding.measurementBounds, row.grouping.sourceWindow);
+    assert.deepEqual(row.grouping.sourceWindow, candidate.measurementBounds);
+    assert.deepEqual(assignment.measurementMetrics, candidate.metrics);
+    assert(timestamp(pool.createdAtUtc,'pool') < timestamp(plan.createdAtUtc,'selection')
+      && timestamp(plan.createdAtUtc,'selection') <= timestamp(facts.createdAtUtc,'facts'), 'source chronology differs');
+    const w = candidate.sourcePixelWindow;
+    const values = [];
+    const histogram = new Map();
+    let removed = 0;
+    for (let y = w.top; y < w.top + w.height; y++) {
+      for (let x = w.left; x < w.left + w.width; x++) {
+        const i = y * 1024 + x;
+        values.push(elevation[i]);
+        histogram.set(cover[i], (histogram.get(cover[i]) ?? 0) + 1);
+        if (removal[i]) removed++;
+      }
+    }
+    const round = value => Number(value.toFixed(8));
+    const ratio = code => round((histogram.get(code) ?? 0) / values.length);
+    const actualCover = {treeCover: ratio(10), shrubland: ratio(20), grassland: ratio(30), bareOrSparse: ratio(60)};
+    assert.deepEqual(actualCover, candidate.metrics.reconstructedLandCoverRatio);
+    assert.equal(round(removed / values.length), candidate.metrics.humanRemovalRatio);
+    const slopes = [];
+    let wet = 0;
+    const edge = (index, extent, divisions) => Math.round(index * extent / divisions);
+    for (let y = edge(candidate.row, 192, pool.grid.rows); y < edge(candidate.row + 1, 192, pool.grid.rows); y++) {
+      for (let x = edge(candidate.column, 256, pool.grid.columns); x < edge(candidate.column + 1, 256, pool.grid.columns); x++) {
+        slopes.push(slope[y * 256 + x]);
+        if (drainage[y * 256 + x]) wet++;
+      }
+    }
+    const actualSlope = {minimum: round(Math.min(...slopes)), maximum: round(Math.max(...slopes)),
+      mean: round(slopes.reduce((a, b) => a + b, 0) / slopes.length), count: slopes.length};
+    assert.deepEqual(actualSlope, candidate.metrics.normalizedSlope);
+    assert.equal(round(wet / slopes.length), candidate.metrics.drainageLikelihoodRatio);
+    const stats = {minimum: round(Math.min(...values)), maximum: round(Math.max(...values)),
+      mean: round(values.reduce((sum, v) => sum + v, 0) / values.length), count: values.length};
+    assert.deepEqual(stats, candidate.metrics.elevationMetres);
+    const measured = facts.measuredNaturalFacts;
+    assert.equal(measured.relief.meanMetres, stats.mean);
+    assert.deepEqual(measured.relief.normalizedSlope, candidate.metrics.normalizedSlope);
+    assert.equal(measured.drainage.likelihoodRatio, candidate.metrics.drainageLikelihoodRatio);
+    assert.deepEqual(measured.landCoverAfterHumanRemoval.classRatio, candidate.metrics.reconstructedLandCoverRatio);
+    return {sampleId: row.sampleId, slot: row.capacitySlotId, split: row.split, ...uses.get(row.sampleId),
+      sourceWindowId: candidate.candidateId, planSha256: geo.measurementWindowPlanSha256, selectionAt: plan.createdAtUtc,
+      factsSha256: task.sourceBindings.naturalizedWorldFactsSha256, sourceElevation: stats, sourceCover: actualCover,
+      sourceSlope: actualSlope, sourceDrainageRatio: round(wet / slopes.length), sourceHumanRemovalRatio: round(removed / values.length),
+      registeredSource: inspectRegisteredSource(reader, row, contribution, manifest, contract),
+      challengeRoot: row.split === 'challenge' ? inspectChallengeRequest(reader, row, task) : null};
+  });
+  let prospectiveUses = null;
+  if (compareBinding) {
+    const comparison = reader.bound(compareBinding);
+    const source = reader.bound(comparison.sourceIndex);
+    const memberships = Object.fromEntries(Object.entries(comparison.splits)
+      .map(([key, ref]) => [key, reader.bound(ref)]));
+    validateMembership(comparison, source, memberships);
+    const actual = rows.map(row => ({...row, ...uses.get(row.sampleId)}));
+    prospectiveUses = compareFormal229Uses(contract, actual, source.samples);
+  }
+  reader.verifyStable();
+  return {schemaVersion: 'ai-painter-stage4-formal229-source-pairing-observation-v1',
+    status: 'applicable_source_and_recorded_uses_replayed_holdout_unqualified', manifest: manifestBinding,
+    policySha256: policySha, sourcePlanBinding, poolCreatedAtUtc: pool.createdAtUtc, counts: COUNTS,
+    sampleCount: samples.length, samples, compareBinding, prospectiveUses, rawMeasurement, hydrology, landCover, licensedOperands,
+    historicalPublicRelation: classifySourceRelation(contract, {kind: 'shared_frozen_regional_preprocessing'}),
+    missingHistoricalEvidence: ['invocation_program_digest_and_input_read_set','generation_transport_and_external_selection_feedback'],
+    independentTargetPixelsRead: 0, trainingAllowed: false, gpuAllowed: false, inputReceipts: reader.receipts()};
+}
+
+// Compare an intended use to recorded use on the inherited model. A new ID
+// or crop label is not an isolation boundary. Absence of a match is unknown.
+export function compareFormal229Uses(contract, ancestors, proposed) {
+  return proposed.map(target => {
+    const matches = [];
+    for (const ancestor of ancestors) {
+      const keys = [];
+      assert.match(ancestor.image?.sha256 ?? '', /^[a-f0-9]{64}$/u, 'missing ancestor RGB identity');
+      assert.match(target.image?.sha256 ?? '', /^[a-f0-9]{64}$/u, 'missing proposed RGB identity');
+      if (ancestor.image.sha256 === target.image.sha256) keys.push('exact_rgb');
+      for (const key of ['conditionTensorContent', 'worldId', 'theme', 'instance']) {
+        if (typeof target.grouping[key] === 'string' && target.grouping[key].length
+          && target.grouping[key] === ancestor.grouping[key]) keys.push(key);
+      }
+      if (!keys.length) continue;
+      const optimizerConflict = target.split !== 'train' && ancestor.updates > 0;
+      const challengeConflict = target.split === 'challenge' && ancestor.developmentEpochs.length > 0;
+      const regressionConflict = target.split === 'regression' && ancestor.developmentEpochs.length > 0;
+      const relations = [];
+      if (optimizerConflict) relations.push('current_lineage_non_train_optimizer_use');
+      if (challengeConflict) relations.push('current_lineage_challenge_training_selection_or_metric_use');
+      matches.push({sampleId: ancestor.sampleId, actualSplit: ancestor.split, keys,
+        updates: ancestor.updates, developmentEpochs: ancestor.developmentEpochs,
+        conflicts: relations.map(kind => ({kind, ...classifySourceRelation(contract, {kind})})),
+        regressionSelectionConflict: regressionConflict});
+    }
+    return {sampleId: target.sampleId, split: target.split, matches, qualification: false};
+  });
 }

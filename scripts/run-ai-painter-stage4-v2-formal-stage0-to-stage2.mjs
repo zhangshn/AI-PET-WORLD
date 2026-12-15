@@ -107,30 +107,33 @@ export async function executeStage4V2FormalStage0ToStage2({
       currentStage = stage.stage
       const input = inputs[stage.stage]
       // Recheck mutable paths at consumption time, not only at batch preflight.
-      const stagePackage = validateInput(root, plan, stage, input, new Set(), executionRelative)
+      processResult = null
+      validateInput(root, plan, stage, input, new Set(), executionRelative)
       if (parent) validateParent(root, parent, plan, stage.stage - 1, inputs, completedStages)
-      assert.deepEqual(stagePackage.parentStage,
-        stage.stage === 0 ? null : stage.stage - 1, "formal package parent-stage mismatch")
-      for (const key of ["parentCheckpointPath", "parentCheckpointSha256", "parentTerminalPath", "parentTerminalSha256"]) {
-        assert(!(key in input), "caller-selected formal parent is forbidden")
-      }
       const terminalAbsolute = resolveContained(root, input.outputTerminalPath)
       assert(!fs.existsSync(terminalAbsolute), "stage output already exists")
       // A dispatched child with no valid terminal has unknown GPU activity, not
       // evidence that training never started. This also covers abrupt exits.
       activityEvidenceStatus = "unknown"
-      processResult = null
       persist("executing")
-      const result = await commandRunner({ root, plan, stage, input, parent,
-        onSupervisionUpdate: (supervision) => {
-          processResult = { stage: stage.stage, executionPackage: input.executionPackage, supervision }
-          persist("executing")
-        },
-      })
+      let result, dispatchError
+      try {
+        result = await commandRunner({ root, plan, stage, input, parent,
+          onSupervisionUpdate: (supervision) => {
+            processResult = { stage: stage.stage, executionPackage: input.executionPackage, supervision }
+            persist("executing")
+          },
+        })
+      } catch (error) {
+        // Supervision can fail after the stage published its own terminal.
+        dispatchError = String(error?.message ?? error)
+      }
       processResult = {
         stage: stage.stage, executionPackage: input.executionPackage, exitCode: result?.exitCode ?? null,
         signal: result?.signal ?? null, terminationReason: result?.terminationReason ?? null,
-        supervision: result?.supervision ?? null,
+        supervision: result?.supervision ?? processResult?.supervision ?? null,
+        activity: null,
+        ...(dispatchError !== undefined ? { dispatchError } : {}),
         stdoutTail: String(result?.stdout ?? "").slice(-65536),
         stderrTail: String(result?.stderr ?? "").slice(-65536),
       }
@@ -141,10 +144,12 @@ export async function executeStage4V2FormalStage0ToStage2({
         terminal = snapshot.value
         terminalBinding = snapshot.binding
         const activity = readStageActivity(root, terminal, plan, stage, input)
+        processResult.activity = { ...activity, terminal: terminalBinding }
         gpuStarted ||= activity.gpuStarted
         trainingStarted ||= activity.trainingStarted
         activityEvidenceStatus = "verified"
       }
+      if (dispatchError !== undefined) throw new Error(dispatchError)
       assert(!result?.terminationReason, "stage_" + stage.stage + "_" + result?.terminationReason)
       assert.equal(result?.exitCode, 0, "stage_" + stage.stage + "_process_failed")
       // Never trust result.terminal or exit-code-only success.
@@ -162,6 +167,7 @@ export async function executeStage4V2FormalStage0ToStage2({
       // Keep accepted identities separate from the parent object passed to a
       // runner. A later child/terminal cannot replace our earlier chain anchor.
       completedStages.push(accepted)
+      persist("executing")
     }
     return close("completed", null)
   } catch (error) {
@@ -206,6 +212,7 @@ function validateInput(root, plan, stage, input, runIds, executionRelative) {
   assert.equal(pkg.packageId, plan.packageId, "formal package identity mismatch")
   assert.equal(pkg.runId, input.runId, "formal package run mismatch")
   assert.deepEqual(pkg.stage, stage, "formal package stage settings mismatch")
+  assert.deepEqual(pkg.parentStage, stage.stage === 0 ? null : stage.stage - 1, "formal package parent-stage mismatch")
   validateProcessBudget(pkg.resourceBudget)
   assert.equal(pkg.ticketConsumptionRequired, true, "formal local ticket consumption is required")
   assert.deepEqual(pkg.runner, input.runner, "formal runner binding mismatch")
@@ -249,6 +256,8 @@ function readStageActivity(root, terminal, plan, stage, input) {
   assert.deepEqual(manifest.stage, stage)
   assert.equal(typeof terminal.gpuStarted, "boolean", "stage GPU activity missing")
   assert.equal(typeof terminal.trainingStarted, "boolean", "stage training activity missing")
+  assert(manifest.status !== "training_completed" || terminal.trainingStarted,
+    "stage training activity contradicts completed manifest")
   return { gpuStarted: terminal.gpuStarted === true, trainingStarted: terminal.trainingStarted === true }
 }
 

@@ -66,16 +66,28 @@ if (historicalOwnerDecision) {
 }
 const originalIndex = path.join(ROOT, "data/world-samples/original-image-library/natural-home-v1/index.json")
 function checkOriginalPurpose(imageSha) {
-  if (historicalOwnerDecision || !fs.existsSync(originalIndex)) return
+  if (historicalOwnerDecision || !fs.existsSync(originalIndex)) return false
+  let pendingOriginal = false
   const { records } = readJson(originalIndex)
   for (const row of records) {
-    const binding = row.conditionBinding
-    if (row.categoryId !== "complete-maps" || !binding?.split || binding.split === request.split) continue
+    if (row.categoryId !== "complete-maps") continue
     const sameArchivedImage = row.originalImage?.path && row.relativeDirectory
       && sourceImagePath === path.resolve(ROOT, row.relativeDirectory, row.originalImage.path)
-    assert(!(sameArchivedImage || binding.taskId === request.taskPackageId || (imageSha && row.originalImage?.sha256 === imageSha)),
-      "registered split conflicts with bound original purpose")
+    const sameImage = sameArchivedImage || (imageSha && row.originalImage?.sha256 === imageSha)
+    if (!sameImage && row.conditionBinding?.taskId !== request.taskPackageId) continue
+    const original = readJson(resolveProjectPath(row.recordPath))
+    assert(row.recordId === original.recordId && row.originalImage.sha256 === original.originalImage.sha256
+      && isDeepStrictEqual(row.conditionBinding, original.conditionBinding)
+      && isDeepStrictEqual(row.measuredWindowPurpose, original.measuredWindowPurpose), "original index differs from its record")
+    const binding = original.conditionBinding
+    if (original.measuredWindowPurpose)
+      assert(original.measuredWindowPurpose.split === binding?.split, "original split differs from measured window purpose")
+    if (!binding?.split) continue
+    assert(binding.split === request.split, "registered split conflicts with bound original purpose")
+    if (sameImage && (original.measuredWindowPurpose || original.trainingEligibility === "not_yet_registered"))
+      pendingOriginal = true
   }
+  return pendingOriginal
 }
 const sourceImagePath = resolveProjectPath(request.imagePath)
 checkOriginalPurpose(null)
@@ -120,7 +132,7 @@ const recordFailures = validateRegisteredSampleRecord(record, dictionaryVersionI
 assert(recordFailures.length === 0, `normalized sample record rejected: ${recordFailures.join(", ")}`)
 
 const result = await withRegistryWriter(registryRoot, async () => {
-  checkOriginalPurpose(imageSha256)
+  const pendingOriginal = checkOriginalPurpose(imageSha256)
   const records = registryRecordFiles(path.join(registryRoot, "records")).map(readJson)
   const existing = records.find(row => row.sampleId === sampleId)
   if (existing) {
@@ -140,6 +152,7 @@ const result = await withRegistryWriter(registryRoot, async () => {
   }
   // Only an exact replay above can reuse an archived Owner decision.
   assert(!historicalOwnerDecision, historicalNotice)
+  assert(!pendingOriginal, "pending original has no verified machine decision for sample registration")
   completeRegistrationJournal(registryRoot, records, null, verifyRecovery)
   for (const existing of records) {
     assert(existing.imageSha256 !== imageSha256, `image already registered as sampleId=${existing.sampleId}`)

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { mkdtempSync, rmSync, readFileSync, writeFileSync } = require("node:fs")
+const { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
 const Module = require("node:module")
@@ -38,9 +38,11 @@ async function main() {
       ...approvedBuilder,
       ...reviewBuilder,
       ...displayPolicy,
+      ...requireFromRepo("src/world/world-visual-painter/visual-fix/visual-fix-plan-store.ts"),
     }
 
     await testCurrentRuntimePasses(api)
+    await testIndexedRecordMissing(api)
     await testStaleCandidateBlocked(api)
     await testStaleApprovedFrameBlocked(api)
     await testWorldIdMismatchBlocked(api)
@@ -96,6 +98,26 @@ async function testCurrentRuntimePasses(api) {
   assert(bundle.approvedRead.status === "found", "valid approved frame read should be found")
 
   pass("当前 worldId、tick、sourceFactIds 全部匹配时通过")
+}
+
+async function testIndexedRecordMissing(api) {
+  const query = { ownerId: "owner-index", worldId: "world-index", currentTick: 2, currentSourceFactIds: ["fact:index"] }
+  for (const read of [api.readLatestWorldVisualCandidateRecord, api.readLatestWorldVisualFixPlanRecord, api.readLatestWorldVisualApprovedFrameRecord]) {
+    const empty = await read(query)
+    assert(empty.status === "empty", "a world without an index should have an empty result")
+    const dir = path.dirname(empty.path)
+    assert(dir.startsWith(tempDir + path.sep), "index must remain in the private fixture")
+    mkdirSync(dir, { recursive: true })
+    const missing = path.join(dir, "missing-record.json")
+    writeFileSync(empty.path, JSON.stringify({
+      ownerId: query.ownerId, worldId: query.worldId, tick: query.currentTick,
+      path: missing, recordSha256: "a".repeat(64),
+    }))
+    const broken = await read(query)
+    assert(broken.status === "invalid" && broken.record === null && broken.path === missing,
+      `${read.name} must identify the missing indexed record; got ${broken.status}`)
+  }
+  pass("三种视觉索引都能区分从未生成记录和已登记的原件缺失")
 }
 
 async function testStaleCandidateBlocked(api) {

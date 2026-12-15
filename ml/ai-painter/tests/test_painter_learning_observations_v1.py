@@ -69,6 +69,50 @@ class LearningObservationTests(unittest.TestCase):
         self.assertEqual(result["successfulPairCount"], 48)
         self.assertEqual(result["recordingError"]["errorType"], "OSError")
 
+    def test_totals_only_preserve_losses_and_report_missing_facts(self):
+        records = []
+        observer = LearningObservations(run_id="fixture", write_record=lambda i, r: records.append(r))
+        totals = {"generatorLoss": .5, "discriminatorLoss": .75}
+        self.observe(observer, 1, totals)
+        self.observe(observer, 2, {**totals, "fiveGradientFacts": {"scalarValues": {"actualTotal": .5}}})
+        manifest = observer.finish()
+        self.assertEqual(records[0]["values"], totals)
+        self.assertEqual(manifest["status"], "partial")
+        self.assertEqual(manifest["missingResultCount"], 2)
+        self.assertEqual(manifest["missingReasonCounts"], {
+            "generator_component_and_gradient_facts_unavailable": 1, "generator_gradient_summary_unavailable": 1})
+        self.assertEqual(records[0]["existingObjectHeadBranches"]["object_rock"], "unknown")
+
+    def test_existing_head_alignment_keeps_signed_dots_without_reading_tensors(self):
+        result = self.result(.25)
+        result["fiveGradientFacts"]["headDiagnostics"] = {
+            "object_rock": {"candidateCoreVsTotal": {"dot": -.01, "leftL2": .2},
+                            "candidateSupportVsTotal": {"dot": 0., "leftL2": float("nan")}}}
+        values, reason = existing_values(result)
+        self.assertIsNone(reason)
+        key = "generatorGradient.object_rock."
+        self.assertEqual(values[key + "candidateCoreVsTotal.dot"], -.01)
+        self.assertEqual(values[key + "candidateCoreVsTotal.leftL2"], .2)
+        self.assertEqual(values[key + "candidateSupportVsTotal.dot"], 0.)
+        self.assertNotIn(key + "candidateSupportVsTotal.leftL2", values)
+
+    def test_observed_branches_keep_the_actual_choice_for_unsampled_updates(self):
+        records = []
+        observer = LearningObservations(run_id="fixture", write_record=lambda i, r: records.append(r))
+        variants = ("conflict_projected", "non_conflict_preserve_actual_total",
+                    "joint_anchor_zero_preserve_actual_total", None, "unrecognized", {})
+        for g, branch in enumerate(variants, 1):
+            result = self.result(.25)
+            result["fiveGradientFacts"]["headDiagnostics"] = {"object_rock": {"branch": branch}}
+            self.observe(observer, g, result)
+        manifest = observer.finish()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["existingObjectHeadBranches"]["object_rock"], variants[0])
+        self.assertEqual(manifest["existingObjectHeadBranchCounts"]["object_rock"],
+                         {variants[0]: 1, variants[1]: 1, variants[2]: 1, "unknown": 3})
+        self.assertEqual(manifest["existingObjectHeadBranchCounts"]["object_tree"]["unknown"], 6)
+        self.assertEqual(manifest["missingResultCount"], 0)
+
     def test_nonfinite_and_tensorlike_never_converted(self):
         class TensorLike:
             def item(self):

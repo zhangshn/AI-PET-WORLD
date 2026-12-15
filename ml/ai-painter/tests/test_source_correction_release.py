@@ -174,6 +174,47 @@ class SourceCorrectionReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not reproduce"):
             release.load_package(self.root, binding)
 
+    def test_rebuild_verified_chain_never_relaunches_the_node_walk(self):
+        self.mock_build_inputs()
+        # Seed a corrected, serialized base in this private library. Only the
+        # anchor and prior verification call are simulated, not serialization.
+        self.parent.update(schemaVersion=correction.SCHEMA, packageId="base",
+                           sourceIndex=self.put("base-index.json", {"samples": self.old}))
+        self.parent_binding = self.put(f"{release.PACKAGE_ROOT}/base/manifest.json", self.parent)
+        self.candidate["parentDataset"] = self.parent_binding
+        self.request["candidateManifest"] = self.put("candidate/manifest.json", self.candidate)
+        self.verification.update(parentDataset=self.parent_binding, candidateManifest=self.request["candidateManifest"])
+        self.verification["inputBindings"][0] = self.request["candidateManifest"]
+        self.request_binding = self.put("request.json", self.request)
+        with patch.object(correction, "FIRST_GUIDE_MANIFEST_SHA", self.parent_binding["sha256"]):
+            binding = correction.materialize_release(self.root, self.request_binding)
+            with patch.object(correction.subprocess, "run") as node:
+                restored, files, rows = correction._rebuild_verified_chain(
+                    self.root, binding, self.programs, self.runtime)
+                self.assertEqual(restored, release.bound_json(self.root, binding))
+                self.assertEqual(len(files), 6)
+                self.assertEqual(rows[0]["sampleId"], "corrected")
+                with self.assertRaisesRegex(ValueError, "Node runtime changed"):
+                    correction._rebuild_verified_chain(self.root, binding, self.programs, {})
+                with self.assertRaisesRegex(ValueError, "verifier program bytes changed"):
+                    correction._rebuild_verified_chain(self.root, binding, [], self.runtime)
+                (self.root / restored["splits"]["train"]["path"]).write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "bytes mismatch"):
+                    correction._rebuild_verified_chain(self.root, binding, self.programs, self.runtime)
+                node.assert_not_called()
+
+    def test_mixed_retired_and_live_verifier_set_is_refused_before_launch(self):
+        programs = [{"path": p, "sha256": "0" * 64} for p in correction._PRIOR_PROGRAMS]
+        mixed = deepcopy(programs)
+        mixed[0]["sha256"] = correction._PRIOR_PROGRAMS[programs[0]["path"]]
+        manifest = {"schemaVersion": correction.SCHEMA, "identityPayload": {"verifierPrograms": mixed}}
+        with patch.object(correction, "_programs", return_value=programs), \
+                patch.object(correction, "_node_runtime", return_value=self.runtime), \
+                patch.object(correction.subprocess, "run") as node:
+            with self.assertRaisesRegex(ValueError, "verifier program bytes changed"):
+                correction.reproduce_release(self.root, manifest)
+            node.assert_not_called()
+
     def test_draft_still_cannot_be_loaded_as_training_release(self):
         with self.assertRaisesRegex(ValueError, "schema mismatch"):
             release.load_package(self.root, self.request["candidateManifest"])

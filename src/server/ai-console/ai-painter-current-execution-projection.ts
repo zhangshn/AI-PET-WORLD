@@ -100,6 +100,7 @@ export type AiPainterCurrentExecutionSnapshot = {
   selectedHistoricalRun: JsonRecord | null
   machineReview: AiPainterMachineReviewSummary
   trainingPresentation: TrainingPresentation | null
+  nativeTraining?: ReturnType<typeof import("../local-backup/native-stage0-training-progress.mjs").readCurrentNativeTraining>
   recordedAtUtc: string | null
   recordedAtAsiaShanghai: string | null
   observedAtUtc: string
@@ -135,6 +136,10 @@ export async function readAiPainterCurrentExecutionSnapshot(
       runId,
       terminalBinding,
     )
+    // The reporter imports asynchronous review code. Load it here so the server
+    // component's workspace projection stays synchronously importable.
+    const { readCurrentNativeTraining } = await import("../local-backup/native-stage0-training-progress.mjs")
+    const nativeTraining = readCurrentNativeTraining(projectRoot)
     // A lifecycle transition during the read must not mix two current identities.
     const currentBytes = await readFile(path.resolve(projectRoot, CURRENT_EXECUTION_REGISTRY_PATH))
     if (sha256(currentBytes) !== read.registrySha256) throw new Error("current_execution_changed_during_projection")
@@ -187,6 +192,8 @@ export async function readAiPainterCurrentExecutionSnapshot(
       selectedHistoricalRun: isRecord(registry.selectedHistoricalRun) ? registry.selectedHistoricalRun : null,
       machineReview,
       trainingPresentation,
+      // Separate provenance. This never writes to or fills in the lifecycle registry.
+      nativeTraining,
       recordedAtUtc: stringOrNull(registry.recordedAtUtc),
       recordedAtAsiaShanghai: stringOrNull(registry.recordedAtAsiaShanghai),
       observedAtUtc,

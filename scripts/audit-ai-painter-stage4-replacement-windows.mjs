@@ -144,6 +144,23 @@ export function screenReplacementWindows({ candidates, rows, sampleId }) {
   });
 }
 
+// The August source release preserved the complete index before the library
+// grew. Use its exact data bytes only for that historical root and SHA.
+export function readReplacementHistory(reader, binding) {
+  try {
+    return {index: reader.bound(binding), binding};
+  } catch (error) {
+    if (binding.path !== 'data/world-samples/original-image-library/natural-home-v1/index.json'
+      || binding.sha256 !== '8311093aaf353aa3fe4d4eecc8a1a273940fd262c62e4122ca2328ce1681fd0d'
+      || (error.code !== 'ENOENT' && error.message !== 'SHA mismatch: ' + binding.path)) throw error;
+    const snapshot = {
+      path: 'data/world-samples/ai-assisted-cold-start-dataset-packages/natural-home-ai-assisted-cold-start-mvp-natural-home-v0.3-2026-08-02T01-38-05-149Z/snapshots/originalImageIndex.json',
+      sha256: binding.sha256,
+    };
+    return {index: reader.bound(snapshot), binding: snapshot};
+  }
+}
+
 export function auditReplacementWindows({ root, manifestBinding, candidateBinding, naturalizedRunBinding,
   historyBinding, sampleId, progress = () => {} }) {
   const reader = createReader(root);
@@ -194,7 +211,7 @@ export function auditReplacementWindows({ root, manifestBinding, candidateBindin
   assert.equal(run.worldFactsSha256, facts.parentWorldFacts.sha256, "naturalized source WorldFacts binding mismatch");
   reader.bytes(run.worldFactsPath, run.worldFactsSha256);
 
-  const historicalIndex = reader.bound(historyBinding);
+  const {index: historicalIndex, binding: resolvedHistoryBinding} = readReplacementHistory(reader, historyBinding);
   assert.equal(historicalIndex.schemaVersion, "original-image-library-index-v1");
   const historicalRows = historicalIndex.records.filter(r => r.categoryId === "complete-maps");
   assert.equal(new Set(historicalRows.map(r => r.recordId)).size, historicalRows.length, "duplicate history records");
@@ -233,7 +250,7 @@ export function auditReplacementWindows({ root, manifestBinding, candidateBindin
       timeStyle: "medium" }).format(new Date()).replace(" ", "T") + "+08:00",
     status: "source_screened_structural_preflight_required",
     datasetManifest: manifestBinding, targetSampleId: sampleId, candidatePool: candidateBinding,
-    naturalizedRun: naturalizedRunBinding, historicalLibrarySnapshot: historyBinding,
+    naturalizedRun: naturalizedRunBinding, historicalLibrarySnapshot: historyBinding, resolvedHistoryBinding,
     selectionBasis: "bound_dataset_rows_and_actual_region_sources_not_historical_plan_assignments",
     counts: { measurementWindows: pool.candidates.length, currentSamples: rows.length,
       windowsNotOverlappingCurrentRelease: screen.filter(c => c.currentReleaseOverlaps.length === 0).length,

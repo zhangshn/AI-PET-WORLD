@@ -9,8 +9,7 @@ import {auditProfessionalAestheticFromFrozenContract} from './ai-painter-stage4-
 import {decodeV17ResponsibilityArtifact} from './ai-painter-stage4-mvp-v17-responsibility-artifact.mjs'
 import {decideMvp256DryReview} from './ai-painter-mvp256-dry-review-decision-v1.mjs'
 
-const name='stage0-native-256-formal-229'
-const run='.runtime/ai-painter/native-stage0-formal-training/'+name
+const historicalRunId='stage0-native-256-formal-229'
 const governance='data/ai-painter/system-governance/'
 const source='data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-4c32aee371b5fcaaa36b316199c7e7560892af7c0a5b908cfd6a6d44b4f0e6f7/'
 const prior='.runtime/ai-painter/controller-repair-reviews/terrain-ecology-all-samples-079-20261027/'
@@ -151,7 +150,7 @@ async function checkPrediction(s,folder,row,sample,seen){
   }
   return {byteMae,measured}
 }
-async function subjectAudit(s,root,folder,v,src,epoch){
+async function subjectAudit(s,root,folder,v,src,epoch,runId){
   const c=s.get(dryCandidate),scope=s.get(c.frozenBindings.dryScope).preselectedSubject
   const idx=src.ids.indexOf(scope.sampleId);assert(idx>=0)
   const row=v.rows[idx],reference=src.samples[idx].row,{archive,interface:schema,evidence,subject}=v.responsibility
@@ -172,23 +171,79 @@ async function subjectAudit(s,root,folder,v,src,epoch){
   // The legacy condition auditor resolves project-logical paths against its actual installation.
   assert.equal(fs.realpathSync(root),fs.realpathSync(process.cwd()),'existing condition auditor is bound to the installed project')
   const pack=s.get(row.conditionPack);assert.equal(pack.channels.length,23);for(const channel of pack.channels)s.bound(channel,channel.path,2*MiB)
-  const alignment=await auditAiAssistedConditionAlignment({record:{recordId:name+'-epoch-'+epoch,conditionBinding:{conditionPackPath:row.conditionPack.path,worldId:scope.worldId,tick:scope.tick},
+  const alignment=await auditAiAssistedConditionAlignment({record:{recordId:runId+'-epoch-'+epoch,conditionBinding:{conditionPackPath:row.conditionPack.path,worldId:scope.worldId,tick:scope.tick},
     classification:{monsoonSeason:reference.monsoonSeason,regionalLandscapeType:null}},imagePath:v.auditProjection.path,referenceImagePath:reference.image.path})
   const decision=decideMvp256DryReview({scope,candidate:{sampleId:scope.sampleId,split:'validation',resolution:[256,192]},detail,aesthetic,alignment,responsibilityRoleCount:decoded.roleOrder.length})
   return {scopeId:scope.sampleId,decision,detail,aesthetic,alignment,archive,interface:schema,projection:v.auditProjection,
     numericContract:c.frozenBindings.numericReview,detailContract:c.frozenBindings.detailReview,projectionPurpose:'legacy_auditor_transport_only'}
 }
 
-export async function readNativeStage0FormalReview(epoch,{root=process.cwd()}={}){
+function readReviewPolicy(s,runId){
+  assert(typeof runId==='string'&&/^[a-z0-9][a-z0-9-]{0,95}$/.test(runId),'invalid training run identity')
+  const registered=/^stage0-native-256-support-structure-(v[2-9]|v10|v11|v12|v13|v14)$/.exec(runId)
+  const version=runId===historicalRunId?'v1':(registered?.[1]??'v2')
+  const policyPath=governance+'ai-painter-native-stage0-formal-training-'+version+'.json'
+  const bytes=s.raw(policyPath),policy=json(bytes)
+  assert.equal(policy.runId,runId,'requested run differs from registered training policy')
+  const runRoot='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  assert.equal(policy.service.realRunRoot,runRoot,'different formal training root')
+  assert.equal(policy.stage,0)
+  assert.equal(policy.seed,20260929)
+  assert.deepEqual(policy.geometry,[256,192])
+  if(['v9','v10','v11','v12','v13','v14'].includes(version)){
+    const corrected=policy.sourceRelease,validation=policy.validationMembership
+    const expected=version==='v14'
+      ?fixed('data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-825f98d31dc8744d3b55fa4a5aa2c37d9b43289176a4ac3d792fdb6c26a8963d/manifest.json','b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347')
+      :version==='v12'||version==='v13'
+      ?fixed('data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-4ddf4e39b24abdb61bffa2e9580c96ee9dd1a66e81661ad6ec733f7b73b45c0d/manifest.json','50caa71db3ed9d5a914b54a45f4c5110376c36b606c6b82e2c37beefe9c12642')
+      :fixed('data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-94c693fad350b3c89e3e7ab159631b7f72f2cc1deafcfc61dfd9608b5b3acd8d/manifest.json','db31cac1ac7a88b916ce32fa68ffb0036ea61fd17d8524d4f67bba34ac0ae0a0')
+    assert.deepEqual(fixed(corrected.path,corrected.sha256),expected)
+    const release=s.get(corrected)
+    assert.deepEqual(release.splits.validation,validation)
+    assert.equal(validation.sha256,split.sha256)
+    assert.deepEqual(s.get(validation),s.get(split))
+    const rows=b=>s.get(b.sourceIndex).samples.filter(row=>row.split==='validation')
+    const baseline=s.get(manifest)
+    assert.deepEqual(rows(release),rows(baseline),'corrected validation operands changed')
+    for(const key of ['channelOrder','continuousChannelIds'])assert.deepEqual(release.identityPayload[key],baseline.identityPayload[key])
+    return {runRoot,policyPath,policySha256:hash(bytes),source:corrected,split:validation}
+  }
+  for(const [actual,expected] of [[policy.sourceRelease,manifest],[policy.validationMembership,split]]){
+    assert.deepEqual(fixed(actual.path,actual.sha256),expected,'fixed review inputs differ')
+  }
+  return {runRoot,policyPath,policySha256:hash(bytes)}
+}
+
+export async function readNativeStage0FormalReview(epoch,{root=process.cwd(),runId=historicalRunId,heartbeatContinuation=false}={}){
   assert([12,24].includes(epoch),'only immutable development epochs 12 and 24')
-  const s=sources(root),folder=run+'/segments/'+(epoch*2),sealBytes=s.raw(folder+'/seal.json'),seal=json(sealBytes)
-  assert.equal(seal.schema,'native-stage0-durable-segment-v1');assert.equal(seal.runId,name)
+  const s=sources(root),policy=readReviewPolicy(s,runId)
+  let runRoot=policy.runRoot
+  if(heartbeatContinuation){
+    assert.equal(runId,'stage0-native-256-support-structure-v8')
+    const original=json(s.raw(runRoot+'/opening.json'))
+    const session=heartbeatContinuation===true?'heartbeat-1':heartbeatContinuation
+    assert(['heartbeat-1','clock-2'].includes(session))
+    const continuation=runRoot+'/continuations/'+session
+    const resumed=json(s.raw(continuation+'/opening.json'))
+    const policyFile=session==='clock-2'?'native-stage0-v8-clock-continuation-v1.json':'native-stage0-v8-heartbeat-continuation-v1.json'
+    const grant=json(s.bound(resumed.continuation,governance+policyFile))
+    if(session==='clock-2')s.bound(grant.previousContinuation,runRoot+'/continuations/heartbeat-1/terminal.json')
+    assert.equal(grant.policy.sha256,policy.policySha256)
+    assert.equal(grant.runDeadlineUtc,original.runDeadlineUtc)
+    assert.equal(resumed.runDeadlineUtc,original.runDeadlineUtc)
+    assert.equal(grant.startPair,96);assert.equal(grant.endPair,1152)
+    s.bound(grant.oldTerminal,runRoot+'/terminal.json')
+    s.bound(grant.seal,runRoot+'/segments/04/seal.json')
+    runRoot=continuation
+  }
+  const folder=runRoot+'/segments/'+(epoch*2),sealBytes=s.raw(folder+'/seal.json'),seal=json(sealBytes)
+  assert.equal(seal.schema,'native-stage0-durable-segment-v1');assert.equal(seal.runId,runId)
   assert.equal(seal.segment,epoch*2);assert.equal(seal.endPair,epoch*48)
   const result=json(s.bound(seal.result,folder+'/result.json')),ticket=json(s.bound(seal.ticket,folder+'/ticket.json'))
   const guard=json(s.bound(seal.ownership,folder+'/ownership.json'))
-  assert.equal(result.schema,'native-stage0-formal-segment-result-v1');assert.equal(result.runId,name);assert.equal(ticket.runId,name)
+  assert.equal(result.schema,'native-stage0-formal-segment-result-v1');assert.equal(result.runId,runId);assert.equal(ticket.runId,runId)
   assert.equal(result.phase,'train');assert.equal(result.phase,seal.mode);assert.equal(result.phase,ticket.phase)
-  assert.equal(result.policySha256,hash(s.raw(governance+'ai-painter-native-stage0-formal-training-v1.json')))
+  assert.equal(result.policySha256,policy.policySha256)
   assert.equal(ticket.policySha256,result.policySha256);assert.equal(result.segment,seal.segment);assert.equal(result.endPair,seal.endPair)
   assert.deepEqual(result.counts,{generator:epoch*48,discriminator:epoch*48});assert.deepEqual(result.checkpoint,seal.checkpoint)
   assert.deepEqual(result.ticket,seal.ticket);assert.deepEqual(result.checkpointVerification.checkpoint,seal.checkpoint)
@@ -205,10 +260,12 @@ export async function readNativeStage0FormalReview(epoch,{root=process.cwd()}={}
     assert(isHash(result.checkpointVerification.generatorStateSha256))
     assert.equal(result.checkpointVerification.generatorStateSha256,v.responsibility.subject.modelStateSha256,'independent restored generator differs')
   }
-  const measured=await measureDevelopmentImages(s,root,epoch,folder,v)
+  const measured=await measureDevelopmentImages(s,root,epoch,folder,v,runId)
   const qualityPassed=epoch===24&&measured.retention.passed&&measured.absolute.decision.status==='dry_single_world_numeric_passed_visual_approval_pending'
   assert(s.raw(folder+'/seal.json').equals(sealBytes)&&hash(s.raw(folder+'/result.json'))===seal.result.sha256&&Date.now()-s.started<120000,'review source changed or deadline exceeded')
-  return {...measured,schema:'native-stage0-fixed-development-review-v1',runId:name,epoch,status:epoch===12?'observation_only':qualityPassed?'stage0_quality_passed':'stage0_quality_rejected',
+  assert.equal(hash(s.raw(policy.policyPath)),policy.policySha256,'training policy changed during review')
+  return {...measured,source:policy.source??measured.source,validationSplit:policy.split??measured.validationSplit,
+    schema:'native-stage0-fixed-development-review-v1',runId,epoch,status:epoch===12?'observation_only':qualityPassed?'stage0_quality_passed':'stage0_quality_rejected',
     trainingMayContinue:epoch===12,checkpointEligibleForSelection:epoch===24,qualityPassed,stageAdvanceAllowed:false,worldEntryAllowed:false,
     trainingOutcome:'separately_decided_from_native_training_receipts',checkpoint:seal.checkpoint,segmentSeal:fixed(folder+'/seal.json',hash(sealBytes)),workerResult:seal.result}
 }
@@ -219,9 +276,9 @@ export async function inspectNativeStage0ReviewComponent({root=process.cwd(),fol
   assert(/^\.runtime\/ai-painter\/controller-repair-reviews\/native-stage0-formal-training-229-20261103\/worker\/cpu-review-component[-a-z0-9]*\/segments\/(24|48)$/.test(folder),'outside component evidence')
   const s=sources(root),v=json(s.raw(folder+'/observation.json')),epoch=Number(folder.split('/').at(-1))/2
   assert.equal(epoch,v.epoch)
-  return {scope:'cpu_component_diagnostic',formalRunReviewed:false,...await measureDevelopmentImages(s,root,epoch,folder,v)}
+  return {scope:'cpu_component_diagnostic',formalRunReviewed:false,...await measureDevelopmentImages(s,root,epoch,folder,v,historicalRunId)}
 }
-async function measureDevelopmentImages(s,root,epoch,folder,v){
+async function measureDevelopmentImages(s,root,epoch,folder,v,runId){
   const src=comparable(s),metrics=rankNativeDevelopment(epoch,src.ids,v.rows);assertRanking(v.metrics,metrics)
   const entries=[],seen=new Set()
   for(const [i,row] of v.rows.entries()){
@@ -234,7 +291,7 @@ async function measureDevelopmentImages(s,root,epoch,folder,v){
       floatRgbMae:row.fullRgbMae,pngRgbMae:byteMae,independentMaskReadback:measured,baselineRgbMae:before.fullRgbMae,rgbMaeDelta:row.fullRgbMae-before.fullRgbMae,byObject,
       issues:[...(row.fullRgbMae>before.fullRgbMae?['higher_rgb_mae_than_fixed_baseline']:[]),...worse.map(k=>k+'_correlation_lower')]})
   }
-  const retention=compareNativeDevelopment(metrics,src.reference),absolute=epoch===24?await subjectAudit(s,root,folder,v,src,epoch):null
+  const retention=compareNativeDevelopment(metrics,src.reference),absolute=epoch===24?await subjectAudit(s,root,folder,v,src,epoch,runId):null
   for(const row of entries){
     if(absolute&&row.sampleId===absolute.scopeId){
       row.absoluteScope='frozen_preselected_dry_subject';row.issues.push(...absolute.decision.issueCodes)

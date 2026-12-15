@@ -11,10 +11,20 @@ export { LOCAL_CONTROL_PROTOCOL, LOCAL_CONTROL_REGISTRATION, parseLocalPrepareAr
 const entryProjectRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const operatorKey='AI_PET_WORLD_OPERATOR_SESSION_SECRET';
 const officialRequire=createRequire(import.meta.url);
+const deploymentLoaderVersion='16.5.0';
 export const LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES=Object.freeze([
-  Object.freeze({path:'node_modules/@next/env/package.json',package:'@next/env',version:'16.2.4'}),
-  Object.freeze({path:'node_modules/@next/env/dist/index.js',package:'@next/env',version:'16.2.4',sha256:'44e84a28e712bca30781e892e3e64d3aecdc46bef9d23b5b7f39bfa1fcef6baa'}),
+  Object.freeze({path:'node_modules/@next/env/package.json',package:'@next/env',version:deploymentLoaderVersion,sha256:'02f843a98c28f00c8652813a9708fb112f673341f6090af11dbd81c268f035af'}),
+  Object.freeze({path:'node_modules/@next/env/dist/index.js',package:'@next/env',version:deploymentLoaderVersion,sha256:'c3100f65b6072118fb1bc458c8cdcb9c5dc9d7c6f07128a91e7baa61423ec2c4'}),
 ]);
+function verifyInstalledLoader() {
+  const [manifest,loader]=LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES;
+  const metadata=fs.readFileSync(path.join(entryProjectRoot,manifest.path));
+  need(JSON.parse(metadata).version===manifest.version,'local_v2_deployment_loader_version_mismatch');
+  const source=path.join(entryProjectRoot,loader.path);
+  need(crypto.createHash('sha256').update(metadata).digest('hex')===manifest.sha256 &&
+    crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex')===loader.sha256,'local_v2_deployment_loader_source_mismatch');
+  return source;
+}
 let adoptedDeployment=null;
 const samePath=(a,b)=>path.relative(path.resolve(a),path.resolve(b))==='';
 const fileStamp=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String).join(':');
@@ -23,7 +33,7 @@ function restoreEnvironment(snapshot) {
   for(const [name,value] of Object.entries(snapshot))process.env[name]=value;
 }
 function readDeploymentFiles(root,mode) {
-  // Filesystem allowlist follows installed @next/env16.2.4. Parsing, expansion
+  // Filesystem allowlist follows the pinned @next/env loader. Parsing, expansion
   // and precedence are performed only by that official loader below.
   const names=[`.env.${mode}.local`,...(mode==='test'?[]:['.env.local']),`.env.${mode}`,'.env'];
   return names.map(name=>{
@@ -51,11 +61,7 @@ function loadDeployment(root) {
     files=readDeploymentFiles(root,mode);snapshot={...process.env};
     const provided=Object.hasOwn(snapshot,operatorKey);
     if(provided)need(Buffer.byteLength(snapshot[operatorKey].trim(),'utf8')>=32,'local_v2_deployment_key_short');
-    const dependencyRoot=path.join(entryProjectRoot,'node_modules/@next/env');
-    need(JSON.parse(fs.readFileSync(path.join(dependencyRoot,'package.json'),'utf8')).version==='16.2.4','local_v2_deployment_loader_version_mismatch');
-    const loaderBytes=fs.readFileSync(path.join(dependencyRoot,'dist/index.js'));
-    need(crypto.createHash('sha256').update(loaderBytes).digest('hex')===LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES[1].sha256,'local_v2_deployment_loader_source_mismatch');
-    const loader=officialRequire(path.join(dependencyRoot,'dist/index.js'));
+    const loader=officialRequire(verifyInstalledLoader());
     // A standalone v2 process loads once. Refuse an already used loader rather
     // than adopt its cached initial environment from another config context.
     need(loader.initialEnv===undefined,'local_v2_deployment_loader_state_conflict');
@@ -106,10 +112,10 @@ export function loadLocalOperatorDeploymentConfiguration() {
 }
 export function verifyLocalOperatorDeploymentDependencyBindings(bindings) {
   need(bindings!==null&&typeof bindings==='object'&&!Array.isArray(bindings),'local_v2_deployment_dependency_not_frozen');
+  verifyInstalledLoader();
   for(const dependency of LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES){
     const rows=Object.values(bindings).filter(binding=>binding?.path===dependency.path);
-    const sha256=crypto.createHash('sha256').update(fs.readFileSync(path.join(entryProjectRoot,dependency.path))).digest('hex');
-    need(rows.length>0&&rows.every(binding=>binding.sha256===sha256),'local_v2_deployment_dependency_not_frozen');
+    need(rows.length>0&&rows.every(binding=>binding.sha256===dependency.sha256),'local_v2_deployment_dependency_not_frozen');
   }
   return {dependenciesVerified:LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES.length};
 }

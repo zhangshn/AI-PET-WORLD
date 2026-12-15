@@ -1,6 +1,6 @@
 import {resolveRuntimePath} from './runtime-working-directory.mjs'
-import { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, weatherProfiles, weatherReleaseProfile, validateEvidence, validateProgramLineage, invariant, canonicalize, deepFreeze, canonicalJson, sha256Of, validateSha256, validateSafeId, validateProjectRelativePath, resolveInsideProject, readImmutableFile, readImmutableJson, loadTrustedReleaseRegistry, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
-export { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, FIRST_WEATHER_SCOPED_POLICY_PATH, ROLLING_WEATHER_VERSION, ROLLING_WEATHER_RELEASE_PATH, ROLLING_WEATHER_POLICY_PATH, SCHEDULED_WEATHER_VERSION, SCHEDULED_WEATHER_RELEASE_PATH, SCHEDULED_WEATHER_POLICY_PATH, weatherReleaseProfile, canonicalJson, sha256Of, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
+import { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, worldEvolutionProfiles, worldEvolutionProfile, roadReleaseProfile, weatherReleaseProfile, validateEvidence, validateProgramLineage, invariant, canonicalize, deepFreeze, canonicalJson, sha256Of, validateSha256, validateSafeId, validateProjectRelativePath, resolveInsideProject, readImmutableFile, readImmutableJson, loadTrustedReleaseRegistry, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
+export { TRUSTED_RELEASE_REGISTRY_SCHEMA, TRUSTED_RELEASE_REGISTRY_PATH, RELEASE_ORCHESTRATOR_IDENTITY, FIRST_WEATHER_SCOPED_VERSION, FIRST_WEATHER_SCOPED_PATH, FIRST_WEATHER_SCOPED_POLICY_PATH, ROLLING_WEATHER_VERSION, ROLLING_WEATHER_RELEASE_PATH, ROLLING_WEATHER_POLICY_PATH, SCHEDULED_WEATHER_VERSION, SCHEDULED_WEATHER_RELEASE_PATH, SCHEDULED_WEATHER_POLICY_PATH, weatherReleaseProfile, worldEvolutionProfile, roadReleaseProfile, canonicalJson, sha256Of, inspectCapabilityScopeAdmission } from "./ai-painter-capability-scope-admission.mjs";
 import {
   createPublicKey,
   randomBytes,
@@ -167,11 +167,12 @@ export function recomputeFirstWeatherReleaseDomain(root) {
 }
 
 export function recomputeScopedWeatherReleaseDomain(root,version) {
-  return recomputeWeatherDomain(root,version,false);
+  invariant(weatherReleaseProfile(version),"unknown weather release version");
+  return recomputeWorldEvolutionReleaseDomain(root,version);
 }
 
-function recomputeWeatherDomain(root,version,historicalDisplay) {
-  const profile=weatherReleaseProfile(version);
+export function recomputeWorldEvolutionReleaseDomain(root,version,historicalDisplay=false) {
+  const profile=worldEvolutionProfile(version);
   invariant(profile,"unknown weather release version");
   // Loading one version must never require another version's optional verifier.
   invariant(fs.existsSync(resolveRuntimePath(root, profile.policyPath)), `fixed weather policy is missing: ${profile.policyPath}`);
@@ -188,7 +189,7 @@ function recomputeWeatherDomain(root,version,historicalDisplay) {
     && canonicalJson(Object.keys(bindings).sort()) === canonicalJson(roles), "weather domain binding roles mismatch");
   invariant(bindings.reviewContract.identity===version && bindings.reviewContract.path===profile.policyPath
     && bindings.runtimeInterfaceContract.identity===profile.budget
-    && bindings.runtimeInterfaceContract.path===`data/ai-painter/system-governance/${profile.budget}.json`,
+    && bindings.runtimeInterfaceContract.path===(profile.budgetPath ?? `data/ai-painter/system-governance/${profile.budget}.json`),
     "weather policy or execution budget belongs to another version");
   validateProgramLineage(programLineage);
   validateEvidence(releaseEvidence);
@@ -204,13 +205,14 @@ function recomputeWeatherDomain(root,version,historicalDisplay) {
 
 export function assertNoScopedWeatherBindings(bindings) {
   for (const binding of Object.values(bindings ?? {})) {
-    invariant(!weatherProfiles.some(p=>binding?.identity===p.version || binding?.path===p.policyPath || binding?.identity===p.budget
-      || binding?.path===`data/ai-painter/system-governance/${p.budget}.json`),
+    invariant(!worldEvolutionProfiles.some(p=>binding?.identity===p.version || binding?.path===p.policyPath || binding?.identity===p.budget
+      || binding?.path===(p.budgetPath ?? `data/ai-painter/system-governance/${p.budget}.json`)),
       "fixed weather evidence cannot authorize a generic release");
   }
 }
 
 export function assertUnreservedWeatherVersion(...identities) {
+  invariant(!identities.includes(roadReleaseProfile.version),"road maintenance identity requires its fixed world_evolution scope");
   invariant(!identities.some((id) => typeof id === "string" && id.startsWith("sakaerat-weather-153-")),
     "reserved weather identity cannot be used as a generic capability");
 }
@@ -229,7 +231,11 @@ export function verifyFirstWeatherReleaseLifecycle(root, acceptedStates, expecte
   return verifyScopedWeatherReleaseLifecycle(root,FIRST_WEATHER_SCOPED_VERSION,acceptedStates,expectedAdjudicatedStage,finalizingBindings);
 }
 export function verifyScopedWeatherReleaseLifecycle(root, version, acceptedStates, expectedAdjudicatedStage = null, finalizingBindings = null) {
-  const profile=weatherReleaseProfile(version);
+  invariant(weatherReleaseProfile(version),"fixed weather lifecycle release path required");
+  return verifyWorldEvolutionReleaseLifecycle(root,version,acceptedStates,expectedAdjudicatedStage,finalizingBindings);
+}
+export function verifyWorldEvolutionReleaseLifecycle(root, version, acceptedStates, expectedAdjudicatedStage = null, finalizingBindings = null) {
+  const profile=worldEvolutionProfile(version);
   invariant(profile,"unknown weather lifecycle version");
   const weatherLifecycle=`.runtime/ai-painter/capability-lifecycle/${version}`;
   const json = (name) => JSON.parse(fs.readFileSync(scopedRuntimeFile(root, `${weatherLifecycle}/${name}`), "utf8"));
@@ -264,6 +270,7 @@ export function verifyScopedWeatherReleaseLifecycle(root, version, acceptedState
     const file = `evidence/${String(state.sequence).padStart(3,"0")}-${state.state}.json`;
     invariant(state.latestEvidence.path === file && sha256Of(fs.readFileSync(scopedRuntimeFile(root,`${weatherLifecycle}/${file}`))) === row.evidence_sha256,
       "weather lifecycle evidence bytes differ");
+    if (profile === roadReleaseProfile) requireDomain(profile.module).verifyRoadReleaseStages(root,db);
     if (expectedAdjudicatedStage) {
       const stages = db.prepare("SELECT sequence,evidence_sha256 FROM lifecycle_transitions WHERE capability_version=? AND to_state='machine_release_adjudicated' ORDER BY sequence DESC LIMIT 1").get(version);
       invariant(stages && stages.sequence <= state.sequence, "weather adjudicated lifecycle stage missing");
@@ -286,7 +293,11 @@ export function verifyScopedWeatherReleaseLifecycle(root, version, acceptedState
 // older lifecycle receipt keeps the registry hash at *its* revision even after
 // a second version is published. Rebuild that exact serialized prefix read-only.
 export function scopedWeatherRegistryBindingAtRelease(projectRoot,version) {
-  const profile=weatherReleaseProfile(version);
+  invariant(weatherReleaseProfile(version),"unknown weather release version");
+  return scopedRegistryBindingAtRelease(projectRoot,version);
+}
+export function scopedRegistryBindingAtRelease(projectRoot,version) {
+  const profile=worldEvolutionProfile(version);
   invariant(profile,"unknown weather release version");
   const evidence=loadTrustedReleaseRegistry(projectRoot,TRUSTED_RELEASE_REGISTRY_PATH);
   const registry=evidence.value;
@@ -336,7 +347,7 @@ export function readArchivedRollingWeatherRelease(projectRoot) {
   return readArchivedWeatherDisplay(projectRoot,'sakaerat-weather-153-rolling-v4');
 }
 function readArchivedWeatherDisplay(projectRoot,version) {
-  const profile=weatherReleaseProfile(version);
+  const profile=worldEvolutionProfile(version);
   const value=readReleasedCapability({projectRoot,capabilityReleasePath:profile.releasePath,
     trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH,requiredCapabilityScope:'world_evolution'},false,true);
   return deepFreeze({verificationStatus:'verified_historical_weather_display',capabilityReleaseSha256:value.capabilityReleaseSha256,
@@ -351,7 +362,11 @@ export function verifyFirstWeatherReleaseForLifecycle({ projectRoot, capabilityR
   return verifyScopedWeatherReleaseForLifecycle(FIRST_WEATHER_SCOPED_VERSION,{projectRoot,capabilityReleasePath,trustedReleaseRegistryPath});
 }
 export function verifyScopedWeatherReleaseForLifecycle(version,{ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath }) {
-  const profile=weatherReleaseProfile(version);
+  invariant(weatherReleaseProfile(version),"fixed weather lifecycle release path required");
+  return verifyWorldEvolutionReleaseForLifecycle(version,{projectRoot,capabilityReleasePath,trustedReleaseRegistryPath});
+}
+export function verifyWorldEvolutionReleaseForLifecycle(version,{ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath }) {
+  const profile=worldEvolutionProfile(version);
   invariant(profile && capabilityReleasePath === profile.releasePath, "fixed weather lifecycle release path required");
   const { release } = readReleasedCapability({ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath, requiredCapabilityScope: "world_evolution" }, true);
   return { release: { modelCapabilityVersion: release.modelCapabilityVersion, capabilityReleaseIdentity: release.capabilityReleaseIdentity } };
@@ -362,10 +377,10 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
     invariant(trustedReleaseRegistryPath === TRUSTED_RELEASE_REGISTRY_PATH, "untrusted capability release registry path rejected");
     requireWeatherProductionAdmission(projectRoot,capabilityReleasePath===WEATHER_RELEASE_PATH ? WEATHER_VERSION : FIRST_WEATHER_VERSION);
   }
-  const scopedWeather = weatherProfiles.find(p=>p.releasePath===capabilityReleasePath);
-  if (scopedWeather) invariant(requiredCapabilityScope === "world_evolution", "scoped weather requires explicit world_evolution");
+  const scopedProfile = worldEvolutionProfiles.find(p=>p.releasePath===capabilityReleasePath);
+  if (scopedProfile) invariant(requiredCapabilityScope === "world_evolution", "scoped weather requires explicit world_evolution");
   else assertSupportedCapabilityScope(requiredCapabilityScope);
-  if (scopedWeather) inspectCapabilityScopeAdmission({projectRoot, requiredCapabilityScope, trustedReleaseRegistryPath});
+  if (scopedProfile) inspectCapabilityScopeAdmission({projectRoot, requiredCapabilityScope, trustedReleaseRegistryPath});
   const registryEvidence = loadTrustedReleaseRegistry(projectRoot, trustedReleaseRegistryPath);
   const registry = registryEvidence.value;
   validateProjectRelativePath(capabilityReleasePath, "capabilityReleasePath");
@@ -382,8 +397,8 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
   const release = releaseEvidence.value;
   const reservedWeather=[WEATHER_VERSION,FIRST_WEATHER_VERSION].find(v=>v===release.modelCapabilityVersion || v===release.capabilityReleaseIdentity);
   if (reservedWeather) requireWeatherProductionAdmission(projectRoot,reservedWeather);
-  if (scopedWeather) {
-    invariant(release.modelCapabilityVersion === scopedWeather.version && release.capabilityReleaseIdentity === scopedWeather.version
+  if (scopedProfile) {
+    invariant(release.modelCapabilityVersion === scopedProfile.version && release.capabilityReleaseIdentity === scopedProfile.version
       && release.capabilityScope === "world_evolution" && registryRecord.capabilityScope === "world_evolution", "scoped weather identity differs");
   } else {
     assertUnreservedWeatherVersion(release.modelCapabilityVersion, release.capabilityReleaseIdentity);
@@ -407,7 +422,7 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
 
   invariant(release.bindings && typeof release.bindings === "object" && !Array.isArray(release.bindings), "capability release bindings are required");
   invariant(canonicalJson(Object.keys(release.bindings).sort()) === canonicalJson([...REQUIRED_BINDING_ROLES].sort()), "capability release binding roles mismatch");
-  const domain = scopedWeather ? recomputeWeatherDomain(projectRoot,scopedWeather.version,historicalDisplay) : null;
+  const domain = scopedProfile ? recomputeWorldEvolutionReleaseDomain(projectRoot,scopedProfile.version,historicalDisplay) : null;
   if (domain) {
     invariant(canonicalJson(release.bindings) === canonicalJson(domain.bindings)
       && canonicalJson(release.programLineage) === canonicalJson(domain.programLineage), "scoped weather release differs from domain evidence");
@@ -448,22 +463,22 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
   validateEvidence(adjudication.evidence);
 
   let verifiedIssuer = null;
-  if (scopedWeather) {
+  if (scopedProfile) {
     invariant(release.ticketIssuer === null && registryRecord.ticketIssuerIdentity === null && registryRecord.ticketIssuerKeyId === null
       && registryRecord.ticketIssuerPublicKeySha256 === null && release.outputRoot === null && policyBinding.allowedInternalActions.length === 0
       && policyBinding.maxInfrastructureRecoveryAttempts === 0, "weather release cannot grant a ticket, generic output or internal action");
     invariant(release.createdBy === RELEASE_ORCHESTRATOR_IDENTITY && release.ownerDecisionUsed === false
       && adjudication.ownerDecisionUsed === false && adjudication.capabilityScope === "world_evolution"
       && canonicalJson(adjudication.evidence) === canonicalJson(domain.releaseEvidence), "weather adjudication differs from verified domain evidence");
-    invariant(adjudication.adjudicatedStage && adjudication.lifecycleState?.path === `.runtime/ai-painter/capability-lifecycle/${scopedWeather.version}/state.json`,
+    invariant(adjudication.adjudicatedStage && adjudication.lifecycleState?.path === `.runtime/ai-painter/capability-lifecycle/${scopedProfile.version}/state.json`,
       "weather adjudicated lifecycle evidence required");
     const transitionBindings=lifecycleTransition ? [
       {path:capabilityReleasePath,sha256:releaseEvidence.sha256},
-      scopedWeatherRegistryBindingAtRelease(projectRoot,scopedWeather.version),
+      scopedRegistryBindingAtRelease(projectRoot,scopedProfile.version),
     ] : null;
-    const state = verifyScopedWeatherReleaseLifecycle(projectRoot, scopedWeather.version,lifecycleTransition ? ["machine_release_adjudicated","released"] : ["released"],
+    const state = verifyWorldEvolutionReleaseLifecycle(projectRoot, scopedProfile.version,lifecycleTransition ? ["machine_release_adjudicated","released"] : ["released"],
       adjudication.adjudicatedStage,transitionBindings);
-    if (state.state === "released") invariant(state.releaseIdentity === scopedWeather.version, "weather lifecycle release identity differs");
+    if (state.state === "released") invariant(state.releaseIdentity === scopedProfile.version, "weather lifecycle release identity differs");
   } else {
     const issuer = release.ticketIssuer;
     invariant(issuer && typeof issuer === "object", "ticket issuer binding is required");
@@ -480,7 +495,7 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
   }
 
   verifyCapabilityReleaseLedger(projectRoot, capabilityReleasePath, releaseEvidence.sha256, registryRecord,
-    scopedWeather ? "weather" : "capability");
+    scopedProfile ? "weather" : "capability");
 
   return deepFreeze({
     verificationStatus: "verified_from_machine_adjudication_and_trusted_registry",

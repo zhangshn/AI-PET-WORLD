@@ -16,7 +16,9 @@ export function projectProgress(){
   if(!(error instanceof Error)||!evidenceFailures.includes(error.message))throw error
   const workPlan=readProjectWorkPlan({projectRoot:runtimeWorkingDirectory(),runtimeRoot})
   if(!workPlan.currentDelivery||!workPlan.definition)throw error
-  return {dataStatus:'partial',reasonCode:error.message,projection:{schemaVersion:'local-backup-formal-plan-projection-v1',projectionKind:'formal_plan_only',plan:workPlan.definition,workPlan,readAtUtc:workPlan.readAtUtc,live:false,dynamicEvidence:{status:'unverifiable',reasonCode:error.message,message:'动态说明快照或证据不可核验；当前正式计划独立读取，未返回旧MVP状态或默认完成比例。'}}}
+  const truthAudit=readProjectProgressTruth({projectRoot:runtimeWorkingDirectory(),runtimeRoot,
+    planSha256:workPlan.definition.sha256,specificationSha256:workPlan.definition.specificationSha256})
+  return {dataStatus:'partial',reasonCode:error.message,projection:{schemaVersion:'local-backup-formal-plan-projection-v1',projectionKind:'formal_plan_only',plan:workPlan.definition,workPlan,truthAudit,readAtUtc:workPlan.readAtUtc,live:false,dynamicEvidence:{status:'unverifiable',reasonCode:error.message,message:'动态说明快照或证据不可核验；当前正式计划独立读取，未返回旧MVP状态或默认完成比例。'}}}
  }
  let mvp
  try{mvp=applyMvpAcceptance(result.projection.mvp,createWorkProducers().readMvpAcceptance())}

@@ -5,8 +5,29 @@ import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
 import test from "node:test"
 import { fixture, runIntake } from "./helpers/original-image-source-fixture.mjs"
+import { compareGuideIntakeEvidence, readGuideEvidence } from "../lib/ai-painter-guide-source-review-parent.mjs"
+import { createReader } from "../lib/ai-painter-stage4-dataset-audit.mjs"
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+test("archived parent-reader comparison preserves every acquisition measurement and both source identities", () => {
+  const reader = createReader(REPO)
+  const logical = "scripts/lib/ai-painter-corrected-parent-replay.mjs"
+  const old = { path: logical, sha256: "e55136191741935c5226ce21e68c48ba45a32cb5d78189f51f4359d01759c968" }
+  old.bytes = readGuideEvidence(reader, old).length
+  reader.bytes(logical)
+  const active = reader.receipts().find(ref => ref.path === logical)
+  const receipt = binding => ({ checkedAtUtc: "2026-12-09T01:00:00Z", normalizedPixelsReproduced: true,
+    programBindings: [binding], immutableInputs: [binding] })
+  const stored = receipt(old), replayed = receipt(active)
+  compareGuideIntakeEvidence(reader, stored, replayed)
+  assert.deepEqual(stored.programBindings, [old])
+  assert.notEqual(old.sha256, active.sha256)
+  assert.throws(() => compareGuideIntakeEvidence(reader, { ...stored, normalizedPixelsReproduced: false }, replayed))
+  assert.throws(() => compareGuideIntakeEvidence(reader, receipt({ ...old, bytes: old.bytes + 1 }), replayed))
+  assert.throws(() => compareGuideIntakeEvidence(reader, receipt({ ...old, sha256: "0".repeat(64) }), replayed))
+  assert.throws(() => compareGuideIntakeEvidence(reader, { ...stored, immutableInputs: [] }, replayed))
+})
 function run(f, request) {
   f.put("data/publication.json", request)
   return spawnSync(process.execPath, [path.join(REPO, "scripts/build-ai-assisted-cold-start-dataset-package.mjs"),

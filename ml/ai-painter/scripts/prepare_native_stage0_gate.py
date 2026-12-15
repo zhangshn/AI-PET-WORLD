@@ -52,7 +52,68 @@ def fixed_order(ids):
     return [FIRST]+[x for x in ids if x!=FIRST]
 
 
-def source(reader):
+CORRECTED_RUN = "stage0-native-256-support-structure-v9"
+SOURCE_RUN = "stage0-native-256-support-structure-v12"
+GUIDE_RUN = "stage0-native-256-support-structure-v14"
+GUIDE_MANIFEST_SHA = "b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347"
+SOURCE_RUNS = (SOURCE_RUN, "stage0-native-256-support-structure-v13", GUIDE_RUN)
+SOURCE_MANIFEST_SHA = "50caa71db3ed9d5a914b54a45f4c5110376c36b606c6b82e2c37beefe9c12642"
+CORRECTED_MANIFEST_SHA = "db31cac1ac7a88b916ce32fa68ffb0036ea61fd17d8524d4f67bba34ac0ae0a0"
+
+
+def corrected_source(reader, policy, baseline, expected, order, plan):
+    """Bind the registered image replacements without changing positions or holdouts."""
+    binding = policy["sourceRelease"]
+    uses_updated_sources = policy["runId"] in SOURCE_RUNS
+    required_sha = SOURCE_MANIFEST_SHA if uses_updated_sources else CORRECTED_MANIFEST_SHA
+    if policy["runId"] == GUIDE_RUN:
+        required_sha = GUIDE_MANIFEST_SHA
+    require(binding["sha256"] == required_sha, "unregistered_corrected_release")
+    manifest = reader.json(binding)
+    for key in ("channelOrder", "continuousChannelIds"):
+        require(manifest["identityPayload"][key] == baseline["identityPayload"][key], "condition_contract")
+    require(manifest["splitCounts"] == {"train": 48, "validation": 8, "challenge": 4, "regression": 4},
+            "corrected_counts")
+    before = reader.json(baseline["sourceIndex"])["samples"]
+    after = reader.json(manifest["sourceIndex"])["samples"]
+    require(len(before) == len(after) == 64, "corrected_source_size")
+    rows, replacements = {}, {}
+    for prior, current in zip(before, after, strict=True):
+        previous_id, sid = prior["sampleId"], current["sampleId"]
+        if current != prior:
+            require(prior["split"] == "train" and current["parentSampleId"] == previous_id
+                    and all(current[k] == prior[k] for k in ("capacitySlotId", "split", "conditionPack",
+                            "grouping", "ordinal", "monsoonSeason", "regionSource", "sourceSplit")),
+                    "forbidden_source_change")
+            replacements[previous_id] = sid
+            expected[sid] = dict(expected.pop(previous_id), sampleId=sid, image=current["image"],
+                                 verifiedParent=prior)
+        if current["split"] == "train":
+            rows[sid] = current
+    approved = {"mvp64-slot146-guide-20261210", "mvp64-slot147-guide-20261211",
+                "mvp64-slot149-guide-20261211", "mvp64-slot163-guide-20261208"}
+    if uses_updated_sources:
+        approved.update({"mvp64-slot148-red-earth-20261214", "mvp64-slot188-dry-transition-20261214"})
+    if policy["runId"] == GUIDE_RUN:
+        paired = {
+            "ai-cold-start-v7-v7-capacity-slot-183-bamboo-grove-v2": "mvp64-slot183-monsoon-bamboo-20261215",
+            "ai-cold-start-v7-v7-capacity-slot-184-seasonal-evergreen-semi-evergreen-forest-v3": "mvp64-slot184-seasonal-forest-20261215",
+        }
+        require(paired.items() <= replacements.items(), "guide_source_identity")
+        approved.update(paired.values())
+    require(set(replacements.values()) == approved and len(replacements) == len(approved), "incorrect_replacements")
+    splits = manifest["splits"]
+    require(splits["train"] == policy["trainMembership"] and splits["validation"] == policy["validationMembership"],
+            "wrong_corrected_bindings")
+    require(len(rows) == 48 and set(rows) == set(expected)
+            and list(rows) == reader.json(splits["train"])["sampleIds"], "wrong_corrected_order")
+    for role in ("validation", "challenge", "regression"):
+        require(splits[role]["sha256"] == baseline["splits"][role]["sha256"], "changed_holdout")
+    updated = dict(plan, datasetManifest=binding, trainSplit=splits["train"], validationSplit=splits["validation"])
+    return manifest, rows, expected, [replacements.get(sid, sid) for sid in order], updated
+
+
+def source(reader, policy=None):
     audit=reader.json(R217);plan=reader.json(audit["plan"]);manifest=reader.json(plan["datasetManifest"])
     require(plan["datasetManifest"]==audit["manifest"] and manifest["sourceIndex"]==audit["index"], "wrong_manifest")
     train=reader.json(plan["trainSplit"])
@@ -62,6 +123,8 @@ def source(reader):
     require(ids==[row["sampleId"] for row in index["samples"] if row["split"]=="train"]==audit["memberships"]["train"],"train_order_drift")
     expected={r["sampleId"]:r for r in audit["loaded"] if r["split"]=="train" and r["okay"]}
     require(set(expected)==set(rows)==set(ids),"train_bindings")
+    if policy is not None and policy["runId"] in (CORRECTED_RUN, "stage0-native-256-support-structure-v10", "stage0-native-256-support-structure-v11", *SOURCE_RUNS):
+        return corrected_source(reader, policy, manifest, expected, order, plan)
     return manifest,rows,expected,order,plan
 
 
@@ -75,7 +138,8 @@ def decode(reader, row, expected, channels, continuous):
     if "sourceCorrection" in row:
         correction=reader.json(row["sourceCorrection"]);parent=reader.json(correction["parentDataset"])
         previous=next(x for x in reader.json(parent["sourceIndex"])["samples"] if x["sampleId"]==row["parentSampleId"])
-        require(previous["split"]=="train" and row["sampleId"]=="mvp64-slot164-objects-v5-20261020","unauthenticated_correction")
+        require(previous["split"]=="train" and (row["sampleId"]=="mvp64-slot164-objects-v5-20261020"
+                or previous == expected.get("verifiedParent")), "unauthenticated_correction")
         _,identity=cpu.load_sample(reader,previous,channels,continuous)
         identity.update(sampleId=row["sampleId"],image=row["image"])
         sample,identity=auth.load_corrected_sample(reader,row,channels,continuous,identity,cpu)

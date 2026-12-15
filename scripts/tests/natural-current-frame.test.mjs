@@ -1,11 +1,15 @@
+import {installArchivedNaturalFrameFixture} from './helpers/natural-frame-store.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
 import {isGameMapFrame} from '../../src/world/game-map-frame/game-map-frame-schema.ts'
 import {assembleNaturalCurrentFrame,staleNaturalMap} from '../../src/world/game-map-frame/natural-current-frame.mjs'
 import {readCurrentNaturalFrameCandidate} from '../lib/natural-current-frame-source.mjs'
 const hash=b=>createHash('sha256').update(b).digest('hex')
+
+const archivedFixture = installArchivedNaturalFrameFixture()
 
 test('normal current-frame entry binds genuine layers and opaque pixels to matching committed state without public approval',async()=>{
  const v=await readCurrentNaturalFrameCandidate(),r=JSON.parse(fs.readFileSync(v.sources.store.path)),f=r.worldFacts.payload,frame=v.frame
@@ -51,4 +55,87 @@ test('independent stale/tampered store, descriptor, candidate and raster inputs 
  const local=assembleNaturalCurrentFrame({...original,assertCurrent(){if(!current)throw staleNaturalMap()}})
  local.frame.interactionLayer.items.length=0;assert(local.query({x:637,y:267,space:'native'}).interactions.length>0)
  current=false;assert.throws(()=>local.readImage(),{code:'stale_natural_map_snapshot'});assert.throws(()=>local.query({x:1,y:1,space:'native'}),{code:'stale_natural_map_snapshot'})
+})
+
+test('a previously opened frame stops serving pixels and map queries when the native tensor is unavailable', async t => {
+  const view = await readCurrentNaturalFrameCandidate()
+  const candidate = JSON.parse(fs.readFileSync(view.sources.candidate.path,'utf8'))
+  const nativePath = fs.realpathSync(candidate.artifacts['native-rgb.npy'].path)
+  const lstat = fs.lstatSync
+  t.mock.method(fs, 'lstatSync', function (file, ...args) {
+    if (file === nativePath) throw Object.assign(new Error('isolated missing tensor'), {code:'ENOENT'})
+    return lstat.call(fs, file, ...args)
+  })
+  assert.throws(() => view.readImage(), {code:'stale_natural_map_snapshot'})
+  assert.throws(() => view.query({space:'native', x:0, y:0}), {code:'stale_natural_map_snapshot'})
+})
+
+test('a channel contract change expires both an open frame and a fresh read', async () => {
+  const frame = await readCurrentNaturalFrameCandidate()
+  const descriptor = JSON.parse(fs.readFileSync(frame.sources.descriptor.path))
+  const contract = path.resolve(descriptor.contract.path)
+  assert.equal(contract, path.join(fs.realpathSync(process.cwd()), 'data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json'))
+  assert.equal(fs.realpathSync(contract), contract)
+  assert.equal(fs.statSync(contract).nlink, 1)
+  assert.equal(path.dirname(process.cwd()), fs.realpathSync(path.join(archivedFixture.project,'tmp')))
+  const original = fs.readFileSync(contract)
+  const changed = JSON.parse(original)
+  changed.tensorContract.channelOrder.reverse()
+  try {
+    fs.writeFileSync(contract, JSON.stringify(changed))
+    assert.throws(() => frame.readImage(), {code:'stale_natural_map_snapshot'})
+    assert.throws(() => frame.query({space:'native', x:0, y:0}), {code:'stale_natural_map_snapshot'})
+    await assert.rejects(readCurrentNaturalFrameCandidate(), /immutable source has changed/)
+  } finally {
+    fs.writeFileSync(contract, original)
+  }
+  assert.equal(hash(frame.readImage()), frame.image.sha256)
+})
+
+test('an open day-30 frame expires when the maintenance commit advances only the save version', async () => {
+  const {project, store} = archivedFixture
+  const maintainedSha = 'c332e70428226a65c4c467ad3a5a8f7b80a79d5820a3b59899b480832ce9f719'
+  const businessKey = '1ed773e90e0bc4d51505b7f72c030fcf2da34c3208bb29b475082f86ac2b2c3d'
+  const archive = store + '.evolution/' + businessKey + '.' + maintainedSha + '.record.json'
+  const nextBytes = fs.readFileSync(path.join(project, archive))
+  assert.equal(hash(nextBytes), maintainedSha)
+  const privateRoot = fs.realpathSync(process.cwd())
+  assert.equal(path.dirname(privateRoot), fs.realpathSync(path.join(project, 'tmp')))
+  const head = path.join(privateRoot, store)
+  assert.equal(fs.realpathSync(head), head)
+  assert.equal(fs.statSync(head).nlink, 1)
+  const priorBytes = fs.readFileSync(head)
+  const before = await readCurrentNaturalFrameCandidate()
+  const next = JSON.parse(nextBytes)
+  assert.equal(hash(priorBytes), before.sources.store.sha256)
+  assert.deepEqual([before.state.tick, before.state.stateVersion, next.tick, next.stateVersion], [30, 31, 30, 32])
+  assert.equal(next.worldState.payload.environment.evolution.logicalEndUtc, before.state.logicalEndUtc)
+  assert.notEqual(next.worldFactsPayloadSha256, before.state.worldFactsPayloadSha256)
+  try {
+    fs.writeFileSync(head, nextBytes)
+    assert.throws(() => before.readImage(), {code:'stale_natural_map_snapshot'})
+    assert.throws(() => before.query({space:'native', x:0, y:0}), {code:'stale_natural_map_snapshot'})
+  } finally {
+    fs.writeFileSync(head, priorBytes)
+  }
+  assert.equal(hash(before.readImage()), before.image.sha256)
+})
+
+test('opened frame must not join a changed game layer with its original query, image or evidence',async()=>{
+ const v=await readCurrentNaturalFrameCandidate()
+ const original=structuredClone(v.frame)
+ const p={x:637,y:267,space:'native'}
+ const hit=v.query(p)
+ assert(hit.interactions.length>0)
+ const interacted=hit.interactions[0].sourceObjectId
+ const obj=v.frame.objectLayer.objects.find(o=>o.sourceObjectId===interacted)
+ assert(obj)
+ obj.footprint.x+=1
+ const stale={code:'stale_natural_map_snapshot'}
+ assert.throws(()=>v.assertCurrent(),stale)
+ assert.throws(()=>v.query(p),stale)
+ assert.throws(()=>v.readImage(),stale)
+ v.frame=original
+ assert.deepEqual(v.query(p),hit)
+ assert.equal(hash(v.readImage()),v.image.sha256)
 })

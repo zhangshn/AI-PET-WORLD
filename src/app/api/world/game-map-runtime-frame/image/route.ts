@@ -5,9 +5,12 @@ import { resolve } from "node:path"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { readLatestGameMapRuntimeFrameRecord } from "@/world/game-map-frame"
-import { assertRuntimePath } from "@/world/runtime/runtime-path-security"
+import { readWorldRuntimeSaveRecord } from "@/world/runtime/world-runtime-store-adapter"
+import { buildWorldVisualFactManifest } from "@/world/world-visual-painter"
+import { aiPetWorldPhysicalRuntimeRoot } from "@/server/ai-pet-world-storage"
+import { assertRuntimeCompositeImagePath } from "@/world/runtime/runtime-path-security"
 import { requiresNaturalWorldPlayerGrant } from "@/world/runtime/natural-world-client-access"
-import { readNaturalPlayerFrameResponse } from "@/world/runtime/natural-player-view"
+import { checkRuntimeImageSha, readNaturalPlayerFrameResponse } from "@/world/runtime/natural-player-view"
 
 export const dynamic = "force-dynamic"
 
@@ -25,19 +28,36 @@ export async function GET(request: NextRequest) {
   if (requiresNaturalWorldPlayerGrant(worldId)) {
     return readNaturalPlayerFrameResponse(request,worldId)
   }
-  const requestedTick = request.nextUrl.searchParams.get("tick")
-  const tick = requestedTick === null ? undefined : Number(requestedTick)
-  if (requestedTick !== null && (!Number.isInteger(tick) || (tick as number) < 0)) {
+  const ticks = request.nextUrl.searchParams.getAll("tick")
+  const [requestedTick] = ticks
+  if (ticks.length > 1 || (requestedTick !== undefined &&
+    (!/^\d+$/u.test(requestedTick) || !Number.isSafeInteger(Number(requestedTick))))) {
     return NextResponse.json({ ok: false, status: "runtime_tick_invalid" }, { status: 400 })
   }
+  const stored = await readWorldRuntimeSaveRecord({ worldId })
+  if (stored.status === "failed" || stored.status === "invalid") {
+    return NextResponse.json(
+      { ok: false, status: "world_runtime_image_save_unavailable" },
+      { status: stored.status === "failed" ? 503 : 409 },
+    )
+  }
+  const saveRecord = stored.record
+  if (stored.status !== "found" || !saveRecord || saveRecord.worldId !== worldId ||
+    (requestedTick !== undefined && Number(requestedTick) !== saveRecord.tick)) {
+    return NextResponse.json({ ok: false, status: "blocked_world_runtime_image_not_ready" }, { status: 404 })
+  }
+  const factManifest = buildWorldVisualFactManifest({ saveRecord })
   const recordRead = await readLatestGameMapRuntimeFrameRecord({
-    worldId,
-    ...(tick === undefined ? {} : { currentTick: tick }),
+    ownerId: saveRecord.ownerId,
+    worldId: saveRecord.worldId,
+    currentTick: saveRecord.tick,
+    currentSourceFactIds: factManifest.sourceFactIds,
   })
   const runtimeFrame = recordRead.record?.runtimeFrame ?? null
   const compositeOutput = runtimeFrame?.composition.compositeOutput ?? null
 
   if (
+    recordRead.status !== "found" ||
     runtimeFrame === null ||
     compositeOutput === null ||
     runtimeFrame.worldPageContract.canShowInWorld !== true ||
@@ -54,8 +74,11 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  const requestedSha = request.nextUrl.searchParams.get("sha")
-  if (requestedSha !== null && requestedSha !== compositeOutput.imageSha256) {
+  const digest = checkRuntimeImageSha(request.nextUrl.searchParams, compositeOutput.imageSha256)
+  if (digest === "duplicate") {
+    return NextResponse.json({ ok: false, status: "runtime_sha_invalid" }, { status: 400 })
+  }
+  if (digest === "invalid" || digest === "mismatch") {
     return NextResponse.json(
       {
         ok: false,
@@ -78,7 +101,9 @@ export async function GET(request: NextRequest) {
   const workspaceRoot = resolve(process.cwd())
   let imagePath: string
   try {
-    imagePath = await assertRuntimePath(resolve(compositeOutput.imageUrl), workspaceRoot)
+    imagePath = await assertRuntimeCompositeImagePath(
+      resolve(compositeOutput.imageUrl), workspaceRoot, aiPetWorldPhysicalRuntimeRoot, worldId, saveRecord.tick,
+    )
   } catch {
     return NextResponse.json(
       { ok: false, status: "blocked_world_runtime_image_outside_workspace" },

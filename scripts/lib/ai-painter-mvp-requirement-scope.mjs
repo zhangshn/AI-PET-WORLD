@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 export const SCOPE_SCHEMA = 'ai-painter-natural-world-requirement-scope-v1';
-export const DATA_POLICY_VERSION = 'AI-PAINTER-DATA-PROVENANCE-1.7';
+export const DATA_POLICY_VERSION = 'AI-PAINTER-DATA-PROVENANCE-1.14';
 const SCOPE_KEYS = ['schemaVersion', 'worldCount', 'regionCount', 'batchGeneration',
   'buildings', 'personality', 'claimsFullHistoryNovelty'];
 const DEFERRED_CODE = 'full_history_non_exact_novelty_qualification_missing';
@@ -56,4 +56,45 @@ export function classifyMvpRequirements({ scope, blockers }) {
   }
   return { ...base, status: 'scoped_assessment_not_training_qualified', scope: structuredClone(scope),
     activeBlockers, deferredRequirements };
+}
+
+export function readScopeDiagnosticCandidate(reader, source) {
+  assert.equal(source.status, 'blocked_data_qualification', 'source_is_not_valid_blocked_diagnostic');
+  assert.equal(source.trainingAllowed, false);
+  if (source.schemaVersion === 'ai-painter-split-smoke-foundation-inspection-v1') {
+    assert.equal(source.gpuAllowed, false);
+    const proposal = source.preflight?.planCandidate;
+    assert.ok(proposal && proposal.dispatchable === false, 'bound_proposal_required');
+    const component = reader.bound(proposal.componentContract);
+    const dataset = reader.bound(proposal.datasetManifest);
+    assert.equal(component.capabilityVersion, proposal.capabilityVersion);
+    assert.deepEqual(component.datasetManifest, proposal.datasetManifest);
+    assert.equal(dataset.datasetReleaseIdentity, component.datasetReleaseIdentity);
+    return { component: proposal.componentContract, dataset: proposal.datasetManifest,
+      historicalProposalId: proposal.planCandidateId };
+  }
+
+  assert.equal(source.schemaVersion, 'ai-painter-stage4-split-data-adjudication-v1', 'unsupported_scope_diagnostic');
+  assert.equal(source.qualification?.dataQualified, false);
+  assert.equal(source.qualification?.trainingAllowed, false);
+  assert.equal(source.gpuStarted, false);
+  assert.equal(source.trainingStarted, false);
+  assert.ok(Array.isArray(source.blockers) && source.blockers.length > 0, 'blocked_findings_required');
+  const evidence = source.sourceEvidence;
+  const inputs = [source.datasetManifest, evidence.baseline, evidence.geometry, evidence.exposure];
+  for (const ref of inputs) {
+    assert.ok(source.inputReceipts.some(receipt => receipt.path === ref.path && receipt.sha256 === ref.sha256),
+      'scope_evidence_receipt_missing');
+  }
+  const [dataset, baseline, geometry, exposure] = inputs.map(ref => reader.bound(ref));
+  assert.equal(dataset.schemaVersion, 'ai-painter-stage4-v2-independent-split-package-v1');
+  assert.equal(dataset.datasetReleaseIdentity, source.datasetReleaseIdentity);
+  assert.equal(baseline.schemaVersion, 'ai-painter-stage4-split-risk-audit-v1');
+  assert.deepEqual(baseline.datasetManifest, source.datasetManifest);
+  assert.equal(geometry.schemaVersion, 'ai-painter-stage4-historical-geometry-replay-v1');
+  assert.deepEqual(geometry.baseline, evidence.baseline);
+  assert.equal(exposure.schemaVersion, source.findings?.historicalUseAssessment?.schemaVersion);
+  assert.equal(exposure.schemaVersion, 'ai-painter-stage4-historical-exposure-audit-v3');
+  assert.deepEqual(exposure.datasetManifest, source.datasetManifest);
+  return { dataset: source.datasetManifest, component: null, historicalProposalId: null };
 }

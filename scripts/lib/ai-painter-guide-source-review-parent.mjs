@@ -18,6 +18,60 @@ const firstReviewer = "a7e51c58ad35ca260d79bb23624e8baab37002decb07e4b282312b72b
 // Exact source accepted before this extraction; it used the same ancestry,
 // committed-artifact and verdict reproduction checks, without a separate helper.
 const previousReviewer = "df552168cdb1769f5b86a687781e1cc3a403186927e6a8b609a20e9502088b88"
+const decemberReviewer = "15c4db04db610f253adec3fb397c370fd4b5815d62ab664f89f931939584c1a1"
+const parentReplay = "scripts/lib/ai-painter-corrected-parent-replay.mjs"
+const retainedPrograms = new Map([
+  [parentReplay, "e55136191741935c5226ce21e68c48ba45a32cb5d78189f51f4359d01759c968"],
+  [GUIDE_REVIEW_PROGRAM, decemberReviewer],
+  [GUIDE_PARENT_VERIFIER, "824e54209010006dc310b7cc86ff5c63348bc1cceb64375dff62d9fc1f4b746a"],
+])
+const archive = ".runtime/ai-painter/source-correction-publications/9840bc46c6e63484e458b6e76e757b107438ffca1e3c521d5965a24c2d883812/retained-programs/"
+
+// Frozen releases before single-pass replay. Only these exact program
+// bindings may resolve to archived data; no retained code is imported.
+const priorDirectory = ".runtime/ai-painter/source-correction-publications/86ae3746340731765bacd7247711a87f07f1702c68eb0e34a30337db38574cba/retained-programs/"
+const priorPrograms = new Map([
+  [parentReplay, "848a5789730067478e0a1a928a610e795b6cb305b52f056911f0e0fcd154ccb1"],
+  [GUIDE_PARENT_VERIFIER, "7bcec42891f27eea87c5690a5e3a4d094d463d256e7826dc86a8cc17f0b94129"],
+  ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "f6bab0a1d987f78c0133d84ae9d5db770fad8361dae2158d5f0520bd3eff2478"],
+])
+
+export function retainedGuidePath(ref) {
+  return priorPrograms.get(ref.path) === ref.sha256 ? priorDirectory + ref.sha256 + ".source" : ref.path
+}
+
+export function readGuideEvidence(reader, ref) {
+  assert.match(ref.sha256, /^[a-f0-9]{64}$/, "invalid guide evidence digest")
+  const physical = retainedPrograms.get(ref.path) === ref.sha256 ? archive + ref.sha256 + ".source" : retainedGuidePath(ref)
+  const bytes = reader.bytes(physical, ref.sha256)
+  if (ref.bytes !== undefined) assert.equal(bytes.length, ref.bytes)
+  return bytes
+}
+
+// All acquisition data and pixel measurements must reproduce. One historical
+// parent reader predates the retained Python source. Bind both versions when
+// comparing the original acquisition receipt with today's recomputation.
+export function compareGuideIntakeEvidence(reader, stored, current) {
+  const { checkedAtUtc: savedAt, ...original } = stored
+  const { checkedAtUtc: replayedAt, ...replayed } = current
+  assert(Number.isFinite(Date.parse(savedAt)) && Number.isFinite(Date.parse(replayedAt)))
+  const historical = original.programBindings.find(ref => ref.path === parentReplay)
+  if (historical && (historical.sha256 === retainedPrograms.get(parentReplay) ||
+      historical.sha256 === priorPrograms.get(parentReplay))) {
+    const actual = replayed.programBindings.find(ref => ref.path === parentReplay)
+    assert(actual, "parent verifier missing from current acquisition replay")
+    readGuideEvidence(reader, historical)
+    assert.equal(reader.bytes(parentReplay, actual.sha256).length, actual.bytes)
+    for (const field of ["programBindings", "immutableInputs"]) {
+      original[field] = original[field].map(ref => {
+        if (ref.path !== parentReplay) return ref
+        assert.deepEqual(ref, historical)
+        return actual
+      })
+    }
+  }
+  assert.deepEqual(original, replayed, "archived intake evidence differs from source replay")
+}
 export const guideSourceReviewId = payload => "source-guide-review-" + digest(JSON.stringify(payload))
 const sourceReviewId = guideSourceReviewId
 
@@ -52,10 +106,18 @@ export function verifyGuideReviewParent({ reader, directory, recordId, imagePath
       reader.bytes(binding.path,binding.sha256)
     }
     const producerSha = refs.get(program)?.sha256
-    assert(producerSha === firstReviewer || producerSha === previousReviewer || producerSha === currentProgram, "unrecognized parent reviewer")
+    assert([firstReviewer, previousReviewer, decemberReviewer, currentProgram].includes(producerSha), "unrecognized parent reviewer")
+    if (producerSha === decemberReviewer) {
+      assert.equal(refs.get(GUIDE_PARENT_VERIFIER)?.sha256, retainedPrograms.get(GUIDE_PARENT_VERIFIER), "historical parent verifier source binding differs")
+      readGuideEvidence(reader, refs.get(program))
+      readGuideEvidence(reader, refs.get(GUIDE_PARENT_VERIFIER))
+    }
     if (producerSha === currentProgram) {
       const verifierSha = digest(fs.readFileSync(fileURLToPath(import.meta.url)))
-      assert.equal(refs.get(GUIDE_PARENT_VERIFIER)?.sha256, verifierSha, "parent verifier source binding missing or changed")
+      const verifier = refs.get(GUIDE_PARENT_VERIFIER)
+      assert(verifier && [verifierSha, priorPrograms.get(GUIDE_PARENT_VERIFIER)].includes(verifier.sha256),
+        "parent verifier source binding missing or changed")
+      readGuideEvidence(reader, verifier)
       reader.bytes(GUIDE_PARENT_VERIFIER, verifierSha)
     }
     for (const [field, reportField] of [["style","styleFingerprintAudit"],["condition","semanticConditionAudit"],["frame","worldFrameIntegrityAudit"]]) {

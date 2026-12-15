@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "source-correction-dataset-membership-v1",
+  "packageId": "source-correction64-f47f77f6f69475276739b3989c9d7096f8ceaeeea5f19f79272b028cc170b3c8",
+  "split": "challenge",
+  "sampleIds": [
+    "ai-cold-start-v7-v7-capacity-slot-202-dry-dipterocarp-woodland-v1",
+    "ai-cold-start-v7-v7-capacity-slot-203-tropical-forest-glade-v1",
+    "ai-cold-start-v7-v7-capacity-slot-204-forested-low-mountain-v1",
+    "ai-cold-start-v7-v7-capacity-slot-205-dry-dipterocarp-woodland-v1"
+  ]
+}

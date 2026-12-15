@@ -42,6 +42,20 @@ export function weatherReleaseProfile(version) {
   return weatherProfiles.find(p=>p.version===version);
 }
 
+const roadVersion = "natural-first-region-road-coordinate-v1";
+export const roadReleaseProfile = Object.freeze({
+  version:roadVersion,releasePath:`data/ai-painter/capability-releases/${roadVersion}/release.json`,
+  policyPath:"data/ai-painter/system-governance/mvp-natural-world-road-coordinate-policy-v1.json",
+  budget:"natural-first-region-road-end-maintenance-v1",
+  budgetPath:".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/execution-interface.json",
+  module:"./natural-world-road-release-qualification.mjs",verify:"verifyRoadMaintenanceReleaseDomain",
+  policyExport:"ROAD_POLICY_PATH",rolesExport:"ROAD_BINDING_ROLES"
+});
+export const worldEvolutionProfiles = Object.freeze([...weatherProfiles, roadReleaseProfile]);
+export function worldEvolutionProfile(version) {
+  return worldEvolutionProfiles.find(profile => profile.version === version);
+}
+
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/;
@@ -206,9 +220,9 @@ export function inspectCapabilityScopeAdmission(options = {}) {
     paths.add(record.releasePath);
     for (const field of ["releaseSha256", "policyContractSha256", "bindingSetSha256",
       "machineReleaseAdjudicationSha256"]) validateSha256(record[field], field);
-    const weather=weatherReleaseProfile(record.capabilityReleaseIdentity);
-    if (weather) {
-      invariant(record.releasePath === weather.releasePath && record.capabilityScope === "world_evolution"
+    const scopedProfile=worldEvolutionProfile(record.capabilityReleaseIdentity);
+    if (scopedProfile) {
+      invariant(record.releasePath === scopedProfile.releasePath && record.capabilityScope === "world_evolution"
         && record.ticketIssuerIdentity === null && record.ticketIssuerKeyId === null && record.ticketIssuerPublicKeySha256 === null,
         "scoped weather registry entry is invalid");
     } else {
@@ -217,10 +231,10 @@ export function inspectCapabilityScopeAdmission(options = {}) {
       validateSafeId(record.ticketIssuerKeyId, "registry ticketIssuerKeyId");
     }
   }
-  const hasScopedWeather = requiredCapabilityScope === "world_evolution" && weatherProfiles.some(p=>identities.has(p.version));
+  const hasScopedDomain = requiredCapabilityScope === "world_evolution" && worldEvolutionProfiles.some(p=>identities.has(p.version));
   return deepFreeze({
     schemaVersion: "capability-scope-admission-preflight-v1",
-    status: hasScopedWeather ? "scoped_record_requires_domain_read" : "unsupported_scope", requiredCapabilityScope, scopeSupported: hasScopedWeather,
+    status: hasScopedDomain ? "scoped_record_requires_domain_read" : "unsupported_scope", requiredCapabilityScope, scopeSupported: hasScopedDomain,
     registry: { path: TRUSTED_RELEASE_REGISTRY_PATH, sha256: evidence.sha256,
       status: registry.status, revision: registry.registryRevision, releaseCount: registry.releaseRecords.length },
     capabilityStatus: registry.releaseRecords.length === 0 ? "qualification_missing" : "scope_qualification_not_verified",

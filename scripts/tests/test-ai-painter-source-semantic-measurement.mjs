@@ -34,3 +34,37 @@ test('changed bytes rejected',()=>{const f=fixture();f.image.bytes=Buffer.from('
 test('claimed approval never propagates',()=>{const r=run(o=>{o.trainingEligible=true;o.verified=true;o.actor='external_codex';});assert.equal(r.trainingEligible,false);assert.equal(r.observationTruthVerified,false);assert.equal(r.provenance.actor,'external_codex');});
 test('no road crossing unresolved section',()=>assert.equal(run(o=>o.road.sections[0].origin.x=0).measurements[1].state,'ambiguous_or_missing_intersection'));
 test('collinear boundary unresolved section',()=>{const r=run(o=>{o.road.sections[0].origin={x:10,y:50};});assert.equal(r.measurements[1].state,'ambiguous_or_missing_intersection');});
+
+function blindSubmission(change = () => {}) {
+  const f = fixture();
+  const o = {schemaVersion:'ai-painter-blind-source-observation-v1', taskSha256:f.task.sha256,
+    imageSha256:f.image.sha256, purpose:'train_source_observation', actor:'fixture reader',
+    source:'test pixels', method:'fixture inspection', priorExposure:'unknown',
+    frame:{width:100,height:100,coordinates:'native_xyxy_half_open'},
+    regions:[{state:'observed',className:'fixture mark',bounds:[98,99,100,100]}]};
+  change(o);
+  const bytes = Buffer.from(JSON.stringify(o));
+  return measureSourceSemantics({...f,observation:{bytes,sha256:createHash('sha256').update(bytes).digest('hex')}});
+}
+test('blind native window accepts an observer report without exposing or assigning an authoritative instance',()=>{
+  const r=blindSubmission(o=>{o.independenceVerified=true;o.regions.push({state:'absent_in_window',className:'fixture mark',bounds:[0,0,1,1]},
+    {state:'unknown',bounds:[2,2,3,3]}, {state:'occluded',bounds:[3,3,4,4]});});
+  assert.equal(r.status,'diagnostic_only');assert.equal(r.measurements[0].areaPixels,2);
+  assert.deepEqual(r.measurements.map(x=>x.state),['observed','absent_in_window','unknown','occluded']);
+  assert.equal(r.measurements[0].objectId,undefined);assert.equal(r.provenance.independenceVerified,false);
+  assert.equal(r.semanticQualification,false);assert.equal(r.trainingEligible,false);
+});
+for (const [name,change,issue] of [
+  ['foreign image',o=>o.imageSha256='0'.repeat(64),'OBSERVATION_IDENTITY_MISMATCH'],
+  ['foreign task',o=>o.taskSha256='0'.repeat(64),'OBSERVATION_IDENTITY_MISMATCH'],
+  ['closed purpose',o=>o.purpose='challenge','OBSERVATION_PURPOSE_INVALID'],
+  ['resized frame',o=>o.frame.width=20,'OBSERVATION_FRAME_MISMATCH'],
+  ['blank observer',o=>o.actor=' ','OBSERVATION_PROVENANCE_MISSING'],
+  ['missing source',o=>delete o.source,'OBSERVATION_PROVENANCE_MISSING'],
+  ['missing exposure',o=>delete o.priorExposure,'OBSERVATION_EXPOSURE_MISSING'],
+  ['empty submission',o=>o.regions=[],'BLIND_REGIONS_REQUIRED'],
+  ['out of frame',o=>o.regions[0].bounds[2]=101,'INVALID_NATIVE_WINDOW'],
+  ['ambiguous labeled',o=>o.regions[0].state='unknown','UNRESOLVED_CLASS_MUST_REMAIN_UNKNOWN'],
+]) test('blind submission refuses '+name,()=>{
+  const r=blindSubmission(change);assert.deepEqual(r.measurements,[]);assert.deepEqual(r.issues,[issue]);assert.equal(r.status,'invalid_input');
+});

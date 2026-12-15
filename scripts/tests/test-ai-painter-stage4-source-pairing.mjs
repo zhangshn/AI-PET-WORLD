@@ -5,7 +5,7 @@ import {downsampleFiniteAverage, inspectPairingRow,
   reconstructBoundNaturalLandCover, naturalizeFirstPassLandCover,
   historicalConditionContentSha256, expectedBinaryConditionMasks,
   expectedConditionPixels, replayBoundConditions, inspectSharedStylePrior,
-  inspectRetryLineage}
+  inspectRetryLineage, compareFormal229Uses}
   from '../lib/ai-painter-stage4-source-pairing.mjs';
 
 test('failed retry lineage binds feedback but cannot qualify generator transport', () => {
@@ -47,7 +47,8 @@ test('failed retry lineage binds feedback but cannot qualify generator transport
   assert.equal(result.declaredRetryReferenceToSelectedSampleCount, 0);
   assert.equal(result.rows[1].declaredPriorRequestCount, 2);
   assert.equal(result.historicalFeedbackPresent, true);
-  assert.equal(result.projectControlledCrossSampleFeedbackExcluded, true);
+  assert.equal(result.projectControlledCrossSampleFeedbackExcluded, false);
+  assert.equal(inspectRetryLineage(reader, rows.slice(0, 1), ['current-a']).projectControlledCrossSampleFeedbackExcluded, true);
   assert.equal(result.generatorTransportVerified, false);
   assert.equal(result.trainingAllowed, false);
   files['failed/review.json'].issues[0].code = 'other';
@@ -291,4 +292,24 @@ for (const [label, mutate, message] of [
 ]) test(label + ' fails closed', () => {
   const f = fixture(); mutate(f);
   assert.throws(() => inspectPairingRow(f.reader, f.row), new RegExp(message));
+});
+
+test('inherited data use follows bound identities across aliases and candidate roles', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const policy = JSON.parse(await readFile('data/ai-painter/system-governance/ai-painter-mvp-source-isolation-classification-contract-v1.json','utf8'));
+  const train = {sampleId:'train', image:{sha256:'a'.repeat(64)}, grouping:{worldId:'training-world:a'},
+    split:'train', updates:24, developmentEpochs:[]};
+  const dev = {...train, sampleId:'dev', image:{sha256:'b'.repeat(64)}, grouping:{worldId:'training-world:b'},
+    split:'validation', updates:0, developmentEpochs:[12,24]};
+  const unknown = {...dev, image:{sha256:'d'.repeat(64)}, grouping:{}};
+  const results = compareFormal229Uses(policy, [train,dev], [
+    {...train, sampleId:'renamed', split:'validation'}, {...dev, split:'challenge'}, dev, unknown,
+    {...unknown, grouping:train.grouping, split:'regression'}]);
+  assert.equal(results[0].matches[0].conflicts[0].kind, 'current_lineage_non_train_optimizer_use');
+  assert.equal(results[1].matches[0].conflicts[0].kind, 'current_lineage_challenge_training_selection_or_metric_use');
+  assert.deepEqual(results[2].matches[0].conflicts, []);
+  assert.deepEqual(results[3].matches, []);
+  assert.equal(results[3].qualification, false);
+  assert.deepEqual(results[4].matches[0].keys, ['worldId']);
+  assert.throws(() => compareFormal229Uses(policy, [train], [{...unknown,image:{}}]), /missing proposed RGB identity/);
 });

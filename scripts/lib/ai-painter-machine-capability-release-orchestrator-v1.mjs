@@ -10,14 +10,14 @@ import {
   RUNTIME_AUTONOMY_POLICY_PATH,
   TRUSTED_RELEASE_REGISTRY_PATH,
   FIRST_WEATHER_SCOPED_VERSION,
-  weatherReleaseProfile,
-  scopedWeatherRegistryBindingAtRelease,
-  recomputeScopedWeatherReleaseDomain,
-  verifyScopedWeatherReleaseLifecycle,
+  worldEvolutionProfile, weatherReleaseProfile,
+  scopedRegistryBindingAtRelease,
+  recomputeWorldEvolutionReleaseDomain,
+  verifyWorldEvolutionReleaseLifecycle,
   assertNoScopedWeatherBindings,
   assertUnreservedWeatherVersion,
   inspectCapabilityScopeAdmission,
-  verifyScopedWeatherReleaseForLifecycle,
+  verifyWorldEvolutionReleaseForLifecycle,
   assertSupportedCapabilityScope,
   loadAndValidateReleasedCapabilityBinding,
   sha256Of,
@@ -33,19 +33,23 @@ export function reconcilePublishedFirstWeatherLifecycle(root = process.cwd()) {
   return reconcilePublishedScopedWeatherLifecycle(root,FIRST_WEATHER_SCOPED_VERSION);
 }
 export function reconcilePublishedScopedWeatherLifecycle(root,version) {
-  const profile=weatherReleaseProfile(version);
+  assert(weatherReleaseProfile(version),"unknown scoped weather lifecycle");
+  return reconcilePublishedWorldEvolutionLifecycle(root,version);
+}
+export function reconcilePublishedWorldEvolutionLifecycle(root,version) {
+  const profile=worldEvolutionProfile(version);
   assert(profile,"unknown scoped weather lifecycle");
   const capabilityReleasePath=profile.releasePath;
   const trustedReleaseRegistryPath=TRUSTED_RELEASE_REGISTRY_PATH;
   const releaseBinding={capabilityReleasePath,trustedReleaseRegistryPath,requiredCapabilityScope:"world_evolution"};
-  verifyScopedWeatherReleaseForLifecycle(version,{projectRoot:root,...releaseBinding});
+  verifyWorldEvolutionReleaseForLifecycle(version,{projectRoot:root,...releaseBinding});
   const releaseBytes=fs.readFileSync(resolveExisting(root,capabilityReleasePath));
   const release=JSON.parse(releaseBytes);
   const state=advanceCapabilityLifecycle({root,capabilityVersion:version,targetState:"released",releaseBinding,
     recordedAtUtc:release.recordedAtUtc,evidence:{schemaVersion:"ai-painter-capability-stage-evidence-v1",
       capabilityVersion:version,targetState:"released",status:"passed",
       bindings:[{path:capabilityReleasePath,sha256:sha256Of(releaseBytes)},
-        scopedWeatherRegistryBindingAtRelease(root,version)]}});
+        scopedRegistryBindingAtRelease(root,version)]}});
   const verified=loadAndValidateReleasedCapabilityBinding({projectRoot:root,...releaseBinding});
   return {status:state.state,releasePath:capabilityReleasePath,releaseSha256:verified.capabilityReleaseSha256,registryWrites:0};
 }
@@ -64,18 +68,18 @@ export function publishMachineAdjudicatedCapability(draft, {
       && [undefined,"world_evolution"].includes(requiredCapabilityScope)) {
     requireWeatherProductionAdmission(root,weatherVersion);
   }
-  const scopedWeather = weatherReleaseProfile(draft.capabilityReleaseIdentity) ?? weatherReleaseProfile(draft.modelCapabilityVersion);
-  if (scopedWeather) {
+  const scopedProfile = worldEvolutionProfile(draft.capabilityReleaseIdentity) ?? worldEvolutionProfile(draft.modelCapabilityVersion);
+  if (scopedProfile) {
     assert(requiredCapabilityScope === "world_evolution", "scoped weather requires explicit world_evolution");
     assert(Reflect.ownKeys(draft).length === 1 && Object.hasOwn(draft,"capabilityReleaseIdentity")
-      && draft.capabilityReleaseIdentity === scopedWeather.version, "weather release accepts only its fixed identity; caller evidence rejected");
-    const domain = recomputeScopedWeatherReleaseDomain(root,scopedWeather.version);
-    verifyScopedWeatherReleaseLifecycle(root,scopedWeather.version,["machine_release_adjudicated"]);
+      && draft.capabilityReleaseIdentity === scopedProfile.version, "weather release accepts only its fixed identity; caller evidence rejected");
+    const domain = recomputeWorldEvolutionReleaseDomain(root,scopedProfile.version);
+    verifyWorldEvolutionReleaseLifecycle(root,scopedProfile.version,["machine_release_adjudicated"]);
     draft = {
       schemaVersion: "ai-painter-capability-release-draft-v1",
-      capabilityReleaseIdentity: scopedWeather.version, modelCapabilityVersion: scopedWeather.version,
+      capabilityReleaseIdentity: scopedProfile.version, modelCapabilityVersion: scopedProfile.version,
       bindings: domain.bindings, programLineage: domain.programLineage, releaseEvidence: domain.releaseEvidence,
-      lifecycleRoot: `.runtime/ai-painter/capability-lifecycle/${scopedWeather.version}`,
+      lifecycleRoot: `.runtime/ai-painter/capability-lifecycle/${scopedProfile.version}`,
       ownerAuthorizationRequired: false, ownerDecisionUsed: false, maxInfrastructureRecoveryAttempts: 0,
       outputRoot: null, ticketIssuer: null,
     };
@@ -87,16 +91,16 @@ export function publishMachineAdjudicatedCapability(draft, {
   for (const key of ["capabilityScope","requiredCapabilityScope"]) {
     if (Object.hasOwn(draft,key)) assertSupportedCapabilityScope(draft[key]);
   }
-  validateDraft(draft, root, scopedWeather);
+  validateDraft(draft, root, scopedProfile);
   const registryPath = resolveExisting(root, TRUSTED_RELEASE_REGISTRY_PATH);
-  if (scopedWeather) inspectCapabilityScopeAdmission({projectRoot:root, requiredCapabilityScope:"world_evolution"});
+  if (scopedProfile) inspectCapabilityScopeAdmission({projectRoot:root, requiredCapabilityScope:"world_evolution"});
   const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
   assert(registry.schemaVersion === "ai-painter-capability-release-registry-v2", "release registry schema mismatch");
   assert(registry.uniqueWriter?.identity === RELEASE_ORCHESTRATOR_IDENTITY, "release registry writer mismatch");
   assert(registry.uniqueWriter?.compareAndSwapRevisionRequired === true && registry.uniqueWriter?.sqliteTransactionRequired === true, "release registry transaction contract mismatch");
   assert(registry.trustBoundary?.ownerDecisionAcceptedAsReleaseAuthority === false, "Owner decision cannot be release authority");
   assert(registry.registryRevision === expectedRegistryRevision, "release registry revision conflict");
-  if (scopedWeather) assert(`${registry.releaseRoot}/${draft.capabilityReleaseIdentity}/release.json` === scopedWeather.releasePath,
+  if (scopedProfile) assert(`${registry.releaseRoot}/${draft.capabilityReleaseIdentity}/release.json` === scopedProfile.releasePath,
     "weather registry release root differs");
   assert(!registry.releaseRecords.some((record) => record.capabilityReleaseIdentity === draft.capabilityReleaseIdentity), "capability release identity already exists");
 
@@ -130,7 +134,7 @@ export function publishMachineAdjudicatedCapability(draft, {
   const releaseRelativePath = `${releaseRelativeRoot}/release.json`;
   const adjudication = {
     schemaVersion: MACHINE_RELEASE_ADJUDICATION_SCHEMA,
-    ...(scopedWeather && {capabilityScope:"world_evolution",
+    ...(scopedProfile && {capabilityScope:"world_evolution",
       adjudicatedStage:{path:`${draft.lifecycleRoot}/${lifecycleState.latestEvidence.path}`, sha256:lifecycleState.latestEvidence.sha256}}),
     adjudicationId: `machine-adjudication-${draft.capabilityReleaseIdentity}`,
     status: "released", writerIdentity: RELEASE_ORCHESTRATOR_IDENTITY,
@@ -145,19 +149,19 @@ export function publishMachineAdjudicatedCapability(draft, {
   fs.writeFileSync(path.join(staging, "machine-release-adjudication.json"), adjudicationBytes, { flag: "wx" });
   const release = {
     schemaVersion: CAPABILITY_RELEASE_SCHEMA,
-    ...(scopedWeather && {capabilityScope:"world_evolution"}),
+    ...(scopedProfile && {capabilityScope:"world_evolution"}),
     capabilityReleaseIdentity: draft.capabilityReleaseIdentity,
     status: "released", modelCapabilityVersion: draft.modelCapabilityVersion,
     runtimeAutonomyPolicy: {
       contractId: RUNTIME_AUTONOMY_CONTRACT_ID, path: RUNTIME_AUTONOMY_POLICY_PATH,
-      sha256: policySha256, allowedInternalActions: scopedWeather ? [] : policy.releasedCapabilityInternalActions,
+      sha256: policySha256, allowedInternalActions: scopedProfile ? [] : policy.releasedCapabilityInternalActions,
       maxInfrastructureRecoveryAttempts: draft.maxInfrastructureRecoveryAttempts,
     },
     bindings: verifiedBindings,
     machineReleaseAdjudication: { path: adjudicationRelativePath, sha256: adjudicationSha256 },
-    ticketIssuer: scopedWeather ? null : { ...draft.ticketIssuer, publicKeyPath: normalize(draft.ticketIssuer.publicKeyPath) },
+    ticketIssuer: scopedProfile ? null : { ...draft.ticketIssuer, publicKeyPath: normalize(draft.ticketIssuer.publicKeyPath) },
     programLineage: draft.programLineage,
-    outputRoot: scopedWeather ? null : normalize(draft.outputRoot),
+    outputRoot: scopedProfile ? null : normalize(draft.outputRoot),
     createdBy: RELEASE_ORCHESTRATOR_IDENTITY, ownerDecisionUsed: false, recordedAtUtc,
   };
   const releaseBytes = bytesOf(release);
@@ -166,7 +170,7 @@ export function publishMachineAdjudicatedCapability(draft, {
 
   const nextRevision = expectedRegistryRevision + 1;
   const record = {
-    ...(scopedWeather && {capabilityScope:"world_evolution"}),
+    ...(scopedProfile && {capabilityScope:"world_evolution"}),
     capabilityReleaseIdentity: draft.capabilityReleaseIdentity,
     status: "released_trusted", registryRevision: nextRevision,
     releasePath: releaseRelativePath, releaseSha256, policyContractSha256: policySha256,
@@ -227,8 +231,8 @@ export function publishMachineAdjudicatedCapability(draft, {
   } finally { closeReleaseDatabase(db, failures); }
 
   const releaseBinding = { capabilityReleasePath: releaseRelativePath, trustedReleaseRegistryPath: TRUSTED_RELEASE_REGISTRY_PATH,
-    ...(scopedWeather && {requiredCapabilityScope:"world_evolution"}) };
-  let verified = scopedWeather ? null : loadAndValidateReleasedCapabilityBinding({projectRoot:root,...releaseBinding});
+    ...(scopedProfile && {requiredCapabilityScope:"world_evolution"}) };
+  let verified = scopedProfile ? null : loadAndValidateReleasedCapabilityBinding({projectRoot:root,...releaseBinding});
   const releasedState = advanceCapabilityLifecycle({
     root, capabilityVersion: draft.modelCapabilityVersion, targetState: "released",
     evidence: {
@@ -239,11 +243,11 @@ export function publishMachineAdjudicatedCapability(draft, {
     releaseBinding,
     recordedAtUtc,
   });
-  if (scopedWeather) verified = loadAndValidateReleasedCapabilityBinding({projectRoot:root,...releaseBinding});
+  if (scopedProfile) verified = loadAndValidateReleasedCapabilityBinding({projectRoot:root,...releaseBinding});
   return { status: "released", capabilityReleaseIdentity: draft.capabilityReleaseIdentity, releasePath: releaseRelativePath, releaseSha256, registryRevision: nextRevision, registrySha256: sha256File(registryPath), lifecycleState: releasedState.state, verificationStatus: verified.verificationStatus, ownerAuthorizationRequired: false };
 }
 
-function validateDraft(draft, root, scopedWeather) {
+function validateDraft(draft, root, scopedProfile) {
   assert(draft?.schemaVersion === "ai-painter-capability-release-draft-v1", "release draft schema mismatch");
   assert(/^[a-z0-9][a-z0-9-]{7,127}$/.test(draft.capabilityReleaseIdentity ?? ""), "release identity is invalid");
   assert(/^[a-z0-9][a-z0-9-]{7,127}$/.test(draft.modelCapabilityVersion ?? ""), "model capability version is invalid");
@@ -255,7 +259,7 @@ function validateDraft(draft, root, scopedWeather) {
   for (const digest of Object.values(draft.programLineage)) assert(/^[a-f0-9]{64}$/.test(digest), "program lineage SHA-256 is invalid");
   assert(Number.isInteger(draft.maxInfrastructureRecoveryAttempts) && draft.maxInfrastructureRecoveryAttempts >= 0 && draft.maxInfrastructureRecoveryAttempts <= 3, "release recovery limit is invalid");
   assert(typeof draft.lifecycleRoot === "string" && draft.lifecycleRoot.startsWith(".runtime/ai-painter/capability-lifecycle/"), "release lifecycle root is invalid");
-  if (scopedWeather) {
+  if (scopedProfile) {
     assert(draft.outputRoot === null && draft.ticketIssuer === null && draft.maxInfrastructureRecoveryAttempts === 0,
       "weather domain cannot receive generic runtime authority");
     return;

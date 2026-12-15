@@ -682,7 +682,9 @@ check(
 check(
   "P7-9 /world displays composite output instead of single visual image",
   worldPage.includes("runtimeFrame.composition.compositeOutput") &&
-    worldPage.includes("compositeOutput?.imageUrl") &&
+    worldPage.includes("sha: compositeOutput.imageSha256") &&
+    worldPage.includes("/api/world/game-map-runtime-frame/image?") &&
+    worldImageRoute.includes("resolve(compositeOutput.imageUrl)") &&
     !worldPage.includes("src={runtimeFrame.visual.imageUrl")
 )
 check("P5-6 RuntimeFrame store exists", runtimeFrameStore.includes("readLatestGameMapRuntimeFrameRecord"))
@@ -916,7 +918,8 @@ check(
 )
 check(
   "World image route enforces physical runtime path",
-  worldImageRoute.includes("assertRuntimePath") &&
+  worldImageRoute.includes("assertRuntimeCompositeImagePath") &&
+    read("src/world/runtime/runtime-path-security.ts").includes("assertRuntimePath(physicalImage, physicalRuntimeRoot)") &&
     worldImageRoute.includes("blocked_world_runtime_image_outside_workspace")
 )
 check(

@@ -6,6 +6,9 @@ import { readCurrentExecutionRegistry, CURRENT_EXECUTION_REGISTRY_ROOT as REG } 
 import { adaptLegacyTrainingDetail, legacyRunKind, DRY_RECOVERY_CANDIDATE_SCHEMA, readDryRecoveryCandidate, readCompletionTrainingObservation } from './training-history-detail-adapters.mjs'
 import { isReadonlyPostReviewTerminal, readReadonlyPostReviewEnvelope, publicReadonlyReviewArtifact } from './readonly-post-review-history.mjs'
 import { readBoundLargeExperimentProjection } from './training-history-large-result-projection.mjs'
+import { nativeHistoryRunId, nativeHistoryRunIds, readNativeHistoryRecord, readHistoryEvidenceIndex, HISTORY_INDEX_PATH } from './training-history-evidence-index.mjs'
+import { nativeHistoryRoot, nativeReviewRuns, verifyNativeQueryTimeout } from '../local-backup/native-stage0-history.mjs'
+import { isDeepStrictEqual } from 'node:util'
 import { HistoryError, requireFact, safePath, bytes } from './training-history-safe-bytes.mjs'
 import { OBSERVATION_CONTRACT, publicObservationTiming, publicControllerTiming, sameBinding } from './training-observation-contract.mjs'
 import { readObservationRecord, readInterruptedObservation, legacySingleMapElapsed } from './training-observation-history.mjs'
@@ -79,6 +82,44 @@ async function traverse(root, current) {
   const database = new DatabaseSync(await safePath(root, `${REG}/registry.sqlite`), { readOnly: true })
   const records = new Map()
   const runEvents = new Map(), runCapsules = new Map(), runKinds = new Map(), runTaskTerminals = new Map(), eventArtifacts = new Map()
+  // One lookup per event, retaining duplicate detection. A short window of
+  // committed files avoids thousands of sequential filesystem round trips.
+  // Prefetch is not verification: consume only in supersedes order, with the
+  // exact expected identity. Do not admit any row beyond a gap.
+  const byTransaction = new Map()
+  for (const event of events) {
+    const id = event.transactionId
+    if (!byTransaction.has(id)) byTransaction.set(id,[])
+    byTransaction.get(id).push(event)
+  }
+  const pending = new Map()
+  const preload = revision => {
+    const rows = database.prepare(`SELECT r.transaction_id AS id,r.current_sha256 AS sha
+      FROM registry_revisions r JOIN registry_transactions t ON r.transaction_id=t.transaction_id
+      WHERE r.registry_revision<=? AND r.registry_revision>? AND t.status='committed'
+      AND r.current_sha256=t.current_sha256 ORDER BY r.registry_revision DESC LIMIT 6`).all(revision,revision-6)
+    for (const {id,sha} of rows) {
+      if (!ID.test(id) || !SHA.test(sha) || byTransaction.get(id)?.length!==1) continue
+      const dir = REG+'/transactions/'+id
+      for (const [file,expected] of [['transaction.json',undefined],['current.staged.json',sha]]) {
+        if (expected && revision===current.registry.registryRevision && id===current.registry.transactionId) continue
+        const path=dir+'/'+file
+        pending.set(path,{expected,result:json(root,{path,sha256:expected},{maximumBytes:65536})
+          .then(data=>({data}),error=>({error}))})
+      }
+    }
+  }
+  const readIndexed = async (path,sha256,revision) => {
+    if (!pending.has(path) && pending.size===0) preload(revision)
+    const item=pending.get(path)
+    pending.delete(path)
+    if (item && item.expected===sha256) {
+      const {data,error}=await item.result
+      if (data) return data
+      if (error.message!=='history_byte_limit') throw error
+    }
+    return json(root,{path,sha256})
+  }
   let snapshot = current.registry, digest = current.registrySha256, visited = 0, coverageGap = null
   try {
     database.prepare('BEGIN').run()
@@ -86,7 +127,7 @@ async function traverse(root, current) {
       requireFact(++visited <= 2048, 'history_revision_coverage_limit')
       requireFact(ID.test(snapshot.transactionId), 'history_transaction_identity_invalid')
       const txRoot = `${REG}/transactions/${snapshot.transactionId}`
-      const txRead = await json(root, { path: `${txRoot}/transaction.json` })
+      const txRead = await readIndexed(`${txRoot}/transaction.json`, undefined, snapshot.registryRevision)
       const tx = txRead.value
       const revision = database.prepare('SELECT * FROM registry_revisions WHERE registry_revision = ?').get(snapshot.registryRevision)
       const row = database.prepare('SELECT * FROM registry_transactions WHERE transaction_id = ?').get(snapshot.transactionId)
@@ -94,7 +135,7 @@ async function traverse(root, current) {
       requireFact(tx.transactionId === snapshot.transactionId && tx.registryRevision === snapshot.registryRevision && tx.eventSequence === snapshot.eventSequence && tx.currentSha256 === digest, 'history_transaction_conflict')
       requireFact(revision?.transaction_id === snapshot.transactionId && revision?.event_sequence === snapshot.eventSequence && revision?.current_sha256 === digest && row?.current_sha256 === digest, 'history_sqlite_conflict')
       requireFact(revision.task_id === snapshot.taskId && revision.run_id === snapshot.runId, 'history_sqlite_run_conflict')
-      const matches = events.filter(event => event.transactionId === snapshot.transactionId)
+      const matches = byTransaction.get(snapshot.transactionId) ?? []
       requireFact(matches.length === 1 && matches[0].registryRevision === snapshot.registryRevision && matches[0].eventSequence === snapshot.eventSequence && matches[0].currentSha256 === digest, 'history_event_conflict')
       requireFact(matches[0].taskId === snapshot.taskId && matches[0].runId === snapshot.runId, 'history_event_run_conflict')
       requireFact((tx.previousCurrentSha256 ?? null) === (snapshot.supersedes?.currentSha256 ?? null) && (matches[0].previousCurrentSha256 ?? null) === (snapshot.supersedes?.currentSha256 ?? null), 'history_previous_sha_conflict')
@@ -185,7 +226,7 @@ async function traverse(root, current) {
       if (!previous) { requireFact(snapshot.registryRevision === 1, 'history_chain_truncated'); break }
       requireFact(previous.registryRevision === snapshot.registryRevision - 1 && previous.eventSequence === snapshot.eventSequence - 1 && ID.test(previous.transactionId) && SHA.test(previous.currentSha256), 'history_supersedes_conflict')
       let old
-      try { old = await json(root, { path: `${REG}/transactions/${previous.transactionId}/current.staged.json`, sha256: previous.currentSha256 }) }
+      try { old = await readIndexed(`${REG}/transactions/${previous.transactionId}/current.staged.json`, previous.currentSha256, previous.registryRevision) }
       catch (error) {
         coverageGap = { fromRevision: previous.registryRevision, reasonCode: error.code === 'ENOENT' ? 'history_snapshot_missing' : error.message }
         break // Preserve only the verified prefix; never skip to an older success.
@@ -209,13 +250,54 @@ function envelope(history) {
 /** @param {{root?: string, cursor?: string|null, limit?: number}} options */
 export async function listTrainingHistory({ root = historyRoot(), cursor = null, limit = 20 } = {}) {
   requireFact(Number.isInteger(limit) && limit >= 1 && limit <= 50, 'history_limit_invalid', 400)
-  const history = await verifiedHistory(root)
-  const { readHistoryEvidenceIndex } = await import('./training-history-evidence-index.mjs')
+  return readHistoryPage(root, await verifiedHistory(root), cursor, limit, true)
+}
+// Independent evidence cannot confer current registry identity. A terminal, even
+// one whose verification fails, supersedes the earlier progress-only anchor.
+async function nativeHistoryEntry(root, index, registered, runId) {
+  const entries=index.sources.filter(s=>s.runId===runId)
+  const terminal=entries.filter(s=>s.kind==='native_stage0_terminal')
+  const native=terminal.length ? terminal : entries.filter(s=>s.kind==='native_stage0_progress')
+  const others=entries.filter(s=>s.kind==='materialization'&&s.status==='verified')
+  if(!native.length&&!others.length)return {}
+  if(native.length!==1||native[0].status!=='verified'||(terminal.length&&!native[0].terminalBinding))
+    return {reason:native[0]?.reasonCode??'history_independent_run_conflict'}
+  try {
+    const record = await readNativeHistoryRecord(root,native[0])
+    const binding=record.terminalBinding
+    if([...others, ...(registered?[registered]:[])].some(s=>!binding || s.terminalBinding?.path!==binding.path||s.terminalBinding?.sha256!==binding.sha256))
+      return {reason:'history_independent_run_conflict'}
+    if (registered) {
+      if (registered.terminalStatus !== record.terminalStatus) return {reason:'history_independent_run_conflict'}
+      for (const key of ['identityStatus','taskId','sourceRevision','registeredAtUtc']) record[key]=registered[key]
+      record.unavailableFields=record.unavailableFields.filter(key=>key!=='registryEvents')
+    }
+    return {record}
+  } catch { return {reason:'history_native_source_conflict'} }
+}
+
+async function readHistoryPage(root, history, cursor, limit, includeRunSummaries) {
   const index = readHistoryEvidenceIndex(root)
+  const nativeIds = new Set(nativeHistoryRunIds)
+  const nativeSources = []
+  const nativeRecords = new Map()
+  const runtimeCoverage = []
   const registeredIds = new Set(history.records.map(record => record.runId))
   const independentByRun = new Map()
   const independentConflicts = new Set()
+  for (const runId of nativeIds) {
+    const subset = index.reasonCode==='history_index_list_limit' ? readHistoryEvidenceIndex(root,runId) : index
+    requireFact(subset.indexRevision===index.indexRevision,'history_index_revision_conflict')
+    nativeSources.push(...subset.sources.filter(source=>source.runId===runId))
+    const registration = history.records.find(r=>r.runId===runId)
+    const {record,reason} = await nativeHistoryEntry(root,subset,registration,runId)
+    if (reason) independentConflicts.add(runId)
+    if (record) nativeRecords.set(runId,record)
+    if (record || reason) runtimeCoverage.push({runId,verified:!!record,reasonCode:reason??null,
+      scope:record?.progressBinding?'native_stage0_progress':'native_stage0_terminal'})
+  }
   for (const source of index.sources) {
+    if(nativeIds.has(source.runId))continue
     if (source.kind !== 'materialization' || source.status !== 'verified' || !source.terminalBinding || registeredIds.has(source.runId)) continue
     const previous = independentByRun.get(source.runId)
     if (previous && (previous.logicalPath !== source.logicalPath || previous.sha256 !== source.sha256
@@ -230,35 +312,72 @@ export async function listTrainingHistory({ root = historyRoot(), cursor = null,
     startedAtUtc: null, finishedAtUtc: null, recordedAtUtc: null, registeredAtUtc: null,
     terminalBinding: { ...source.terminalBinding, runId: source.runId }, evidenceReferences: [source.logicalPath],
     unavailableFields: ['registryEvents', 'trainingPlanId', 'startedAtUtc', 'finishedAtUtc'] }))
-  const combined = [...independentRecords, ...history.records]
-  const cursorIdentity = hash(JSON.stringify([history.sourceSha256, index.indexRevision]))
+  const orderedNative = [...nativeRecords.values()].sort((a,b)=>
+    Date.parse(b.recordedAtUtc)-Date.parse(a.recordedAtUtc) || a.runId.localeCompare(b.runId))
+  independentRecords.unshift(...orderedNative.filter(r=>!registeredIds.has(r.runId)))
+  const registryRows = history.records.filter(r=>!independentConflicts.has(r.runId))
+    .map(r=>nativeRecords.get(r.runId)??r)
+  const combined = [...independentRecords, ...registryRows]
+  const cursorParts=[history.sourceSha256,index.indexRevision,runtimeCoverage,
+    orderedNative.map(r=>[r.runId,r.terminalBinding?.sha256??r.progressBinding.sha256])]
+  const cursorIdentity = hash(JSON.stringify(cursorParts))
   const indexIncomplete = index.indexRevision !== null && (!index.coverage.complete || independentConflicts.size > 0 || independentRecords.length > 0)
   let offset = 0
   if (cursor !== null) {
     let decoded
     try { requireFact(typeof cursor === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(cursor), 'history_cursor_invalid', 400); decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) } catch { throw new HistoryError('history_cursor_invalid', 400) }
-    requireFact(Number.isInteger(decoded.offset) && decoded.offset >= 0 && decoded.offset <= combined.length && SHA.test(decoded.sha256), 'history_cursor_invalid', 400)
+    requireFact(Number.isInteger(decoded.offset) && decoded.offset >= 0 && SHA.test(decoded.sha256), 'history_cursor_invalid', 400)
     requireFact(decoded.sha256 === cursorIdentity, 'history_cursor_revision_conflict')
+    requireFact(decoded.offset <= combined.length, 'history_cursor_invalid', 400)
     offset = decoded.offset
   }
   const next = offset + limit
-  const page = await Promise.all(combined.slice(offset, next).map(async record => ({ ...record,
+  const pageRecords = combined.slice(offset, next)
+  const page = includeRunSummaries ? await Promise.all(pageRecords.map(async record => nativeRecords.has(record.runId)?record:({ ...record,
     ...(await verifiedListReviewSummary(root, record, index.sources)),
-    ...(await verifiedListWorkerTiming(root, record, history.runCapsules.get(record.runId))) })))
+    ...(await verifiedListWorkerTiming(root, record, history.runCapsules.get(record.runId))) }))) : pageRecords
   return { ...envelope(history), dataStatus: history.coverageGap || indexIncomplete ? 'partial' : 'connected', reasonCode: history.coverageGap?.reasonCode ?? index.reasonCode ?? (independentConflicts.size ? 'history_independent_run_conflict' : independentRecords.length ? 'history_independent_only_records' : indexIncomplete ? 'history_index_coverage_incomplete' : null), schemaVersion: 'ai_console_training_history_v1', records: page, total: history.coverageGap || indexIncomplete ? null : combined.length, nextCursor: next < combined.length ? Buffer.from(JSON.stringify({ sha256: cursorIdentity, offset: next })).toString('base64url') : null, refreshIntervalMs: 2000,
     indexRevision: index.indexRevision,
     coverage: { scope: 'registered_training_terminals_and_dispatches', revisionsVerified: history.revisionsVerified, verifiedRecordCount: history.records.length,
       gap: history.coverageGap, independentRecordCount: independentRecords.length,
       independentConflicts: [...independentConflicts],
-      conflictingSources: index.sources.filter(source => independentConflicts.has(source.runId)).map(source => ({
+      conflictingSources: [...index.sources.filter(s=>!nativeIds.has(s.runId)), ...nativeSources].filter(source => independentConflicts.has(source.runId)).map(source => ({
         runId: source.runId, logicalPath: source.logicalPath, sha256: source.sha256, status: source.status })),
       directoryDiscovery: index.indexRevision !== null ? 'bounded_background_index' : 'not_connected',
       sources: { registry: { complete: history.coverageGap === null, gap: history.coverageGap },
+        ...(runtimeCoverage.length?{runtime_manifest:runtimeCoverage.length===1 ? runtimeCoverage[0] : {
+          scope:'native_stage0_formal_training',verified:runtimeCoverage.every(r=>r.verified),records:runtimeCoverage}}:{}),
         generated_result: { complete: index.coverage.complete, scannedAtUtc: index.coverage.scannedAtUtc,
           partialSourceCount: index.coverage.partialSourceCount ?? 0, reasonCode: index.reasonCode,
           sourceGaps: index.sources.filter(source => source.status !== 'verified').slice(0, 20).map(source => ({
             logicalPath: source.logicalPath, reasonCode: source.reasonCode })) } },
       detailSupport: 'registry_and_explicit_parent_bound_independent_evidence; overall_index_coverage_may_be_incomplete' } }
+}
+export async function listTrainingCheckpoints({ root = historyRoot() } = {}) {
+  const history = await verifiedHistory(root)
+  const page = await readHistoryPage(root, history, null, 20, false)
+  const records = []
+  const unavailableFields = ['sourceStage', 'parentCheckpointIdentity', 'qualificationStatus', 'reusePolicy']
+  for (const run of page.records) {
+    const detail = await readRunFromHistory(root, history, run.runId, null)
+    if (detail.dataStatus === 'partial') unavailableFields.push(`${run.runId}:${detail.reasonCode}`)
+    for (const cp of detail.record.checkpoints) {
+      records.push({
+        checkpointIdentity: cp.sha256, sourceRunId: run.runId, artifactId: cp.artifactId,
+        logicalPath: cp.logicalPath, byteLength: cp.byteLength, verificationStatus: cp.verificationStatus,
+        sourceStage: null, parentCheckpointIdentity: null, qualificationStatus: null, reusePolicy: null,
+      })
+    }
+  }
+  // Detail adapters may read the independent index. Reject a page assembled across revisions.
+  const { readHistoryEvidenceIndex } = await import('./training-history-evidence-index.mjs')
+  requireFact(readHistoryEvidenceIndex(root).indexRevision === page.indexRevision, 'history_index_revision_conflict')
+  await safePath(root, `${REG}/current.json`)
+  const current = await readCurrentExecutionRegistry(root)
+  requireFact(current.ok, current.errorCode || 'history_current_unreadable', 503)
+  requireFact(current.registrySha256 === history.sourceSha256, 'history_checkpoint_revision_conflict')
+  return { ...page, records, total: null, dataStatus: 'partial', unavailableFields,
+    reasonCode: page.reasonCode ?? 'checkpoint_metadata_coverage_partial' }
 }
 async function verifiedListWorkerTiming(root, record, capsuleBinding = null) {
   if (!record.terminalBinding) return null
@@ -358,7 +477,9 @@ async function verifiedListReviewSummary(root, record, sources) {
 }
 function artifact(runId, role, binding, metadata = {}) {
   requireFact(binding && typeof binding.path === 'string' && SHA.test(binding.sha256), 'history_artifact_binding_invalid')
-  const artifactId = hash(JSON.stringify([runId, role, binding.path, binding.sha256]))
+  const identity = [runId, role, binding.path, binding.sha256]
+  if (metadata.observationToken && metadata.batch !== 'v9') identity.push(metadata.epoch,metadata.observationToken)
+  const artifactId = hash(JSON.stringify(identity))
   return { artifactId, role, logicalPath: binding.path, sha256: binding.sha256, verificationStatus: 'binding_verified_bytes_not_read', ...metadata, url: `/api/ai-console/training/history/${encodeURIComponent(runId)}/artifacts/${artifactId}` }
 }
 async function augmentIndexedEvidence(root, runId, registration, terminal, detail) {
@@ -545,12 +666,155 @@ async function augmentDryRecoveryEvidence(root, runId, registration, terminal, d
   return detail
 }
 
-export async function readTrainingRun(runId, { root = historyRoot(), previewArtifactId = null } = {}) {
+// Only the history detail needs the terminal's optional diagnosis. Sections, image
+// requests and listings keep their existing read sets.
+async function readHistoryDetail(runId, { root = historyRoot(), previewArtifactId = null } = {}) {
   requireFact(typeof runId === 'string' && ID.test(runId), 'history_run_id_invalid', 400)
-  const history = await verifiedHistory(root)
+  return readRunFromHistory(root, await verifiedHistory(root), runId, previewArtifactId)
+}
+export async function readTrainingRun(runId, {root=historyRoot(),previewArtifactId=null}={}) {
+  const detail=await readHistoryDetail(runId,{root,previewArtifactId})
+  const record=detail.record
+  if(runId!==nativeHistoryRunId || record.runKind!=='native_stage0_formal_training' ||
+      record.terminalStatus!=='failed_closed' || !record.startedAtUtc)return detail
+  const diagnosis=await readNativeFailureDiagnosis(root,record)
+  if(diagnosis)record.failureSummary={...record.failureSummary,diagnosis}
+  return detail
+}
+
+async function readNativeFailureDiagnosis(root,record) {
+  const segment=record.unconfirmedSegment
+  if(!Number.isInteger(segment)||segment<1||segment>48||segment!==record.sealedSegments+1)return null
+  const run=nativeHistoryRoot(nativeHistoryRunId)
+  const number=String(segment).padStart(2,'0'),dir=run+'/segments/'+number
+  const read=async(path,limit=8192)=>JSON.parse((await bytes(root,path,limit)).value)
+  const bound=async(ref,path,limit=16384)=>{
+    requireFact(ref.path===path && SHA.test(ref.sha256),'history_native_failure_binding_conflict')
+    const data=await bytes(root,path,limit,ref.sha256)
+    requireFact(ref.bytes===undefined || ref.bytes===data.value.length,'history_native_failure_size_conflict')
+    return JSON.parse(data.value)
+  }
+  try{
+    const terminal=await bound(record.terminalBinding,run+'/terminal.json')
+    const pinned=nativeReviewRuns.v9.stopReadback
+    const snapshot=await bound(pinned,pinned.path,64*1024), status=snapshot.source
+    if(snapshot.terminal?.path!==record.terminalBinding.path || snapshot.terminal.sha256!==record.terminalBinding.sha256 ||
+      status?.runId!==record.runId || status.sourceRunRoot!==run || status.source!=='local_native_stage0_service' ||
+      !isDeepStrictEqual(status.terminal,terminal) || status.startedAtUtc!==record.startedAtUtc)return null
+    const stopRef=name=>{
+      const path=dir+'/'+name+'.json',refs=snapshot.stopEvidence.filter(ref=>ref.path===path)
+      requireFact(refs.length===1,'history_native_failure_binding_conflict')
+      return refs[0]
+    }
+    const stopped=(name,limit)=>bound(stopRef(name),dir+'/'+name+'.json',limit)
+    const start=await read(run+'/events/start-'+number+'.json')
+    if(start.runId!==record.runId||start.phase!=='train'||start.eventId!=='start-'+number||
+      start.segment!==segment||start.startPair!==record.sealedPairs)return null
+    const ticket=await bound(start.ticket,dir+'/ticket.json')
+    if(!isDeepStrictEqual(ticket.previous?.receipt,terminal.lastSealed)||
+      !isDeepStrictEqual(ticket.previous?.checkpoint,terminal.mostRecentSealedCheckpoint))return null
+    if(!isDeepStrictEqual(start.ticket,stopRef('ticket')) ||
+      !isDeepStrictEqual(ticket,status.lastSegmentTicket) || !isDeepStrictEqual(status.firstFailure,stopRef('worker-failure')))return null
+    const [heartbeat,worker,pair,owner,active]=await Promise.all([
+      stopped('heartbeat',8192),stopped('worker-failure',4096),stopped('pair-failure',8192),
+      stopped('ownership',64*1024),stopped('active-pair',8192)])
+    if(!pair.position || !isDeepStrictEqual(pair.position,active.position) ||
+      pair.phase?.phase!=='before_pair' || pair.phase.utc!==active.atUtc ||
+      !isDeepStrictEqual(pair.phase.completedInMemory,pair.completedInMemory) ||
+      active.startCounts?.generator!==pair.completedInMemory.G ||
+      active.startCounts.discriminator!==pair.completedInMemory.D ||
+      !(Date.parse(ticket.issuedAtUtc)<=Date.parse(start.atUtc) &&
+        Date.parse(start.atUtc)<=Date.parse(owner.receipt?.proof?.rootCreationDateUtc) &&
+        Date.parse(heartbeat.utc)<=Date.parse(active.atUtc) && Date.parse(active.atUtc)<=Date.parse(pair.atUtc)) ||
+      !isDeepStrictEqual(heartbeat,status.worker.heartbeat))return null
+    return verifyNativeQueryTimeout({terminal,ticket,heartbeat,worker,pair,owner},
+      {segment,committed:record.sealedPairs,hostPid:status.host.pid,
+        startedAt:record.startedAtUtc,endedAt:record.finishedAtUtc,observedAt:record.recordedAtUtc})
+  }catch{return null}
+}
+
+// Original receipt of the eight-image development observation for the sealed V9 run.
+const nativeObservation = Object.freeze({epoch:12,batch:'v9',token:'f183e9a55f885e86064a64f02af738c6b227863eb3ca90bcf072310fadc5f692'})
+
+async function nativeObservationQuery(root,record,epoch) {
+  if (record.runId===nativeHistoryRunId) return nativeObservation
+  const base=nativeHistoryRoot(record.runId)
+  const event=JSON.parse((await bytes(root,base+'/events/review-'+epoch+'.json',16384)).value)
+  const receipt=await bytes(root,base+'/review/receipt-'+epoch+'.json',16384)
+  const {report}=JSON.parse(receipt.value)
+  requireFact(event.runId===record.runId && event.phase==='train' && event.eventId==='review-'+epoch
+    && report.path===base+'/review/epoch-'+epoch+'.json' && isDeepStrictEqual(event.review,report)
+    && (epoch!==24 || !record.reviewBinding || isDeepStrictEqual(report,record.reviewBinding)),
+    'history_native_observation_conflict')
+  return {batch:record.batch,epoch,token:receipt.sha256}
+}
+
+async function addNativeDevelopmentObservation(root, detail) {
+  const record = detail.record
+  const observations=[]
+  const {readDevelopmentReview} = await import('../local-backup/native-stage0-development-review.mjs')
+  // Fixed validation checkpoints only. Keep either verified set if the other is missing.
+  for (const epoch of [24,12]) {
+    if (record.sealedPairs < epoch*48) continue
+    try {
+      const query=await nativeObservationQuery(root,record,epoch)
+      const review=readDevelopmentReview(query,{root,includeImageBindings:true})
+      requireFact(review.runId===record.runId && review.epoch===epoch && review.rows.length===8 &&
+        (epoch===12 ? review.status==='observation_only' :
+          ['stage0_quality_passed','stage0_quality_rejected'].includes(review.status) &&
+          (!record.reviewBinding || (review.status==='stage0_quality_passed')===(record.terminalStatus==='training_completed_fixed_review_passed'))),
+        'history_native_observation_conflict')
+      const samples=[], metrics=[], artifacts=[]
+      for (const [index,row] of review.rows.entries()) {
+        const identity={sampleId:row.sample,split:'validation',epoch}
+        const metadata={...identity,evidenceKind:'native_stage0_fixed_observation',observationIndex:index,
+          batch:query.batch,observationToken:review.token}
+        const original=artifact(record.runId,'original',row.sourceImage,{...metadata,resolution:[1024,768]})
+        const output=artifact(record.runId,'output',row.prediction,{...metadata,resolution:[256,192]})
+        artifacts.push(original,output)
+        samples.push({...identity,original,output})
+        metrics.push({...identity,rgbMae:row.rgbMae,baselineRgbMae:row.baselineRgbMae,objectCorrelations:row.objects})
+      }
+      record.samples.push(...samples)
+      record.metrics.push(...metrics)
+      record.artifacts.push(...artifacts)
+      observations.push({epoch,status:review.status,sampleCount:samples.length,
+        ...(epoch===12?{checkpointEligibleForSelection:false}:{})})
+    } catch (error) {
+      observations.push({epoch,status:'unavailable',
+        reasonCode:error?.status===409?'history_native_observation_identity_changed':'history_native_observation_unavailable'})
+    }
+  }
+  if (record.metrics.length) {
+    record.unavailableFields=detail.unavailableFields=detail.unavailableFields.filter(key=>key!=='metrics'&&key!=='samples')
+  }
+  record.detailCoverage.fixedObservations=observations
+  record.detailCoverage.fixedObservation=observations[0]??{status:'not_reached',epoch:12}
+  return detail
+}
+
+async function readRunFromHistory(root, history, runId, previewArtifactId) {
   const registration = history.records.find(record => record.runId === runId)
+  if(nativeHistoryRunIds.includes(runId)){
+    const index=readHistoryEvidenceIndex(root,runId)
+    const native=await nativeHistoryEntry(root,index,registration,runId)
+    requireFact(!native.reason,native.reason??'history_native_source_conflict')
+    if(native.record){
+      const base=envelope(history),r=native.record
+      const sourceIdentity=registration?base.sourceIdentity:'ai-painter-independent-training-history'
+      const gap=history.coverageGap??(registration?null:{reasonCode:'history_run_not_in_verified_registry_prefix'})
+      return addNativeDevelopmentObservation(root,{...base,schemaVersion:'ai_console_training_run_detail_v1',sourceIdentity,
+        sourceRevision:r.sourceRevision,dataStatus:'partial',reasonCode:registration?'history_native_metadata_only':'history_independent_not_in_verified_registry_prefix',
+        unavailableFields:r.unavailableFields,provenance:{...base.provenance,sourceIdentity,
+          sourceRevision:r.sourceRevision,writerIdentity:'ai_console_training_history_independent_reader_v1',trustStatus:'verified_independent_parent_binding',
+          evidenceReferences:[HISTORY_INDEX_PATH,...r.evidenceReferences]},record:{...r,artifacts:[],samples:[],metrics:[],checkpoints:[],
+          events:registration?[...(history.runEvents.get(runId)??[])].sort((a,b)=>a.eventSequence-b.eventSequence):[],
+          eventCoverage:{scope:'verified_registry_events_only',complete:gap===null,gap},
+          detailCoverage:{indexRevision:index.indexRevision,registryAssociation:registration?'verified_registry':'not_in_verified_prefix'}}})
+    }
+    requireFact(registration,'history_run_not_found',404)
+  }
   if (!registration) {
-    const { readHistoryEvidenceIndex, HISTORY_INDEX_PATH } = await import('./training-history-evidence-index.mjs')
     const index = readHistoryEvidenceIndex(root, runId)
     const sources = index.sources.filter(source => source.kind === 'materialization' && source.status === 'verified' && source.terminalBinding)
     requireFact(sources.length > 0, 'history_run_not_found', 404)
@@ -649,14 +913,14 @@ export async function readTrainingRun(runId, { root = historyRoot(), previewArti
 export async function readTrainingRunSection(runId, { root = historyRoot(), section, cursor = null, limit = 20 } = {}) {
   requireFact(['artifacts', 'metrics', 'events', 'logs'].includes(section), 'history_section_invalid', 400)
   requireFact(Number.isInteger(limit) && limit >= 1 && limit <= 50, 'history_limit_invalid', 400)
-  const detail = await readTrainingRun(runId, { root })
+  const detail = await readHistoryDetail(runId, { root })
   const artifactOrder = { output: 0, image: 1, original: 2, checkpoint: 3 }
   const rows = section === 'artifacts' ? [...(detail.record.artifacts ?? [])].sort((a, b) =>
-    (artifactOrder[a.role] ?? 4) - (artifactOrder[b.role] ?? 4))
+    detail.record.runKind === 'native_stage0_formal_training' ? 0 : (artifactOrder[a.role] ?? 4) - (artifactOrder[b.role] ?? 4))
     : section === 'metrics' ? detail.record.metrics ?? []
       : section === 'events' ? detail.record.events ?? [] : detail.record.logs ?? []
   const sourceIdentity = hash(JSON.stringify([runId, section, detail.sourceRevision,
-    detail.record.terminalBinding?.sha256 ?? null, detail.record.detailCoverage?.indexRevision ?? null,
+    detail.record.terminalBinding?.sha256 ?? detail.record.progressBinding?.sha256 ?? null, detail.record.detailCoverage?.indexRevision ?? null,
     (section === 'artifacts' ? rows : detail.record.artifacts)?.map(item => item.artifactId) ?? [], rows.length]))
   let offset = 0
   if (cursor !== null) {
@@ -666,8 +930,9 @@ export async function readTrainingRunSection(runId, { root = historyRoot(), sect
       decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
     } catch { throw new HistoryError('history_cursor_invalid', 400) }
     requireFact(decoded.runId === runId && decoded.section === section && Number.isInteger(decoded.offset)
-      && decoded.offset >= 0 && decoded.offset <= rows.length && SHA.test(decoded.sourceIdentity), 'history_cursor_invalid', 400)
+      && decoded.offset >= 0 && SHA.test(decoded.sourceIdentity), 'history_cursor_invalid', 400)
     requireFact(decoded.sourceIdentity === sourceIdentity, 'history_cursor_revision_conflict')
+    requireFact(decoded.offset <= rows.length, 'history_cursor_invalid', 400)
     offset = decoded.offset
   }
   const logsMissing = section === 'logs' && detail.record.logs == null
@@ -688,11 +953,26 @@ export async function readTrainingArtifact(runId, artifactId, options = {}) {
   // Preview metadata is pageable; before returning a preview's actual bytes,
   // recheck its own complete provenance and source/image bytes within the same
   // original per-request bounds, rather than eagerly opening every epoch.
-  const detail = await readTrainingRun(runId, { ...options, previewArtifactId: artifactId })
+  const detail = await readHistoryDetail(runId, { ...options, previewArtifactId: artifactId })
   const item = detail.record.artifacts.find(value => value.artifactId === artifactId)
   requireFact(item, 'history_artifact_not_found', 404)
   if (item.role === 'checkpoint') return { json: item }
   const root = options.root ?? historyRoot()
+  if (item.evidenceKind==='native_stage0_fixed_observation') {
+    const {readDevelopmentReview}=await import('../local-backup/native-stage0-development-review.mjs')
+    try {
+      const role=item.role==='original'?'source':'prediction'
+      const image=readDevelopmentReview({epoch:item.epoch,batch:item.batch,token:item.observationToken,
+        role,index:item.observationIndex},{root}).bytes
+      if (!Buffer.isBuffer(image) || image.length < 24) throw new HistoryError('history_native_observation_image_conflict')
+      requireFact(hash(image)===item.sha256 && image.readUInt32BE(16)===item.resolution[0]
+        && image.readUInt32BE(20)===item.resolution[1],'history_native_observation_image_conflict')
+      return {bytes:image,contentType:'image/png'}
+    } catch (error) {
+      if(error.code==='ENOENT')throw new HistoryError('history_native_observation_image_missing',404)
+      throw new HistoryError('history_native_observation_image_conflict')
+    }
+  }
   const isImage = ['output', 'original', 'image'].includes(item.role)
   const read = await bytes(root, item.logicalPath, isImage ? IMAGE_LIMIT
     : item.evidenceKind === 'workerExecutionTiming' ? 32768 : JSON_LIMIT, item.sha256)

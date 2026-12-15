@@ -55,6 +55,7 @@ function load(relative) {
     assert.ok(specifier.startsWith('@/') || specifier.startsWith('.'), 'pure definitions cannot load external runtime modules')
     const target = specifier.startsWith('@/') ? path.join(root, 'src', specifier.slice(2)) : path.resolve(path.dirname(file), specifier)
     assert.ok(target.startsWith(root + path.sep))
+    if (target.endsWith('.json')) return { default: JSON.parse(fs.readFileSync(target, 'utf8')) }
     return load(target + '.ts')
   }, exports)
   return exports
@@ -130,6 +131,53 @@ test('page compatibility exports preserve shared catalog values and function ide
   }
   assert.equal(load('src/shared/ai-console/ai-console-catalog.ts').aiConsoleModules.length, 10)
   assert.equal(load('src/shared/ai-console/ai-console-workspace-catalog.ts').aiConsoleWorkspaceDefinitions.length, 52)
+})
+
+test('natural-world dictionary retains policy bindings and keeps unbound definitions out of the field list', async () => {
+  const { queryAiConsoleDataProjection } = load('src/server/ai-console/data-projection.ts')
+  const catalog = await queryAiConsoleDataProjection('dictionary', '世界基础参数')
+  const fields = await queryAiConsoleDataProjection('dictionary', '字段定义')
+  const ids = new Set(catalog.records.map(row => row.dictionaryEntryId))
+  assert.equal(ids.size, catalog.records.length)
+  const published = new Set(fields.records.map(row => row.dictionaryEntryId))
+  for (const row of catalog.records) {
+    assert.deepEqual(row.categoryPath.slice(0, 2), ['世界', '自然环境'])
+    assert.equal(row.categoryPath.length, 3)
+    assert.equal(row.dictionaryRevision, catalog.provenance.sourceRevision)
+    assert.equal(published.has(row.dictionaryEntryId), row.canonicalName !== null)
+    if (row.canonicalName === null) assert.equal(row.writerIdentity, null)
+  }
+  const { scheduledWeatherPolicyPath } = load('src/world/environment/scheduled-weather-fields.ts')
+  const policy = JSON.parse(fs.readFileSync(path.join(root, scheduledWeatherPolicyPath), 'utf8'))
+  for (const field of policy.domainFields) {
+    const row = catalog.records.find(record => record.canonicalName === field.fieldId)
+    assert.deepEqual(row.categoryPath, ['世界', '自然环境', '天气'])
+    assert.equal(row.unit, field.unit)
+    assert.equal(row.valueRange, field.constraints.min + ' 至 ' + field.constraints.max)
+    assert.equal(row.nullable, false)
+  }
+  const soil = catalog.records.find(row => row.dictionaryEntryId === 'world:nature:soil:soilMoisture')
+  const unbound = catalog.records.filter(row => row.canonicalName === null)
+  assert.equal(unbound.length, 24)
+  for (const row of unbound) {
+    assert.match(row.missingValueRule, /需要/u)
+    assert.equal(row.updateSemantics, null)
+    if (row.regionalReference) assert.ok(fs.statSync(path.join(root, row.regionalReference.path)).isFile())
+  }
+  const daylight = unbound.find(row => row.dictionaryEntryId === 'world:nature:energy:daylight')
+  assert.match(daylight.regionalReference.detail, /天文日长/u)
+  assert.match(daylight.missingValueRule, /地块纬度、日期和历法/u)
+  const area = unbound.find(row => row.dictionaryEntryId === 'world:nature:time:area')
+  const geometry = catalog.records.find(row => row.dictionaryEntryId === 'world:nature:terrain:regions')
+  assert.equal(geometry.canonicalName, 'worldFacts.payload.terrainRegions')
+  assert.equal(geometry.unit, '游戏坐标单位')
+  assert.equal(area.unit, 'm²')
+  assert.match(area.missingValueRule, /首区本期只用游戏坐标/u)
+  const extent = JSON.parse(fs.readFileSync(path.join(root, area.regionalReference.path), 'utf8'))
+  assert.equal(extent.derivation.runtimeMetresPerPixelDefined, false)
+  assert.equal(soil.canonicalName, null)
+  const region = JSON.parse(fs.readFileSync(path.join(root, soil.regionalReference.path), 'utf8'))
+  assert(Object.keys(region.era5.originals).some(key => key.startsWith('volumetric_soil_water_layer_4-')))
 })
 
 test('ESLint rejects server/API catalog imports from pages and shared imports from pages', async () => {

@@ -1,3 +1,4 @@
+import { readRegionPreparationInputs, readRegionalInitialization, readRegionalSoilWaterReference } from "./check-earth-geospatial-naturalization-contract.mjs"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -6,6 +7,7 @@ import {
   formatShanghai,
   projectPath,
   writeImmutableProgramRun,
+  writeIndexedJson,
   writeJsonAtomic,
 } from "./lib/ai-painter-program-event-store.mjs"
 import { indexArtifact } from "./lib/ai-pet-world-storage-catalog.mjs"
@@ -22,17 +24,6 @@ const REGION_CONTRACT_PATH = path.join(REGION_ROOT, "region-contract.json")
 const NASA_POWER_RAW_PATH = path.join(REGION_ROOT, "sources", "nasa-power-climatology.json")
 const RUNTIME_ROOT = ".runtime/ai-painter/earth-geospatial-naturalization-preflights"
 
-const reference = readJson(
-  path.join(
-    ROOT,
-    "data",
-    "world-samples",
-    "original-image-library",
-    "natural-home-v1",
-    "sakaerat-wang-nam-khiao-mvp-reference-v1.json",
-  ),
-)
-const coordinate = reference.placeIdentity.referenceCoordinate
 const createdAtUtc = new Date().toISOString()
 const createdAtAsiaShanghai = formatShanghai(createdAtUtc)
 const runId = `earth-geospatial-naturalization-preflight-${createdAtUtc.replace(/[:.]/g, "-")}`
@@ -50,6 +41,106 @@ appendAiPainterProgramEvent({
 })
 
 try {
+  const previous = fs.existsSync(REGION_CONTRACT_PATH) ? readJson(REGION_CONTRACT_PATH) : null
+  if (previous === null || previous.observationArea.status === "extent_not_yet_bound_to_game_world_scale") {
+    // The initial acquisition emits four base sources. A compiled region already owns a richer registry.
+    if (fs.existsSync(SOURCE_REGISTRY_PATH) && readJson(SOURCE_REGISTRY_PATH).sources.length !== 4) {
+      throw new Error("initial acquisition would overwrite an expanded source registry")
+    }
+    await acquireInitialRegion()
+  } else if (previous.observationArea.status !== "compiled") {
+    throw new Error("unrecognized regional preparation stage")
+  }
+  const { sourceRegistry, regionContract, acquiredSourceCount, sourceRegistrySha256, regionContractSha256 } = readRegionPreparationInputs()
+  const compiled = regionContract.observationArea.status === "compiled"
+  const regionalSoilWater = compiled ? readRegionalSoilWaterReference(ROOT, regionContract) : { status: "region_window_not_compiled" }
+  const report = {
+    schemaVersion: "earth-geospatial-naturalization-preflight-report-v3",
+    runId,
+    status: "source_preflight_passed",
+    createdAtUtc,
+    createdAtAsiaShanghai,
+    contractId: CONTRACT_ID,
+    sourceRegistryId: SOURCE_REGISTRY_ID,
+    sourceRegistryPath: projectPath(SOURCE_REGISTRY_PATH),
+    regionContractPath: projectPath(REGION_CONTRACT_PATH),
+    verifiedSourceCount: sourceRegistry.sources.length,
+    acquiredRawSourceCount: acquiredSourceCount,
+    sourceRegistrySha256, regionContractSha256, regionalSoilWater,
+    regionalInitialization: compiled ? readRegionalInitialization(ROOT, regionContract) : { status: "region_window_not_compiled" },
+    imageGenerationStarted: false,
+    gpuTrainingStarted: false,
+    derivedWorldFactsCreated: false,
+    nextRequiredStep: compiled ? regionContract.blockers[0] ?? null : "implement_geotiff_window_reader_and_compile_observation_extent",
+  }
+  const { runPath } = writeImmutableProgramRun({
+    root: RUNTIME_ROOT,
+    runId,
+    fileName: "preflight-report.json",
+    record: report,
+    latest: {
+      reportSha256: sha256(Buffer.from(JSON.stringify(report, null, 2) + "\n")),
+      contractId: CONTRACT_ID,
+      sourceRegistryPath: projectPath(SOURCE_REGISTRY_PATH),
+      regionContractPath: projectPath(REGION_CONTRACT_PATH),
+    },
+  })
+
+  appendAiPainterProgramEvent({
+    timestamp: new Date().toISOString(),
+    status: "success",
+    type: "earth_geospatial_naturalization_preflight_completed",
+    title: "真实地理自然化数据预检已完成",
+    titleEn: "Earth geospatial naturalization preflight completed",
+    summary: "已保存区域来源预检回执及其数据支持范围。",
+    summaryEn: "The regional source preflight receipt and its data support were saved.",
+    command: "npm run build:earth-geospatial-naturalization-contract",
+    runId,
+    evidencePath: runPath,
+  })
+  console.log(JSON.stringify(report, null, 2))
+} catch (error) {
+  const failedAtUtc = new Date().toISOString()
+  const failure = {
+    schemaVersion: "earth-geospatial-naturalization-preflight-failure-v1",
+    runId,
+    status: "failed",
+    failedAtUtc,
+    failedAtAsiaShanghai: formatShanghai(failedAtUtc),
+    errorCode: "earth_geospatial_naturalization_preflight_failed",
+    message: error instanceof Error ? error.message : String(error),
+    imageGenerationStarted: false,
+    gpuTrainingStarted: false,
+  }
+  const runPath = RUNTIME_ROOT + "/" + runId + "/failure.json"
+  writeIndexedJson(runId, path.join(ROOT, runPath), failure, { exclusive: true })
+  appendAiPainterProgramEvent({
+    timestamp: failedAtUtc,
+    status: "failed",
+    type: "earth_geospatial_naturalization_preflight_failed",
+    title: "真实地理自然化数据预检失败",
+    titleEn: "Earth geospatial naturalization preflight failed",
+    summary: failure.message,
+    summaryEn: failure.message,
+    command: "npm run build:earth-geospatial-naturalization-contract",
+    runId,
+    evidencePath: runPath,
+  })
+  throw error
+}
+
+async function acquireInitialRegion() {
+  const reference = readJson(
+    path.join(
+      ROOT,
+      "data",
+      "world-samples",
+      "original-image-library",
+      "natural-home-v1",
+      "sakaerat-wang-nam-khiao-mvp-reference-v1.json",
+    ),
+  )
+  const coordinate = reference.placeIdentity.referenceCoordinate
   const urls = buildSourceUrls(coordinate)
   const [demHead, worldCoverHead, climateResponse, soilGridsHead] = await Promise.all([
     fetchHead(urls.copernicusDem),
@@ -219,81 +310,6 @@ try {
   }
   writeJsonAtomic(REGION_CONTRACT_PATH, regionContract)
   indexFile(REGION_CONTRACT_PATH, runId)
-
-  const report = {
-    schemaVersion: "earth-geospatial-naturalization-preflight-report-v1",
-    runId,
-    status: "source_preflight_passed",
-    createdAtUtc,
-    createdAtAsiaShanghai,
-    contractId: CONTRACT_ID,
-    sourceRegistryId: SOURCE_REGISTRY_ID,
-    sourceRegistryPath: projectPath(SOURCE_REGISTRY_PATH),
-    regionContractPath: projectPath(REGION_CONTRACT_PATH),
-    verifiedSourceCount: sources.length,
-    acquiredRawSourceCount: 1,
-    imageGenerationStarted: false,
-    gpuTrainingStarted: false,
-    derivedWorldFactsCreated: false,
-    nextRequiredStep: "implement_geotiff_window_reader_and_compile_observation_extent",
-  }
-  const { runPath } = writeImmutableProgramRun({
-    root: RUNTIME_ROOT,
-    runId,
-    fileName: "preflight-report.json",
-    record: report,
-    latest: {
-      contractId: CONTRACT_ID,
-      sourceRegistryPath: projectPath(SOURCE_REGISTRY_PATH),
-      regionContractPath: projectPath(REGION_CONTRACT_PATH),
-    },
-  })
-
-  appendAiPainterProgramEvent({
-    timestamp: new Date().toISOString(),
-    status: "success",
-    type: "earth_geospatial_naturalization_preflight_completed",
-    title: "真实地理自然化数据预检已完成",
-    titleEn: "Earth geospatial naturalization preflight completed",
-    summary: "四类来源已登记并核验；NASA气候原始响应已自动保存。没有生成图片或启动训练。",
-    summaryEn: "Four source classes were registered and verified, and the raw NASA climate response was stored automatically. No RGB was generated and no training started.",
-    command: "npm run build:earth-geospatial-naturalization-contract",
-    runId,
-    evidencePath: runPath,
-  })
-  console.log(JSON.stringify(report, null, 2))
-} catch (error) {
-  const failedAtUtc = new Date().toISOString()
-  const failure = {
-    schemaVersion: "earth-geospatial-naturalization-preflight-failure-v1",
-    runId,
-    status: "failed",
-    failedAtUtc,
-    failedAtAsiaShanghai: formatShanghai(failedAtUtc),
-    errorCode: "earth_geospatial_naturalization_preflight_failed",
-    message: error instanceof Error ? error.message : String(error),
-    imageGenerationStarted: false,
-    gpuTrainingStarted: false,
-  }
-  const { runPath } = writeImmutableProgramRun({
-    root: RUNTIME_ROOT,
-    runId,
-    fileName: "failure.json",
-    record: failure,
-  })
-  appendAiPainterProgramEvent({
-    timestamp: failedAtUtc,
-    status: "failed",
-    type: "earth_geospatial_naturalization_preflight_failed",
-    title: "真实地理自然化数据预检失败",
-    titleEn: "Earth geospatial naturalization preflight failed",
-    summary: failure.message,
-    summaryEn: failure.message,
-    command: "npm run build:earth-geospatial-naturalization-contract",
-    runId,
-    evidencePath: runPath,
-  })
-  throw error
 }
 
 function buildSourceUrls({ latitude, longitude }) {

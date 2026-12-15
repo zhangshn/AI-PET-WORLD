@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import { createReader, sha256 } from './lib/ai-painter-stage4-dataset-audit.mjs';
 import { persistAudit } from './audit-ai-painter-stage4-split-release.mjs';
-import { classifyMvpRequirements, DATA_POLICY_VERSION } from './lib/ai-painter-mvp-requirement-scope.mjs';
+import { classifyMvpRequirements, DATA_POLICY_VERSION, readScopeDiagnosticCandidate } from './lib/ai-painter-mvp-requirement-scope.mjs';
 
 try {
   const { values } = parseArgs({ options: { report: { type: 'string' }, sha256: { type: 'string' },
@@ -12,17 +12,7 @@ try {
   const reader = createReader(process.cwd());
   const reportBinding = { path: values.report, sha256: values.sha256 };
   const source = reader.bound(reportBinding);
-  assert.equal(source.schemaVersion, 'ai-painter-split-smoke-foundation-inspection-v1');
-  assert.equal(source.status, 'blocked_data_qualification', 'source_is_not_valid_blocked_diagnostic');
-  assert.equal(source.trainingAllowed, false);
-  assert.equal(source.gpuAllowed, false);
-  const proposal = source.preflight?.planCandidate;
-  assert.ok(proposal && proposal.dispatchable === false, 'bound_proposal_required');
-  const component = reader.bound(proposal.componentContract);
-  const dataset = reader.bound(proposal.datasetManifest);
-  assert.equal(component.capabilityVersion, proposal.capabilityVersion);
-  assert.deepEqual(component.datasetManifest, proposal.datasetManifest);
-  assert.equal(dataset.datasetReleaseIdentity, component.datasetReleaseIdentity);
+  const candidate = readScopeDiagnosticCandidate(reader, source);
   // Confirm bound snapshot inputs, without replaying the all-history novelty audit.
   assert.ok(Array.isArray(source.inputReceipts) && source.inputReceipts.length > 0);
   for (const r of source.inputReceipts) assert.equal(reader.bytes(r.path, r.sha256).length, r.bytes);
@@ -44,8 +34,7 @@ try {
     assessmentId: 'mvp-scope-' + sha256(Buffer.from(JSON.stringify(identity))),
     checkedAtUtc: new Date().toISOString(), ...assessment, ...identity,
     evidenceScope: 'rehashed_historical_diagnostic_applicability_not_fresh_data_qualification',
-    candidate: { component: proposal.componentContract, dataset: proposal.datasetManifest,
-      historicalProposalId: proposal.planCandidateId },
+    candidate,
     sourceStatus: source.status, historicalFilesModified: false, currentRegistryModified: false };
   const evidence = values.write ? persistAudit(process.cwd(), report) : null;
   console.log(JSON.stringify({ status: report.status, evidence,

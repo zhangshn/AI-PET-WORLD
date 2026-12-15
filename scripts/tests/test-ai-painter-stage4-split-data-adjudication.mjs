@@ -21,7 +21,7 @@ function sorted(value) {
 const canonical = value => JSON.stringify(sorted(value));
 
 function fixture({ mutateFoundation = () => {}, historicalRoleAndUnattributedRun = false, evaluationSplits = [],
-  configureRegistry = () => {} } = {}) {
+  exposureVersion = 1, configureRegistry = () => {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage4-data-adjudication-")), files = new Set();
   function put(logical, value) {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(canonical(value) + "\n");
@@ -122,7 +122,7 @@ function fixture({ mutateFoundation = () => {}, historicalRoleAndUnattributedRun
   const selected = rows.map(row => ({ ...row, recordId: row.sampleId })).reverse();
   const geometryAudit = auditHistoricalGeometry({ reader, history, selected });
   const foundationAudit = foundationExposure(reader, foundation, rows);
-  const exposure = auditHistoricalExposure({ root, reader, rows,
+  const exposure = auditHistoricalExposure({ root, reader, rows, semanticsVersion: exposureVersion,
     inventory: { entries: historicalEntries, provesAllRunsInventoried: false, coversOtherTrainingFormats: false } });
   const baselineBinding = put(".runtime/baseline.json", {
     schemaVersion: "ai-painter-stage4-split-risk-audit-v1", status: "bounded_data_audit_completed_training_unqualified",
@@ -148,6 +148,14 @@ function rejected(report, pattern) {
   assert.equal(report.status, "unknown_or_stale"); assert.equal(report.trainingAllowed, false);
   assert.match(report.blockers.at(-1).details.reason, pattern);
 }
+
+test("current replay-aware evidence reproduces and amended replay accounting fails closed", () => withFixture(f => {
+  const r = f.run();
+  assert.equal(r.qualification.trainingAllowed, false);
+  assert.ok(!r.blockers.some(b => b.code === "data_evidence_invalid_or_stale"));
+  const changed = f.rewrite(f.args.exposureBinding, evidence => evidence.replayAccounting.push({ completed: 1 }));
+  rejected(f.run({ exposureBinding: changed }), /replayAccounting/);
+}, { exposureVersion: 3 }));
 
 test("real-file diagnostic evidence yields bounded rejection, not permission; library order is not Dataset order", () => withFixture(f => {
   const before = [...f.files].map(p => [p, sha256(fs.readFileSync(path.join(f.root, p)))]);

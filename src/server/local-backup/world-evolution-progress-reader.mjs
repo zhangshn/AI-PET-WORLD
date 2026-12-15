@@ -1,5 +1,8 @@
 import {createHash} from 'node:crypto'
-import {baselineCanonical as canonical,baselineDigest as digest} from '../../../scripts/lib/natural-world-baseline-proof.mjs'
+import {BASELINE_IDENTITY,baselineCanonical as canonical,baselineDigest as digest} from '../../../scripts/lib/natural-world-baseline-proof.mjs'
+
+import {TRUSTED_RELEASE_REGISTRY_PATH, TRUSTED_RELEASE_REGISTRY_SCHEMA, SCHEDULED_WEATHER_VERSION,
+  worldEvolutionProfile, roadReleaseProfile} from '../../../scripts/lib/ai-painter-capability-scope-admission.mjs'
 
 export const WORLD_EVOLUTION_SELECTION='.runtime/local-backup/project-progress/current-world-evolution.json'
 const BASE='.runtime/ai-painter/controller-repair-reviews/'
@@ -14,11 +17,11 @@ const hash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
 const stamp=s=>{need(typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s,'time');return Date.parse(s)}
 const counters=(v,n)=>v?.tick===n&&v.stateVersion===n&&v.eventCursor===n
 const featureSha=rows=>{need(Array.isArray(rows)&&rows.length===7&&rows.every(r=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite)),'matrix');const b=Buffer.alloc(224);rows.flat().forEach((x,i)=>b.writeDoubleLE(x,i*8));return sha(b)}
-const NEXT=['把环境模型适用范围、数据来源及初始历史条件接入正式资格登记。','接入同一正式世界的服务器调度，验证用户离线持续运行与重启恢复。','地图画质与 RuntimeFrame 仍需独立验收。']
+const NEXT=['游戏画面发布与地图质量由视觉审核和 RuntimeFrame 验收。']
 const empty=(readAtUtc,status,reason)=>({status,label:status==='unavailable'?'世界演化记录尚未接入':'世界演化记录核验冲突',reason,readAtUtc,observedAtUtc:null,runId:null,worldId:null,formalWorldId:null,formalTick:null,steps:[],checks:null,elapsedSeconds:null,completedAtUtc:null,scope:'private_integration',sources:[],next:NEXT,workHref:null})
 
 /** Bounded read-only historical projection. It never loads model weights or invokes producers. */
-export function readWorldEvolutionProgress({read,readFresh,readAtUtc,deliveryId,worldBaseline}){
+function readPrivateEvolution({read,readFresh,readAtUtc,deliveryId,worldBaseline}){
  let selected
  try{selected=read(WORLD_EVOLUTION_SELECTION,16*1024)}catch(error){return empty(readAtUtc,error?.code==='ENOENT'?'unavailable':'conflict',error?.code==='ENOENT'?'固定选择记录不存在；没有推断运行结果。':'固定选择记录读取失败。')}
  try{
@@ -125,6 +128,72 @@ export function readWorldEvolutionProgress({read,readFresh,readAtUtc,deliveryId,
   // Recheck the fixed selection and every small consumed source, avoiding mixed-time success.
   need(sha(readFresh(WORLD_EVOLUTION_SELECTION,16*1024).bytes)===selectedSha,'selection_changed')
   for(const [p,v] of cache)need(sha(readFresh(p,v.max).bytes)===v.sha256,'source_changed')
-  return {status:'verified_record',label:'历史实验世界：三步演化记录已核验',reason:'已核对真实输入、模型输出、提交事件及独立读回。这里只回放私有实验的三个逻辑日；不表示正式世界已持续运行，未重新读取模型权重或执行模型。',readAtUtc,observedAtUtc:review.atUtc,runId:run.split('/').at(-1),worldId:id.worldId,formalWorldId:formal.worldId,formalTick:formal.tick,steps,checks:{threeCommits:true,historyAffectsOutput:true,metadataUnchanged:true,independentReadback:true},elapsedSeconds:result.elapsedMs/1000,completedAtUtc:result.finishedAtUtc,scope:'private_integration',sources:[{path:WORLD_EVOLUTION_SELECTION,sha256:selectedSha},...sources],next:worldBaseline?.currentHead?.scheduled?['正式世界的最新进度见同页服务器存档及天气履历。','游戏画面发布与地图质量由视觉审核和 RuntimeFrame 验收。']:NEXT,workHref:WORK}
+  return {status:'verified_record',label:'历史实验世界：三步演化记录已核验',reason:'已核对真实输入、模型输出、提交事件及独立读回。这里只回放私有实验的三个逻辑日；不表示正式世界已持续运行，未重新读取模型权重或执行模型。',readAtUtc,observedAtUtc:review.atUtc,runId:run.split('/').at(-1),worldId:id.worldId,formalWorldId:formal.worldId,formalTick:formal.tick,steps,checks:{threeCommits:true,historyAffectsOutput:true,metadataUnchanged:true,independentReadback:true},elapsedSeconds:result.elapsedMs/1000,completedAtUtc:result.finishedAtUtc,scope:'private_integration',sources:[{path:WORLD_EVOLUTION_SELECTION,sha256:selectedSha},...sources],next:NEXT,workHref:WORK}
  }catch(error){const code=/^world_evolution_[a-z_]+$/.test(error?.message??'')?error.message:'world_evolution_evidence_unreadable';return empty(readAtUtc,error?.code==='ENOENT'?'unavailable':'conflict','记录缺失、内容冲突或超出读取边界，未返回通过结果。'+code)}
+}
+
+// The verified baseline already checked the registry and the scheduled service.
+// Report only what that registry contains. An unfamiliar release needs its own
+// qualification; this display does not perform or grant one.
+function readWeatherSuccessor(scheduled, read, readFresh, readAtUtc) {
+  if (scheduled?.status !== 'completed_exhausted' || scheduled.remaining !== 0) return null
+  try {
+    const raw = read(TRUSTED_RELEASE_REGISTRY_PATH, 1024 * 1024).bytes
+    const registry = JSON.parse(raw)
+    const sha256 = sha(raw)
+    if (registry.schemaVersion !== TRUSTED_RELEASE_REGISTRY_SCHEMA ||
+        registry.status !== 'active_with_capability_release' || !Number.isSafeInteger(registry.registryRevision) ||
+        sha(readFresh(TRUSTED_RELEASE_REGISTRY_PATH, 1024 * 1024).bytes) !== sha256) return null
+    const rows = registry.releaseRecords.filter(row => row.capabilityScope === 'world_evolution')
+    const predecessor = rows.filter(row => row.capabilityReleaseIdentity === SCHEDULED_WEATHER_VERSION)
+    if (predecessor.length !== 1) return null
+    const revision = predecessor[0].registryRevision
+    for (const row of rows) {
+      const profile = worldEvolutionProfile(row.capabilityReleaseIdentity)
+      if (row.status !== 'released_trusted' || !profile || row.releasePath !== profile.releasePath ||
+          !Number.isSafeInteger(row.registryRevision) || row.registryRevision < 1 || row.registryRevision > registry.registryRevision ||
+          (row.registryRevision > revision && profile !== roadReleaseProfile)) return null
+    }
+    return {status: 'no_weather_successor_registered', checkedAtUtc: readAtUtc,
+      registryRevision: registry.registryRevision, source: {path: TRUSTED_RELEASE_REGISTRY_PATH, sha256}}
+  } catch { return null }
+}
+
+function readFormalProgress({worldBaseline, read, readFresh, readAtUtc}) {
+  if (worldBaseline?.status !== 'baseline_verified' || worldBaseline.worldId !== BASELINE_IDENTITY.worldId ||
+      !worldBaseline.identity || !equal(worldBaseline.identity, BASELINE_IDENTITY)) return null
+  const head = worldBaseline.currentHead
+  if (head?.pendingTransaction) return {status: 'pending'}
+  try {
+    const scheduled = head?.scheduled
+    const handoff = readWeatherSuccessor(scheduled, read, readFresh, readAtUtc)
+    const state = head ?? worldBaseline.store
+    if (!state) return null
+    const fileSha256 = head ? head.fileSha256 : state.sha256
+    const bytes = readFresh(FORMAL, 256 * 1024).bytes
+    if (sha(bytes) !== fileSha256) return null
+    const live = JSON.parse(bytes)
+    if (live.worldId !== worldBaseline.worldId || live.ownerId !== BASELINE_IDENTITY.ownerId ||
+        !['tick', 'stateVersion', 'eventCursor'].every(k => Number.isSafeInteger(state[k]) && state[k] >= 0 && state[k] === live[k])) return null
+    if (head && (!hash(head.businessKey) || !hash(head.receiptSha256) ||
+        sha(readFresh(FORMAL + '.evolution/' + head.businessKey + '.receipt.json', 65536).bytes) !== head.receiptSha256)) return null
+    try {
+      readFresh(FORMAL + '.transaction.json', 65536)
+      return {status: 'pending'}
+    } catch (error) { if (error.code !== 'ENOENT') throw error }
+    return {status: 'verified', worldId: worldBaseline.worldId, tick: state.tick, stateVersion: state.stateVersion,
+      eventCursor: state.eventCursor, kind: head?.kind ?? 'genesis', logicalEndUtc: head?.logicalEndUtc ?? null,
+      fileSha256, receiptSha256: head?.receiptSha256 ?? null,
+      scheduled: scheduled ? {status: scheduled.status, accounted: scheduled.accounted, remaining: scheduled.remaining} : null,
+      handoff: handoff ?? null}
+  } catch { return null }
+}
+
+export function readWorldEvolutionProgress(options) {
+  const replay = readPrivateEvolution(options)
+  const formal = readFormalProgress(options)
+  // Older replay projections only carried a comparison tick. Keep those fields for their readers.
+  if (!formal && !options.worldBaseline?.currentHead?.receiptSha256) return {...replay, formal}
+  return {...replay, formal, formalWorldId: formal?.status === 'verified' ? formal.worldId : null,
+    formalTick: formal?.status === 'verified' ? formal.tick : null}
 }

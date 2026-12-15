@@ -67,12 +67,14 @@ export async function WorldLiveRuntimePage(input: { worldId?: string; historyCur
     isWorldDisplayRuntimeFrame(runtimeFrame)
   ) {
     const compositeOutput = runtimeFrame.composition.compositeOutput!
+    const imageQuery = new URLSearchParams({
+      worldId: saveRecord.worldId,
+      tick: String(saveRecord.tick),
+      sha: compositeOutput.imageSha256,
+    })
     return (
       <WorldRuntimeSurface
-        imageSrc={getRuntimeFrameImageSrc(
-          compositeOutput?.imageUrl ?? "",
-          compositeOutput?.imageSha256 ?? ""
-        )}
+        imageSrc={`/api/world/game-map-runtime-frame/image?${imageQuery}`}
         runtimeFrameId={runtimeFrame.runtimeFrameId}
         worldId={runtimeFrame.worldId}
         tick={runtimeFrame.tick}
@@ -299,12 +301,6 @@ function labelInteractionKind(kind: string): string {
   if (kind === "flower_patch") return "花丛"
   if (kind === "grass_detail") return "草地"
   return "可查看对象"
-}
-
-function getRuntimeFrameImageSrc(imageUrl: string, imageSha256: string): string {
-  if (imageUrl.startsWith("data:image/")) return imageUrl
-  if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) return imageUrl
-  return `/api/world/game-map-runtime-frame/image?sha=${encodeURIComponent(imageSha256)}`
 }
 
 function GateItem(props: { title: string; children: ReactNode }) {

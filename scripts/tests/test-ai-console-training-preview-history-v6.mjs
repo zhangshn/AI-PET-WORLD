@@ -208,8 +208,16 @@ for (const version of [7, 8, 9]) test(`v${version}: private fixture clock, ident
   assert.equal((await f.read()).status, 'available')
 })
 
-for (const version of [2, 3, 4, 5, 6, 7, 8, 9]) test(`v${version}: existing preview ABI remains readable`, async t => {
+for (const version of [2, 3, 4, 5, 6, 7, 8, 9]) test(version === 3
+  ? 'retired v3 is outside the registered preview protocols'
+  : `v${version}: existing preview ABI remains readable`, async t => {
   const f = fixture(t, 1, version), result = await f.read()
+  if (version === 3) {
+    assert.equal(result.status, 'unsupported_schema')
+    assert.deepEqual(result.images, [])
+    assert.equal(result.verifiedCount, 0)
+    return
+  }
   assert.equal(result.status, 'available', JSON.stringify(result))
   assert.equal(result.images.length, 1)
   assert.equal(result.images[0].metadata.formalOutput, false)
@@ -325,8 +333,10 @@ for (const version of [2, 3, 4, 5, 6, 7]) test(`v${version}: a bare GPU null nev
   const observed = await readCompletionTrainingObservation(f.root, f.parent)
   if (version !== 7) assert.equal(observed, null)
   else assert.equal(Object.hasOwn(observed, 'gpuAdmissionWallMode'), false)
-  // Existing preview identity remains its original policy/capability, never v8.
-  assert.equal((await f.read()).status, 'available')
+  // A nullable GPU field cannot confer a new identity or revive a retired policy.
+  const preview = await f.read()
+  assert.equal(preview.status, version === 3 ? 'unsupported_schema' : 'available')
+  if (version === 3) assert.deepEqual(preview.images, [])
   assert.notEqual(f.parent.capabilityVersion, 'stage4_mvp256_dry_decode1_entry_weight_quality24_completion_v2')
 })
 

@@ -3,6 +3,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { withCompiledGameMapModules } from "./lib/game-map-module-compilation.mjs"
 import { createRequire } from "node:module"
+import { BASELINE_IDENTITY } from "./lib/natural-world-baseline-proof.mjs"
+
+const naturalWorld = BASELINE_IDENTITY.worldId
+const naturalStore = path.resolve("data/world-runtime", BASELINE_IDENTITY.ownerId, naturalWorld + ".json")
 
 const runtimeIndexPath = path.resolve(process.argv[2] ?? "data/world-runtime/latest-world.json")
 const approvedRoot = path.resolve(process.argv[3] ?? "data/world-approved-frames")
@@ -82,7 +86,35 @@ function readApprovedFrameRecord(runtimeSave) {
   }
 }
 
+function rejectNaturalRequest() {
+  writeReport({ok:false, status:"invalid_natural_frame_request", recordPath:null})
+  process.exitCode = 1
+}
+
+async function writeCurrentNaturalFrame() {
+  try {
+    const {assessCurrentNaturalFrameForPublication} = await import("./lib/natural-frame-publication-admission.mjs")
+    const decision = await assessCurrentNaturalFrameForPublication()
+    writeReport(decision)
+    if (!decision.ok) process.exitCode = 1
+  } catch (error) {
+    writeReport({ok:false, worldId:naturalWorld, status:error.code === "current_natural_map_candidate_missing" ||
+      error.code === "stale_natural_map_snapshot" ? error.code : "natural_frame_evidence_unavailable",
+      message:error instanceof Error ? error.message : String(error), recordPath:null})
+    process.exitCode = 1
+  }
+}
+
 async function main() {
+  const args = process.argv.slice(2)
+  if (args[0] === "--world-id") {
+    if (args.length !== 2 || args[1] !== naturalWorld) return rejectNaturalRequest()
+    return writeCurrentNaturalFrame()
+  }
+  if (runtimeIndexPath === naturalStore) {
+    if (args.length !== 1) return rejectNaturalRequest()
+    return writeCurrentNaturalFrame()
+  }
   const runtimeRead = readCurrentRuntime()
   if (!runtimeRead.runtimeSave) {
     writeReport({
@@ -97,6 +129,13 @@ async function main() {
   }
 
   const runtimeSave = runtimeRead.runtimeSave
+  // A natural save is never interpreted as a legacy home map, including through an index.
+  if (runtimeSave.version === "natural-world-runtime-save-v1" || runtimeSave.worldId === naturalWorld) {
+    if (args.length > 1 || runtimeSave.worldId !== naturalWorld || path.resolve(runtimeRead.runtimeIndex.path) !== naturalStore) {
+      return rejectNaturalRequest()
+    }
+    return writeCurrentNaturalFrame()
+  }
   const sourceFactIds = buildSourceFactIds(runtimeSave)
   const approvedRead = readApprovedFrameRecord(runtimeSave)
 

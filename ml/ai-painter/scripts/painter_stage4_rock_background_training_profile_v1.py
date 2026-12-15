@@ -15,6 +15,7 @@ _bound_device = parent._bound_device
 bind_parameters = parent.bind_parameters
 observe_generator_gradients = parent.observe_generator_gradients
 _FORWARD = ContextVar('rock_background_same_forward', default=None)
+_SUPPORT_SUCCESSOR = ContextVar('native_stage0_support_successor', default=None)
 _BOUNDARY = ContextVar('rock_background_boundary_rgb', default=None)
 BOUNDARY_OBJECTIVE = 'stage4_balanced_boundary_rgb_001_v1'
 
@@ -69,6 +70,20 @@ def boundary_rgb_loss(prediction, sample):
                      sourceBindings={key: source[key] for key in ('image', 'road', 'conditionPack')})
 
 
+@contextmanager
+def native_support_successor(model):
+    """Select the Stage0 successor objective for this exact model and call only."""
+    from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import validate_model_identity
+    validate_model_identity(model)
+    parent.require(model.native_stage_geometry.stage == 0 and _SUPPORT_SUCCESSOR.get() is None,
+                   'single native Stage0 successor scope required')
+    token = _SUPPORT_SUCCESSOR.set(model)
+    try:
+        yield
+    finally:
+        _SUPPORT_SUCCESSOR.reset(token)
+
+
 def sample_forward(model, sample, return_evidence=False):
     if parent._geometry_kwargs(model):
         parent.require(_BOUNDARY.get() is None, 'native family prohibits inherited boundary loss scope')
@@ -87,7 +102,13 @@ def _generator_candidate(model, critic, sample, order, prediction, *, support_st
     parent.require(cached is not None and cached[0] is model and cached[1] is prediction
                    and cached[2] == sample['sampleId'], 'same authenticated forward evidence required')
     weight = parent._validate_support_structure_weight(support_structure_weight)
-    parent.require(not geometry or weight == 0.1, 'native family requires original support weight0.1')
+    successor_model = _SUPPORT_SUCCESSOR.get()
+    if successor_model is not None:
+        parent.require(successor_model is model and geometry and weight == 0.1,
+                       'native support successor requires its original Stage0 operands')
+        weight = 1.0
+    else:
+        parent.require(not geometry or weight == 0.1, 'native family requires original support weight0.1')
     evidence = cached[3]
     recomputed = parent._recomputed_identity(model)
     if recomputed is not None:
@@ -121,6 +142,8 @@ def _generator_candidate(model, critic, sample, order, prediction, *, support_st
     if weight == 1.0:
         facts.update(trainingObjective='stage4_two_rock_background_support_weight1_training_candidate_v1',
                      objectSupportStructureWeight=1.0)
+    if successor_model is not None:
+        facts['trainingObjective'] = 'stage0-native-256-support-structure-v2'
     facts['scalarValues'].update(structuredOriginal=float(parts['v21UnchangedTotal'].detach()),
                                 backgroundAuxiliary=float(background.detach()))
     if boundary is not None:

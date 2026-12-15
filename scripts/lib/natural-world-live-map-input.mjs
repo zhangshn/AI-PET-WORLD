@@ -4,10 +4,12 @@ import path from "node:path";
 import {randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import sharp from "sharp";
+import {projectCommittedRoadInputs} from "./natural-world-road-visual-revision.mjs";
 import {BASELINE_IDENTITY as id,baselineSha256 as sha,baselineDigest} from "./natural-world-baseline-proof.mjs";
 import {currentSpatialChannels} from "./natural-world-current-model-input.mjs";
 import {createEvolutionInputReader} from "./natural-world-evolution-input.mjs";
 import {runtime} from "./world-initialized-evolution.mjs";
+import {scheduledPlayerAuthority} from "./natural-world-scheduled-head.mjs";
 import {loadAndValidateReleasedCapabilityBinding,TRUSTED_RELEASE_REGISTRY_PATH,weatherReleaseProfile} from "./ai-painter-autonomous-package-decision-core-v3.mjs";
 
 const STORE="data/world-runtime/"+id.ownerId+"/"+id.worldId+".json";
@@ -109,6 +111,34 @@ export function validateWeatherVisualState(current,before,event){
   return {facts,weather,env,logicalEndUtc};
 }
 
+function verifyCommittedWeatherRelease(event,storeSha,read){
+  const version=event.evidence.capabilityRef.version;
+  const profile=weatherReleaseProfile(version);
+  assert.equal(event.evidence.capabilityRef.id,profile.releasePath);
+  const root=process.cwd();
+  let releaseSha,policy,model;
+  if(version==="sakaerat-weather-153-scheduled-v5"){
+    // The player reader identifies the completed Store by its original file digest.
+    const readFile=(logical,limit)=>{
+      const bytes=read(logical,limit);
+      return {path:logical,bytes,sha256:sha(bytes)};
+    };
+    const authority=scheduledPlayerAuthority(root,readFile,storeSha);
+    releaseSha=authority.capability.sha256;
+    policy={path:authority.policyRef.id,sha256:authority.policyRef.sha256};
+    model=authority.cfg.model;
+  }else{
+    const release=loadAndValidateReleasedCapabilityBinding({projectRoot:root,capabilityReleasePath:profile.releasePath,
+      requiredCapabilityScope:"world_evolution",trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH});
+    releaseSha=release.capabilityReleaseSha256;
+    policy=release.verifiedBindings.reviewContract;
+    model=release.verifiedBindings.modelArtifact;
+  }
+  assert.equal(event.evidence.capabilityRef.sha256,releaseSha);
+  same([event.policyRef.id,event.policyRef.sha256],[policy.path,policy.sha256],"event policy is not the released weather policy");
+  same([event.evidence.modelRef.id,event.evidence.modelRef.sha256],[model.path,model.sha256],"event model is not the released weather model");
+}
+
 export async function prepareNaturalWorldLiveMapInput(...args){
   assert(args.length===0,"fixed authoritative local world; no caller-supplied state or output path");
   const {read}=createEvolutionInputReader(process.cwd());
@@ -129,23 +159,28 @@ export async function prepareNaturalWorldLiveMapInput(...args){
   same(jsonBound(currentSnapshot),saved,"immutable current snapshot differs from head");
   const previousSnapshot={path:area+key+"."+event.before.expectedFileSha256+".before.json",sha256:event.before.expectedFileSha256};
   const before=jsonBound(previousSnapshot);
-  const {facts,weather,env,logicalEndUtc}=validateWeatherVisualState(saved,before,event);
-  const priorKey=before.worldState.payload.environment.evolution.commit.businessKey;
-  assert(HASH.test(priorKey));
+  const priorKey=before.worldState.payload.environment.evolution?.commit?.businessKey;
+  assert(HASH.test(priorKey),"live visual input requires a previously committed state");
   const prior=await store.readNaturalTransition({identity:id,businessKey:priorKey});assert.equal(prior.status,"found","prior native receipt unavailable");
   same([prior.receipt.fileSha256,prior.event.eventSha256],[previousSnapshot.sha256,event.previousEventSha256],"prior head lineage differs");
   const nativeFile=(relative,value)=>{
     const b=read(relative,2**21);same(JSON.parse(b),value,relative);return ref(relative,b);
   };
   const asRef=v=>({path:v.id,sha256:v.sha256});
-  const profile=weatherReleaseProfile(event.evidence.capabilityRef.version);
+  if(event.eventKind==="maintenance"){
+    assert.equal(prior.event.eventKind,"evolution","road revision requires a committed weather parent");
+    verifyCommittedWeatherRelease(prior.event,previousSnapshot.sha256,read);
+    const parentPath=ARCHIVE+"/"+previousSnapshot.sha256+"/input.json";
+    const parentRef=ref(parentPath,read(parentPath,256*1024));
+    const {fields,files}=await projectCommittedRoadInputs({saved,before,event,prior,previousSnapshot,parentRef,
+      archive:ARCHIVE+"/"+head.fileSha256,read});
+    const revised={...fields,...snapshotFields(),event:nativeFile(area+key+"."+event.eventSha256+".event.json",event),
+      receipt:nativeFile(area+key+".receipt.json",receipt),priorEvent:fields.event,priorReceipt:fields.receipt};
+    return archiveInputs(revised,files);
+  }
+  const {facts,weather,env,logicalEndUtc}=validateWeatherVisualState(saved,before,event);
+  verifyCommittedWeatherRelease(event,head.fileSha256,read);
   const releaseRef=asRef(event.evidence.capabilityRef);
-  assert.equal(releaseRef.path,profile.releasePath);
-  const release=loadAndValidateReleasedCapabilityBinding({projectRoot:process.cwd(),capabilityReleasePath:releaseRef.path,
-    requiredCapabilityScope:"world_evolution",trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH});
-  assert.equal(release.capabilityReleaseSha256,releaseRef.sha256);
-  same(asRef(event.policyRef),{path:release.verifiedBindings.reviewContract.path,sha256:release.verifiedBindings.reviewContract.sha256},"event policy is not the released weather policy");
-  same(asRef(event.evidence.modelRef),{path:release.verifiedBindings.modelArtifact.path,sha256:release.verifiedBindings.modelArtifact.sha256},"event model is not the released weather model");
   const inputRef=asRef(event.evidence.inputRef),outputRef=asRef(event.evidence.outputRef);
   const modelInput=jsonBound(inputRef),modelOutput=jsonBound(outputRef);
   same(modelInput.identity,id);same(modelInput.interval,event.interval,"weather worker interval differs");
@@ -193,15 +228,21 @@ export async function prepareNaturalWorldLiveMapInput(...args){
     entries.push({id:name,...ref(archive+"/"+filename,png),pixelSha256:sha(pixels),initialSpatialSource:nativeSource});
   }
   const desc={schemaVersion:"natural-world-live-map-input-v1",qualification:"current_conditions_only",identity:id,
-    head:{path:STORE,sha256:head.fileSha256},currentSnapshot,previousSnapshot,tick:saved.tick,stateVersion:saved.stateVersion,eventCursor:saved.eventCursor,
-    factHash:saved.worldFactsPayloadSha256,statePayloadSha256:saved.statePayloadSha256,recordContentSha256:saved.recordContentSha256,geometrySha256:baselineDigest(facts),
+    ...snapshotFields(),geometrySha256:baselineDigest(facts),
     event:nativeFile(area+key+"."+event.eventSha256+".event.json",event),receipt:nativeFile(area+key+".receipt.json",receipt),
     priorEvent:nativeFile(area+priorKey+"."+prior.event.eventSha256+".event.json",prior.event),priorReceipt:nativeFile(area+priorKey+".receipt.json",prior.receipt),
     capabilityRelease:releaseRef,weatherInput:inputRef,weatherOutput:outputRef,creation:origins,contract,weather,logicalEndUtc,renderInputs:regimes,
     nativeShape:[1,23,height,width],stage:2,channels:entries,objectInstanceTable:instances,encodedDailyWeatherFields:[],
     channelSemantics:"Immutable spatial facts and two registered visual regimes. Moisture comes from water geometry; day, precipitation, humidity, temperature and wind are not tensor channels."};
-  const bytes=encode(desc);files.set("input.json",bytes);
-  publishImmutableMapInputs(plainRuntimeDirectory(),head.fileSha256,files,()=>assert.equal(sha(fs.readFileSync(STORE)),head.fileSha256,"live head advanced during input projection"));
-  return {identity:id,tick:saved.tick,stateVersion:saved.stateVersion,eventCursor:saved.eventCursor,head:desc.head,descriptor:ref(archive+"/input.json",bytes),
-    channels:entries.length,instances:instances.length,release:releaseRef,executionQualificationGranted:false};
+  return archiveInputs(desc,files);
+  function snapshotFields(){
+    return {head:{path:STORE,sha256:head.fileSha256},currentSnapshot,previousSnapshot,tick:saved.tick,stateVersion:saved.stateVersion,eventCursor:saved.eventCursor,
+      factHash:saved.worldFactsPayloadSha256,statePayloadSha256:saved.statePayloadSha256,recordContentSha256:saved.recordContentSha256};
+  }
+  function archiveInputs(desc,files){
+    const archive=ARCHIVE+"/"+head.fileSha256,bytes=encode(desc);files.set("input.json",bytes);
+    publishImmutableMapInputs(plainRuntimeDirectory(),head.fileSha256,files,()=>assert.equal(sha(fs.readFileSync(STORE)),head.fileSha256,"live head advanced during input projection"));
+    return {identity:id,tick:saved.tick,stateVersion:saved.stateVersion,eventCursor:saved.eventCursor,head:desc.head,descriptor:ref(archive+"/input.json",bytes),
+      channels:desc.channels.length,instances:desc.objectInstanceTable.length,release:desc.capabilityRelease,executionQualificationGranted:false};
+  }
 }

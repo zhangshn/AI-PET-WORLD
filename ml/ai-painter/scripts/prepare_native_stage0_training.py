@@ -23,12 +23,13 @@ def evidence(p,body):
     with p.open("x",encoding="utf8") as f:json.dump(body,f,ensure_ascii=False,allow_nan=False,indent=2);f.flush();os.fsync(f.fileno())
 
 
-def dataset():
+def dataset(policy=None):
     import check_stage4_mvp_structured_object_v18_cpu_acceptance as cpu
     from ai_painter.complete_world.native_stage0_training import Stage0Training
-    cfg=get(POLICY);reader=cpu.BoundReader(ROOT)
-    prepared=reader.json(cfg["cpuPreparation"])
-    manifest,rows,expected,_,plan=gate.source(reader)
+    cfg=policy if policy is not None else get(POLICY)
+    reader=cpu.BoundReader(ROOT)
+    prepared=reader.json(cfg["sourceOperands" if policy is not None else "cpuPreparation"])
+    manifest,rows,expected,_,plan=gate.source(reader, policy)
     split=reader.json(plan["trainSplit"]);validation=reader.json(plan["validationSplit"])
     gate.require(split["sampleIds"]==prepared["historicalTrainOrder"] and len(validation["sampleIds"])==8 and
                  len(set(validation["sampleIds"]))==8 and set(split["sampleIds"]).isdisjoint(validation["sampleIds"]),"holdout_leak")
@@ -52,12 +53,14 @@ def dataset():
     return Stage0Training(nets[:2],channels,split["sampleIds"],lineage,decode,reader.unchanged),validation["sampleIds"]
 
 
-def development_inputs():
+def development_inputs(policy=None):
     import check_stage4_mvp_structured_object_v18_cpu_acceptance as cpu
     import painter_stage4_decode1_entry_weight_training_profile_v1 as normal
     from painter_stage4_appearance_regime_probe import derive_regime_record
     from ai_painter.complete_world.native_stage_geometry_v1 import NativeStageGeometry
     reader=cpu.BoundReader(ROOT);audit=reader.json(gate.R217);plan=reader.json(audit["plan"])
+    if policy is not None:
+        plan = gate.source(reader, policy)[4]
     manifest=reader.json(plan["datasetManifest"]);idx=reader.json(manifest["sourceIndex"])
     ids=reader.json(manifest["splits"]["validation"])["sampleIds"]
     gate.require(ids==audit["memberships"]["validation"] and len(ids)==len(set(ids))==8,"development_membership")

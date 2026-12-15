@@ -86,6 +86,11 @@ for (const file of candidateRecordFiles) {
   if (!record) continue
   const classifications = classifyRecord(record)
   if (classifications.length === 0) continue
+  if (["validation", "challenge", "regression"].includes(record.split)) {
+    historicalOrNonIndependentRecords.push({ classification: classifications[0], recordPath: projectPath(file),
+      sampleId: record.sampleId, reasons: ["reserved_split_excluded_from_training_capacity"] })
+    continue
+  }
   if (["complete_map_positive", "negative_sample"].includes(record.sampleType)) {
     historicalOrNonIndependentRecords.push({ classification: classifications[0], recordPath: projectPath(file),
       sampleId: record.sampleId, reasons: [record.sampleType === "complete_map_positive"
@@ -228,6 +233,7 @@ function validateIndependentTrainingEligibility(record) {
 
 function isAuditableRecordPath(file) {
   const normalized = file.replace(/\\/g, "/")
+  if (normalized.includes("/data/world-samples/original-image-library/")) return false
   if (!normalized.includes("/data/world-samples/registry/")) return true
   return normalized.includes("/records/")
 }

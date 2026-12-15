@@ -31,6 +31,8 @@ require = checkpoint.require
 SCHEMA = "ai-painter-successful-pair-learning-observations-v1"
 MAX_RECORD_BYTES = 32768
 INTERVAL = 12
+OBJECT_HEADS = ("object_footprints", "object_tree", "object_rock", "object_vegetation")
+HEAD_BRANCHES = ("conflict_projected", "non_conflict_preserve_actual_total", "joint_anchor_zero_preserve_actual_total")
 
 
 def _number(value):
@@ -59,7 +61,28 @@ def existing_values(result):
                 for key, value in heads.items():
                     if type(key) is str and re.fullmatch(r"[A-Za-z0-9_]{1,80}", key) and _number(value):
                         values["generatorGradient.headCandidateL2." + key] = value
-    return values, None if all(key in values for key in ("generatorLoss", "discriminatorLoss")) else "existing_scalar_results_incomplete"
+        diagnostics = facts.get("headDiagnostics")
+        if type(diagnostics) is dict:
+            for role in OBJECT_HEADS:
+                detail = diagnostics.get(role)
+                if type(detail) is not dict:
+                    continue
+                for kind in ("candidateCoreVsTotal", "candidateSupportVsTotal"):
+                    relation = detail.get(kind)
+                    if type(relation) is dict:
+                        for field in ("dot", "leftL2"):
+                            if _number(relation.get(field)):
+                                values[f"generatorGradient.{role}.{kind}.{field}"] = relation[field]
+    if "generatorLoss" not in values or "discriminatorLoss" not in values:
+        return values, "existing_scalar_results_incomplete"
+    if type(facts) is not dict or not facts:
+        return values, "generator_component_and_gradient_facts_unavailable"
+    if not any(key.startswith("generatorComponent.") for key in values):
+        return values, "generator_component_values_unavailable"
+    if not any(key.startswith("generatorGradient.") for key in values) and not (
+            type(gradient) is dict and type(gradient.get("allFinite")) is bool):
+        return values, "generator_gradient_summary_unavailable"
+    return values, None
 
 
 def _accumulate(stats, values):
@@ -79,6 +102,8 @@ class LearningObservations:
         self.epochs, self.artifacts = [], []
         self.recording_error = None
         self.gradient_finite_counts = {"true": 0, "false": 0, "unknown": 0}
+        self.head_branches = {role: {label: 0 for label in (*HEAD_BRANCHES, "unknown")} for role in OBJECT_HEADS}
+        self.missing_reasons = {}
         self.closed = False
 
     def observe(self, position, counts, ledger, result):
@@ -96,7 +121,17 @@ class LearningObservations:
         finite = gradient.get("allFinite") if type(gradient) is dict else None
         finite = finite if type(finite) is bool else None
         self.gradient_finite_counts["unknown" if finite is None else str(finite).lower()] += 1
-        self.missing += missing_reason is not None
+        if missing_reason is not None:
+            self.missing += 1
+            self.missing_reasons[missing_reason] = self.missing_reasons.get(missing_reason, 0) + 1
+        diagnostics = facts.get("headDiagnostics") if type(facts) is dict else None
+        branches = {}
+        for role in OBJECT_HEADS:
+            detail = diagnostics.get(role) if type(diagnostics) is dict else None
+            branch = detail.get("branch") if type(detail) is dict else None
+            label = branch if type(branch) is str and branch in HEAD_BRANCHES else "unknown"
+            branches[role] = label
+            self.head_branches[role][label] += 1
         _accumulate(self.current_epoch, values)
         epoch_end = g % 48 == 0
         summary = None
@@ -108,7 +143,7 @@ class LearningObservations:
             return
         record = {"schemaVersion": SCHEMA, "runId": self.run_id, "recordedAtUtc": self.clock(),
                   "position": dict(position), "optimizerSteps": dict(counts), "values": values,
-                  "existingGeneratorGradientAllFinite": finite,
+                  "existingGeneratorGradientAllFinite": finite, "existingObjectHeadBranches": branches,
                   "missingReason": missing_reason, "epochSummary": summary,
                   "measurementScope": "pre_update_objectives_for_successfully_committed_pair_not_post_update_rescore",
                   "additionalForwards": 0, "additionalBackwardCalls": 0, "fullGradientsSaved": False}
@@ -130,6 +165,7 @@ class LearningObservations:
                 "records": deepcopy(self.artifacts), "completedEpochs": deepcopy(self.epochs),
                 "partialEpochValues": deepcopy(self.current_epoch), "recordingError": self.recording_error,
                 "existingGeneratorGradientAllFiniteCounts": dict(self.gradient_finite_counts),
+                "existingObjectHeadBranchCounts": deepcopy(self.head_branches), "missingReasonCounts": dict(self.missing_reasons),
                 "additionalForwards": 0, "additionalBackwardCalls": 0, "fullGradientsSaved": False,
                 "qualificationGranted": False, "validationScoreComparableToTrainingLoss": False}
 

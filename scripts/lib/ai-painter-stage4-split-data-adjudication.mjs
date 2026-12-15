@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import {
   createReader, sha256, validateMembership, auditHistoricalGeometry, foundationExposure,
 } from "./ai-painter-stage4-dataset-audit.mjs";
-import { auditHistoricalExposure } from "./ai-painter-stage4-historical-exposure.mjs";
+import { catalogPath } from "./ai-pet-world-storage.mjs";
+import { auditHistoricalExposure, discoverExposureInventory } from "./ai-painter-stage4-historical-exposure.mjs";
 
 export const DATA_ADJUDICATION_SCHEMA = "ai-painter-stage4-split-data-adjudication-v1";
 const LIBRARY = "data/world-samples/original-image-library/natural-home-v1/index.json";
@@ -146,6 +147,27 @@ function assessFoundationEvidence(reader, capability, contract, audit) {
   };
 }
 
+// New exposure reports use recorded primary and replay events. The frozen
+// dataset builder still recognizes only its original v1 evidence schema.
+export function auditCurrentSplitReleaseExposure({ root, manifestBinding, progress = () => {} }) {
+  const reader = createReader(root);
+  const registry = reader.json(".runtime/ai-painter/current-execution-registry/current.json");
+  assert.equal(registry.activeExecution, null, "data_adjudication_overlaps_active_execution");
+  for (const file of [...PROGRAMS, "scripts/audit-ai-painter-stage4-split-release.mjs"]) reader.bytes(file);
+  const manifest = reader.bound(manifestBinding), source = reader.bound(manifest.sourceIndex);
+  const splits = Object.fromEntries(Object.entries(manifest.splits).map(([key, ref]) => [key, reader.bound(ref)]));
+  validateMembership(manifest, source, splits);
+  const inventory = discoverExposureInventory(root, catalogPath);
+  const report = auditHistoricalExposure({ root, reader, rows: source.samples, inventory, semanticsVersion: 3,
+    recoveryRoots: recoveryRootsFromRegistry(reader, registry), progress });
+  equal(discoverExposureInventory(root, catalogPath).entries, inventory.entries, "historical_exposure_inventory_changed");
+  reader.verifyStable();
+  return { ...report, datasetManifest: manifestBinding, inputReceipts: reader.receipts(),
+    requirements: ["AP-TRAIN-002", "AP-CHANGE-004"], registryRevision: registry.registryRevision,
+    qualification: { trainingAllowed: false, unseenHoldoutQualified: false, allHistoryUseQualified: false },
+    currentRegistryModified: false, historicalFilesModified: false };
+}
+
 export function adjudicateStage4SplitData({ root, manifestBinding, baselineBinding,
   geometryBinding, exposureBinding, progress = () => {} }) {
   const reader = createReader(root), blockers = [], historicalProgramBindings = [], historicalRegistryBindings = [];
@@ -183,7 +205,8 @@ export function adjudicateStage4SplitData({ root, manifestBinding, baselineBindi
     assert.equal(baseline.status, "bounded_data_audit_completed_training_unqualified", "baseline_status_conflict");
     assert.equal(geometry.schemaVersion, "ai-painter-stage4-historical-geometry-replay-v1", "unsupported_geometry_schema");
     assert.equal(geometry.status, "bounded_geometry_replay_completed_training_unqualified", "geometry_status_conflict");
-    assert.equal(exposure.schemaVersion, "ai-painter-stage4-historical-exposure-audit-v1", "unsupported_exposure_schema");
+    const legacyReport = exposure.schemaVersion === "ai-painter-stage4-historical-exposure-audit-v1";
+    assert.ok(legacyReport || exposure.schemaVersion === "ai-painter-stage4-historical-exposure-audit-v3", "unsupported_exposure_schema");
     assert.equal(exposure.status, "bounded_historical_use_audited_not_qualified", "exposure_status_conflict");
     bindingEqual(baseline.datasetManifest, manifestBinding, "baseline_dataset_binding_conflict");
     bindingEqual(exposure.datasetManifest, manifestBinding, "exposure_dataset_binding_conflict");
@@ -231,16 +254,21 @@ export function adjudicateStage4SplitData({ root, manifestBinding, baselineBindi
     const auditOrder = baseline.imageAudit.selfReferences.map((r) => bySample.get(r.sampleId));
     const currentGeometry = auditHistoricalGeometry({ reader, history, selected: auditOrder, progress });
     equal(currentGeometry, geometry.geometryAudit, "geometry_evidence_does_not_reproduce");
-    const legacyExposure = auditHistoricalExposure({ root, reader, rows: source.samples, inventory: exposure.inventory,
-      semanticsVersion: 1, progress });
-    for (const field of ["summary", "perSample", "observations", "gaps", "files", "reservations"])
-      equal(legacyExposure[field], exposure[field], `exposure_evidence_does_not_reproduce:${field}`);
+
     // Reproduce the immutable historical report under its original semantics,
     // then assess the same bytes with the corrected reader. Never rewrite old
     // evidence or silently treat its old gap count as today's verdict.
     const recoveryRoots = recoveryRootsFromRegistry(reader, registry);
     const currentExposure = auditHistoricalExposure({ root, reader, rows: source.samples, inventory: exposure.inventory,
       semanticsVersion: 3, recoveryRoots, progress });
+    const legacyExposure = auditHistoricalExposure({ root, reader, rows: source.samples,
+      inventory: exposure.inventory, semanticsVersion: 1, progress });
+    const reproduced = legacyReport ? legacyExposure : currentExposure;
+    const fields = ["summary", "perSample", "observations", "gaps", "files", "reservations"];
+    if (!legacyReport) fields.push("evaluationRoleDifferences", "runLevelOptimizerObservations",
+      "replayOptimizerObservations", "replayAccounting", "recoveredEvaluationSources", "limitations",
+      "trainingAllowed", "unseenHoldoutQualified", "checkpointWeightsDeserialized", "gpuStarted");
+    for (const field of fields) equal(reproduced[field], exposure[field], `exposure_evidence_does_not_reproduce:${field}`);
     assert.equal(currentExposure.schemaVersion, "ai-painter-stage4-historical-exposure-audit-v3", "current_exposure_schema_conflict");
     assert.equal(currentExposure.trainingAllowed, false, "current_exposure_cannot_grant_training");
     assert.equal(currentExposure.unseenHoldoutQualified, false, "current_exposure_cannot_qualify_holdout");

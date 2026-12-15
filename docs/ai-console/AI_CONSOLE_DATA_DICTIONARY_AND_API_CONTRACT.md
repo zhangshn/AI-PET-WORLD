@@ -1,12 +1,12 @@
 # AI控制台数据字典与API合同
 
-更新时间：2026-12-05 04:31:49 +08:00
+更新时间：2026-12-08 21:24:28 +08:00
 
 状态：active-normative-target
 
-文档版本：`AI-CONSOLE-DATA-API-1.38`
+文档版本：`AI-CONSOLE-DATA-API-1.41`
 
-替代版本：`AI-CONSOLE-DATA-API-1.37`
+替代版本：`AI-CONSOLE-DATA-API-1.40`
 
 治理依据：[执行治理](../../AGENTS.md)、[主体职责与权威顺序](../DOCUMENT_AUTHORITY_INDEX.md#gov-owner-001owner不进入本地ai正常运行状态机)（`GOV-OWNER-001`）。
 
@@ -43,6 +43,18 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 产品合同身份与运行事实身份必须使用不同字段。例如`releaseGateId`不得写入`datasetReleaseIdentity`，`qualityGateId`不得写入`qualityReportId`，`evidenceTypeId`不得写入`evidenceId`，`transactionGateId`不得写入`transactionId`，`policyRuleId`不得写入`policyBoundaryReportId`；后者尚无机器登记时必须为`null`并列入`unavailableFields`，或在只查询正式记录的视图返回`not_connected`。
 
 ## 3. 页面查询合同API
+
+### 自然世界基础参数目录
+
+`/ai-console/data/dictionary` 的“世界基础参数”视图复用本节的只读查询接口。目录按“世界 → 自然环境 → 参数组 → 条目”展开。六组覆盖时间与区域、地形与连接、天气、能量与光照、地表水与根区、植被与水交换。物理含义与采样尺度见[世界架构 §4.4.3.1](../ARCHITECTURE.md)。
+
+`dictionaryEntryId` 标识定义，`categoryPath` 标识层级，`introducedIn` 记录该条目首次进入控制台目录的版本。点击日降雨量可查看正式字段、单位、范围、写入方、使用环节和缺值处理。四项日天气从与首区调度配对的天气策略读取。地区气候参考点纬度取自初始化时的气候来源，表示该点的位置。
+
+正式存档和天气策略已绑定的参数同时出现在“字段定义”。仅有业务定义时，`canonicalName`、`writerIdentity` 和 `updateSemantics` 返回 `null`。当目录没有登记底层空值约束时，`nullable` 返回 `null`。已有地区参考资料时，`regionalReference` 列出文件和适用尺度。页面分别展示绑定状态及缺值原因。查询返回参数定义，当前世界的状态值和每步事件继续通过原有受控读取接口取得。
+
+从目录修订 3 起，未绑定条目的 `missingValueRule` 逐项说明正式取值还缺的空间对应、时间支持、过程分量或计算依据。已有字段沿用各自的缺值合同。地区参考保留来源的采样层、格点和统计方式。例如，区域气象资料中的小时辐射能量需要覆盖游戏结算时段，才能用于该步的能量收支。
+
+从目录修订 4 起，“地形区域几何”明确标示游戏坐标单位，读取首区存档中的多边形。其连续面积以平方游戏单位表达。“地块实际面积”保留 m² 的物理定义，本期首区只使用游戏坐标，该字段保持未绑定。现实测量窗另存其空间范围；训练和显示分辨率均不参与游戏坐标到米的推算。
 
 ### 3.1 平台目录
 

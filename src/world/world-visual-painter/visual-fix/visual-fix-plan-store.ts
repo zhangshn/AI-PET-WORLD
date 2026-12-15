@@ -106,6 +106,7 @@ export async function readLatestWorldVisualFixPlanRecord(input: {
   worldId: string
 }): Promise<WorldVisualFixPlanStoreReadResult> {
   const indexPath = getLatestWorldVisualFixPlanIndexPath(input)
+  let recordPath: string | null = null
 
   try {
     const indexRaw = await readFile(indexPath, "utf8")
@@ -114,7 +115,8 @@ export async function readLatestWorldVisualFixPlanRecord(input: {
       return invalidRead(indexPath, "Latest visual fix plan index is invalid.")
     }
 
-    const raw = await readFile(index.path, "utf8")
+    recordPath = index.path
+    const raw = await readFile(recordPath, "utf8")
     const parsed = JSON.parse(raw) as Partial<WorldVisualFixPlanRecord>
     if (!isWorldVisualFixPlanRecord(parsed)) {
       return invalidRead(index.path, "Visual fix plan record shape is invalid.")
@@ -130,6 +132,9 @@ export async function readLatestWorldVisualFixPlanRecord(input: {
     }
   } catch (error) {
     if (isNodeFileError(error) && error.code === "ENOENT") {
+      if (recordPath !== null) {
+        return invalidRead(recordPath, "The indexed visual fix plan record is missing.")
+      }
       return {
         status: "empty",
         record: null,

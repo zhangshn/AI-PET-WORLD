@@ -1,3 +1,8 @@
+import path from 'node:path'
+import {registerHooks} from 'node:module'
+import {pathToFileURL} from 'node:url'
+import {loadLoopRuntime} from './helpers/world-evolution-loop-loader.mjs'
+import {readArchivedDay30Store} from './helpers/natural-frame-store.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {createHash} from 'node:crypto'
@@ -44,22 +49,23 @@ test('read-only replay verifies 14 sealed weather commands after relocation and 
  const {readArchivedProjectCommandReceipt,validateProjectCommandBackgroundReceipt}=await import('../../scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs')
  const {preMigrationWeatherCommand}=await import('../../scripts/lib/natural-world-store-relocation.mjs')
  const root='.runtime/ai-painter/world-weather-service/'+record.worldId+'/launches'
- const commit=record.worldState.payload.environment.evolution.commit
+ const {record:weather}=readArchivedDay30Store()
+ const commit=weather.worldState.payload.environment.evolution.commit
  const marker=fs.readFileSync(file+'.evolution/'+commit.businessKey+'.'+commit.eventSha256+'.commit.json')
  const digest=createHash('sha256').update(marker).digest('hex')
  for(let i=1;i<=14;i++){
    const launchIdentity='scheduled-weather-v5-production-'+i
    const receipt=JSON.parse(fs.readFileSync(root+'/'+launchIdentity+'/launch-receipt.json'))
    const options={launchIdentity,runnerPath:receipt.runnerPath,runnerArgs:['--serve',String(i)],receiptRoot:root,receipt}
-   const archive=preMigrationWeatherCommand(file,record.tick,digest,i)
+   const archive=preMigrationWeatherCommand(file,weather.tick,digest,i)
    assert.deepEqual(readArchivedProjectCommandReceipt(options,archive),{launchIdentity,status:'verified_historical_exit'})
    assert.throws(()=>validateProjectCommandBackgroundReceipt(options),/namespace identity changed/)
    assert.throws(()=>readArchivedProjectCommandReceipt(options,{...archive,receiptAndTerminalSha256:'0'.repeat(64)}),/archived command bytes differ/)
    assert.throws(()=>readArchivedProjectCommandReceipt(options,{...archive,recordedProjectRoot:process.cwd()}),/namespace identity changed/)
  }
- assert.equal(preMigrationWeatherCommand(file,record.tick,'0'.repeat(64),1),null)
- assert.equal(preMigrationWeatherCommand(file,record.tick,digest,15),null)
- assert.equal(preMigrationWeatherCommand('other-world',record.tick,digest,1),null)
+ assert.equal(preMigrationWeatherCommand(file,weather.tick,'0'.repeat(64),1),null)
+ assert.equal(preMigrationWeatherCommand(file,weather.tick,digest,15),null)
+ assert.equal(preMigrationWeatherCommand('other-world',weather.tick,digest,1),null)
 })
 
 test('archived progress fails closed on missing or changed source bytes and grants no live release',async t=>{
@@ -96,14 +102,169 @@ test('archived progress fails closed on missing or changed source bytes and gran
 
 test('only the registered relocated Store can read the sealed pre-migration transaction location', async () => {
   const {isRelocatedCommittedWorldPath} = await import('../../scripts/lib/natural-world-store-relocation.mjs')
-  const {businessKey, eventSha256} = record.worldState.payload.environment.evolution.commit
+  const {record:weather}=readArchivedDay30Store()
+  const {businessKey, eventSha256} = weather.worldState.payload.environment.evolution.commit
   const marker = fs.readFileSync(file + '.evolution/' + businessKey + '.' + eventSha256 + '.commit.json')
   const journal = JSON.parse(marker)
   const digest = createHash('sha256').update(marker).digest('hex')
   const destination = 'D:/AI-PET-WORLD/workspace/' + file
-  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick, digest), true)
-  assert.equal(isRelocatedCommittedWorldPath(destination + '.copy', journal.recordPath, record.tick, digest), false)
-  assert.equal(isRelocatedCommittedWorldPath(destination, destination, record.tick, digest), false)
-  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick - 1, digest), false)
-  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, record.tick, '0'.repeat(64)), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, weather.tick, digest), true)
+  assert.equal(isRelocatedCommittedWorldPath(destination + '.copy', journal.recordPath, weather.tick, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, destination, weather.tick, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, weather.tick - 1, digest), false)
+  assert.equal(isRelocatedCommittedWorldPath(destination, journal.recordPath, weather.tick, '0'.repeat(64)), false)
+})
+
+test('sealed weather qualification leaves the committed player view and adjacent history pages readable', async t => {
+ const project = process.cwd()
+ const tmp = fs.realpathSync(path.join(project, 'tmp'))
+ const sandbox = fs.mkdtempSync(path.join(tmp, 'natural-player-sealed-'))
+ const root = path.join(sandbox, 'data/world-runtime')
+ const privateHead = path.join(sandbox, file)
+ const source = path.join(project, file)
+ t.after(() => {
+   process.chdir(project)
+   assert.equal(path.dirname(fs.realpathSync(sandbox)), tmp)
+   fs.rmSync(sandbox, {recursive:true, force:true})
+ })
+
+ // Transaction markers contain the absolute Store path. Replaying the real requests
+ // gives the copy valid local markers while retaining the original record and receipt bytes.
+ const runtime = await loadLoopRuntime(project)
+ const store = runtime.store.createProductionWorldRuntimeStore(root)
+ const digest = 'c332e70428226a65c4c467ad3a5a8f7b80a79d5820a3b59899b480832ce9f719'
+ const maintenanceKey = '1ed773e90e0bc4d51505b7f72c030fcf2da34c3208bb29b475082f86ac2b2c3d'
+ const saved = fs.readFileSync(source + '.evolution/' + maintenanceKey + '.' + digest + '.record.json')
+ assert.equal(createHash('sha256').update(saved).digest('hex'),digest)
+ const head = JSON.parse(saved)
+ const chain = []
+ let snapshot = head
+ for (let cursor = 32; cursor > 0; cursor--) {
+   assert.equal(snapshot.eventCursor,cursor)
+   const commit = snapshot.worldState.payload.environment.evolution.commit
+   const prefix = source + '.evolution/' + commit.businessKey + '.'
+   const event = JSON.parse(fs.readFileSync(prefix + commit.eventSha256 + '.event.json'))
+   const receipt = JSON.parse(fs.readFileSync(prefix + 'receipt.json'))
+   assert.equal(event.cursor, snapshot.eventCursor)
+   assert.equal(receipt.recordContentSha256, snapshot.recordContentSha256)
+   chain.unshift({snapshot, event, receipt})
+   snapshot = JSON.parse(fs.readFileSync(prefix + event.before.expectedFileSha256 + '.before.json'))
+ }
+ assert.equal(snapshot.eventCursor,0)
+ const unseal = ({worldFactsPayloadSha256, statePayloadSha256, recordContentSha256, ...fields}) => fields
+ const origin = await store.writeNatural({record:unseal(snapshot), expectedTick:-1, expectedStateVersion:-1, expectedFileSha256:null})
+ assert(origin.ok, origin.message)
+ for (const item of chain) {
+   const {expectedTick,expectedStateVersion,expectedFileSha256} = item.event.before
+   const result = await store.writeNaturalTransition({record:unseal(item.snapshot), event:item.event, expectedTick,expectedStateVersion,expectedFileSha256})
+   assert(result.ok, result.message)
+   assert.deepEqual(result.receipt, item.receipt)
+ }
+ assert(fs.readFileSync(privateHead).equals(saved))
+
+ // Supply only the service records read before the qualification gate. No dataset,
+ // account database, image or model is copied into this replica.
+ const service = '.runtime/ai-painter/world-weather-service/' + head.worldId
+ const step = service + '/steps/' + head.tick
+ const release = 'data/ai-painter/capability-releases/sakaerat-weather-153-scheduled-v5/release.json'
+ for (const name of ['data/ai-painter/system-governance/ai-painter-capability-release-registry-v2.json',
+   release, service + '/accounting/accounting.sqlite', ...['input','output','process'].map(key => step + '/' + key + '.json')]) {
+   const target = path.join(sandbox, name)
+   fs.mkdirSync(path.dirname(target), {recursive:true})
+   fs.copyFileSync(path.join(project, name), target, fs.constants.COPYFILE_EXCL)
+ }
+ const sealed = path.join(sandbox, JSON.parse(fs.readFileSync(path.join(sandbox, release))).bindings.datasetRelease.path)
+ fs.mkdirSync(path.dirname(sealed), {recursive:true})
+ const inspect = fs.lstatSync
+ let denied = 0
+ let duringReview
+ t.mock.method(fs, 'lstatSync', function(name, ...args) {
+   if (name === sealed) { denied++; duringReview?.(); throw Object.assign(Error('weather qualification data sealed'), {code:'EACCES'}) }
+   return inspect.call(this, name, ...args)
+ })
+
+ // Resolve the app's TS aliases to their original implementations. The view accepts
+ // the existing post-authorization fixture grant; this test never calls a session route.
+ const src = pathToFileURL(path.join(project, 'src') + path.sep).href
+ const privateCode = pathToFileURL(path.join(sandbox, 'scripts/lib') + path.sep).href
+ const code = pathToFileURL(path.join(project, 'scripts/lib') + path.sep).href
+ const hook = registerHooks({resolve(id, context, next) {
+   if (id.startsWith(privateCode)) return next(code + id.slice(privateCode.length), context)
+   if (context.parentURL?.startsWith(src)) {
+     if (id === 'next/server') return next('next/server.js', context)
+     if (id === '@/world/game-map-frame') return next(src+'world/game-map-frame/game-map-runtime-frame-store.ts',context)
+     if (id.startsWith('@/')) return next(src + id.slice(2), context)
+     if (id.startsWith('.') && !path.extname(id)) return next(new URL(id + '.ts', context.parentURL).href, context)
+   }
+   return next(id, context)
+ }})
+ t.after(() => hook.deregister())
+ const {readNaturalPlayerView} = await import(src + 'world/runtime/natural-player-view.ts')
+ process.chdir(sandbox)
+ const view = cursor => readNaturalPlayerView(grant, true, cursor)
+ const first = await view()
+ assert(first)
+ const second = await view(first.history.older)
+ assert(second)
+ assert.equal(denied, 2, 'both requests reached the sealed release binding')
+ for (const page of [first,second]) {
+   assert.deepEqual([page.worldId,page.tick,page.stateVersion,page.eventCount,page.lastEvent],
+     [head.worldId,30,32,32,'maintenance'])
+   assert.deepEqual(page.weatherProgress, {status:'unavailable'})
+   assert.equal(page.frameStatus, 'missing')
+   assert.equal(page.date, '2020-02-07')
+   assert.equal(page.weather.dayUtc, '2020-02-06')
+   assert.deepEqual([page.weather.rain,page.weather.humidity,page.weather.temperature,page.weather.wind],
+     head.worldState.payload.environment.evolution.weather.values)
+   assert.equal(page.history.status,'available')
+ }
+ assert.deepEqual(first.history.entries.map(entry => [entry.cursor,entry.kind]), [[32,'maintenance'],[31,'evolution'],[30,'evolution']])
+ assert.deepEqual(first.history.entries[0].weather,[])
+ assert.equal(first.history.entries[1].weatherDayUtc,first.weather.dayUtc)
+ assert.deepEqual(second.history.entries.map(entry => entry.cursor),[29,28,27])
+ assert.equal(second.history.newer,'')
+ const receipts = privateHead + '.evolution'
+ async function withForeignReceipt(row, check, deferred = false) {
+   const target = path.join(receipts,row.receipt.businessKey + '.receipt.json')
+   const original = fs.readFileSync(target)
+   const changed = JSON.parse(original)
+   changed.identity.playerId = 'foreign-fixture-player'
+   const corrupt = () => fs.writeFileSync(target,JSON.stringify(changed))
+   if (deferred) duringReview = corrupt
+   else corrupt()
+   try { await check() } finally {
+     duringReview = undefined
+     fs.writeFileSync(target,original)
+   }
+ }
+ await withForeignReceipt(chain.find(row => row.event.cursor === 29), async () => {
+   const badPage = await view(first.history.older)
+   assert.deepEqual(badPage.history, {status:'unavailable',entries:[]})
+   assert.deepEqual(badPage.weather,first.weather)
+ })
+ await withForeignReceipt(chain.at(-1), async () => assert.equal(await view(),null))
+ // The Store bytes stay put while a slower dependency is consulted. Conflicting
+ // transaction evidence must not appear as a confirmed event on reentry.
+ for (const cursor of [undefined,first.history.older]) {
+   await withForeignReceipt(chain.at(-1), async () => {
+     const count = denied
+     const result = await view(cursor)
+     assert.equal(denied,count+1)
+     assert.equal(JSON.parse(fs.readFileSync(path.join(receipts,maintenanceKey+'.receipt.json'))).identity.playerId,
+       'foreign-fixture-player')
+     assert.equal(result,null,'a receipt replaced mid-read still yielded a player view')
+   }, true)
+ }
+ await withForeignReceipt(chain.find(row => row.event.cursor === 29), async () => {
+   const partial = await view(first.history.older)
+   assert.deepEqual(partial.history, {status:'unavailable',entries:[]})
+   assert.deepEqual(partial.weather,first.weather)
+   assert.equal(partial.lastEvent,'maintenance')
+ }, true)
+ assert.deepEqual(await view(),first)
+ assert.deepEqual(await view(first.history.older),second)
+ assert(fs.readFileSync(privateHead).equals(saved))
+ t.diagnostic(JSON.stringify({world:first.worldId,head:digest,weatherDay:first.weather.dayUtc,
+   stateVersion:first.stateVersion,eventCursor:first.eventCount,pages:[first,second].map(p=>p.history.entries.map(e=>e.cursor)),
+   progress:first.weatherProgress,frame:first.frameStatus,sealedReadsDenied:denied}))
 })

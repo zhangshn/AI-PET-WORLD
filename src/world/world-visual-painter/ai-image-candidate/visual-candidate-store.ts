@@ -152,6 +152,7 @@ export async function readLatestWorldVisualCandidateRecord(input: {
   currentSourceFactIds: string[]
 }): Promise<WorldVisualCandidateStoreReadResult> {
   const indexPath = getLatestWorldVisualCandidateIndexPath(input)
+  let recordPath: string | null = null
 
   try {
     const indexRaw = await readFile(indexPath, "utf8")
@@ -160,7 +161,8 @@ export async function readLatestWorldVisualCandidateRecord(input: {
       return invalidRead(indexPath, "Latest visual candidate index is invalid.")
     }
 
-    const raw = await readFile(index.path, "utf8")
+    recordPath = index.path
+    const raw = await readFile(recordPath, "utf8")
     const parsed = JSON.parse(raw) as Partial<WorldVisualCandidateRecord>
     const normalized = normalizeWorldVisualCandidateRecord(parsed)
     if (!normalized) {
@@ -200,6 +202,9 @@ export async function readLatestWorldVisualCandidateRecord(input: {
     }
   } catch (error) {
     if (isNodeFileError(error) && error.code === "ENOENT") {
+      if (recordPath !== null) {
+        return invalidRead(recordPath, "The indexed visual candidate record is missing.")
+      }
       return {
         status: "empty",
         record: null,

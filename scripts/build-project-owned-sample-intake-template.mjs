@@ -1,13 +1,15 @@
 import fs from "node:fs"
+import { createReader } from "./lib/ai-painter-stage4-dataset-audit.mjs"
 import path from "node:path"
 import { createHash } from "node:crypto"
 import { parseArgs } from "node:util"
 import { ALLOWED_SPLITS } from "./lib/complete-map-training-sample-contract.mjs"
-import { ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION, validateOriginalImageIntakeRequest } from "./lib/original-image-library-contract.mjs"
+import { ORIGINAL_IMAGE_INTAKE_SCHEMA_VERSION, validateOriginalImageIntakeRequest, verifyMeasuredWindowPurpose } from "./lib/original-image-library-contract.mjs"
 
 const ROOT = process.cwd()
 const OUTPUT_ROOT = path.join(ROOT, ".runtime", "ai-painter", "project-owned-sample-intake")
 const { values } = parseArgs({ options: {
+  "purpose-freeze": { type: "string" }, "purpose-freeze-sha256": { type: "string" },
   task: { type: "string" }, split: { type: "string" }, "source-type": { type: "string", default: "owner_created" },
 } })
 assert(values.task && values.split, "supply the fixed --task and its registered --split")
@@ -22,6 +24,18 @@ const packPath = projectPath(path.join(path.dirname(resolveProjectPath(taskPath)
 const pack = readJson(packPath)
 assert(pack.taskId === task.taskId && pack.taskSha256 === task.taskSha256 && pack.worldId === task.worldId
   && pack.dictionaryVersionId === task.dictionaryVersionId && pack.channels?.length === 23, "condition pack differs from the fixed task")
+const freezePath = values["purpose-freeze"]
+const freezeDigest = values["purpose-freeze-sha256"]
+let purposeFreeze
+let freeze
+if (freezePath || freezeDigest) {
+  assert(freezePath && freezeDigest, "supply both the purpose freeze path and its fixed SHA-256")
+  const bytes = fs.readFileSync(resolveProjectPath(freezePath))
+  assert(createHash("sha256").update(bytes).digest("hex") === freezeDigest, "purpose freeze digest differs")
+  freeze = JSON.parse(bytes)
+  purposeFreeze = { path: projectPath(resolveProjectPath(freezePath)), sha256: freezeDigest }
+}
+const measuredPurpose = verifyMeasuredWindowPurpose(task, pack, split, createReader(ROOT).bound, freeze)
 const library = readJson("data/world-samples/original-image-library/natural-home-v1/library.json")
 const snapshotPath = library.provisionalVisualSnapshotPath
 const snapshot = readJson(snapshotPath)
@@ -44,8 +58,10 @@ const template = {
     worldId: task.worldId, tick: task.tick, taskPackageId: task.taskId, worldProfileId: snapshot.worldProfileId,
     snapshotId: snapshot.snapshotId, snapshotPath, snapshotIsFinal: snapshot.isFinal, biomeType: snapshot.biomeType,
   },
-  conditionBinding: { split, taskId: task.taskId, task: binding(taskPath), conditionPack: binding(packPath) },
-  conditionFiles: [projectPath(resolveProjectPath(taskPath)), packPath],
+  conditionBinding: { split, taskId: task.taskId, task: binding(taskPath), conditionPack: binding(packPath),
+    ...(purposeFreeze ? { purposeFreeze } : {}) },
+  conditionFiles: [projectPath(resolveProjectPath(taskPath)), packPath, ...(purposeFreeze ? [purposeFreeze.path] : []),
+    ...(measuredPurpose ? [measuredPurpose.sourceGeometry.path, measuredPurpose.measurementPlan.path] : [])],
   layerFiles: ["REQUIRED_LAYERED_SOURCE_FILE.psd"],
   rightsFiles: commissioned ? ["REQUIRED_CREATION_EVIDENCE", "REQUIRED_WRITTEN_ASSIGNMENT"] : ["REQUIRED_CREATION_EVIDENCE"],
 }

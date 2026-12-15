@@ -61,6 +61,35 @@ export async function assertRuntimePath(
   return lexical
 }
 
+/** Map the compositor's registered runtime mount before applying the ordinary file checks. */
+export async function assertRuntimeCompositeImagePath(
+  candidate: string,
+  workspaceRoot: string,
+  physicalRuntimeRoot: string,
+  worldId: string,
+  tick: number,
+): Promise<string> {
+  const logicalRuntimeRoot = path.join(workspaceRoot, ".runtime")
+  for (const runtimeRoot of [logicalRuntimeRoot, physicalRuntimeRoot]) {
+    const compositorRoot = path.join(runtimeRoot, "game-map-runtime-compositor")
+    if (!isInside(compositorRoot, candidate)) continue
+    const parts = path.relative(compositorRoot, candidate).split(path.sep)
+    if (parts.length !== 3 || parts[0] !== worldId || parts[1] !== String(tick)) {
+      throw new Error("composite image does not belong to the current world and tick")
+    }
+    const mountedRoot = await realpath(logicalRuntimeRoot)
+    if (path.relative(physicalRuntimeRoot, mountedRoot) === "") {
+      const physicalImage = path.join(physicalRuntimeRoot, "game-map-runtime-compositor", ...parts)
+      return assertRuntimePath(physicalImage, physicalRuntimeRoot)
+    }
+    if (runtimeRoot !== logicalRuntimeRoot || path.relative(logicalRuntimeRoot, mountedRoot) !== "") {
+      throw new Error("unexpected runtime storage mapping")
+    }
+    break
+  }
+  return assertRuntimePath(candidate, workspaceRoot)
+}
+
 async function realpathExistingAncestor(candidate: string): Promise<string> {
   let current = path.resolve(candidate)
   while (true) {

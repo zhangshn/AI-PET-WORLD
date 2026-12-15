@@ -4,8 +4,8 @@ import { NextResponse } from "next/server"
 import { authorizeWorldPlayerRead } from "@/server/world-player-access/session.mjs"
 import { readLatestGameMapRuntimeFrameRecord } from "@/world/game-map-frame"
 import { createProductionWorldRuntimeStore } from "./world-runtime-production-store"
-import { recentNaturalPlayerHistory, type PlayerHistory } from "./natural-player-history"
-import type { NaturalWorldJson, NaturalWorldJsonObject } from "./world-runtime-schema"
+import { readNaturalPlayerWeather, recentNaturalPlayerHistory, type PlayerHistory } from "./natural-player-history"
+import type { NaturalWorldJson, NaturalWorldJsonObject, NaturalWorldRuntimeSaveRecord, WorldRuntimeStoreAdapter } from "./world-runtime-schema"
 
 type ReadGrant = {
   permission: string
@@ -27,48 +27,40 @@ export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = f
   if (grant.permission !== "world.read" || grant.worldId !== "mvp-natural-world-001") return null
   const root = resolveRuntimePath("data/world-runtime")
   const store = createProductionWorldRuntimeStore(root)
-  if (!store.readNatural || !store.readNaturalTransition) return null
-  const result = await store.readNatural({
-    ownerId: grant.ownerId, worldId: grant.worldId, expectedPlayerId: grant.playerId,
-  })
-  if (result.status !== "found" || !result.record) return null
-  const record = result.record
+  const {readNatural, readNaturalTransition} = store
+  if (!readNatural || !readNaturalTransition) return null
+  const query = {ownerId:grant.ownerId, worldId:grant.worldId, expectedPlayerId:grant.playerId}
+  let result = await readNatural(query)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (result.status !== "found" || !result.record || !result.fileSha256) return null
+    const view = await projectNaturalPlayerView(grant, root, result.path, result.fileSha256, result.record,
+      readNaturalTransition, includeHistory, historyCursor)
+    // Frame, service and history reads can span a commit. Rebuild once from the new head.
+    const latest = await readNatural(query)
+    if (latest.status === "found" && latest.fileSha256 === result.fileSha256) return view
+    result = latest
+  }
+  return null
+}
+
+async function projectNaturalPlayerView(
+  grant: ReadGrant, root: string, recordPath: string, fileSha256: string, record: NaturalWorldRuntimeSaveRecord,
+  readTransition: NonNullable<WorldRuntimeStoreAdapter["readNaturalTransition"]>, includeHistory: boolean, historyCursor?: string | string[],
+) {
   const evolution = object(object(record.worldState.payload.environment)?.evolution)
-  const weather = object(evolution?.weather)
-  const values = weather?.values
-  const fields = weather?.fieldOrder
-  const units = weather?.units
-  const validWeather = JSON.stringify(fields) === JSON.stringify(["PRECTOTCORR","RH2M","T2M","WS2M"]) &&
-    JSON.stringify(units) === JSON.stringify(["mm/day","%","C","m/s"]) &&
-    Array.isArray(values) && values.length === 4 && values.every(n => typeof n === "number" && Number.isFinite(n))
+  const weather = readNaturalPlayerWeather(evolution, object(record.worldState.payload.environment)?.climate)
   const logicalEnd = evolution?.logicalEndUtc
   const key = object(evolution?.commit)?.businessKey
   let lastEvent: "maintenance" | "evolution" | null = null
   let history: PlayerHistory | null = null
-  if (typeof key === "string") {
-    const { ownerId, playerId, worldId, worldSeed, worldProfileId, regionId } = record
-    const event = await store.readNaturalTransition({identity:{ownerId,playerId,worldId,worldSeed,worldProfileId,regionId},businessKey:key})
-    if (event.status !== "found" || !event.receipt || !event.event || event.receipt.fileSha256 !== result.fileSha256 ||
-      event.event.cursor !== record.eventCursor) return null
-    lastEvent = event.event.eventKind
-    if (includeHistory && result.fileSha256) {
-      const readTransition = store.readNaturalTransition
-      history = await recentNaturalPlayerHistory(root, result.path, record, result.fileSha256,
-        query => query.businessKey === key ? Promise.resolve(event) : readTransition(query), historyCursor)
-      if (historyCursor !== undefined && history.status === "available") {
-        const latest = await store.readNatural({ownerId, worldId, expectedPlayerId:playerId})
-        if (latest.status !== "found" || latest.fileSha256 !== result.fileSha256)
-          history = {status:"stale_page", entries:[]}
-      }
-    }
-  }
-  const frame = await readLatestGameMapRuntimeFrameRecord({ownerId:grant.ownerId,worldId:grant.worldId,currentTick:record.tick})
+  const frameQuery = {ownerId:grant.ownerId,worldId:grant.worldId,currentTick:record.tick}
+  const frame = await readLatestGameMapRuntimeFrameRecord(frameQuery)
   let weatherProgress: PlayerWeatherProgress | null = null
   if (includeHistory) {
     weatherProgress = {status:"unavailable"}
     try {
       const {readNaturalPlayerWeatherProgress} = await import("@/server/world-player-access/weather-progress.mjs")
-      const progress = await readNaturalPlayerWeatherProgress(grant,{record,fileSha256:result.fileSha256})
+      const progress = await readNaturalPlayerWeatherProgress(grant,{record,fileSha256})
       if (progress.day === record.tick) {
         if (progress.status === "stopped" && progress.reason === "service_stopped") {
           weatherProgress = {status:"stopped",day:record.tick}
@@ -82,23 +74,87 @@ export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = f
       // The authorized Store result remains readable if its weather-service evidence cannot be verified.
     }
   }
+  // The receipt lives outside the Store file. Verify it after the frame, service
+  // and page reads, even for a page that starts at an older cursor.
+  if (typeof key === "string") {
+    if (includeHistory) {
+      history = await recentNaturalPlayerHistory(root, recordPath, record, fileSha256,
+        readTransition, historyCursor)
+    }
+    const { ownerId, playerId, worldId, worldSeed, worldProfileId, regionId } = record
+    const event = await readTransition({identity:{ownerId,playerId,worldId,worldSeed,worldProfileId,regionId},businessKey:key})
+    if (event.status !== "found" || !event.receipt || !event.event || event.receipt.fileSha256 !== fileSha256 ||
+      event.event.cursor !== record.eventCursor) return null
+    lastEvent = event.event.eventKind
+  }
   // The legacy visual frame record does not certify a native, semantically approved
   // frame for the current natural snapshot. Keep candidates behind that release gate.
-  const frameStatus = frame.status === "empty" ? "missing" :
-    frame.status === "failed" ? "unavailable" :
-    frame.status === "invalid" && !frame.warnings.includes("legacy_runtime_frame_missing_natural_world_authority") ? "conflict" : "unverified"
-  return {worldId:record.worldId,tick:record.tick,eventCount:record.eventCursor,lastEvent,history,weatherProgress,
+  function disposition(read: typeof frame) {
+    if (read.status === "empty") return "missing" as const
+    if (read.status === "failed") return "unavailable" as const
+    if (read.status === "invalid" && !read.warnings.includes("legacy_runtime_frame_missing_natural_world_authority")) {
+      return "conflict" as const
+    }
+    return "unverified" as const
+  }
+  let frameStatus = disposition(frame)
+  if (includeHistory || typeof key === "string") {
+    // Publication has a separate transaction from the save. A receipt/history
+    // read can span its commit even when the Store SHA and tick stay fixed.
+    const latest = await readLatestGameMapRuntimeFrameRecord(frameQuery)
+    const next = disposition(latest)
+    if (next === "unavailable" || frameStatus === "unavailable") frameStatus = "unavailable"
+    else if (next !== frameStatus || latest.status !== frame.status || latest.record?.recordId !== frame.record?.recordId) {
+      frameStatus = "conflict"
+    }
+  }
+  return {worldId:record.worldId,tick:record.tick,stateVersion:record.stateVersion,eventCount:record.eventCursor,lastEvent,history,weatherProgress,
     date:typeof logicalEnd === "string" ? logicalEnd.slice(0,10) : null,
-    weather:validWeather ? {rain:Number(values[0]),humidity:Number(values[1]),temperature:Number(values[2]),wind:Number(values[3])} : null,
+    weather,
     frameStatus} as const
+}
+
+// A maintenance event can advance the save version without advancing the simulation day.
+function optionalSnapshotNumber(params: URLSearchParams, key: string): number | null | undefined {
+  const values = params.getAll(key)
+  if (values.length === 0) return undefined
+  if (values.length !== 1 || !/^\d+$/u.test(values[0])) return null
+  const value = Number(values[0])
+  return Number.isSafeInteger(value) ? value : null
+}
+
+// A request digest only narrows a representation already allowed by the
+// caller's publication gate. Never use a candidate or a query as that source.
+export function checkRuntimeImageSha(params: URLSearchParams, publishedSha?: string) {
+  const values = params.getAll("sha")
+  if (values.length > 1) return "duplicate"
+  if (values.length && !/^[a-f0-9]{64}$/u.test(values[0])) return "invalid"
+  if (!publishedSha || !/^[a-f0-9]{64}$/u.test(publishedSha)) return "unbound"
+  if (values.length && values[0] !== publishedSha) return "mismatch"
+  return "compatible"
 }
 
 export async function readNaturalPlayerFrameResponse(request:Request,worldId:string) {
   const grant=await authorizeWorldPlayerRead(request,worldId)
   const headers={"Cache-Control":"private, no-store",Vary:"Cookie"}
-  if (!grant.ok) return NextResponse.json({ok:false,status:grant.errorCode},{status:grant.status,headers})
-  const view=await readNaturalPlayerView(grant)
-  if (!view) return NextResponse.json({ok:false,status:"world_state_unavailable"},{status:503,headers})
+  const blocked = (status:number, reason:string) => NextResponse.json({ok:false,status:reason},{status,headers})
+  if (!grant.ok) return blocked(grant.status, grant.errorCode)
+
+  const params = new URL(request.url).searchParams
+  const tick = optionalSnapshotNumber(params, "tick")
+  if (tick === null) return blocked(400, "runtime_tick_invalid")
+  const stateVersion = optionalSnapshotNumber(params, "stateVersion")
+  if (stateVersion === null) return blocked(400, "runtime_state_version_invalid")
+  const digest = checkRuntimeImageSha(params)
+  if (digest === "duplicate" || digest === "invalid") {
+    return blocked(400, "runtime_sha_invalid")
+  }
+
+  const view = await readNaturalPlayerView(grant)
+  if (!view) return blocked(503, "world_state_unavailable")
+  if (tick !== undefined && tick !== view.tick) return blocked(409, "natural_frame_tick_mismatch")
+  if (stateVersion !== undefined && stateVersion !== view.stateVersion) return blocked(409, "natural_frame_state_version_mismatch")
+  // Only a published native image can supply an authoritative digest for comparison.
   const responses = {
     missing: [404, "natural_frame_unpublished"],
     unverified: [409, "natural_frame_unqualified"],
@@ -106,5 +162,5 @@ export async function readNaturalPlayerFrameResponse(request:Request,worldId:str
     unavailable: [503, "natural_frame_read_unavailable"],
   } as const
   const [status, reason] = responses[view.frameStatus]
-  return NextResponse.json({ok:false,status:reason},{status,headers})
+  return blocked(status, reason)
 }

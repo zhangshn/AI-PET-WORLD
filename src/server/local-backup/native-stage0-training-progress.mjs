@@ -1,12 +1,22 @@
+import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
+import {isDeepStrictEqual} from 'node:util'
+import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 import path from 'node:path'
-import {readNativeStage0HistoricalStop} from './native-stage0-history.mjs'
+import {readDevelopmentReview} from './native-stage0-development-review.mjs'
+import {nativeHistoryRoot,nativeReviewBatches as correctedBatches,nativeReviewBatchInfo,nativeReviewRuns,readNativeStage0HistoricalStop,verifyNativeQueryTimeout} from './native-stage0-history.mjs'
 
-const runId='stage0-native-256-formal-229',entry='scripts/run-native-stage0-formal-training.mjs'
-const host='scripts/lib/native-stage0-formal-service.mjs',policy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json'
-const approvedPolicy='3f00ea5bb99997ddbdd4f051b424bd9177b1305591504874394370be461887e1'
+export {nativeReviewRuns}
+const {runId,policy,policyHash:approvedPolicy}=nativeReviewRuns.historical
+const {runId:correctedRun}=nativeReviewRuns.v9
+// Registering another history source cannot select it as the current service.
+const currentRun=nativeReviewRuns.v14
+const correctedBatch=id=>correctedBatches.find(key=>nativeReviewRuns[key].runId===id)
+const entry='scripts/run-native-stage0-formal-training.mjs',host='scripts/lib/native-stage0-formal-service.mjs'
+const admissionSteps=['cpu','gpu-first24','gpu-last24','pair','restore']
 const continuationPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-resource-continuation-v1.json'
 const approvedContinuationPolicy='21f90e499fc58606c926459be8c2642415e6a6a82b684a49e62cfb6716232878'
 const continuationEntry='scripts/run-native-stage0-continuation.mjs'
@@ -22,7 +32,205 @@ const links=[{label:'第 30 天地图候选与原图',href:'/local-backup/work/c
   {label:'48 张训练图的梯度准入记录',href:'/local-backup/work/codex-f10864d14a1efae5caf5bfbafb8e991644d586ab8f6a0b8c3e9064f43d5c4cfb'}]
 function fail(why){throw Error(why)}
 // Extract only view fields from the normal reporter. Raw checkpoint paths, environment and process receipts stay local.
-export function projectNativeStage0Status(s){
+export function projectNativeStage0Status(s,root=process.cwd()){
+  return projectStatus(s,runId,policy,approvedPolicy,links,root)
+}
+
+// The host records the worker's stderr separately from the worker-written failure file.
+function correctedTimeoutReason(s,view,root){
+  const n=view.currentSegment,run='.runtime/ai-painter/native-stage0-formal-training/'+correctedRun
+  if(!root||view.status!=='failed_closed'||!integer(n,1,48)||view.segments!==n-1||s.sourceRunRoot!==run)return null
+  const dir=run+'/segments/'+String(n).padStart(2,'0'),workerPath=dir+'/worker-failure.json'
+  const mark=s.firstFailure
+  if(mark?.path!==workerPath||!integer(mark.bytes,1,4096)||!(/^[0-9a-f]{64}$/).test(mark.sha256))return null
+  try{
+    const {read}=createEvolutionInputReader(root)
+    const json=(file,limit=8192)=>JSON.parse(read(file,limit))
+    const terminal=json(run+'/terminal.json'),ticket=json(dir+'/ticket.json')
+    const heartbeat=json(dir+'/heartbeat.json')
+    if(!isDeepStrictEqual(terminal,s.terminal)||!isDeepStrictEqual(ticket,s.lastSegmentTicket)||
+      !isDeepStrictEqual(heartbeat,s.worker?.heartbeat)||view.pendingD===null||view.pendingG===null)return null
+    const workerBytes=read(workerPath,mark.bytes)
+    if(workerBytes.length!==mark.bytes||hash(workerBytes)!==mark.sha256)return null
+    const diagnosis=verifyNativeQueryTimeout({terminal,ticket,heartbeat,worker:JSON.parse(workerBytes),
+      pair:json(dir+'/pair-failure.json'),owner:json(dir+'/ownership.json',64*1024)},
+      {segment:n,committed:view.committed,hostPid:view.hostPid,startedAt:view.startedAt,endedAt:view.endedAt,observedAt:view.sourceTime})
+    return diagnosis ? '第 '+diagnosis.segment+' 段工作进程的 GPU 状态查询（nvidia-smi）超过 '+diagnosis.timeoutSeconds+' 秒，训练已保护停止。' : null
+  }catch{return null}
+}
+
+export function projectCorrectedStage0Status(s,root){
+  const key=correctedBatch(s?.runId)
+  const batch=nativeReviewRuns[key]
+  if(!batch)fail('报告身份或状态不符')
+  const view=projectStatus(s,batch.runId,batch.policy,batch.policyHash,links.slice(0,1),root??process.cwd())
+  const phases=s.qualifications
+  if(!phases||Object.keys(phases).length!==admissionSteps.length)fail('缺少本次运行的准入检查记录')
+  let closed=false
+  const admission=admissionSteps.map(name=>{
+    const status=phases[name]
+    if(![null,'completed','failed_closed','reserved'].includes(status)||(closed&&status!==null))fail('准入顺序或状态不符')
+    if(status!=='completed')closed=true
+    return {name,status}
+  })
+  if(closed&&view.status!=='not_started')fail('准入未通过，不能确认本轮训练')
+  return {...view,reviewBatch:nativeReviewBatchInfo(key),reason:correctedTimeoutReason(s,view,root)??view.reason,admission,
+    stage1Parent:readStage1ParentEvidence(s,view,root??process.cwd(),batch)}
+}
+
+// A completed run has one final verdict shared by the report, review event and terminal.
+export function verifyStage1FinalVerdict(terminal,receipt,report,reviewEvent){
+  const passed=terminal.status==='training_completed_fixed_review_passed'
+  assert(passed||terminal.status==='training_completed_fixed_review_failed')
+  assert.equal(report.status,passed?'stage0_quality_passed':'stage0_quality_rejected')
+  assert.equal(report.qualityPassed,passed)
+  assert.equal(reviewEvent.qualityPassed,passed)
+  assert.equal(terminal.reason.qualityPassed,passed)
+  assert.equal(report.checkpointEligibleForSelection,true)
+  assert.equal(terminal.reason.checkpointEligibleForSelection,true)
+  assert.deepEqual(terminal.lastSealed,receipt.seal)
+  // The frozen review uses fixed(path, hash). The service receipt additionally
+  // records byte length, already checked against the seal file by bound().
+  const {path,sha256}=receipt.seal
+  assert.deepEqual(report.segmentSeal,{path,sha256})
+  assert.deepEqual(reviewEvent.review,receipt.report)
+  assert.deepEqual(terminal.reason.review,receipt.report)
+}
+
+// Stage1 preparation may inspect the producing stage's records without loading a checkpoint.
+function readStage1ParentEvidence(s,view,root,{runId:correctedRun,policy:correctedPolicy,policyHash:correctedDigest}){
+  const terminalStates=['failed_closed','stopped','training_completed_fixed_review_passed','training_completed_fixed_review_failed']
+  if(!s.terminal)return {status:terminalStates.includes(view.status)?'evidence_unavailable':'awaiting_terminal'}
+  const run='.runtime/ai-painter/native-stage0-formal-training/'+correctedRun
+  try{
+    const {read}=createEvolutionInputReader(root)
+    const json=p=>JSON.parse(read(p,1024*1024))
+    const bound=(ref,p)=>{
+      assert.equal(ref.path,p)
+      const bytes=read(p,1024*1024)
+      assert.equal(hash(bytes),ref.sha256)
+      if(ref.bytes!==undefined)assert.equal(bytes.length,ref.bytes)
+      return JSON.parse(bytes)
+    }
+    const event=id=>{
+      const record=json(run+'/events/'+id+'.json')
+      assert.equal(record.eventId,id);assert.equal(record.runId,correctedRun);assert.equal(record.phase,'train')
+      return record
+    }
+    const spec=bound({path:correctedPolicy,sha256:correctedDigest},correctedPolicy)
+    const release=bound(spec.sourceRelease,spec.sourceRelease.path)
+    assert.deepEqual(release.splits.train,spec.trainMembership)
+    assert.deepEqual(release.splits.validation,spec.validationMembership)
+    const opening=json(run+'/opening.json')
+    assert.equal(opening.runId,correctedRun);assert.equal(opening.phase,'train')
+    assert.deepEqual(opening.policy,s.policy);assert.equal(opening.startedAtUtc,view.startedAt)
+    assert.equal(s.sourceRunRoot,spec.service.realRunRoot);assert.equal(s.sourceRunRoot,run)
+    const closed=event('terminal'),terminal=bound(closed.source,run+'/terminal.json')
+    assert.deepEqual(terminal,s.terminal);assert.equal(terminal.status,closed.status)
+    assert(terminalStates.includes(terminal.status))
+    assert.equal(terminal.runId,correctedRun);assert.equal(terminal.phase,'train')
+    assert.equal(terminal.atUtc,view.endedAt);assert.equal(terminal.sealedSegments,view.segments)
+    assert.equal(terminal.sealedPairs,view.committed)
+    const last=String(view.segments).padStart(2,'0'),dir=run+'/segments/'+last
+    let seal,worker
+    if(view.segments){
+      const commit=event('committed-'+last)
+      assert.equal(commit.segment,view.segments);assert.equal(commit.endPair,view.committed)
+      assert.deepEqual(commit.receipt,terminal.lastSealed)
+      seal=bound(commit.receipt,dir+'/seal.json')
+      assert.equal(seal.schema,'native-stage0-durable-segment-v1');assert.equal(seal.runId,correctedRun)
+      assert.equal(seal.mode,'train');assert.equal(seal.segment,view.segments);assert.equal(seal.endPair,view.committed)
+      assert.deepEqual(seal.checkpoint,terminal.mostRecentSealedCheckpoint)
+      assert.equal(seal.checkpoint.path,dir+'/recovery.pt')
+      const {path,bytes,sha256}=s.latestCheckpoint
+      assert.deepEqual({path,bytes,sha256},seal.checkpoint)
+      worker=bound(seal.result,dir+'/result.json')
+      assert.equal(worker.runId,correctedRun);assert.equal(worker.policySha256,correctedDigest)
+      assert.equal(worker.segment,view.segments);assert.equal(worker.phase,'train');assert.equal(worker.endPair,view.committed)
+      assert.deepEqual(worker.counts,s.counts);assert.deepEqual(worker.checkpoint,seal.checkpoint)
+    }else{
+      assert.equal(terminal.lastSealed,null);assert.equal(terminal.mostRecentSealedCheckpoint,null)
+    }
+    const complete=view.segments===spec.budget.segments&&view.committed===spec.budget.maxG&&view.committed===spec.budget.maxD
+    const epoch=spec.budget.epochs,finalDir=run+'/segments/'+spec.budget.segments
+    const optional=p=>{try{return json(p)}catch(e){if(e.code==='ENOENT')return null;throw e}}
+    const final=optional(finalDir+'/final-readback-seal.json')
+    if(final){
+      assert(complete)
+      const verified=event('independent-final-readback')
+      assert.deepEqual(verified.result,final.result);assert.deepEqual(verified.checkpoint,seal.checkpoint)
+      const result=bound(final.result,finalDir+'/final-readback-result.json')
+      const ownership=bound(final.ownership,finalDir+'/final-readback-ownership.json')
+      const proof=ownership.receipt.proof
+      assert.equal(ownership.ok,true);assert.equal(ownership.receipt.ownerClosed,true)
+      assert.equal(ownership.receipt.cleanupConfirmed,true);assert.equal(ownership.receipt.guardReleaseConfirmed,true)
+      assert.equal(proof.exitCode,0);assert.equal(proof.activeProcessesAfterCleanup,0)
+      assert.equal(proof.rootPid,final.workerPid);assert.notEqual(final.workerPid,worker.workerPid)
+      assert.equal(result.schema,'native-stage0-formal-final-readback-v1');assert.equal(result.policySha256,correctedDigest)
+      for(const record of [result,final]){
+        assert.equal(record.runId,correctedRun);assert.equal(record.phase,'verify_final');assert.equal(record.segment,view.segments)
+        assert.equal(record.workerPid,proof.rootPid);assert.deepEqual(record.checkpoint,seal.checkpoint)
+        assert.deepEqual(record.counts,worker.counts);assert.equal(record.optimizerUpdates,0)
+        assert.deepEqual(record.modelForwards,{G:8,D:0})
+      }
+      const ticket=bound(result.ticket,finalDir+'/final-readback-ticket.json')
+      assert.equal(ticket.runId,correctedRun);assert.equal(ticket.policySha256,correctedDigest)
+      assert.equal(ticket.phase,'verify_final');assert.equal(ticket.segment,view.segments)
+      assert.equal(ticket.startPair,view.committed);assert.equal(ticket.endPair,view.committed)
+      assert.deepEqual(ticket.previous.receipt,terminal.lastSealed);assert.deepEqual(ticket.previous.checkpoint,seal.checkpoint)
+      assert.deepEqual(result.stateDigest,worker.stateDigest)
+      assert.equal(result.rows.length,8)
+      for(const [i,row] of result.rows.entries()){
+        const saved=worker.validation.rows[i]
+        assert.equal(row.sampleId,saved.sampleId);assert.deepEqual(row.originalValidationImage,saved.image)
+        assert.equal(row.actualPngSha256,saved.image.sha256);assert.equal(row.actualRawRgbSha256,saved.rawRgbSha256)
+        assert.equal(row.expectedRawRgbSha256,saved.rawRgbSha256)
+      }
+    }
+    const receipt=optional(run+'/review/receipt-'+epoch+'.json')
+    const passed=terminal.status==='training_completed_fixed_review_passed'
+    const completed=passed||terminal.status==='training_completed_fixed_review_failed'
+    if(completed)assert(complete&&final&&receipt)
+    let reviewStatus='missing'
+    if(receipt){
+      assert(complete&&view.reviews.some(v=>v.epoch===epoch&&v.reviewAvailable))
+      const observed=s.validation.find(v=>v.epoch===epoch)
+      assert.deepEqual(receipt.report,observed.review);assert.deepEqual(receipt.seal,terminal.lastSealed)
+      assert.deepEqual(receipt.checkpoint,seal.checkpoint)
+      const reviewed=event('review-'+epoch)
+      assert.deepEqual(reviewed.review,receipt.report)
+      const report=bound(receipt.report,run+'/review/epoch-'+epoch+'.json')
+      assert.deepEqual(report.checkpoint,seal.checkpoint);assert.deepEqual(report.workerResult,seal.result)
+      assert.deepEqual(report.segmentSeal,{path:receipt.seal.path,sha256:receipt.seal.sha256})
+      assert.equal(report.qualityPassed,reviewed.qualityPassed);reviewStatus=report.status
+      if(completed)verifyStage1FinalVerdict(terminal,receipt,report,reviewed)
+    }
+    return {status:passed?'parent_evidence_complete':'blocked',sourceRelease:{sha256:spec.sourceRelease.sha256},
+      terminalStatus:terminal.status,stopReason:view.reason,committed:view.committed,requiredPairs:spec.budget.maxG,
+      finalReload:final?'recorded':'missing',fixedReview:reviewStatus,
+      ...(passed?{checkpointSha256:seal.checkpoint.sha256}:{})}
+  }catch{return {status:'evidence_unavailable'}}
+}
+
+// Bind the reporter's observation to the receipt the review page will open.
+function fixedReviewAvailable(s,observation,root){
+  const {epoch,review,source}=observation
+  const run='.runtime/ai-painter/native-stage0-formal-training/'+s.runId
+  if(!review||path.resolve(root)!==path.resolve(process.cwd())||s.sourceRunRoot!==run||
+    s.sealedSegments<epoch*2||observation.eligibility!==(epoch===12?'observation_only':'sole_selection_candidate'))return false
+  try{
+    const {read}=createEvolutionInputReader(root)
+    const bytes=read(run+'/review/receipt-'+epoch+'.json',16384),receipt=JSON.parse(bytes)
+    if(!isDeepStrictEqual(receipt.report,review))return false
+    const seal=read(run+'/segments/'+(epoch*2)+'/seal.json',65536)
+    if(hash(seal)!==receipt.seal.sha256||!isDeepStrictEqual(JSON.parse(seal).result,source))return false
+    const batch=correctedBatch(s.runId)
+    const opened=readDevelopmentReview({batch,epoch,token:hash(bytes)})
+    return opened.rows.every((row,i)=>row.sample===observation.rows[i]?.sampleId)
+  }catch{return false}
+}
+
+function projectStatus(s,runId,policy,approvedPolicy,links,root){
   if(s?.runId!==runId||s.phase!=='train'||s.source!=='local_native_stage0_service'||!statuses.has(s.status)||!date(s.snapshotAtUtc))fail('报告身份或状态不符')
   if(s.status==='not_started'||s.status==='initialization_incomplete'){
     if(s.sealedPairs!==0||s.startedAtUtc!==null)fail('未启动状态含训练更新')
@@ -52,7 +260,7 @@ export function projectNativeStage0Status(s){
   if(term&&term.status!==s.status)fail('终态记录与运行状态不符')
   const reviews=(s.validation??[]).map(v=>{
     if(![12,24].includes(v.epoch)||v.rows?.length!==8)fail('固定观察原件不完整')
-    return {epoch:v.epoch,rows:v.rows.length,reviewAvailable:Boolean(v.review),eligibility:v.epoch===12?'observation':'selection'}
+    return {epoch:v.epoch,rows:v.rows.length,reviewAvailable:fixedReviewAvailable(s,v,root),eligibility:v.epoch===12?'observation':'selection'}
   })
   return {kind:'verified',runId,status:s.status,sourceTime:s.snapshotAtUtc,startedAt:s.startedAtUtc,endedAt:date(s.endedAtUtc)?s.endedAtUtc:null,
     elapsedSeconds:s.elapsedSeconds,committed:s.sealedPairs,percentage:Math.round(s.sealedPairs/1152*1000)/10,segments:s.sealedSegments,
@@ -63,7 +271,9 @@ export function projectNativeStage0Status(s){
 // The enclosing plan projection is synchronous. Share one bounded asynchronous read per polling interval
 // across all tabs, and always show the reporter timestamp of the returned observation.
 const cacheKey=Symbol.for('ai-pet-world.local-backup.native-stage0-status.236')
-const cache=globalThis[cacheKey]??={pending:false,lastAttempt:0,last:null,problem:null}
+const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
+const legacyCache=globalThis[cacheKey]??=emptyCache()
+const correctedCache=globalThis[Symbol.for('ai-pet-world.local-backup.'+currentRun.policyHash)]??=emptyCache()
 function installedBytes(root,relative,limit){
   const file=path.join(root,relative),st=fs.lstatSync(file)
   if(!st.isFile()||st.nlink!==1||st.size<=0||st.size>limit||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())fail('报告程序文件边界不符')
@@ -96,12 +306,31 @@ export function projectStage0Continuation(base,s){
       {at:s.waiting.observedAtUtc,ram:s.waiting.hostFreeBytes,minRam:s.waiting.minHostFreeBytes,disk:s.waiting.diskFreeBytes,minDisk:s.waiting.minDiskFreeBytes}:null,
     links:[...base.links,{label:'首次停机与原始断点',href:'/local-backup/work/codex-bb7cd694064788f4c02c05fac82973eb49f6c7c054961370a279e12fe497dbe8'}]}
 }
-function report(root,file){
-  return new Promise((resolve,reject)=>execFile(process.execPath,[path.join(root,file),'--status'],{cwd:root,encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:2*1024*1024},
+function report(root,file,args=[]){
+  return new Promise((resolve,reject)=>execFile(process.execPath,[path.join(root,file),...args,'--status'],{cwd:root,encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:2*1024*1024},
     (err,stdout)=>{try{if(err)throw Error('本地程序读取失败，请查看运行原件');resolve(JSON.parse(stdout))}catch(e){reject(e)}}))
 }
-async function currentProjection(root){
-  const base=projectNativeStage0Status(await report(root,entry))
+async function currentProjection(root,corrected){
+  if(corrected){
+    const result=await report(root,entry,['--candidate',currentRun.runId])
+    if(result.runId!==currentRun.runId)fail('返回的训练批次与当前登记不符')
+    const limits=verifyCorrectedReporter(root)
+    const view=projectCorrectedStage0Status(result,root)
+    const ticket=result.lastSegmentTicket
+    // A guard alone may belong to a final verifier or to an earlier segment.
+    view.segmentBound=Boolean(view.status==='active'&&view.workerOwned&&view.workerPid&&view.heartbeatAt&&
+      result.worker.guardIdentity&&result.worker.nativeOwnerPid&&ticket?.phase==='train'&&
+      ticket.policySha256===currentRun.policyHash&&ticket.ownerRunnerPid===view.hostPid&&
+      view.currentSegment===view.segments+1&&view.pendingG<=view.pendingD&&view.pendingD-view.pendingG<=1)
+    if(view.status==='not_started'&&view.admission.every(item=>item.status===null||item.status==='completed')){
+      const disk=fs.statfsSync(root)
+      const reading={at:new Date().toISOString(),ram:os.freemem(),minRam:limits.minimumHostEntryGiB*2**30,
+        disk:disk.bavail*disk.bsize,minDisk:limits.minimumDiskMiB*2**20}
+      if(reading.ram<reading.minRam||reading.disk<reading.minDisk)view.waitingResource=reading
+    }
+    return view
+  }
+  const base=projectNativeStage0Status(await report(root,entry),root)
   if(base.status!=='failed_closed'||!fs.existsSync(path.join(root,continuationPolicy)))return base
   const bytes=installedBytes(root,continuationPolicy,128*1024)
   if(hash(bytes)!==approvedContinuationPolicy)fail('接续合同尚未与工作台登记的版本匹配')
@@ -132,23 +361,61 @@ export function projectNativeStage0Polling(cache,now){
     cache.problem?{kind:'unavailable',message:cache.problem}:{kind:'reading',message:'正在读取本地正式训练服务，结果随看板刷新。'}
   return {shouldPoll,view}
 }
+function verifyCorrectedReporter(root){
+  const {policy:correctedPolicy,policyHash:correctedDigest,runId:correctedRun}=currentRun
+  const bytes=installedBytes(root,correctedPolicy,256*1024)
+  if(hash(bytes)!==correctedDigest)fail('修正数据批次的正式合同已变化')
+  const spec=JSON.parse(bytes)
+  if(spec.runId!==correctedRun||spec.service.runId!==correctedRun)fail('正式训练批次不符')
+  for(const file of [entry,host]){
+    const binding=spec.programs.find(item=>item.path===file)
+    if(!binding||hash(installedBytes(root,file,128*1024))!==binding.sha256)fail('报告程序与本轮登记不符')
+  }
+  return spec.service.resourceLimits
+}
 export function readNativeStage0TrainingProgress(projectRoot){
   if(path.resolve(projectRoot)!==path.resolve(process.cwd()))return null
   const historicalStop=readNativeStage0HistoricalStop(projectRoot)
+  const corrected=correctedBatches.some(key=>fs.existsSync(path.join(projectRoot,nativeReviewRuns[key].policy)))
+  const view=pollStage0(projectRoot,corrected,historicalStop)
+  return view?{...view,historicalStop}:null
+}
+
+// Only the explicitly selected native service can contribute a console observation.
+// Reuse the workbench poll, without historical discovery, links, or review artifacts.
+export function readCurrentNativeTraining(projectRoot){
+  if(path.resolve(projectRoot)!==path.resolve(process.cwd()))return null
+  if(!fs.existsSync(path.join(projectRoot,currentRun.policy))){
+    return fs.existsSync(path.join(projectRoot,nativeHistoryRoot(currentRun.runId)))?{kind:'unavailable'}:null
+  }
+  const view=pollStage0(projectRoot,true,null)
+  if(!view||view.kind!=='verified')return {kind:view?.kind==='reading'?'reading':'unavailable'}
+  if(view.runId!==currentRun.runId)return {kind:'unavailable'}
+  const {runId,status,sourceTime,startedAt,endedAt,committed,segments,currentSegment,epoch,hostPid,hostAlive,
+    workerOwned,workerPid,workerPhase,heartbeatAt,pendingG,pendingD,segmentBound}=view
+  return {kind:'verified',source:'local_native_stage0_service',runId,status,sourceTime,startedAt,endedAt,
+    committed,segments,currentSegment,epoch,hostPid,hostAlive,workerOwned,workerPid,workerPhase,heartbeatAt,
+    pendingG,pendingD,segmentBound}
+}
+function pollStage0(projectRoot,corrected,historicalStop){
+  const cache=corrected?correctedCache:legacyCache
   try{
-    const bytes=installedBytes(projectRoot,policy,256*1024)
-    if(hash(bytes)!==approvedPolicy)fail('正式训练合同已变更')
-    const spec=JSON.parse(bytes).service
-    for(const [key,file] of [['entry',entry],['host',host]]){
-      if(spec[key].path!==file||hash(installedBytes(projectRoot,file,128*1024))!==spec[key].sha256)fail('本地训练报告程序与登记不符')
+    if(corrected)verifyCorrectedReporter(projectRoot)
+    else{
+      const bytes=installedBytes(projectRoot,policy,256*1024)
+      if(hash(bytes)!==approvedPolicy)fail('正式训练合同已变更')
+      const spec=JSON.parse(bytes).service
+      for(const [key,file] of [['entry',entry],['host',host]]){
+        if(spec[key].path!==file||hash(installedBytes(projectRoot,file,128*1024))!==spec[key].sha256)fail('本地训练报告程序与登记不符')
+      }
     }
-  }catch(err){return err.code==='ENOENT'&&historicalStop.status!=='verified'?null:
-    {kind:'unavailable',message:'无法校验本地正式训练报告程序。',historicalStop}}
+  }catch(err){return err.code==='ENOENT'&&historicalStop&&historicalStop.status!=='verified'?null:
+    {kind:'unavailable',message:'无法校验本地正式训练报告程序。'}}
   const now=Date.now()
   const {shouldPoll,view}=projectNativeStage0Polling(cache,now)
   if(shouldPoll){
     cache.pending=true;cache.lastAttempt=now
-    currentProjection(projectRoot).then(v=>{cache.last=v;cache.problem=null}).catch(e=>{cache.problem=e.message;cache.last=null}).finally(()=>{cache.pending=false})
+    currentProjection(projectRoot,corrected).then(v=>{cache.last=v;cache.problem=null}).catch(e=>{cache.problem=e.message;cache.last=null}).finally(()=>{cache.pending=false})
   }
-  return {...view,historicalStop}
+  return view
 }

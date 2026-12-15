@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { bytes } from './training-history-safe-bytes.mjs'
+import { nativeHistoryRoot, nativeHistorySources, nativeReviewBatches, nativeReviewRuns } from '../local-backup/native-stage0-history.mjs'
+import { bytes, requireFact } from './training-history-safe-bytes.mjs'
 import { DRY_RECOVERY_CANDIDATE_SCHEMA, readDryRecoveryCandidate } from './training-history-detail-adapters.mjs'
 
 export const HISTORY_INDEX_PATH = '.runtime/ai-console/training/history-index-v1.sqlite'
@@ -38,6 +39,147 @@ function openIndex(root, readOnly) {
 }
 
 function validBinding(value) { return value && typeof value.path === 'string' && SHA.test(value.sha256) }
+// Reuse the workbench's pinned policy bindings. Do not infer identity from a folder name.
+export const nativeHistoryRunId = nativeReviewRuns.v9.runId
+const nativeRuns = new Map(nativeReviewBatches.map(batch => {
+  const policy = nativeReviewRuns[batch]
+  return [policy.runId, { ...policy, batch, root: nativeHistoryRoot(policy.runId) }]
+}))
+requireFact(nativeRuns.size === nativeReviewBatches.length, 'history_native_duplicate_run')
+export const nativeHistoryRunIds = Object.freeze([...nativeRuns.keys()])
+const nativeEvents = new Map()
+for (const run of nativeRuns.values()) {
+  nativeEvents.set(run.root + '/events/terminal.json', { runId: run.runId, kind: 'native_stage0_terminal' })
+  // Until there is a terminal, the first committed receipt establishes the indexed Run.
+  if (!run.terminalEventSha256) nativeEvents.set(run.root + '/events/committed-01.json',
+    { runId: run.runId, kind: 'native_stage0_progress' })
+}
+
+// Only follow exact event bindings for an already indexed producer. A start,
+// heartbeat or partly written next segment can never count as a committed update.
+async function latestNativeEvent(root, run) {
+  const logical = nativeHistorySources.ledger
+  let ledger
+  try { ledger = JSON.parse((await bytes(root, logical, 2 * 1024 * 1024)).value) }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error }
+  requireFact(ledger.schemaVersion === 'ai-painter-training-process-ledger-v1' &&
+    Array.isArray(ledger.events) && ledger.events.length <= 120, 'history_native_ledger_conflict')
+  const candidates = new Map()
+  for (const row of ledger.events) {
+    if (row.runId !== run.runId || row.kind !== 'native_stage0_formal_training') continue
+    const key = /^native_stage0_formal_(terminal|committed-[0-9]{2})$/.exec(row.action)?.[1]
+    if (!key) continue
+    const path = run.root + '/events/' + key + '.json'
+    requireFact(row.id === run.runId + '-' + key && row.evidencePath === path &&
+      SHA.test(row.evidenceSha256) && !candidates.has(key), 'history_native_ledger_conflict')
+    candidates.set(key, { path, sha256: row.evidenceSha256, timestamp: row.timestamp, key, logical })
+  }
+  return candidates.get([...candidates.keys()].sort().at(-1)) ?? null
+}
+
+export async function readNativeHistoryRecord(root, source, followLedger = true) {
+  const nativePolicy = nativeRuns.get(source.runId)
+  const expected = nativeEvents.get(source.logicalPath)
+  requireFact(nativePolicy && expected && expected.runId === source.runId && expected.kind === source.kind
+    && SHA.test(source.sha256) && (!nativePolicy.terminalEventSha256 || source.sha256 === nativePolicy.terminalEventSha256),
+    'history_native_source_conflict')
+  const nativeRoot = nativePolicy.root
+  async function bound(ref, expectedPath, max) {
+    requireFact(validBinding(ref) && ref.path === expectedPath, 'history_native_binding_conflict')
+    const data = await bytes(root, expectedPath, max, ref.sha256)
+    requireFact(ref.bytes === undefined || ref.bytes === data.value.length, 'history_native_binding_conflict')
+    return JSON.parse(data.value)
+  }
+  const anchor = await bound({path:source.logicalPath,sha256:source.sha256},source.logicalPath,16384)
+  const progress = source.kind === 'native_stage0_progress'
+  requireFact(anchor.runId === source.runId && anchor.phase === 'train' &&
+    anchor.eventId === (progress ? 'committed-01' : 'terminal'), 'history_native_source_conflict')
+  const latest = progress && followLedger ? await latestNativeEvent(root,nativePolicy) : null
+  const event = latest ? await bound(latest,latest.path,16384) : anchor
+  requireFact(event.runId === source.runId && event.phase === 'train' && Number.isFinite(Date.parse(event.atUtc))
+    && (!latest || (latest.key === event.eventId && latest.timestamp === event.atUtc
+      && Date.parse(event.atUtc) >= Date.parse(anchor.atUtc))), 'history_native_source_conflict')
+  const terminal = event.eventId === 'terminal' ? await bound(event.source,nativeRoot + '/terminal.json',16384) : null
+  if (source.terminalBinding) requireFact(source.terminalBinding.path === event.source?.path
+    && source.terminalBinding.sha256 === event.source?.sha256, 'history_native_terminal_conflict')
+  if (terminal) requireFact(terminal.runId === event.runId && terminal.phase === event.phase && terminal.status === event.status
+    && ['failed_closed','training_completed_fixed_review_failed','training_completed_fixed_review_passed'].includes(terminal.status)
+    && Date.parse(terminal.atUtc) <= Date.parse(event.atUtc), 'history_native_terminal_conflict')
+  const spec = await bound({path:nativePolicy.policy,sha256:nativePolicy.policyHash},nativePolicy.policy,128*1024)
+  requireFact(spec.runId === event.runId && spec.service.realRunRoot === nativeRoot, 'history_native_policy_conflict')
+  const segment = terminal ? terminal.sealedSegments : event.segment
+  const segmentNumber = String(segment).padStart(2,'0')
+  requireFact(Number.isSafeInteger(segment) && segment > 0 && segment <= spec.budget.segments
+    && (terminal || event.eventId === 'committed-' + segmentNumber), 'history_native_segment_conflict')
+  const dir = nativeRoot + '/segments/' + segmentNumber
+  const receipt = terminal ? terminal.lastSealed : event.receipt
+  const seal = await bound(receipt,dir+'/seal.json',16384)
+  if (progress && source.parentBinding) requireFact(source.parentBinding.path === anchor.receipt?.path
+    && source.parentBinding.sha256 === anchor.receipt?.sha256, 'history_native_segment_conflict')
+  if (terminal && terminal.status !== 'failed_closed') {
+    const passed = terminal.status === 'training_completed_fixed_review_passed'
+    requireFact(segment === spec.budget.segments && terminal.sealedPairs === spec.budget.maxG
+      && terminal.sealedPairs === spec.budget.maxD && terminal.reason?.qualityPassed === passed
+      && validBinding(terminal.reason.review) && terminal.reason.review.path === nativeRoot+'/review/epoch-'+spec.budget.epochs+'.json',
+      'history_native_terminal_conflict')
+  }
+  const worker = await bound(seal.result,dir+'/result.json',1024*1024)
+  requireFact(seal.schema === 'native-stage0-durable-segment-v1' && seal.mode === 'train'
+    && seal.runId === event.runId && seal.segment === segment && seal.endPair === (terminal ? terminal.sealedPairs : event.endPair)
+    && seal.endPair === segment * spec.budget.pairsPerSegment
+    && worker.schema === 'native-stage0-formal-segment-result-v1' && worker.phase === 'train'
+    && worker.runId === seal.runId && worker.segment === seal.segment && worker.policySha256 === nativePolicy.policyHash
+    && worker.endPair === seal.endPair && worker.counts?.generator === worker.endPair
+    && worker.counts?.discriminator === worker.endPair, 'history_native_segment_conflict')
+  const evidenceReferences=[source.logicalPath,...(latest?[latest.logical,latest.path]:[]),
+    ...(terminal?[event.source.path]:[]),receipt.path,seal.result.path,nativePolicy.policy]
+  const unavailableFields=['registryEvents','samples','metrics','checkpoints']
+  let startedAtUtc=null, completedEpochs=null
+  const openingPath=nativeRoot+'/opening.json'
+  try {
+    const opening=JSON.parse((await bytes(root,openingPath,16384)).value)
+    const ticket=await bound(seal.ticket,dir+'/ticket.json',16384)
+    const start=Date.parse(opening.startedAtUtc)
+    requireFact(opening.runId===event.runId && opening.phase==='train' && opening.policy?.path===nativePolicy.policy
+      && opening.policy.sha256===nativePolicy.policyHash && ticket.runId===event.runId && ticket.phase==='train'
+      && ticket.segment===seal.segment && ticket.policySha256===nativePolicy.policyHash
+      && opening.runDeadlineUtc===ticket.runDeadlineUtc && start+spec.budget.maxRunSeconds*1000===Date.parse(ticket.runDeadlineUtc)
+      && start<=Date.parse(ticket.issuedAtUtc) && Date.parse(ticket.issuedAtUtc)<=Date.parse(terminal?.atUtc??event.atUtc),'history_native_start_conflict')
+    startedAtUtc=opening.startedAtUtc
+    evidenceReferences.push(openingPath,seal.ticket.path)
+  } catch { unavailableFields.push('startedAtUtc') }
+  try {
+    const operands=await bound(spec.sourceOperands,spec.sourceOperands.path,1024*1024)
+    const train=await bound(spec.trainMembership,spec.trainMembership.path,64*1024)
+    const size=spec.budget.trainPerEpoch, order=operands.historicalTrainOrder
+    requireFact(operands.trainMembership.sha256===spec.trainMembership.sha256 && operands.manifest.sha256===spec.sourceRelease.sha256
+      && train.split==='train' && order.length===size && new Set(order).size===size && train.sampleIds.length===size
+      && order.every((id,i)=>id===train.sampleIds[i]) && worker.trainingRows.length===spec.budget.pairsPerSegment
+      && worker.startPair+worker.trainingRows.length===worker.endPair,'history_native_training_order_conflict')
+    for(const [i,row] of worker.trainingRows.entries()){
+      const pair=worker.startPair+i, pos=row.position
+      requireFact(Number.isInteger(pos.trainIndex) && pos.trainIndex>=0 && pos.trainIndex<size
+        && pos.sampleId===order[pos.trainIndex] && pos.epoch===1+Math.floor(pair/size)
+        && pos.zeroBasedEpochPosition===pair%size,'history_native_epoch_conflict')
+    }
+    const last=worker.trainingRows.at(-1).position
+    completedEpochs=last.zeroBasedEpochPosition===size-1 ? last.epoch : last.epoch-1
+    evidenceReferences.push(spec.sourceOperands.path,spec.trainMembership.path)
+  } catch { unavailableFields.push('completedEpochs') }
+  return {runId:event.runId,recordId:event.runId,taskId:null,identityStatus:'verified_independent_source',
+    runKind:'native_stage0_formal_training',terminalStatus:terminal?.status??'sealed_progress_only',sourceRevision:null,
+    startedAtUtc,finishedAtUtc:terminal?.atUtc??null,recordedAtUtc:event.atUtc,registeredAtUtc:null,
+    terminalBinding:terminal?{path:event.source.path,sha256:event.source.sha256,runId:event.runId,status:terminal.status}:null,
+    ...(!terminal?{progressBinding:receipt}:{}),batch:nativePolicy.batch,
+    ...(terminal?.reason?.review?{reviewBinding:terminal.reason.review}:{}),
+    evidenceReferences,completedEpochs,targetEpochs:spec.budget.epochs,
+    stage:spec.stage,resolution:{width:spec.geometry[0],height:spec.geometry[1]},
+    sealedSegments:seal.segment,sealedPairs:seal.endPair,optimizerSteps:worker.counts,
+    unconfirmedSegment:terminal?.unconfirmedSegment??null,
+    ...(terminal?.status==='failed_closed'?{failureSummary:{message:terminal.reason}}:{}),
+    unavailableFields}
+}
+
 function candidateKind(value) {
   if (!value || !RUN.test(value.runId ?? '')) return null
   if (validBinding(value.trainingTerminal)) return 'materialization'
@@ -46,6 +188,19 @@ function candidateKind(value) {
 }
 
 async function validateSource(root, logical, sourceBytes, digest) {
+  const native = nativeEvents.get(logical)
+  if (native) {
+    const {kind,runId} = native
+    try {
+      const record = await readNativeHistoryRecord(root,{logicalPath:logical,sha256:digest,kind,runId},false)
+      const ref = record.terminalBinding ?? record.progressBinding
+      return {logical,contentSha:digest,kind,runId,terminalPath:record.terminalBinding?.path??null,
+        terminalSha:record.terminalBinding?.sha256??null,parentPath:ref.path,parentSha:ref.sha256,status:'verified',reasonCode:null}
+    } catch (error) {
+      return {logical,contentSha:digest,kind,runId,terminalPath:null,terminalSha:null,parentPath:logical,
+        parentSha:digest,status:'partial',reasonCode:error.code==='ENOENT'?'history_source_parent_missing':'history_native_source_conflict'}
+    }
+  }
   let value
   try { value = JSON.parse(sourceBytes.toString('utf8')) } catch { return null }
   const kind = candidateKind(value)
@@ -110,6 +265,36 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
     // WAL readers keep seeing the previous committed snapshot until COMMIT.
     db.exec('BEGIN IMMEDIATE')
     let examined = migrationExamined, changed = 0
+    async function scanFile(logical) {
+      let source
+      try {
+        const data = await bytes(root, logical, 8 * 1024 * 1024)
+        source = await validateSource(root, logical, data.value, data.sha256)
+      } catch { /* A changed, over-limit or inaccessible source remains untrusted. */ }
+      if (source) {
+        const old = db.prepare('SELECT content_sha,status,reason_code FROM sources WHERE logical_path=?').get(logical)
+        if (old && old.content_sha === source.contentSha && old.status === source.status && old.reason_code === source.reasonCode) return
+        db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(logical_path) DO UPDATE SET
+          content_sha=excluded.content_sha,run_id=excluded.run_id,kind=excluded.kind,terminal_path=excluded.terminal_path,terminal_sha=excluded.terminal_sha,
+          parent_path=excluded.parent_path,parent_sha=excluded.parent_sha,status=excluded.status,reason_code=excluded.reason_code,discovered_at=excluded.discovered_at`)
+          .run(logical, source.contentSha, source.runId, source.kind, source.terminalPath, source.terminalSha,
+            source.parentPath, source.parentSha, source.status, source.reasonCode, new Date(now()).toISOString())
+        changed++
+      }
+    }
+    // Registered events get priority over the directory backlog, within the same
+    // budget and transaction. Revalidation on GET still checks the original bytes.
+    if (existsSync(path.join(root, nativeHistorySources.directory))) {
+      const indexed = db.prepare('SELECT status FROM sources WHERE logical_path=?')
+      for (const run of nativeRuns.values()) {
+        if (examined >= maxEntries || now() - began >= maxMs) break
+        const terminal = run.root + '/events/terminal.json'
+        const logical = existsSync(path.join(root, terminal)) ? terminal : run.root + '/events/committed-01.json'
+        if (!nativeEvents.has(logical) || indexed.get(logical)?.status === 'verified' || !existsSync(path.join(root,logical))) continue
+        examined++
+        await scanFile(logical)
+      }
+    }
     while (examined < maxEntries && now() - began < maxMs) {
       const job = db.prepare('SELECT * FROM queue ORDER BY priority DESC,logical_path LIMIT 1').get()
       if (!job) break
@@ -138,20 +323,7 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
           db.prepare('INSERT OR IGNORE INTO queue(logical_path,cursor,priority) VALUES(?,?,?)').run(logical, '', priority)
           db.prepare('INSERT OR IGNORE INTO directories(logical_path) VALUES(?)').run(logical)
         } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
-          let source
-          try {
-            const data = await bytes(root, logical, 8 * 1024 * 1024)
-            source = await validateSource(root, logical, data.value, data.sha256)
-          } catch { /* A changed, over-limit or inaccessible source remains untrusted. */ }
-          if (source) {
-            const old = db.prepare('SELECT content_sha,status,reason_code FROM sources WHERE logical_path=?').get(logical)
-            db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(logical_path) DO UPDATE SET
-              content_sha=excluded.content_sha,run_id=excluded.run_id,kind=excluded.kind,terminal_path=excluded.terminal_path,terminal_sha=excluded.terminal_sha,
-              parent_path=excluded.parent_path,parent_sha=excluded.parent_sha,status=excluded.status,reason_code=excluded.reason_code,discovered_at=excluded.discovered_at`)
-              .run(logical, source.contentSha, source.runId, source.kind, source.terminalPath, source.terminalSha,
-                source.parentPath, source.parentSha, source.status, source.reasonCode, new Date(now()).toISOString())
-            if (!old || old.content_sha !== source.contentSha || old.status !== source.status || old.reason_code !== source.reasonCode) changed++
-          }
+          await scanFile(logical)
         }
         if (now() - began >= maxMs) break
       }

@@ -1,4 +1,4 @@
-"""Registered Stage0 conditions for the current natural world, directly from its original PNGs."""
+"""Stage0 and Stage1 conditions for the current natural world, resized from its native PNGs."""
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
@@ -11,7 +11,7 @@ from .native_stage_geometry_v1 import NativeStageGeometry
 
 def _need(ok, message):
     if not ok:
-        raise ValueError("live Stage0 input: " + message)
+        raise ValueError("live stage input: " + message)
 
 
 def _tensor_sha(tensor):
@@ -45,11 +45,13 @@ def _resample(raw, method, geometry, native_pixel_sha):
     resampling = Image.Resampling.NEAREST if method == "nearest" else Image.Resampling.BILINEAR
     values = read_image(BytesIO(raw), "L", (geometry.width,geometry.height), resampling)
     if method == "nearest":
-        # Stage0 centers are (4*x+2, 4*y+2) in the original coordinate space.
-        xs = geometry.native_pixel_centers(np.arange(geometry.width))
-        ys = geometry.native_pixel_centers(np.arange(geometry.height))
-        expected = np.frombuffer(native,dtype=np.uint8).reshape(768,1024)[np.ix_(ys,xs)]
-        _need(np.array_equal(values,expected), "discrete source centers differ")
+        # Both registered downsampling stages have integer centers in the native PNG.
+        xs = geometry.native_pixel_centers(np.arange(geometry.width)).astype(np.intp)
+        ys = geometry.native_pixel_centers(np.arange(geometry.height)).astype(np.intp)
+        original = np.frombuffer(native,dtype=np.uint8).reshape(768,1024)
+        _need(np.array_equal(values,original[np.ix_(ys,xs)]), "discrete source centers differ")
+        # Preserve the sampler's exact codepoints. Do not fill missed features or change the phase.
+        _need(values.any() or not original.any(), "nonempty discrete channel vanished during resize")
     return torch.from_numpy(values).float().div(255), sha256(values.tobytes()).hexdigest()
 
 
@@ -73,8 +75,8 @@ def _instance_geometry(conditions, table, order, geometry):
 
 def load_live_natural_world_stage_input(*, root, descriptor_binding, stage=0):
     """Return the existing NaturalWorldModelInput type with a stage-specific tensor and provenance."""
-    if type(stage) is not int or stage != 0:
-        raise ValueError("only registered live Stage0 input is supported")
+    if type(stage) is not int or stage not in (0, 1):
+        raise ValueError("only registered live Stage0 and Stage1 inputs are supported here")
     import torch
     geometry = NativeStageGeometry(stage)
     # The existing native reader verifies the current Store, original receipts, world facts,
@@ -98,20 +100,22 @@ def load_live_natural_world_stage_input(*, root, descriptor_binding, stage=0):
                          "sourcePixelSha256":entry["pixelSha256"],"resample":mode,"stagePixelSha256":pixel_sha,
                          "stageFloatSha256":_tensor_sha(values)})
     conditions = torch.stack(tensors).contiguous()
-    _need(conditions.shape == (23,192,256) and conditions.device.type == "cpu" and conditions.dtype == torch.float32
+    _need(conditions.shape == (23,*geometry.spatial_shape) and conditions.device.type == "cpu" and conditions.dtype == torch.float32
           and not conditions.requires_grad and bool(torch.isfinite(conditions).all()) and bool((conditions>=0).all())
           and bool((conditions<=1).all()), "invalid model input")
     records = _instance_geometry(conditions,native.instance_table,order,geometry)
-    # Original world and immutable bytes must still agree at handoff.
-    for entry in desc["channels"]:
-        reader.verify(entry)
-    reader.verify(desc["contract"])
-    reader.verify(descriptor_binding)
-    reader.verify(desc["head"])
-    provenance = {**native.provenance,"stage":0,"nativeShape":desc["nativeShape"],"stageShape":[1,23,192,256],
+    provenance = {**native.provenance,"stage":stage,"nativeShape":desc["nativeShape"],"stageShape":[1,*conditions.shape],
         "channelOrder":order,"stageGeometry":list(geometry.identity()),"channels":channels,
-        "instanceCoordinateSpace":"original_1024x768","stageCenterFormula":"4*i+2",
+        "instanceCoordinateSpace":"original_1024x768","stageCenterFormula":f"{int(geometry.native_coordinate_step)}*i+{int(geometry.native_half_pixel_tolerance)}",
         "instanceGeometry":records,"instanceGeometrySha256":_digest(records),"stageTensorSha256":_tensor_sha(conditions),
         "originalSourceResizeOnly":True,"executionQualificationGranted":False}
+    # A stable head alone does not prove that its transition and predecessor
+    # are still backed by the same records after stage conversion.
+    for entry in desc["channels"]:
+        reader.verify(entry)
+    for role in ("event","receipt","currentSnapshot","previousSnapshot","priorEvent","priorReceipt","contract"):
+        reader.verify(desc[role])
+    reader.verify(descriptor_binding)
+    reader.verify(desc["head"])
     return replace(native,conditions=conditions.unsqueeze(0),geometry=geometry,provenance=provenance,
                    consumed_bindings=[*native.consumed_bindings,*reader.receipts])

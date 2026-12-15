@@ -8,6 +8,17 @@ import { enrichTrainingProcessLedgerEvent } from "./lib/ai-painter-training-ledg
 import { appendAiPainterProgramEvent } from "./lib/ai-painter-program-event-store.mjs"
 import { refreshGameMapAutoVisualJudgeLearning } from "./lib/game-map-auto-visual-judge-learning.mjs"
 
+import { dataRoot, isInside, physicalRuntimeRoot, projectRoot, projectRuntimeRoot } from "./lib/ai-pet-world-storage.mjs"
+
+// A blocked frame also records a program event. Check its storage before either path can write.
+if (!isInside(dataRoot, projectRoot) && (
+  !fs.existsSync(physicalRuntimeRoot) || !fs.existsSync(projectRuntimeRoot) ||
+  path.relative(fs.realpathSync.native(physicalRuntimeRoot), fs.realpathSync.native(projectRuntimeRoot)) !== ""
+)) {
+  console.error("game_map_catalog_runtime_mismatch")
+  process.exit(1)
+}
+
 const runtimeFrameRoot = path.resolve(process.argv[2] ?? ".runtime/game-map-runtime-frame")
 const materialPackPathArg = process.argv[3] ? path.resolve(process.argv[3]) : null
 const compositorOutputRoot = path.resolve(

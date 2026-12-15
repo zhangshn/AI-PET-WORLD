@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {rankNativeDevelopment,compareNativeDevelopment,readNativeStage0ReviewReferences,inspectNativeStage0ReviewComponent,readNativeStage0FormalReview} from '../lib/native-stage0-formal-review.mjs'
 
 const base='.runtime/ai-painter/controller-repair-reviews/native-stage0-formal-training-229-20261103'
@@ -43,4 +45,44 @@ test('rehearsal files cannot be reinterpreted as a sealed formal run, and non-re
  await assert.rejects(()=>inspectNativeStage0ReviewComponent({folder:folder+'/../48'}),/outside component/)
  await assert.rejects(()=>inspectNativeStage0ReviewComponent({folder:'.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-formal-229/segments/48'}),/outside component/)
  for(const value of [0,1,36,'24'])await assert.rejects(()=>readNativeStage0FormalReview(value),/only immutable/)
+})
+
+for(const batch of ['v10','v11','v12','v13','v14'])test(batch+' reference bindings resolve to the registered seal without prior batch fallback',async()=>{
+  const runId='stage0-native-256-support-structure-'+batch
+  for (const epoch of [12,24]){
+    const seal=path.resolve('.runtime/ai-painter/native-stage0-formal-training',runId,'segments',String(2*epoch),'seal.json')
+    if(!fs.existsSync(seal))await assert.rejects(readNativeStage0FormalReview(epoch,{runId}),
+      e=>e.code==='ENOENT'&&e.path?.includes(runId))
+  }
+  await assert.rejects(readNativeStage0FormalReview(12,{runId,heartbeatContinuation:true}),{code:'ERR_ASSERTION'})
+})
+
+test('successor reviews resolve the registered run, frozen inputs and seal before reading any images',async t=>{
+  const temp=fs.realpathSync(os.tmpdir())
+  const root=fs.mkdtempSync(path.join(temp,'stage0-review-'))
+  t.after(()=>{
+    assert.equal(path.dirname(fs.realpathSync(root)),temp)
+    fs.rmSync(root,{recursive:true,force:true})
+  })
+  const governance='data/ai-painter/system-governance'
+  const runId='stage0-test-successor'
+  const runRoot='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  const original=JSON.parse(fs.readFileSync(governance+'/ai-painter-native-stage0-formal-training-v1.json'))
+  const policy={runId,stage:0,seed:original.seed,geometry:original.geometry,sourceRelease:original.sourceRelease,
+    validationMembership:original.validationMembership,service:{realRunRoot:runRoot}}
+  fs.mkdirSync(path.join(root,governance),{recursive:true})
+  fs.mkdirSync(path.join(root,runRoot,'segments','48'),{recursive:true})
+  const writePolicy=body=>fs.writeFileSync(path.join(root,governance,'ai-painter-native-stage0-formal-training-v2.json'),JSON.stringify(body))
+  const review=id=>readNativeStage0FormalReview(24,{root,runId:id})
+  writePolicy(policy)
+  await assert.rejects(()=>review('../historical'),/invalid training run identity/)
+  await assert.rejects(()=>review('unregistered'),/differs from registered/)
+  writePolicy({...policy,service:{realRunRoot:original.service.realRunRoot}})
+  await assert.rejects(()=>review(runId),/different formal training root/)
+  writePolicy({...policy,validationMembership:original.trainMembership})
+  await assert.rejects(()=>review(runId),/fixed review inputs differ/)
+  writePolicy(policy)
+  const seal={schema:'native-stage0-durable-segment-v1',runId:original.runId}
+  fs.writeFileSync(path.join(root,runRoot,'segments','48','seal.json'),JSON.stringify(seal))
+  await assert.rejects(()=>review(runId),e=>e.code==='ERR_ASSERTION'&&e.actual===original.runId&&e.expected===runId)
 })

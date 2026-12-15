@@ -57,6 +57,31 @@ export function validateOriginalImageIntakeRequest(request) {
   return failures
 }
 
+// The independent geometry producer records the reservation and binds the original measurement assignment.
+export function verifyMeasuredWindowPurpose(task, pack, split, readBound, freeze) {
+  const evaluationTask = [task?.datasetReleaseIdentity, pack?.datasetReleaseIdentity]
+    .some(identity => typeof identity === "string" && identity.startsWith("unreleased-evaluation-input-"))
+  if (!evaluationTask && !freeze) return null
+  if (!task?.sourceBindings?.sourceGeometry) throw new Error("measured evaluation requires the bound task and source geometry")
+  const sourceGeometry = task.sourceBindings.sourceGeometry
+  const geometry = readBound(sourceGeometry)
+  const slot = geometry.worldFacts?.v7SlotBinding
+  const window = task.directorPlan?.measuredWindowIdentity
+  if (!slot || !window || slot.candidateId !== window || slot.split !== split
+    || geometry.worldId !== task.worldId || geometry.regionId !== task.regionId)
+    throw new Error("requested split or task differs from frozen window purpose in source geometry")
+  const measurementPlan = { path: slot.measurementWindowPlanPath, sha256: slot.measurementWindowPlanSha256 }
+  const { assignment } = readBound(measurementPlan)
+  if (assignment?.candidateId !== window || assignment.slotId !== slot.slotId || assignment.split !== split)
+    throw new Error("geometry purpose differs from original measurement assignment")
+  if (freeze) {
+    const matches = freeze.windows?.filter(row => row.window === window)
+    if (matches?.length !== 1 || matches[0].role !== split || matches[0].localNumericSlot !== slot.slotId)
+      throw new Error("batch purpose freeze differs from measured window assignment")
+  }
+  return { window, slotId: slot.slotId, split, sourceGeometry, measurementPlan }
+}
+
 export function directorySegmentsForRequest(request) {
   const category = request.categoryId
   const classification = request.classification ?? {}

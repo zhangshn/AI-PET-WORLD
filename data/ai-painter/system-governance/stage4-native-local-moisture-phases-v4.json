@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "ai-painter-stage0-cpu-responsibility-contract-v1",
+  "capabilityVersion": "train_cpu_native_local_moisture_phases_v4",
+  "responsibilityImplementationMode": "declared_shared_substrate",
+  "geometry": {
+    "stage": 0,
+    "width": 256,
+    "height": 192,
+    "channels": 23
+  },
+  "scope": "train_only_cpu_zero_update",
+  "generatorStateSha256": "22369c6ba7c01996f0153c17ea3835ed70bef6744e778d3e207f63a0e516af6f",
+  "sourceCheckpoint": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-formal-229/segments/48/recovery.pt",
+    "sha256": "5e9b18ffc0c37cbb0310923e2f2f3818cca881305bcf9726c8c378b557aad1d4"
+  },
+  "successTerminal": "staged_complete_map_phase_completed_closed",
+  "failureTerminal": "staged_complete_map_phase_failed_closed",
+  "phases": [
+    {
+      "id": "authoritative_world_structure_binding",
+      "predecessor": null,
+      "inputSchema": "checked_train_world_manifest_and_condition23",
+      "outputSchema": "stage0_authoritative_operands",
+      "parameterMapping": {},
+      "reviewContract": "source_digest_world_region_tick_fact_ordered_channels"
+    },
+    {
+      "id": "terrain_route_hydrology_spatial_realization",
+      "predecessor": "authoritative_world_structure_binding",
+      "inputSchema": "stage0_authoritative_operands",
+      "outputSchema": "stage0_terrain_features_and_three_roles",
+      "parameterMapping": {
+        "shared": [
+          "core.core.terrain",
+          "terrain_ecology_projection"
+        ],
+        "roles": {
+          "terrain_path_ground": "core.core.terrain.responsibility_heads.terrain_path_ground",
+          "terrain_water": "core.core.terrain.responsibility_heads.terrain_water",
+          "terrain_shoreline": "core.core.terrain.responsibility_heads.terrain_shoreline"
+        }
+      },
+      "reviewContract": "spatial_heads_same_world_and_role_masks"
+    },
+    {
+      "id": "per_class_object_semantic_realization",
+      "predecessor": "terrain_route_hydrology_spatial_realization",
+      "inputSchema": "stage0_terrain_features_and_three_roles",
+      "outputSchema": "stage0_terrain_rgb_and_per_class_object_evidence",
+      "parameterMapping": {
+        "shared": [
+          "core.core.appearance",
+          "core.core.footprint_head"
+        ],
+        "roles": {
+          "object_footprints": "responsibilityFeatures.object_footprints",
+          "object_tree": "responsibilityFeatures.object_tree",
+          "object_rock": "responsibilityFeatures.object_rock",
+          "object_vegetation": "responsibilityFeatures.object_vegetation"
+        }
+      },
+      "reviewContract": "per_class_features_and_authoritative_masks"
+    },
+    {
+      "id": "global_visual_harmonization_and_native_complete_rgb_decode",
+      "predecessor": "per_class_object_semantic_realization",
+      "inputSchema": "stage0_terrain_rgb_and_per_class_object_evidence",
+      "outputSchema": "stage0_complete_rgb",
+      "parameterMapping": {
+        "shared": [
+          "core.core.final_rgb_decoder"
+        ],
+        "roles": {
+          "object_footprints": "object_rgb_heads.object_footprints",
+          "object_tree": "object_rgb_heads.object_tree",
+          "object_rock": "object_rgb_heads.object_rock",
+          "object_vegetation": "object_rgb_heads.object_vegetation"
+        }
+      },
+      "reviewContract": "finite_native_stage0_rgb_with_all_seven_roles"
+    }
+  ],
+  "programs": [
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_native_local_moisture_input_v3.py",
+      "sha256": "e4d129334eda331dd118a09be12096343cc53f6922f02be9fc50db33928db0d1"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_native_local_moisture_stage0_v2.py",
+      "sha256": "38c3646cdb22503b60b0bf83512901a9ab6cd404a72bfb567ae799a7928d163d"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_native_recomputed_stage_v1.py",
+      "sha256": "212b3b1aac405a669dba9539625542e0c713aec9cfab2fb6ecc62e8eccb24f4e"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/object_feature_aggregation_v26_v2_cpu.py",
+      "sha256": "269431cd54b46da5b9fbfeeff5f0479469ecb65d7d1b5f5ed12b9e394928112b"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/native_rgb_complete_support_partition_v23_cpu.py",
+      "sha256": "8bcfef77a3b0168045180d959b10f5f726a6d59798addce8ea990ff5bf22e86f"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/native_rgb_structured_object_cpu_v17.py",
+      "sha256": "839d5a80b679720bb4516527562c6fb6185bb78170fca5f44541514541b6946a"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage0_training.py",
+      "sha256": "0b6b01700c1e34ec56f2cd4a25f8223f8064bc1de9cca0ff037085f704ba389d"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage_geometry_v1.py",
+      "sha256": "53d01539ae1fe1272f5ff8b90a79e08234e12fd11686928dd88ea1ac810c2240"
+    },
+    {
+      "path": "ml/ai-painter/src/ai_painter/complete_world/seasonal_road_role_stage_v1.py",
+      "sha256": "230c958b03fad96e92b7af52045514413af0c09d41b9698e6bb2bb325aafc81d"
+    },
+    {
+      "path": "ml/ai-painter/scripts/prepare_native_stage0_gate.py",
+      "sha256": "5720ea36b059f5031172d1fb1ffa81e4f3987e2fe4c1f74b1e2adfc59f8a701c"
+    },
+    {
+      "path": "ml/ai-painter/scripts/check_stage4_mvp_structured_object_v18_cpu_acceptance.py",
+      "sha256": "91d7902e48cf2e1d79fb209013de8ceea21dffd2309c959a4b32f4660ba58da6"
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-staged-interface-evidence-support.mjs",
+      "sha256": "e8e833ac0ef530c10131dbe702f8e1e42c34de2bb262aa9423de07e948145223"
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "source-correction-dataset-candidate-v1",
+  "packageId": "source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff",
+  "candidateIdentity": "source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff",
+  "datasetReleaseIdentity": null,
+  "createdAtUtc": "2026-12-15T11:11:05.000Z",
+  "status": "draft_not_released",
+  "immutable": true,
+  "sampleCount": 64,
+  "splitCounts": {
+    "train": 48,
+    "validation": 8,
+    "challenge": 4,
+    "regression": 4
+  },
+  "parentDataset": {
+    "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-7b38b55285a53f03b3e57616d554e4aa7e77d879fcc4e628dfa8e6226433c267/manifest.json",
+    "sha256": "fdfa21f2f2050557930f9bd7f6ccd9df9e8fefe27627e20c1cca26dca9db2271"
+  },
+  "sourceIndex": {
+    "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff/source-index.json",
+    "sha256": "3bf9318b7e683e2e2635ba38304a391ed820a5cdf3325fc91bb8aa5c5a5401eb"
+  },
+  "splits": {
+    "train": {
+      "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff/splits/train.json",
+      "sha256": "98a3fe856d7baa186a2ffb1ba2d9eba247073067f0135202d4cd7fcfa45bf82c"
+    },
+    "validation": {
+      "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff/splits/validation.json",
+      "sha256": "bda922e602fa9547b27c224fed5a86647915be6e0abbf96628d5e5ebc0705a52"
+    },
+    "challenge": {
+      "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff/splits/challenge.json",
+      "sha256": "dd30f7fc5189355af7997536c4d7b73546cd4386fa4b291f3eff82e3bb856778"
+    },
+    "regression": {
+      "path": "data/world-samples/ai-assisted-cold-start-dataset-packages/source-correction64-4d3d6730532218786a8db3c9ed50a367edf7a34362c726a87403b83ebcaad0ff/splits/regression.json",
+      "sha256": "82b947d0cea78c1fadc2bf18a0b2c122de5134eaf3ca3c24b50de1f962febcad"
+    }
+  },
+  "replacedSample": "ai-cold-start-v7-v7-capacity-slot-184-seasonal-evergreen-semi-evergreen-forest-v3",
+  "replacementRecord": {
+    "path": "data/world-samples/original-image-library/natural-home-v1/complete-maps/mvp64-slot184-seasonal-forest-20261215/record.json",
+    "sha256": "5b28717a33a10527eaacc0882027c9889067904fed093df1a650746dbc317735"
+  },
+  "inheritedRows": 63,
+  "blockingGates": [
+    "dataset_release_not_created"
+  ],
+  "canStartFormalTraining": false,
+  "trainingEligible": false,
+  "capabilityReleased": false,
+  "original64Modified": false,
+  "originalSplitsModified": false,
+  "currentDatasetSelected": false
+}

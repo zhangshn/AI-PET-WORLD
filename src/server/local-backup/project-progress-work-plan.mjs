@@ -62,18 +62,22 @@ export function readProjectWorkPlan({projectRoot=process.cwd(),runtimeRoot,planS
   const plan=parseWorkPlan(guide.bytes.toString('utf8'))
   definitionVersion=plan.version
   currentDelivery=projectCurrentDelivery(plan,{projectRoot:root,guideBody:guide.bytes.toString('utf8'),guideSha256:guide.sha256,readAtUtc:now,read,readFresh:(logical,max)=>read(logical,max,true)})
-  definition={path:WORK_PLAN_GUIDE,sha256:guide.sha256,version:plan.version,modules,items:plan.items}
+  definition={path:WORK_PLAN_GUIDE,sha256:guide.sha256,specificationSha256,version:plan.version,modules,items:plan.items}
   let raw;try{raw=read(WORK_PLAN_STATUS,1024*1024)}catch(error){if(error.code==='ENOENT')return {...pending,version:plan.version,currentDelivery,definition};throw error}
   const report=JSON.parse(raw.bytes.toString('utf8'))
   need(report.schemaVersion==='work-plan-status-v1'&&report.taskId==='WORK-PLAN-139'&&report.source?.category==='codex'&&report.source?.reporterId==='codex-controller'&&report.source?.threadId==='01a16ccd-a67b-7ae0-b614-a0415398ae0b','work_plan_reporter',409)
-  need(report.planSha256===planSha256&&report.specificationSha256===specificationSha256,'work_plan_authority_conflict',409)
+  const authorityConflict=report.planSha256!==planSha256||report.specificationSha256!==specificationSha256
   need(Array.isArray(report.evidenceCatalog)&&report.evidenceCatalog.length<=480&&Array.isArray(report.rows)&&report.rows.length<=256,'work_plan_report_limit',409)
   const evidence=new Map()
   for(const ref of report.evidenceCatalog){
    need(text(ref.id)&&!evidence.has(ref.id)&&['source','test','acceptance'].includes(ref.kind)&&/^[a-f0-9]{64}$/.test(ref.sha256),'work_plan_evidence_shape',409)
-   const logical=ref.path??ref.logicalPath;let state='matched'
-   try{if(read(logical).sha256!==ref.sha256)state='changed'}catch{state='unavailable'}
-   evidence.set(ref.id,{...ref,path:logical,state})
+   const logical=ref.path??ref.logicalPath
+   let currentSha256=null,state='matched'
+   try{
+    currentSha256=read(logical).sha256
+    if(currentSha256!==ref.sha256)state='changed'
+   }catch{state='unavailable'}
+   evidence.set(ref.id,{...ref,path:logical,state,currentSha256})
   }
   const rows=new Map()
   for(const row of report.rows){
@@ -86,11 +90,12 @@ export function readProjectWorkPlan({projectRoot=process.cwd(),runtimeRoot,planS
    const row=rows.get(item.id),refs=(row?.evidenceIds??[]).map(id=>evidence.get(id));let status=row?.status??'unverified',reason=row?.reason??'缺少该交付工作项的核验记录'
    if(refs.some(r=>r.state!=='matched')){status='unverified';reason='核验后来源发生变化或不可读取；原结论：'+reason}
    if(status==='completed'&&(!row.completedParts.length||row.remainingParts.length||!refs.some(r=>r.kind==='source')||!refs.some(r=>['test','acceptance'].includes(r.kind)))){status='unverified';reason='完成条件缺少实际产物或适用验证证据；'+reason}
-   return {...item,status,reportedStatus:row?.status??'unverified',reason,completedParts:row?.completedParts??[],remainingParts:row?.remainingParts??['需要取得该工作项的实际交付及验证证据'],completedAtUtc:row?.completedAtUtc??null,verifiedAtUtc:row?.verifiedAtUtc??report.verifiedAtUtc,evidence:refs}
+   if(authorityConflict){status='unverified';reason='报告绑定的指南或规格已变化，现行适用性未重新核验；'+reason}
+   return {...item,status,...(authorityConflict?{historicalReport:{status:row.status,reason:row.reason,completedParts:row.completedParts,remainingParts:row.remainingParts,completedAtUtc:row.completedAtUtc??null}}:{}),reportedStatus:row?.status??'unverified',reason,completedParts:authorityConflict?[]:row?.completedParts??[],remainingParts:authorityConflict?['需要按现行指南与规格重新核验；旧结论仅供历史复核']:row?.remainingParts??['需要取得该工作项的实际交付及验证证据'],completedAtUtc:authorityConflict?null:row?.completedAtUtc??null,verifiedAtUtc:row?.verifiedAtUtc??report.verifiedAtUtc,evidence:refs}
   })
   cache.delete(WORK_PLAN_GUIDE);cache.delete(WORK_PLAN_STATUS)
   need(read(WORK_PLAN_GUIDE,256*1024).sha256===guide.sha256&&read(WORK_PLAN_STATUS,1024*1024).sha256===raw.sha256,'work_plan_mixed_revision',409)
   const totals=summarizeWorkItems(items)
-  return {status:totals.unverified?'partial':'verified_as_of',message:'计划工作项按明确交付条件核验，一项一票汇总',version:plan.version,currentDelivery,definition,planSha256,reportSha256:raw.sha256,source:report.source,verifiedAtUtc:report.verifiedAtUtc,readAtUtc:now,totals,modules:modules.map(module=>{const own=items.filter(i=>i.moduleId===module.id);return {id:module.id,title:module.title,...summarizeWorkItems(own),items:own}}),method:'已核实完成工作项数 ÷ 当前完整计划工作项总数；不等权平均模块、不计重试次数，不代表工时或产品质量合格率',readCoverage:{files,bytes:totalBytes,scan:false,write:false}}
+  return {status:authorityConflict?'unverifiable':totals.unverified?'partial':'verified_as_of',...(authorityConflict?{reasonCode:'work_plan_authority_conflict',authorityBinding:{reportedPlanSha256:report.planSha256,reportedSpecificationSha256:report.specificationSha256,currentPlanSha256:planSha256,currentSpecificationSha256:specificationSha256}}:{}),message:authorityConflict?'旧报告权威绑定已失效；逐项显示原结论、实际来源状态与待重新核验原因，不发布完成比例':'计划工作项按明确交付条件核验，一项一票汇总',version:plan.version,currentDelivery,definition,planSha256,reportSha256:raw.sha256,source:report.source,verifiedAtUtc:report.verifiedAtUtc,readAtUtc:now,totals:authorityConflict?null:totals,modules:modules.map(module=>{const own=items.filter(i=>i.moduleId===module.id);return {id:module.id,title:module.title,...summarizeWorkItems(own),...(authorityConflict?{percentage:null}:{}),items:own}}),method:'已核实完成工作项数 ÷ 当前完整计划工作项总数；不等权平均模块、不计重试次数，不代表工时或产品质量合格率',readCoverage:{files,bytes:totalBytes,scan:false,write:false}}
  }catch(error){return {...pending,version:definitionVersion,currentDelivery,definition,status:'unverifiable',message:'工作计划或完成证据核验失败',reasonCode:/^(?:work_plan|current_delivery)_[a-z_]+$/.test(error.message)?error.message:'work_plan_read_unavailable'}}
 }

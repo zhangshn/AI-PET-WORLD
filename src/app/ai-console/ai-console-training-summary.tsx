@@ -37,14 +37,18 @@ export function TrainingSummaryView({ summary }: { summary: ReturnType<typeof ma
       <div><dt>最后核验的当前指标时间</dt><dd>{beijingTime(summary.lastMetricAt)}</dd></div>
       <div><dt>预计完成时间</dt><dd>{beijingTime(summary.eta)}</dd></div>
     </dl>
-    {summary.activeRunId && <WorkerTimingFacts timing={summary.activeTiming} />}
+    {summary.native ? <div aria-label="原生训练服务进度">
+      <p><strong>{summary.native.runId}</strong>{summary.native.segment != null && <> · 第 {summary.native.segment} / 48 段</>} · 已保存 {summary.optimizerStep} 对更新</p>
+      {summary.native.pendingG !== null && <p>本段内存更新 G {summary.native.pendingG} / D {summary.native.pendingD}（未计入已保存） · 心跳 {beijingTime(summary.heartbeatAtUtc)}</p>}
+      <p>启动 {beijingTime(summary.native.startedAt)}{summary.native.endedAt && <> · 结束 {beijingTime(summary.native.endedAt)}</>}</p>
+    </div> : summary.activeRunId && <WorkerTimingFacts timing={summary.activeTiming} />}
     {(summary.lastKnownEpoch !== null || summary.lastKnownGeneratorSteps !== null || summary.lastKnownCriticSteps !== null) && <div className={styles.terminal}>
       <h4>最后核验的训练计数（非当前训练）</h4>
       <p>epoch：{summary.lastKnownEpoch ?? "未上报"}；实际优化步 G：{summary.lastKnownGeneratorSteps ?? "未上报"} / D：{summary.lastKnownCriticSteps ?? "未上报"}</p>
       <p>指标时间：{beijingTime(summary.lastKnownMetricAt)}</p>
     </div>}
     <p>本摘要不提供实时训练图预览：{summary.latestFailed && !summary.activeRunId ? "最近失败 Run 的图像生成状态未记录或无法核验，不能据此断言未生成。" : "当前图像生成状态未上报，不能推断已经生成或未生成。"}已保存且核验的图像请到<Link href="/ai-console/training/runs" prefetch={false}>训练历史与图像证据</Link>查看。</p>
-    <div className={styles.terminal}><h4>最近结束的训练（不是当前执行）</h4><p>{summary.latestStatus}</p>
+    <div className={styles.terminal}><h4>{summary.native ? "公共登记中的最近训练终态" : "最近结束的训练（不是当前执行）"}</h4><p>{summary.latestStatus}</p>
       {summary.latestExperimentTiming ? <LegacyExperimentTiming value={summary.latestExperimentTiming} compact={false} /> : <WorkerTimingFacts timing={summary.latestTiming} />}
       {summary.latestFailed && <p>失败原因：{summary.terminalErrorCode ?? "未记录或无法核验；请查看该 Run 的历史详情与已绑定终态证据。"}</p>}
       {summary.latestFailed && summary.latestRunId && <p>失败 Run：<code>{summary.latestRunId}</code> · <Link href="/ai-console/training/runs" prefetch={false}>在训练历史中查询详情与证据</Link></p>}
@@ -55,7 +59,7 @@ export function TrainingSummaryView({ summary }: { summary: ReturnType<typeof ma
     <details><summary>技术身份、SHA、PID 与 Loss</summary><dl className={styles.technical}>
       <div><dt>活动 Run</dt><dd>{summary.activeRunId ?? "未核验／无活动"}</dd></div>
       <div><dt>活动 PID</dt><dd>{summary.processId ?? "未核验"}</dd></div>
-      <div><dt>登记执行状态 / 活动 / 回执状态（原始值）</dt><dd>{summary.rawExecutionState ?? "未提供"} / {summary.rawActivity ?? "未提供"} / {summary.rawTerminalStatus ?? "未提供"}</dd></div>
+      <div><dt>公共登记执行状态 / 活动 / 回执状态（原始值）</dt><dd>{summary.rawExecutionState ?? "未提供"} / {summary.rawActivity ?? "未提供"} / {summary.rawTerminalStatus ?? "未提供"}</dd></div>
       <div><dt>训练进度原始原因</dt><dd>{summary.metricReasonCode ?? "无"}</dd></div>
       <div><dt>最近结束 Run</dt><dd>{summary.latestRunId ?? "未记录／未核验"}</dd></div>
       <div><dt>当前匹配 Loss</dt><dd>{summary.loss ?? "未上报／未核验"}</dd></div>

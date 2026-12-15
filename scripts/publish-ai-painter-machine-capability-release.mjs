@@ -1,17 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
-import { assertSupportedCapabilityScope, FIRST_WEATHER_SCOPED_POLICY_PATH, FIRST_WEATHER_SCOPED_VERSION,
+import { assertSupportedCapabilityScope, roadReleaseProfile, FIRST_WEATHER_SCOPED_POLICY_PATH, FIRST_WEATHER_SCOPED_VERSION,
   ROLLING_WEATHER_POLICY_PATH,ROLLING_WEATHER_VERSION,SCHEDULED_WEATHER_POLICY_PATH,SCHEDULED_WEATHER_VERSION } from "./lib/ai-painter-autonomous-package-decision-core-v3.mjs";
-import { publishMachineAdjudicatedCapability, reconcilePublishedScopedWeatherLifecycle } from "./lib/ai-painter-machine-capability-release-orchestrator-v1.mjs";
+import { publishMachineAdjudicatedCapability, reconcilePublishedWorldEvolutionLifecycle } from "./lib/ai-painter-machine-capability-release-orchestrator-v1.mjs";
 import { WEATHER_POLICY_PATH, WEATHER_VERSION, FIRST_WEATHER_POLICY_PATH, FIRST_WEATHER_VERSION, registerWeatherPolicyCandidate } from "./lib/world-weather-release-policy.mjs";
 
 const args = process.argv.slice(2);
-const weatherReconcile = new Map([["--reconcile-first-weather-v3",FIRST_WEATHER_SCOPED_VERSION],["--reconcile-rolling-weather-v4",ROLLING_WEATHER_VERSION],
+const scopedReconcile = new Map([["--reconcile-road-maintenance",roadReleaseProfile.version],["--reconcile-first-weather-v3",FIRST_WEATHER_SCOPED_VERSION],["--reconcile-rolling-weather-v4",ROLLING_WEATHER_VERSION],
   ["--reconcile-scheduled-weather-v5",SCHEDULED_WEATHER_VERSION]]);
-if (weatherReconcile.has(args[0])) {
+if (scopedReconcile.has(args[0])) {
   if (args.length !== 1) throw new Error("fixed weather lifecycle reconciliation accepts no arguments");
-  const version=weatherReconcile.get(args[0]);
-  console.log(JSON.stringify(reconcilePublishedScopedWeatherLifecycle(process.cwd(),version), null, 2));
+  const version=scopedReconcile.get(args[0]);
+  console.log(JSON.stringify(reconcilePublishedWorldEvolutionLifecycle(process.cwd(),version), null, 2));
+} else if (args[0] === "--qualify-road-maintenance") {
+  if(args.length!==1) throw Error("fixed road qualification accepts no overrides");
+  const {qualifyRoadMaintenanceCandidate}=await import("./lib/natural-world-road-release-qualification.mjs");
+  console.log(JSON.stringify(await qualifyRoadMaintenanceCandidate()));
 } else if (args[0] === "--qualify-scheduled-weather-v5") {
   if (args.length !== 1) throw new Error("fixed scheduled weather qualification accepts no arguments");
   const {qualifyScheduledWeatherCandidate}=await import("./lib/world-weather-scheduled-qualification.mjs");
@@ -59,11 +63,11 @@ function publish(argv) {
   }
   const scope=options.get("--required-capability-scope");
   if (scope === "world_evolution") {
-    const weatherDrafts=new Map([[FIRST_WEATHER_SCOPED_POLICY_PATH,FIRST_WEATHER_SCOPED_VERSION],[ROLLING_WEATHER_POLICY_PATH,ROLLING_WEATHER_VERSION],
+    const scopedDrafts=new Map([[roadReleaseProfile.policyPath,roadReleaseProfile.version],[FIRST_WEATHER_SCOPED_POLICY_PATH,FIRST_WEATHER_SCOPED_VERSION],[ROLLING_WEATHER_POLICY_PATH,ROLLING_WEATHER_VERSION],
       [SCHEDULED_WEATHER_POLICY_PATH,SCHEDULED_WEATHER_VERSION]]);
-    if (weatherDrafts.has(options.get("--draft"))
+    if (scopedDrafts.has(options.get("--draft"))
         && /^\d+$/.test(options.get("--expected-registry-revision") ?? "")) {
-      const version=weatherDrafts.get(options.get("--draft"));
+      const version=scopedDrafts.get(options.get("--draft"));
       const result = publishMachineAdjudicatedCapability({capabilityReleaseIdentity:version},
         {root:process.cwd(), expectedRegistryRevision:Number(options.get("--expected-registry-revision")), requiredCapabilityScope:scope});
       process.stdout.write(JSON.stringify(result, null, 2) + "\n");

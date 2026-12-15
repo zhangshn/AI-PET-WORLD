@@ -89,6 +89,18 @@ def run(key):
     images={(ROOT/c["path"]).resolve() for c in descriptor["channels"]}
     initial=js(descriptor["creation"]["condition_package"])
     images.update((ROOT/c["path"]).resolve() for c in initial["channels"])
+    # An enrolled spatial revision is checked against independent, single-channel
+    # condition packs. Only the exact channel files in those bound packs are inputs.
+    for pack_ref in descriptor.get("spatialRevision", {}).get("conditionPacks", []):
+        pack = js(pack_ref)
+        need(pack["worldId"] == WORLD and len(pack["channels"]) == len(descriptor["channels"]) == 23, "control_pack")
+        for channel, expected in zip(pack["channels"], descriptor["channels"], strict=True):
+            name = expected["id"]
+            logical = Path(pack_ref["path"]).parent / "channels" / (name + ".png")
+            need(re.fullmatch("[a-z][a-z0-9_]*", name) and channel["id"] == name and
+                 channel["dtype"] == "uint8" and channel["shape"] == [1, 768, 1024] and
+                 channel["path"] == logical.as_posix(), "control_channel")
+            images.add((ROOT / logical).resolve(strict=True))
     def image_safety(event,argv):
         if event.startswith("socket.") and event not in ("socket.__new__",):raise ValueError("network unavailable in offline render")
         if event=="open" and isinstance(argv[0],(str,bytes)) and Path(os.fsdecode(argv[0])).suffix.lower() in (".png",".jpg",".bmp",".jpeg",".webp"):

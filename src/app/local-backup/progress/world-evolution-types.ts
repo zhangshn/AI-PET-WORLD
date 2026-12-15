@@ -17,6 +17,19 @@ export type WorldEvolutionProjection = {
   worldId: string | null
   formalWorldId: string | null
   formalTick: number | null
+  formal?: null | {status: 'pending'} | {
+    status: 'verified'
+    worldId: string
+    tick: number
+    stateVersion: number
+    eventCursor: number
+    kind: string
+    logicalEndUtc: string | null
+    fileSha256: string
+    receiptSha256: string | null
+    scheduled: {status: string; accounted: number; remaining: number} | null
+    handoff: {status: 'no_weather_successor_registered'; checkedAtUtc: string; registryRevision: number; source: {path: string; sha256: string}} | null
+  }
   steps: WorldEvolutionStep[]
   checks: {threeCommits: boolean; historyAffectsOutput: boolean; metadataUnchanged: boolean; independentReadback: boolean} | null
   elapsedSeconds: number | null

@@ -72,6 +72,44 @@ class NativeRecomputedIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 source.load_state_dict(state)
 
+    def test_adjacent_geometry_strict_install_preserves_fresh_parameters_only(self):
+        # Exercise storage and ABI only. No checkpoint or stage eligibility is involved.
+        build = candidate.build_fresh_terrain_ecology_native_recomputed_stage
+        with torch.random.fork_rng(devices=[]):
+            torch.random.default_generator.manual_seed(20260929)
+            source = build(geometry=NativeStageGeometry(0))
+            for stage in (1, 2):
+                with self.subTest(destination=stage):
+                    target = build(geometry=NativeStageGeometry(stage))
+                    # Constructors use identical initial bytes. Put a sentinel in
+                    # each local destination group so a no-op cannot pass.
+                    with torch.no_grad():
+                        for parameter in target.parameters():
+                            parameter.view(-1)[0].add_(1)
+                    before = {k: v.clone() for k, v in target.state_dict().items()}
+                    original = source.state_dict()
+                    names = tuple(dict(source.named_parameters()))
+                    self.assertEqual(names, tuple(dict(target.named_parameters())))
+                    self.assertEqual(len(names), 109)
+                    self.assertTrue(all(not torch.equal(original[k], before[k]) for k in names))
+                    state = {k: original[k] if k in names else v for k, v in before.items()}
+                    for key, kind in candidate.IDENTITIES:
+                        self.assertTrue(torch.equal(before[key],
+                                                    candidate.identity_bytes(kind, target.native_stage_geometry)))
+                        self.assertFalse(torch.equal(before[key], original[key]))
+                        with self.assertRaisesRegex(ValueError, 'foreign/legacy'):
+                            target.load_state_dict({**state, key: original[key]}, strict=True)
+                    with self.assertRaisesRegex(ValueError, 'strict complete'):
+                        target.load_state_dict(dict(reversed(tuple(state.items()))), strict=True)
+                    self.assertTrue(all(torch.equal(v, before[k]) for k, v in target.state_dict().items()))
+                    target.load_state_dict(state, strict=True)
+                    candidate.validate_model_identity(target)
+                    for k, v in target.state_dict().items():
+                        self.assertTrue(torch.equal(v.reshape(-1).view(torch.uint8),
+                                                    state[k].reshape(-1).view(torch.uint8)), k)
+                        self.assertNotEqual(v.untyped_storage().data_ptr(), original[k].untyped_storage().data_ptr())
+                    source = target
+
     def test_exact_identity_targets_geometry_and_execution_rule_refusals(self):
         model = candidate.build_fresh_terrain_ecology_native_recomputed_stage(geometry=NativeStageGeometry(0))
         module = model.get_submodule(candidate.TARGETS[0][1])

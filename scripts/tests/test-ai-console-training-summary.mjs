@@ -29,6 +29,61 @@ function fixture() {
   }
 }
 function map(f) { return model.mapTrainingSummary(f.current, f.live, now) }
+function nativeFixture() {
+  const f = fixture()
+  Object.assign(f.current.snapshot, {
+    activeExecution: null, currentProjectTask: { taskKind: 'readonly_post_training_visual_review', executionState: 'completed' },
+    nativeTraining: { kind: 'verified', runId: 'stage0-native-256-support-structure-v14', source: 'local_native_stage0_service',
+      status: 'active', sourceTime: time, segmentBound: true, hostAlive: true, hostPid: 121, workerOwned: true, workerPid: 122,
+      workerPhase: 'training_guard', currentSegment: 15, segments: 14, committed: 336, epoch: 8, pendingD: 5, pendingG: 4, heartbeatAt: time },
+  })
+  return f
+}
+test('native worker advances separately from the last registry review, durable counts never absorb in-memory work', () => {
+  const f = nativeFixture(), s = map(f)
+  assert.equal(s.training, true)
+  assert.equal(s.metricSource, 'local_native_stage0_service')
+  assert.deepEqual([s.processId, s.epoch, s.optimizerStep, s.discriminatorOptimizerSteps, s.loss, s.eta], [122, 8, 336, 336, null, null])
+  const html = renderToStaticMarkup(React.createElement(view.TrainingSummaryView, { summary: s }))
+  assert.match(html, /原生训练进行中/)
+  assert.match(html, /已保存 336 对更新/)
+  assert.match(html, /本段内存更新 G 4 \/ D 5/)
+  assert.doesNotMatch(html, /当前无活动执行/)
+  assert.equal(f.current.snapshot.activeExecution, null)
+})
+test('native observation fails closed on stale service, missing ownership, invalid counters, or a disconnected registry', () => {
+  for (const change of [{ segmentBound: false }, { hostAlive: false }, { workerOwned: false }, { workerPid: null },
+    { workerPhase: 'entry' }, { pendingD: 26 }, { pendingG: 6 }, { committed: 350 }, { currentSegment: 16 },
+    { source: 'history' }, { sourceTime: new Date(now - 46000).toISOString() }, { heartbeatAt: new Date(now - 16000).toISOString() },
+    { heartbeatAt: new Date(now + 100).toISOString() }, { kind: 'reading' }, { kind: 'unavailable' }]) {
+    const f = nativeFixture()
+    Object.assign(f.current.snapshot.nativeTraining, change)
+    const s = map(f)
+    assert.equal(s.training, false, JSON.stringify(change))
+    assert.equal(s.processId, null)
+    assert.equal(s.native?.pendingG ?? null, null)
+    assert.doesNotMatch(s.status, /当前无活动执行/)
+  }
+  const f = nativeFixture()
+  f.current.connection = 'failed'
+  assert.equal(map(f).native, null)
+  assert.equal(map(f).training, false)
+})
+test('native terminal never reuses worker heartbeat, active registry continues to control registry metrics', () => {
+  const f = nativeFixture()
+  f.current.snapshot.nativeTraining.status = 'training_completed_fixed_review_failed'
+  const done = map(f)
+  assert.match(done.status, /固定审核未通过/)
+  assert.equal(done.activeRunId, null)
+  assert.equal(done.training, false)
+  assert.equal(done.processId, null)
+  const other = fixture()
+  other.current.snapshot.nativeTraining = nativeFixture().current.snapshot.nativeTraining
+  assert.equal(map(other).activeRunId, 'active')
+  assert.equal(map(other).native, null)
+  assert.equal(map(other).optimizerStep, 101)
+})
+
 function boundFixture() {
   const f = fixture()
   f.current.snapshot.trainingPresentation.targetDiscriminatorOptimizerSteps = 2999

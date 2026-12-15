@@ -6,8 +6,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { featureSha } from './world-initialized-evolution.mjs'
 import { BASELINE_IDENTITY, baselineSha256 } from './natural-world-baseline-proof.mjs'
 import { createEvolutionInputReader, EVOLUTION_STORE } from './natural-world-evolution-input.mjs'
-import { readCommittedHeadBundle } from './natural-world-current-head-baseline.mjs'
+import { readCommittedHeadBundle, readRoadMaintenanceHead, verifyRoadMaintenanceParent } from './natural-world-current-head-baseline.mjs'
 import { scheduledPlayerAuthority, checkScheduledLedger } from './natural-world-scheduled-head.mjs'
+import { inspectWeatherMemory } from './world-weather-history-selection.mjs'
+import { loadLoopRuntime } from './world-evolution-runtime-loader.mjs'
 import { WEATHER_NEXT_VERSION, WEATHER_EPOCH } from './world-weather-scheduled-history.mjs'
 import { loadAndValidateReleasedCapabilityBinding, TRUSTED_RELEASE_REGISTRY_PATH } from './ai-painter-autonomous-package-decision-core-v3.mjs'
 import { preMigrationWeatherCommand } from './natural-world-store-relocation.mjs'
@@ -123,6 +125,11 @@ function registryPosition(root, reg, authority) {
     inspected, eligible: false }
 }
 
+function commitState(bundle) {
+  const {tick, stateVersion, eventCursor, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256} = bundle.record
+  return {tick, stateVersion, eventCursor, fileSha256:bundle.live.sha256, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256}
+}
+
 function readCompletedHistory(root, read, live, cfg) {
   const record = parse(live)
   assert.equal(record.tick, 30)
@@ -142,6 +149,28 @@ function readCompletedHistory(root, read, live, cfg) {
   assert.equal(payload.verifiedTrace.length, 29)
   // The final committed model input binds the prior 29 verified steps. Read each
   // original transaction and model result again against this sealed trace.
+  const window = [], weatherEvents = []
+  // Collect the seven committed rows while their original record, receipt and output are open.
+  function addWeatherDay(bundle, modelOutput) {
+    const {event, record, receipt} = bundle
+    const tick = record.tick, weather = record.worldState.payload.environment.evolution.weather
+    const start = new Date(Date.parse(WEATHER_EPOCH) + (tick - 1) * 86400000).toISOString()
+    const end = new Date(Date.parse(start) + 86400000).toISOString()
+    assert.equal(event.toTick, tick)
+    assert.equal(event.evidence.capabilityRef.version, cfg.version)
+    for (const period of [event.interval, weather.period]) {
+      assert.equal(new Date(period.logicalStartUtc).toISOString(), start)
+      assert.equal(new Date(period.logicalEndUtc).toISOString(), end)
+      assert.equal(period.durationSeconds, 86400)
+    }
+    assert.deepEqual(weather.fieldOrder, payload.fieldOrder)
+    assert.deepEqual(weather.units, payload.units)
+    assert.deepEqual(weather.values, modelOutput.values)
+    weatherEvents.push(event)
+    window.push({ tick, logicalStartUtc:start, logicalEndUtc:end, values:weather.values,
+      capability:event.evidence.capabilityRef, businessKey:receipt.businessKey,
+      eventSha256:receipt.eventSha256, fileSha256:receipt.fileSha256, outputSha256:event.evidence.outputRef.sha256 })
+  }
   let previous
   for (const [index, row] of payload.verifiedTrace.entries()) {
     assert.equal(row.tick, index + 1)
@@ -161,21 +190,30 @@ function readCompletedHistory(root, read, live, cfg) {
     assert.equal(event.evidence.capabilityRef.version, row.modelVersion)
     assert.equal(read(event.evidence.inputRef.id).sha256, row.inputSha256)
     assert.equal(event.evidence.inputRef.sha256, row.inputSha256)
-    assert.equal(read(event.evidence.outputRef.id).sha256, row.outputSha256)
+    const priorOutput = read(event.evidence.outputRef.id)
+    assert.equal(priorOutput.sha256, row.outputSha256)
     assert.equal(event.evidence.outputRef.sha256, row.outputSha256)
+    if (row.tick >= record.tick - 6) addWeatherDay(bundle, parse(priorOutput))
     previous = row
   }
   assert.equal(previous.fileSha256, head.before.sha256)
   assert.equal(previous.eventSha256, head.event.previousEventSha256)
-  const {tick, stateVersion, eventCursor, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256} = record
-  const before = {tick, stateVersion, eventCursor, fileSha256: live.sha256, worldFactsPayloadSha256, statePayloadSha256, recordContentSha256}
+  const before = commitState(head)
+  const {tick} = before
   const {businessKey} = head.event
   const verifiedTrace = [...payload.verifiedTrace, {tick, businessKey, eventSha256: head.eventSha, inputSha256: input.sha256,
     outputSha256: output.sha256, modelVersion: head.event.evidence.capabilityRef.version, fileSha256: live.sha256}]
   const history = {before, head: {businessKey, eventSha256: head.eventSha}, verifiedTrace, identity: payload.identity,
     originalCutoffUtc: payload.originalCutoffUtc, maximumValidatedForecastDays: payload.maximumValidatedForecastDays,
     historyValueSha256: featureSha([...payload.history.slice(1), result.values])}
-  return {history, head}
+  addWeatherDay(head, result)
+  assert.deepEqual(window.map(row => row.tick), [24,25,26,27,28,29,30])
+  assert.deepEqual(window.map(row => row.values), [...payload.history.slice(1), result.values])
+  const logicalStartUtc = window.at(-1).logicalEndUtc
+  const continuationInput = { identity:payload.identity, before, head:history.head, fieldOrder:payload.fieldOrder,
+    units:payload.units, history:window, historyValueSha256:history.historyValueSha256,
+    interval:{ logicalStartUtc, logicalEndUtc:new Date(Date.parse(logicalStartUtc) + 86400000).toISOString(), durationSeconds:86400 } }
+  return {history, head, continuationInput, weatherEvents}
 }
 
 export async function inspectWorldWeatherHandoff(...args) {
@@ -184,7 +222,7 @@ export async function inspectWorldWeatherHandoff(...args) {
   const reader = createEvolutionInputReader(root)
   const read = (logical, maxBytes = 1024 * 1024) => {
     const bytes = reader.read(logical, maxBytes), item = { path: logical, bytes, sha256: baselineSha256(bytes) }
-    sources.set(logical, item.sha256)
+    sources.set(logical, {sha256:item.sha256, length:bytes.length})
     return item
   }
   function noJournal() {
@@ -194,9 +232,16 @@ export async function inspectWorldWeatherHandoff(...args) {
   }
   noJournal()
   const live = read(EVOLUTION_STORE), registry = read(TRUSTED_RELEASE_REGISTRY_PATH)
-  const authority = scheduledPlayerAuthority(root, read, live.sha256)
+  const road = readRoadMaintenanceHead(read, root, EVOLUTION_STORE, live)
+  const weatherStore = road ? road.before : live
+  const authority = scheduledPlayerAuthority(root, read, weatherStore.sha256)
   const { cfg } = authority
-  const { history, head } = readCompletedHistory(root, read, live, cfg)
+  const { history, head, continuationInput, weatherEvents } = readCompletedHistory(root, read, weatherStore, cfg)
+  if (road) verifyRoadMaintenanceParent(read, road, head)
+  const currentHead = road ?? head
+  const currentState = commitState(currentHead)
+  const currentEvent = {businessKey:currentHead.event.businessKey, eventSha256:currentHead.eventSha}
+  const finalWeatherCommit = {...history.before, ...history.head, historyValueSha256:history.historyValueSha256}
   const marker = read(service + '/accounting/identity.json'), account = read(service + '/accounting/contract.json')
   const ledger = frozenLedger(root, read)
   const usage = checkScheduledLedger(authority, ledger, parse(account), parse(marker), head)
@@ -220,18 +265,23 @@ export async function inspectWorldWeatherHandoff(...args) {
   assert.equal(exit.processId, launch.processId)
   verifyDay30TransferBoundary({ history, cfg, ledger, loggedUsage:end.usage, usage })
   const successor = registryPosition(root, parse(registry), authority)
+  const runtime = await loadLoopRuntime(root)
+  const predecessorMemory = inspectWeatherMemory({validate:runtime.history.validateWorldEvolutionHistory,
+    policy:authority.policy, policyRef:authority.policyRef, input:continuationInput, weatherEvents, currentEvent:currentHead.event})
   // Reject a live revision change instead of mixing a previous Store with a newer release/ledger.
   noJournal()
   const fresh = createEvolutionInputReader(root)
-  for (const [name, expected] of sources) assert.equal(baselineSha256(fresh.read(name,1024*1024)),expected,'handoff source changed: '+name)
+  for (const [name, expected] of sources) {
+    assert.equal(baselineSha256(fresh.read(name, Math.max(1, expected.length))), expected.sha256, 'handoff source changed: '+name)
+  }
   try { assert.equal(fs.statSync(path.resolve(root,database+'-wal')).size,0,'new ledger transaction') }
   catch (error) { if(error.code!=='ENOENT')throw error }
   return { schema:'natural-world-weather-handoff-inspection-v1', checkedAtUtc:new Date().toISOString(), identity:cfg.identity,
-    originalCutoffUtc:cfg.originalCutoffUtc, current:{...history.before,...history.head,historyValueSha256:history.historyValueSha256},
-    predecessor:{ status:'verified_exhausted', capability:authority.capability, budget:authority.budget, lifetime:ledger.current.scope,
+    originalCutoffUtc:cfg.originalCutoffUtc, current:{...currentState,...currentEvent,historyValueSha256:history.historyValueSha256},
+    predecessor:{ status:'verified_exhausted', finalCommit:finalWeatherCommit, capability:authority.capability, budget:authority.budget, lifetime:ledger.current.scope,
       committedModelStarts:ledger.slots.length, committedRange:[4,30], priorDays:3, cumulativeDays:30,
       batchesIssued:ledger.batches.length, remainingModelStarts:0, outstanding:null, nativeExitCode:exit.exitCode },
-    successor, hypotheticalWindow:{ firstDay:31,lastDay:37,maximumAdditionalDays:7,authorizedModelStarts:0 },
+    successor, predecessorMemory, hypotheticalWindow:{ firstDay:31,lastDay:37,maximumAdditionalDays:7,authorizedModelStarts:0, firstInput:{...continuationInput,before:currentState,head:currentEvent} },
     evidence:{ store:binding(live),registry:binding(registry),ledger:ledger.binding,marker:binding(marker),accountingContract:binding(account),
-      terminal:binding(terminal),completed:binding(completed),committedEventSha256:head.eventSha,receiptSha256:head.receiptSha } }
+      terminal:binding(terminal),completed:binding(completed),committedEventSha256:currentHead.eventSha,receiptSha256:currentHead.receiptSha } }
 }

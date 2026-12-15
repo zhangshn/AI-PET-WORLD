@@ -7,6 +7,7 @@ import {
   getAiConsoleWorkspaces,
   getAiConsoleModuleRelationContract,
   getAiConsoleWorkspaceNeighbors,
+  usesTrainingHistoryWorkbench,
   validateAiConsoleWorkspaceCatalog,
 } from "./ai-console-workspace-catalog"
 import { AiConsoleFieldDictionary, AiConsoleWorkspaceWorkbench, type WorkspaceQueryPayload } from "./ai-console-workspace-interactions"
@@ -86,18 +87,21 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
     : selectedWorkspace?.moduleSlug === "control"
       ? getAiConsoleControlProjectionAvailability(selectedWorkspace.slug)
     : "not_connected"
-  const initialProjectionResult = selectedWorkspace
+  // The history workbench polls its own paged list and selected Run. Running the
+  // aggregate projection during SSR duplicates those reads and delays navigation.
+  const historyPanel = Boolean(selectedWorkspace && usesTrainingHistoryWorkbench(selectedWorkspace))
+  const initialProjectionResult = selectedWorkspace && !historyPanel
     ? await queryAiConsoleWorkspaceProjection(selectedWorkspace, selectedWorkspace.workAreas[0] ?? "default")
     : null
   const projectionAvailability = initialProjectionResult?.dataStatus ?? configuredProjectionAvailability
-  const projectionLabel = projectionAvailability === "connected"
+  const projectionLabel = historyPanel ? "见训练历史面板" : projectionAvailability === "connected"
     ? "已连接"
     : projectionAvailability === "partial"
       ? "部分连接"
       : projectionAvailability === "unknown_or_stale"
         ? "未知或失效"
         : "未接入"
-  const projectionMachineLabel = projectionAvailability === "connected"
+  const projectionMachineLabel = historyPanel ? "HISTORY PANEL" : projectionAvailability === "connected"
     ? "CONNECTED"
     : projectionAvailability === "partial"
       ? "PARTIAL"
@@ -225,7 +229,7 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
                         <small>{field.dataType}</small>
                       </div>
                     ))}
-                    <div className={styles.queryState}><span>数据投影</span><strong>{projectionLabel}</strong><small>{projectionAvailability === "not_connected" ? "不显示模拟记录" : projectionAvailability === "unknown_or_stale" ? "记录校验失败关闭" : "只读受信投影"}</small></div>
+                    <div className={styles.queryState}><span>{historyPanel ? "训练历史列表" : "数据投影"}</span><strong>{projectionLabel}</strong><small>{historyPanel ? "列表及所选记录独立刷新" : projectionAvailability === "not_connected" ? "不显示模拟记录" : projectionAvailability === "unknown_or_stale" ? "记录校验失败关闭" : "只读受信投影"}</small></div>
                   </div>
                   {selectedWorkspace.moduleSlug === "system" && selectedWorkspace.slug === "resources" ? <AiConsoleObservabilityPanel mode="resources" /> : null}
                   {selectedWorkspace.moduleSlug === "system" && selectedWorkspace.slug === "telemetry" ? <AiConsoleObservabilityPanel mode="telemetry" /> : null}

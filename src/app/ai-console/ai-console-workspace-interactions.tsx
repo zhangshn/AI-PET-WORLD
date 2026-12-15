@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { AiConsoleTrainingHistory } from './ai-console-training-history'
 import { aiCapabilityDomains } from "./ai-console-catalog"
 import { AiConsoleCapabilityLifecycleControl, AiConsoleRegistryVerificationControl, AiConsoleReviewAdjudicationControl, AiConsoleRuntimeReleaseControl, AiConsoleTaskRegistryControl, AiConsoleTrainingDesignControl, AiConsoleWorldControl } from "./ai-console-control-surface"
+import { usesTrainingHistoryWorkbench } from "./ai-console-workspace-catalog"
 import type {
   AiConsoleWorkspaceDefinition,
   AiConsoleWorkspaceField,
@@ -233,6 +234,45 @@ function EvidenceReconciliationInspector({ record }: { record: Record<string, un
   )
 }
 
+function ParameterBranches({ records, depth = 0 }: { records: readonly Record<string, unknown>[]; depth?: number }) {
+  const branches = new Map<string, Record<string, unknown>[]>()
+  const leaves: Record<string, unknown>[] = []
+  for (const record of records) {
+    const label = Array.isArray(record.categoryPath) ? record.categoryPath[depth] : null
+    if (typeof label === "string") {
+      const children = branches.get(label) ?? []
+      children.push(record)
+      branches.set(label, children)
+    } else {
+      leaves.push(record)
+    }
+  }
+  return <div className={styles.parameterBranches}>
+    {Array.from(branches, ([label, children]) => <details key={label}>
+      <summary>{label}<small>{children.length} 项</small></summary>
+      <ParameterBranches records={children} depth={depth + 1} />
+    </details>)}
+    {leaves.map(row => <details key={String(row.dictionaryEntryId)}>
+      <summary>{String(row.displayNameZh)}<small>{String(row.bindingStatus)}</small></summary>
+      <dl>
+        <dt>字典标识</dt><dd><code>{String(row.dictionaryEntryId)}</code></dd>
+        <dt>正式字段</dt><dd>{row.canonicalName ? <code>{String(row.canonicalName)}</code> : "尚无绑定"}</dd>
+        <dt>单位</dt><dd>{String(row.unit ?? "无单位")}</dd>
+        <dt>数据类型</dt><dd>{String(row.dataType)}</dd>
+        <dt>允许空值</dt><dd>{row.nullable === false ? "否" : row.nullable === true ? "是" : "本目录未登记约束"}</dd>
+        {row.valueRange != null && <><dt>允许范围</dt><dd>{String(row.valueRange)}</dd></>}
+        <dt>权威来源</dt><dd>{String(row.sourceOfTruth)}</dd>
+        {row.regionalReference && typeof row.regionalReference === "object" && "detail" in row.regionalReference && "path" in row.regionalReference
+          ? <><dt>已有区域资料</dt><dd>{String(row.regionalReference.detail)}<br/><code>{String(row.regionalReference.path)}</code></dd></>
+          : null}
+        <dt>写入方</dt><dd>{String(row.writerIdentity ?? "尚无正式写入方")}</dd>
+        <dt>使用环节</dt><dd>{String(row.consumer)}</dd>
+        <dt>{row.canonicalName ? "缺值处理" : "正式取值还缺什么"}</dt><dd>{String(row.missingValueRule)}</dd>
+      </dl>
+    </details>)}
+  </div>
+}
+
 function WorkspaceProjection({ activeArea, projection, workspace }: { activeArea: string; projection: WorkspaceQueryPayload | null; workspace: AiConsoleWorkspaceDefinition }) {
   let visibleFields = workspace.fields.slice(0, workspace.presentation === "monitor" ? 6 : 4)
   if (workspace.moduleSlug === "evidence" && workspace.slug === "capsules") {
@@ -283,6 +323,10 @@ function WorkspaceProjection({ activeArea, projection, workspace }: { activeArea
   const selectedRecord = filteredProjectionRecords[selectedRecordIndex] ?? filteredProjectionRecords[0]
   const isConnectedEmpty = projection?.dataStatus === "connected" && projection.result?.total === 0
 
+  if (workspace.moduleSlug === "data" && workspace.slug === "dictionary" && activeArea === "世界基础参数") {
+    if (!projection) return <p role="status">正在读取世界基础参数…</p>
+    return projectionRecords.length > 0 ? <ParameterBranches records={projectionRecords} /> : <p>当前没有可读取的世界基础参数。</p>
+  }
   if (workspace.moduleSlug === "capabilities" && workspace.slug === "domains") {
     return (
       <div className={styles.capabilityDirectoryProjection}>
@@ -537,7 +581,7 @@ function WorkspaceProjection({ activeArea, projection, workspace }: { activeArea
 
 export function AiConsoleWorkspaceWorkbench(props: { initialProjection?: WorkspaceQueryPayload; workspace: AiConsoleWorkspaceDefinition }) {
   const { workspace } = props
-  if ((workspace.moduleSlug === 'training' && ['runs', 'checkpoints'].includes(workspace.slug)) || (workspace.moduleSlug === 'archive' && workspace.slug === 'training')) return <AiConsoleTrainingHistory />
+  if (usesTrainingHistoryWorkbench(workspace)) return <AiConsoleTrainingHistory />
   return <AiConsoleStandardWorkspaceWorkbench {...props} />
 }
 
@@ -563,10 +607,12 @@ function AiConsoleStandardWorkspaceWorkbench({ initialProjection, workspace }: {
           && payload.contractStatus === "ready"
           && ["connected", "partial", "not_connected", "unknown_or_stale"].includes(payload.dataStatus ?? "")
           && payload.selectedView === activeArea
+        if (controller.signal.aborted) return
         setProjection(isValid ? payload : null)
         setContractState(isValid ? "ready" : "rejected")
       } catch (error: unknown) {
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
+        if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
+          setProjection(null)
           setContractState("rejected")
         }
       } finally {
@@ -593,6 +639,7 @@ function AiConsoleStandardWorkspaceWorkbench({ initialProjection, workspace }: {
             className={area === activeArea ? styles.viewItemActive : styles.viewItem}
             key={area}
             onClick={() => {
+              if (area === activeArea) return
               setContractState("connecting")
               setProjection(null)
               setActiveArea(area)
@@ -615,7 +662,9 @@ function AiConsoleStandardWorkspaceWorkbench({ initialProjection, workspace }: {
             <code>{projection.result.reasonCode}</code>
           </div>
         ) : null}
-        <WorkspaceProjection activeArea={activeArea} key={activeArea} projection={projection} workspace={workspace} />
+        {contractState === "rejected" && activeArea === "世界基础参数"
+          ? <p role="alert">世界基础参数读取失败。请切换视图后重试。</p>
+          : <WorkspaceProjection activeArea={activeArea} key={activeArea} projection={projection} workspace={workspace} />}
       </div>
     </div>
   )

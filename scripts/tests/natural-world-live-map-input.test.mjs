@@ -29,6 +29,21 @@ test("only committed weather fields change under a weather release; the route is
   const a=stateFixture();for(const r of a.slice(0,2)){r.worldState.payload.objects[0].kind="flower-new";r.worldFacts.payload.objectFootprints[0].kind="flower-new";}
   assert.throws(()=>validateWeatherVisualState(...a),/unsupported object kind: flower-new/);
 });
+test("road maintenance checks its installed policy and executor before consuming any migration source",async()=>{
+  const {projectCommittedRoadInputs}=await import("../lib/natural-world-road-visual-revision.mjs");
+  const policyPath="data/ai-painter/system-governance/mvp-natural-world-road-end-maintenance-v1.json";
+  const bytes=fs.readFileSync(policyPath), policy=JSON.parse(bytes), reads=[];
+  const read=name=>{reads.push(name);assert.equal(name,policyPath);return bytes;};
+  const event={eventKind:"maintenance",policyRef:{id:policyPath,version:policy.version,sha256:"0".repeat(64)},
+    evidence:{kind:"maintenance",maintenanceContext:{executorId:"isolated-road-revision-rehearsal"}}};
+  await assert.rejects(()=>projectCommittedRoadInputs({event,read}),/unregistered road maintenance policy/);
+  event.policyRef.sha256=(await import("node:crypto")).createHash("sha256").update(bytes).digest("hex");
+  await assert.rejects(()=>projectCommittedRoadInputs({event,read}),/unregistered road maintenance executor/);
+  assert.deepEqual(reads,[policyPath,policyPath]);
+  const changed=Buffer.from(JSON.stringify({...policy,revisedChannelPixelSetSha256:"0".repeat(64)}));
+  await assert.rejects(()=>projectCommittedRoadInputs({event,read:()=>changed}),/road policy content changed/);
+});
+
 test("racing publishers produce one byte-exact archive; later heads preserve it and corruption is not overwritten",async t=>{
   const base=fs.mkdtempSync(path.join(os.tmpdir(),"map-input-209-")),dir=fs.realpathSync.native(base);
   t.after(()=>{assert(base.startsWith(path.join(os.tmpdir(),"map-input-209-")));fs.rmSync(base,{recursive:true,force:true});});

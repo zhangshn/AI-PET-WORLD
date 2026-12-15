@@ -13,6 +13,8 @@
 .images { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 16px; }
 .images figure { margin: 0; padding: 8px; border: 1px solid #ccd6e8; }
 .images img { max-width: 100%; height: auto; }
+.comparisons .images { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); margin-bottom: 16px; }
+.comparisons .images img { display: block; width: min(100%, 256px); margin: 10px auto; }
 .history pre { white-space: pre-wrap; max-height: 420px; overflow: auto; font-size: 12px; }
 .history a { color: #305ac4; text-decoration: underline; }
 .history [role=status] { padding: 12px; background: #fff5dc; }

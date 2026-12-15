@@ -80,7 +80,7 @@ function boundReader(read) {
 
 // The caller authenticates the terminal via the committed registry and owns
 // safe, SHA-checked I/O. All child discovery is from exact bindings below.
-export function readReplayRetentionWorkEvidence({terminal,read}) {
+export function readReplayRetentionWorkEvidence({terminal,read,prepareShard}) {
  if(terminal?.schemaVersion!=='ai-painter-replay-retention-review-terminal-v1')return null
  const reader=boundReader(read),get=reader.get
  check(['completed','failed_closed'].includes(terminal.executionState),'terminal_state')
@@ -141,7 +141,22 @@ export function readReplayRetentionWorkEvidence({terminal,read}) {
    clock:{startedAtUtc:terminal.startedAtUtc??null,finishedAtUtc:terminal.recordedAtUtc??null,elapsedSeconds:null},actualCalls:null,readCoverage:reader.coverage()}
  }
  check(terminal.optimizerUpdates===0&&terminal.gpuInitialized===false,'review_updates_or_gpu')
- return readCompletedReview({terminal,common,get,reader})
+ const steps=readCompletedReview({terminal,common,get,reader})
+ if(prepareShard)return resumeWithReads(steps,prepareShard)
+ let step=steps.next()
+ while(!step.done)step=steps.next()
+ return step.value
+}
+
+// The work ledger reads synchronously. The console loads one exact binding at
+// a time, then resumes the same validator with the same byte and file budgets.
+async function resumeWithReads(steps,prepareShard) {
+ let step=steps.next()
+ while(!step.done){
+  await prepareShard(step.value)
+  step=steps.next()
+ }
+ return step.value
 }
 
 const finite=n=>typeof n==='number'&&Number.isFinite(n)
@@ -164,11 +179,18 @@ function clock(value,scope,ceiling) {
  check(value.timingScope===scope&&finite(value.elapsedSeconds)&&value.elapsedSeconds>=0&&value.elapsedSeconds<=ceiling,'clock_scope_or_elapsed')
  return {scope,startedAtUtc:value.startedAtUtc??null,finishedAtUtc:value.endedAtUtc??value.recordedAtUtc??null,elapsedSeconds:value.elapsedSeconds}
 }
-function readCompletedReview({terminal,common,get,reader}) {
+function* readCompletedReview({terminal,common,get,reader}) {
  const {pkg,sourceResult,policy}=common,p=pkg.value,pol=policy.value,root=p.outputRoot
- const used=new Set(),own=b=>{binding(b);check(b.path.startsWith(root+'/')&&b.path.endsWith('.json')&&!used.has(b.path),'shard_scope_or_duplicate');used.add(b.path);return get(b)}
+ const used=new Set()
+ function* own(b){
+  binding(b)
+  check(b.path.startsWith(root+'/')&&b.path.endsWith('.json')&&!used.has(b.path),'shard_scope_or_duplicate')
+  used.add(b.path)
+  yield plainBinding(b)
+  return get(b)
+ }
  sameBinding(terminal.report,{path:root+'/review.json',sha256:terminal.report?.sha256},'report_path')
- const report=own(terminal.report),v=report.value
+ const report=yield* own(terminal.report),v=report.value
  check(v.schemaVersion==='ai-painter-replay-retention-review-result-v1'&&v.reviewId===terminal.runId&&v.sourceRunId===terminal.sourceRunId&&v.arm===common.arm,'report_identity')
  sameBinding(v.executionPackage,terminal.executionPackage,'report_package');sameBinding(v.sourceTerminal,p.sourceTerminal,'report_source')
  sameBinding(v.sourceCheckpoint,p.sourceCheckpoint,'report_checkpoint');sameBinding(v.policy,p.policy,'report_policy')
@@ -177,7 +199,7 @@ function readCompletedReview({terminal,common,get,reader}) {
  noQualification(v)
  check(v.rowsStorage==='sha256_per_sample_json_v1'&&v.rows===undefined&&Array.isArray(v.rowBindings)&&v.rowBindings.length===56,'row_manifest')
  sameBinding(v.inference,{path:root+'/inference.json',sha256:v.inference?.sha256},'inference_path')
- const inference=own(v.inference),i=inference.value
+ const inference=yield* own(v.inference),i=inference.value
  check(i.schemaVersion==='ai-painter-replay-retention-review-inference-v1'&&i.reviewId===p.reviewId,'inference_identity')
  sameBinding(i.executionPackage,terminal.executionPackage,'inference_package');sameBinding(i.sourceCheckpoint,p.sourceCheckpoint,'inference_checkpoint')
  same(i.actualCalls,{generatorForwards:56,criticForwards:0,optimizerAttempts:0,autogradAttempts:0,cudaAttempts:0},'inference_calls')
@@ -196,7 +218,7 @@ function readCompletedReview({terminal,common,get,reader}) {
  check(i.inputsStorage==='sha256_binding_chunks_v1'&&i.inputs===undefined&&Number.isInteger(i.inputCount)&&i.inputCount>0&&i.inputCount<=8192
   &&Array.isArray(i.inputManifestBindings)&&i.inputManifestBindings.length===Math.ceil(i.inputCount/256),'input_manifest')
  const inputs=[]
- for(const b of i.inputManifestBindings){const part=own(b).value;check(part.schemaVersion==='ai-painter-replay-retention-input-bindings-v1'&&part.reviewId===p.reviewId,'input_chunk_identity');sameBinding(part.executionPackage,terminal.executionPackage,'input_chunk_package');check(part.offset===inputs.length&&Array.isArray(part.bindings)&&part.bindings.length===Math.min(256,i.inputCount-inputs.length),'input_chunk_order');for(const ref of part.bindings)binding(ref);inputs.push(...part.bindings)}
+ for(const b of i.inputManifestBindings){const part=(yield* own(b)).value;check(part.schemaVersion==='ai-painter-replay-retention-input-bindings-v1'&&part.reviewId===p.reviewId,'input_chunk_identity');sameBinding(part.executionPackage,terminal.executionPackage,'input_chunk_package');check(part.offset===inputs.length&&Array.isArray(part.bindings)&&part.bindings.length===Math.min(256,i.inputCount-inputs.length),'input_chunk_order');for(const ref of part.bindings)binding(ref);inputs.push(...part.bindings)}
  check(inputs.length===i.inputCount&&new Set(inputs.map(b=>b.path)).size===inputs.length,'input_duplicates')
  const programs=[...(common.sourcePackage.value.programs??[]),...(p.programs??[])]
  check(Array.isArray(i.actualProjectSources)&&i.actualProjectSources.length>0&&i.actualProjectSources.length<=1024,'project_sources')
@@ -205,7 +227,7 @@ function readCompletedReview({terminal,common,get,reader}) {
  for(let n=0;n<56;n++){
   const expected=common.samples[n],o=i.observationBindings[n],r=v.rowBindings[n]
   check(o?.sampleId===expected.sampleId&&o.split===expected.split&&r?.sampleId===expected.sampleId&&r.split===expected.split,'member_order')
-  const observation=own(o.binding).value,row=own(r.binding).value
+  const observation=(yield* own(o.binding)).value,row=(yield* own(r.binding)).value
   check(observation.schemaVersion==='ai-painter-replay-retention-observation-v1'&&row.schemaVersion==='ai-painter-replay-retention-review-row-v1','member_schema')
   for(const entry of [observation,row]){check(entry.reviewId===p.reviewId&&entry.sampleId===expected.sampleId&&entry.split===expected.split,'member_identity');sameBinding(entry.executionPackage,terminal.executionPackage,'member_package')}
   sameBinding(row.observation,o.binding,'row_observation')
@@ -218,7 +240,7 @@ function readCompletedReview({terminal,common,get,reader}) {
   const auditPair={sampleId:expected.sampleId,split:expected.split}
   for(const [role,prediction]of [['parent',row.parentPrediction],['candidate',observation.prediction]]){
    binding(prediction);const declared=row[role+'Absolute'];check(object(declared)&&typeof declared.passed==='boolean'&&Array.isArray(declared.issueCodes),'audit_declaration')
-   const detail=own(declared.evidence).value
+   const detail=(yield* own(declared.evidence)).value
    check(detail.sampleId===expected.sampleId&&detail.split===expected.split,'audit_member')
    sameBinding(detail.prediction,prediction,'audit_prediction');sameBinding(detail.reference,observation.identity.image,'audit_reference');sameBinding(detail.condition,observation.identity.conditionPack,'audit_condition')
    noQualification(detail);same(detail.nativePredictionDimensions,observation.nativePredictionDimensions,'audit_native_dimensions');same(detail.referenceNativeDimensions,d,'audit_reference_dimensions')

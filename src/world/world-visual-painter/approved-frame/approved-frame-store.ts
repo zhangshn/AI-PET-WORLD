@@ -172,6 +172,7 @@ export async function readLatestWorldVisualApprovedFrameRecord(input: {
   currentSourceFactIds: string[]
 }): Promise<WorldVisualApprovedFrameStoreReadResult> {
   const indexPath = getLatestWorldVisualApprovedFrameIndexPath(input)
+  let recordPath: string | null = null
 
   try {
     const transaction = await readTransactionJournal(`${indexPath}.transaction.json`)
@@ -206,7 +207,7 @@ export async function readLatestWorldVisualApprovedFrameRecord(input: {
     }
 
     const expectedRecordRoot = path.dirname(indexPath)
-    const recordPath = resolveRuntimePath(index.path)
+    recordPath = resolveRuntimePath(index.path)
     if (path.dirname(recordPath) !== expectedRecordRoot) {
       return invalidRead(indexPath, "Latest approved frame index path escapes its world namespace.")
     }
@@ -260,6 +261,9 @@ export async function readLatestWorldVisualApprovedFrameRecord(input: {
     }
   } catch (error) {
     if (isNodeFileError(error) && error.code === "ENOENT") {
+      if (recordPath !== null) {
+        return invalidRead(recordPath, "The indexed approved frame record is missing.")
+      }
       return {
         status: "empty",
         record: null,

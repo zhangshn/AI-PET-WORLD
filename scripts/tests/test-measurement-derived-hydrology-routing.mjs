@@ -236,6 +236,31 @@ test("forged source crossing and changed receiver fail replay", () => {
   const changed = pairedInput(); changed.graph.ports[0].receiverCell = 8;
   assert.throws(() => pairMeasuredHydrologyPorts(changed), /routing edge/);
 });
+test("a routing terminal inside a window cannot replay as a crossing into a neighbor", () => {
+  const input = pairedInput(), east = input.candidates.find(c => c.candidateId === "east");
+  const graph = deriveWindowHydrologyGraph({ ...analyzeInput(), sourceWindow: east.sourcePixelWindow });
+  assert(graph.ports.every(p => p.role === "inlet"));
+  assert(graph.gaps.some(g => g.sourceCell === 5 && g.receiverCell === -1));
+  // Treating the terminal sentinel as a cell would put it at (-0.5, -0.5)
+  // and create a spurious westward crossing from cell 5 to the center window.
+  const [invalid] = segmentWindowCrossings({ x: 2.5, y: 1.5 }, { x: -0.5, y: -0.5 }, graph.sourceWindow);
+  graph.ports.push({ ...invalid, sourceCell: 5, receiverCell: -1, nodeId: "invalid-terminal" });
+  assert.throws(() => pairMeasuredHydrologyPorts({ ...input, candidateId: east.candidateId, graph }), /routing edge/);
+});
+
+test("a routed edge ending on the shared border requires observed continuation to pair", () => {
+  const source = { ...analyzeInput(), sourceGrid: { width: 6, height: 6 } };
+  const west = { left: 0, top: 0, width: 5, height: 6 }, east = { left: 5, top: 0, width: 1, height: 6 };
+  const graph = deriveWindowHydrologyGraph({ ...source, sourceWindow: west });
+  assert.equal(graph.ports.length, 3);
+  assert(graph.ports.every(p => p.role === "outlet" && source.routing.receiver[p.receiverCell] === -1));
+  const result = pairMeasuredHydrologyPorts({ ...source, candidateId: "west", graph, candidates: [
+    { candidateId: "west", sourcePixelWindow: west }, { candidateId: "east", sourcePixelWindow: east },
+  ] });
+  assert.equal(result.pairs.length, 0);
+  assert.equal(result.allSourcePortsPaired, false);
+  assert.deepEqual(result.gaps.map(g => g.code), Array(3).fill("neighbor_flow_crossing_not_paired"));
+});
 test("a center on the shared border pairs through consecutive routing edges", () => {
   const r = { width: 4, height: 3, receiver: Int32Array.from([1, 2, 3, -1, 5, 6, 7, -1, 9, 10, 11, -1]),
     filledElevation: Float32Array.from([4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1]),

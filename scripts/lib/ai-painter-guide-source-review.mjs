@@ -1,4 +1,4 @@
-import { GUIDE_REVIEW_PROGRAM as program, GUIDE_REVIEW_RULES as rules, GUIDE_PARENT_VERIFIER, guideSourceReviewId as sourceReviewId, verifyGuideReviewParent } from "./ai-painter-guide-source-review-parent.mjs"
+import { GUIDE_REVIEW_PROGRAM as program, GUIDE_REVIEW_RULES as rules, GUIDE_PARENT_VERIFIER, guideSourceReviewId as sourceReviewId, verifyGuideReviewParent, compareGuideIntakeEvidence } from "./ai-painter-guide-source-review-parent.mjs"
 export { verifyGuideReviewParent } from "./ai-painter-guide-source-review-parent.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -48,10 +48,7 @@ export async function reviewGuideSource({ recordId, parentReview = null }) {
   const receipt = reader.bound(record.sourceCorrection.intakeEvidence)
   assert.equal(request.recordId, recordId)
   const verified = await verifyGuideOnlySourceCorrection({ root, request })
-  const { checkedAtUtc: storedAt, ...stored } = receipt
-  const { checkedAtUtc: checkedAt, ...current } = verified.receipt
-  assert(Number.isFinite(Date.parse(storedAt)) && Number.isFinite(Date.parse(checkedAt)))
-  assert.deepEqual(stored, current, "archived intake evidence differs from source replay")
+  compareGuideIntakeEvidence(reader, receipt, verified.receipt)
   for (const field of ["classification","conditionBinding","worldBinding","aiAssistedColdStart"])
     assert.deepEqual(record[field], request[field], field + " differs")
   const imagePath = directory + "/" + record.originalImage.path

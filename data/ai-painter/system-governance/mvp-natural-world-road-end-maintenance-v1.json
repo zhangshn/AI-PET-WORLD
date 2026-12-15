@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "natural-road-end-maintenance-contract-v1",
+  "version": "natural-region-road-end-v1",
+  "scope": "first_region_committed_road_end",
+  "identity": {
+    "ownerId": "mvp-natural-owner-001",
+    "playerId": "mvp-natural-player-001",
+    "worldId": "mvp-natural-world-001",
+    "worldSeed": "mvp-natural-world-001-seed-v1",
+    "worldProfileId": "mainland-southeast-asia-tropical-monsoon-natural-home-v1",
+    "regionId": "mvp-natural-region-001"
+  },
+  "executorId": "natural-world-road-end-maintenance-v1",
+  "expectedParent": {
+    "path": "data/world-runtime/mvp-natural-owner-001/mvp-natural-world-001.json",
+    "sha256": "690f3ae2d6882391323fa8403e9c2a27ccb6a718de758619aedd7e5941f58b6f"
+  },
+  "parentDescriptorSha256": "2749e67a14c79590dcc0ae2ca6e782e344a00d25eab47b181eb8bcc93a32985a",
+  "beforeGeometrySha256": "8fff7515119c11777e1edd5fbca0808d9addfa50eec0262798fdf03ac3df9682",
+  "afterGeometrySha256": "1c93b8b978dfa73bcd591123cb808f4cb01ae6768e2acf8050f7dd97a9a01947",
+  "retainedRuleVersion": "natural-world-bootstrap-v1",
+  "regionFields": [
+    "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon",
+    "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon"
+  ],
+  "changedChannels": [
+    "terrain_path_ground",
+    "walkable",
+    "signed_distance_path"
+  ],
+  "intervalSeconds": 0,
+  "modelForwards": 0,
+  "trainingUpdates": 0,
+  "revisedChannelPixelSetSha256": "4d6a72a481353c77a38a4827e6da8cf7c0bf3f2132e6b4d00e287334f4e66ca3"
+}

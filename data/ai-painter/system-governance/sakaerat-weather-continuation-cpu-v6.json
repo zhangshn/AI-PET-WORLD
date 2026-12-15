@@ -1,0 +1,207 @@
+{
+  "schemaVersion": "sakaerat-weather-continuation-cpu-v6",
+  "capabilityVersion": "sakaerat-weather-300-continuation-v6",
+  "capabilityScope": "world_evolution",
+  "purpose": "cpu_qualification",
+  "identity": {
+    "ownerId": "mvp-natural-owner-001",
+    "playerId": "mvp-natural-player-001",
+    "worldId": "mvp-natural-world-001",
+    "worldSeed": "mvp-natural-world-001-seed-v1",
+    "worldProfileId": "mainland-southeast-asia-tropical-monsoon-natural-home-v1",
+    "regionId": "mvp-natural-region-001"
+  },
+  "originalCutoffUtc": "2020-01-08T00:00:00.000Z",
+  "firstDay": 31,
+  "lastDay": 37,
+  "historyDays": 7,
+  "stepSeconds": 86400,
+  "fieldOrder": [
+    "PRECTOTCORR",
+    "RH2M",
+    "T2M",
+    "WS2M"
+  ],
+  "units": [
+    "mm/day",
+    "%",
+    "C",
+    "m/s"
+  ],
+  "compute": {
+    "device": "cpu",
+    "dtype": "float64",
+    "cpuThreads": 2,
+    "maxWorkerProcesses": 1,
+    "maxCommittedBytes": 1610612736,
+    "maxWallMsPerJob": 60000,
+    "modelForwardsPerDay": 1,
+    "automaticRetries": 0,
+    "trainingUpdates": 0,
+    "productionWrites": 0
+  },
+  "datasetRelease": {
+    "path": "data/world-samples/dataset-packages/sakaerat-daily-weather-153-v1/dataset-package.json",
+    "sha256": "7f1e677c7efc74e0c31faff1a01c4823d6d66a570179b032810e771f69977b17",
+    "bytes": 1798
+  },
+  "model": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/composite-model-bindings.json",
+    "sha256": "7750ded7e8408ec415c8b633020f9a8ca10b4bea73e924b82c8c2a8ed3dca18c",
+    "bytes": 4571
+  },
+  "condition": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/current-condition-readback.json",
+    "sha256": "6e68f8c66ac66f49bea01cbc69982d1ec17e8e6e6e0c3619c68bff188ca6a62e",
+    "bytes": 8880
+  },
+  "privateExecution": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/contract.json",
+    "sha256": "525855923a5fbb0093dafffd7e59db95be782ada747c4d64a30f8f7b1f8e4878",
+    "bytes": 4122
+  },
+  "committedResult": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/verified.json",
+    "sha256": "0cfe36b1e839e80c812db1815498edd31e28b7b5201e54e9de89cf735461e6eb",
+    "bytes": 16762
+  },
+  "comparison": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-world-tail-305-20261104/evaluation/score.json",
+    "sha256": "f57b323181b6a106acba03d1ad66ed33cb3c016889bdd96a02f0fec2b75a58bf",
+    "bytes": 153766
+  },
+  "expectedScoreScope": "previously_exposed_mixed_history",
+  "negativeCases": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/cpu-denials.json",
+    "sha256": "97042bc3edc146c7b136ba86399a4dde2f67fbb875648d7fa4e363cced120b83",
+    "bytes": 3155
+  },
+  "launches": [
+    {
+      "day": 31,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/31/reservation.json",
+        "sha256": "4d7405d57c6bdfc16d9ac7a7dde41983c3f7a93395be8c1e0e9dad9b9f8477e7",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/31/claimed.json",
+        "sha256": "283d84d51ef46928e175ed0e596195f412b16ca5c693c9c1d752a4c4f8d06969",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/452b4250-cf60-48c5-b4e9-5b95b2ebd53f-native/cleanup-observation.json",
+        "sha256": "d83415ce8af0f011db0aee6bbfb4ae15fd5ec891990fcd7f4b3ec63f7d3806aa",
+        "bytes": 3526
+      }
+    },
+    {
+      "day": 32,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/32/reservation.json",
+        "sha256": "3c0d055920c75a74d40022a5f1bb54abc99745463f6aff24843917b90ddc42d5",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/32/claimed.json",
+        "sha256": "4dd7896f44d57725cdfbf71fb6beac2c6178ea87dbb1818e4abcc11d8a889eed",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/1f2a4034-e27c-4863-ad51-84226dece847-native/cleanup-observation.json",
+        "sha256": "07d115c2d31793fbc0d6bf429e14114d1235836dc65d8f4e95a8a08e0743ecde",
+        "bytes": 3526
+      }
+    },
+    {
+      "day": 33,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/33/reservation.json",
+        "sha256": "8e3c77f60592ce0732240b1db77536854446a73c80b477d692d0630147ac63b5",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/33/claimed.json",
+        "sha256": "e540643c94d60f32a483329aaf3b990f53cc168e78ad5e8659c4dc5a71ce586d",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/4dbcf0b3-d4aa-436a-afaa-920f7b901372-native/cleanup-observation.json",
+        "sha256": "a9fd67ce909e1acecedcfc69adf66db956e9296ec886f15ccaca42ed379dc310",
+        "bytes": 3526
+      }
+    },
+    {
+      "day": 34,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/34/reservation.json",
+        "sha256": "64e7956affbaf1f25914e90777c6778b7f0a934c2b6e33c09a9af2ceba799982",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/34/claimed.json",
+        "sha256": "48e0790fc82ee7bed4b264e792e380b27bc933233ba548d59fe95caecfcac3ab",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/1a5a0d2e-55d2-4f85-821a-fb405d6d4091-native/cleanup-observation.json",
+        "sha256": "827a2f0b065ce699695e988d0f6fb58c91e79c0cdc65b49bb385ee980a736f8d",
+        "bytes": 3526
+      }
+    },
+    {
+      "day": 35,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/35/reservation.json",
+        "sha256": "edf28a101e6b103c3bb841d8866c9269275834bb74565db8cabe9a1b3873900f",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/35/claimed.json",
+        "sha256": "02b60fe061c8b90176766a265417d255f7ea6f87013fb8eb41638f123c514672",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/5ab01319-8ecb-4f4a-b644-28369809506b-native/cleanup-observation.json",
+        "sha256": "460587977bde2ca251bbe851dff79c19336a288d032cf2f0c3629c51b95ff9a0",
+        "bytes": 3525
+      }
+    },
+    {
+      "day": 36,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/36/reservation.json",
+        "sha256": "24263cb92e9fee4d6e9dd414e234ab0ce99c7c368ffa98281d211090ae5967d7",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/36/claimed.json",
+        "sha256": "4b0373a0253d6756ddfc98a00aa5906a3781fea2a3934eac1984b815736189ca",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/dd4d5ece-07fd-4a35-a884-89049b58a3c2-native/cleanup-observation.json",
+        "sha256": "e95e5f15af58088515fc2ba7f873580f3e3e5dbd5379ccf0dc1e745dda170d69",
+        "bytes": 3526
+      }
+    },
+    {
+      "day": 37,
+      "reservation": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/37/reservation.json",
+        "sha256": "005cb29d13be0c62c1db8279264152f39d9876b7363d6de3b3ada34248413997",
+        "bytes": 487
+      },
+      "claim": {
+        "path": ".runtime/ai-painter/controller-repair-reviews/weather-clone-transactions-307-20261104/native-readback-20261206T083500Z/governed-tail/37/claimed.json",
+        "sha256": "4fbafae51dae524776919dc0a90adbaa938147af5cf8b836c25cb85bd5db9ec5",
+        "bytes": 182
+      },
+      "cleanup": {
+        "path": ".runtime/ai-painter/owned-worker-guards/9e972343-7b12-448c-beae-7998989a39f2-native/cleanup-observation.json",
+        "sha256": "a7edcbea37d442b4eade5fc3fb5867f49d4acb7dd41a9a70b5ddacff2ef0ce6e",
+        "bytes": 3526
+      }
+    }
+  ]
+}

@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
+import {Worker} from 'node:worker_threads'
+import {once} from 'node:events'
 import {test,before,after} from 'node:test'
 import {verifyScheduledWeatherReleaseDomain} from '../lib/world-weather-scheduled-qualification.mjs'
 import {recomputeScopedWeatherReleaseDomain,loadAndValidateReleasedCapabilityBinding,TRUSTED_RELEASE_REGISTRY_PATH,
@@ -68,4 +70,57 @@ test('a disposable independent copy rejects a substituted output, native cleanup
     assert.equal(path.dirname(copy),fs.realpathSync(os.tmpdir()));assert.equal(fs.realpathSync(copy),copy)
     fs.rmSync(copy,{recursive:true})
   }
+})
+
+test('scheduled weather evidence stays readable after a short lock on a copied qualification ledger', async t => {
+  const fixture = createHistoricalWeatherFixture()
+  t.after(() => fixture.dispose())
+  const ledger = path.join(fixture.root, trial, 'qualification/accounting/accounting.sqlite')
+  const setup = new DatabaseSync(ledger)
+  try {
+    setup.exec('PRAGMA journal_mode=DELETE')
+  } finally {
+    setup.close()
+  }
+
+  const signal = new Int32Array(new SharedArrayBuffer(4))
+  const worker = new Worker(`
+    const { workerData } = require('node:worker_threads')
+    const { DatabaseSync } = require('node:sqlite')
+    const state = new Int32Array(workerData.signal)
+    Atomics.wait(state, 0, 0, 10000)
+    if (Atomics.load(state, 0) !== 1) throw Error('reader did not reach ledger')
+    const db = new DatabaseSync(workerData.file)
+    try {
+      db.exec('BEGIN EXCLUSIVE')
+      Atomics.store(state, 0, 2)
+      Atomics.notify(state, 0)
+      Atomics.wait(state, 0, 2, 200)
+      db.exec('ROLLBACK')
+    } finally {
+      db.close()
+    }
+  `, { eval: true, workerData: { file: ledger, signal: signal.buffer } })
+  const finished = once(worker, 'exit')
+  const prepare = DatabaseSync.prototype.prepare
+  let checked = false
+  let status
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql, ...args) {
+    if (!checked && sql === 'PRAGMA quick_check') {
+      checked = true
+      Atomics.store(signal, 0, 1)
+      Atomics.notify(signal, 0)
+      Atomics.wait(signal, 0, 1, 5000)
+      assert.equal(Atomics.load(signal, 0), 2)
+    }
+    return prepare.call(this, sql, ...args)
+  })
+  try {
+    status = verifyScheduledWeatherReleaseDomain(fixture.root)
+  } finally {
+    const [code] = await finished
+    assert.equal(code, 0)
+  }
+  assert(checked)
+  assert.equal(status.bindings.modelArtifact.sha256, '36a5e5973228295f38392b50680868331caab7b1588e3fc10f54d2f084ce05c8')
 })

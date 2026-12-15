@@ -62,6 +62,34 @@ function intervals(poly, origin, normal) {
   return result;
 }
 
+// Blind submissions use only pixel coordinates. In particular, no expected instance ID
+// or expected class is needed to record an observation.
+function measureBlindRegions(o, task, image, width, height) {
+  requireThat(o.taskSha256 === task.sha256 && o.imageSha256 === image.sha256, 'OBSERVATION_IDENTITY_MISMATCH');
+  requireThat(o.purpose === 'train_source_observation', 'OBSERVATION_PURPOSE_INVALID');
+  requireThat(o.frame?.width === width && o.frame?.height === height &&
+    o.frame?.coordinates === 'native_xyxy_half_open', 'OBSERVATION_FRAME_MISMATCH');
+  for (const text of [o.actor, o.source, o.method]) {
+    requireThat(typeof text === 'string' && text.trim().length > 0 && text.length <= 512, 'OBSERVATION_PROVENANCE_MISSING');
+  }
+  requireThat(['none_reported', 'previously_exposed', 'unknown'].includes(o.priorExposure), 'OBSERVATION_EXPOSURE_MISSING');
+  requireThat(Array.isArray(o.regions) && o.regions.length > 0 && o.regions.length <= 128, 'BLIND_REGIONS_REQUIRED');
+  return o.regions.map(region => {
+    requireThat(['observed', 'absent_in_window', 'occluded', 'unknown'].includes(region?.state), 'OBJECT_STATE_INVALID');
+    const box = region.bounds;
+    requireThat(Array.isArray(box) && box.length === 4 && box.every(Number.isInteger) &&
+      box[0] >= 0 && box[1] >= 0 && box[2] <= width && box[3] <= height &&
+      box[0] < box[2] && box[1] < box[3], 'INVALID_NATIVE_WINDOW');
+    const row = {kind:'blind_region', state:region.state, bounds:[...box], areaPixels:(box[2]-box[0])*(box[3]-box[1])};
+    if (region.state === 'observed' || region.state === 'absent_in_window') {
+      requireThat(typeof region.className === 'string' && region.className.trim().length > 0 &&
+        region.className.length <= 128, 'OBSERVED_CLASS_MISSING');
+      row.className = region.className.trim();
+    } else requireThat(region.className == null, 'UNRESOLVED_CLASS_MUST_REMAIN_UNKNOWN');
+    return row;
+  });
+}
+
 /** Caller supplies actual task/RGB/annotation bytes and pinned identities.
  * Hash matching proves byte consistency only, never source authority or annotation truth.
  * Annotation polygon/contact is an observation, not extracted or certified by this module.
@@ -77,6 +105,15 @@ export function measureSourceSemantics({ task, image, observation } = {}) {
     result.bindings={taskSha256:task.sha256,imageSha256:image.sha256};
     if(!observation) { result.issues.push('INDEPENDENT_OBSERVATION_MISSING'); return result; }
     const o=JSON.parse(bound(observation)); result.bindings.observationSha256=observation.sha256;
+    if (o?.schemaVersion === 'ai-painter-blind-source-observation-v1') {
+      result.measurements = measureBlindRegions(o, task, image, w, h);
+      result.purpose = o.purpose;
+      result.provenance = {actor:o.actor, source:o.source, method:o.method, priorExposure:o.priorExposure,
+        independenceVerified:false, interpretation:'caller_recorded_unverified_observation'};
+      result.status = 'diagnostic_only';
+      result.issues.push('OBSERVATION_TRUTH_NOT_VERIFIED', 'NO_SEMANTIC_ACCEPTANCE_THRESHOLD_APPLIED');
+      return result;
+    }
     requireThat(o.schemaVersion==='ai-painter-source-observation-draft-v1','OBSERVATION_SCHEMA_INVALID');
     requireThat(o.taskId===t.taskId && o.taskSha256===task.sha256 && o.imageSha256===image.sha256,'OBSERVATION_IDENTITY_MISMATCH');
     requireThat(o.frame?.width===w && o.frame?.height===h && o.frame?.coordinates==='native_xy','OBSERVATION_FRAME_MISMATCH');

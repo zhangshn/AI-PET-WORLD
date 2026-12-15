@@ -22,6 +22,20 @@ class LiveInputBoundaryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"wrong live Store"):
                 load_live_natural_world_input(root=tmp,descriptor_binding={"path":p,"sha256":hashlib.sha256(raw).hexdigest()})
 
+    def test_unregistered_maintenance_cannot_change_a_world_or_open_a_migration(self):
+        from ai_painter.complete_world.live_natural_world_input import _road_revision
+        from unittest.mock import Mock
+
+        reference = {"path": "data/ai-painter/system-governance/mvp-natural-world-road-end-maintenance-v1.json",
+                     "sha256": "a" * 64}
+        descriptor = {"spatialRevision": {"kind": "road_end_maintenance", "policy": reference}}
+        reader = Mock()
+        reader.json.return_value = {"version": "unregistered"}
+        with self.assertRaisesRegex(ValueError, "road policy content changed"):
+            _road_revision(reader, descriptor, {}, {}, {}, {})
+        reader.json.assert_called_once_with(reference)
+
+
     def test_previously_valid_descriptor_cannot_supply_the_live_tensor_after_store_advance(self):
         with tempfile.TemporaryDirectory() as tmp:
             head=hashlib.sha256(b'{"tick":3}').hexdigest()

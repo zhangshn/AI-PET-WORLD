@@ -1,3 +1,4 @@
+import {verifyCommittedRoadMaintenance} from './natural-world-road-maintenance.mjs'
 import {isPreMigrationWorldCommit} from './natural-world-store-relocation.mjs'
 import {resolveRuntimePath} from './runtime-working-directory.mjs'
 import path from 'node:path'
@@ -68,6 +69,23 @@ function readFirstMaintenance(file,projectRoot,live){
     equal(event.interval,verified.interval)&&event.interval.durationSeconds===0,'head_event')
   need(equal(receipt,expected)&&equal(record.worldState.payload.environment.evolution.weather,verified.weather),'head_receipt')
   return result
+}
+
+export function readRoadMaintenanceHead(file,storeRoot,logical,live){
+  const record=JSON.parse(live.bytes)
+  if(!Number.isSafeInteger(record.tick)||record.tick<1||record.stateVersion!==record.tick+2||record.eventCursor!==record.stateVersion)return null
+  const commit=record.worldState.payload.environment.evolution?.commit
+  need(shaPattern.test(commit?.businessKey)&&shaPattern.test(commit?.eventSha256),'head_key')
+  const marker=JSON.parse(file(logical+'.evolution/'+commit.businessKey+'.'+commit.eventSha256+'.commit.json',65536).bytes)
+  const revision=readCommittedHeadBundle(file,storeRoot,logical,live,marker.before.fileSha256)
+  need(revision.event.eventKind==='maintenance','head_road_revision')
+  return revision
+}
+
+export function verifyRoadMaintenanceParent(file,revision,weatherHead){
+  need(revision.before.sha256===weatherHead.live.sha256,'head_road_parent')
+  verifyCommittedRoadMaintenance({saved:revision.record,before:weatherHead.record,event:revision.event,prior:weatherHead,
+    previousSnapshot:revision.before,read:(logical,limit)=>file(logical,limit).bytes})
 }
 
 // Pure Store/semantic verification shared by the positive isolated test and the
@@ -185,7 +203,10 @@ function releasedForecastAuthority(projectRoot,file){
 // Keep the original creation verifier (including all 157 code hashes) untouched.
 // The single substitution is the original Store read at creation, after rehashing
 // the exact transaction's immutable before-image and matching its verified genesis.
-export function readBaselineAndCurrentHead(options,readOriginalBaseline){
+// A restored maintenance Store can have a different physical journal location.
+// Weather receipts and process accounting always use their original project.
+// The HTTP projection uses the same fixed project for both.
+export function readBaselineAndCurrentHead(options,readOriginalBaseline,currentStoreRoot=options.projectRoot){
   const historical=readOriginalBaseline(options)
   if(historical.status!=='unverifiable')return historical
   const {read,readFresh,readAtUtc}=options
@@ -200,7 +221,7 @@ export function readBaselineAndCurrentHead(options,readOriginalBaseline){
     let live=actual
     if(pending){
       const journal=JSON.parse(pending.bytes),{state,transactionId,...payload}=journal
-      need(['prepared','committed'].includes(state)&&transactionId===digest(payload)&&journal.recordPath===resolveRuntimePath(options.projectRoot,store)&&
+      need(['prepared','committed'].includes(state)&&transactionId===digest(payload)&&journal.recordPath===resolveRuntimePath(currentStoreRoot,store)&&
         equal(journal.identity,BASELINE_IDENTITY)&&shaPattern.test(journal.businessKey)&&shaPattern.test(journal.before.fileSha256)&&
         journal.before.name===journal.businessKey+'.'+journal.before.fileSha256+'.before.json','head_pending_journal')
       need(shaPattern.test(journal.next.fileSha256)&&[journal.before.fileSha256,journal.next.fileSha256].includes(actual.sha256)&&
@@ -208,6 +229,8 @@ export function readBaselineAndCurrentHead(options,readOriginalBaseline){
       live=file(store+'.evolution/'+journal.before.name)
       need(live.sha256===journal.before.fileSha256,'head_pending_before')
     }
+    const roadRevision=readRoadMaintenanceHead(file,currentStoreRoot,store,live)
+    if(roadRevision)live=roadRevision.before
     const record=JSON.parse(live.bytes),advanced=Number.isSafeInteger(record.tick)&&record.tick>=1&&record.stateVersion===record.tick+1&&record.eventCursor===record.tick+1
     let maintenance,head,days=[],rolling=null,scheduled=null
     if(advanced){
@@ -257,18 +280,23 @@ export function readBaselineAndCurrentHead(options,readOriginalBaseline){
     }else{
       head=maintenance=readFirstMaintenance(file,options.projectRoot,live)
     }
+    if(roadRevision){
+      need(advanced,'head_road_parent')
+      verifyRoadMaintenanceParent(file,roadRevision,head)
+      head=roadRevision
+    }
     const baseline=readOriginalBaseline({...options,read:(logical,max)=>logical===store?maintenance.before:read(logical,max)})
     if(baseline.status!=='baseline_verified')return baseline
     need(baseline.store.sha256===maintenance.before.sha256,'head_unrelated_baseline')
     need(pendingJournal(readFresh)?.sha256===pending?.sha256&&readFresh(store,256*1024).sha256===actual.sha256,'head_changed')
-    return {...baseline,label:record.tick>=2?'同一世界的天气演化与存档已核验':advanced?'同一世界的初创、天气初始化与首次演化已核验':'同一世界的初创基线与当前维护提交已核验',
+    return {...baseline,label:roadRevision?'同一世界的天气记录与道路维护已核验':record.tick>=2?'同一世界的天气演化与存档已核验':advanced?'同一世界的初创、天气初始化与首次演化已核验':'同一世界的初创基线与当前维护提交已核验',
       genesisArchive:{path:store+'.evolution/'+maintenance.receipt.businessKey+'.'+maintenance.before.sha256+'.before.json',sha256:maintenance.before.sha256},
       currentHead:{tick:head.receipt.tick,stateVersion:head.receipt.stateVersion,eventCursor:head.receipt.eventCursor,kind:head.event.eventKind,
         businessKey:head.receipt.businessKey,fileSha256:head.live.sha256,eventSha256:head.eventSha,
         receiptSha256:head.receiptSha,journalSha256:head.markerSha,logicalEndUtc:head.epoch,readAtUtc,days,rolling,scheduled,pendingTransaction:Boolean(pending)},
-      reason:record.tick>=2?`服务器已保存 ${record.tick} 个模拟日的天气，事件游标为 ${record.eventCursor}，其中包含一次天气初始化。`:advanced?`服务器已根据本地天气模型推进了一个模拟日，当前为第 ${head.receipt.tick} 步、状态版本 ${head.receipt.stateVersion}，两条历史事件分别是天气初始化和首次演化。`:
+      reason:roadRevision?`第 ${head.receipt.tick} 天的天气保持原值。南侧道路出口已维护，状态版本为 ${head.receipt.stateVersion}，事件游标为 ${head.receipt.eventCursor}。`:record.tick>=2?`服务器已保存 ${record.tick} 个模拟日的天气，事件游标为 ${record.eventCursor}，其中包含一次天气初始化。`:advanced?`服务器已根据本地天气模型推进了一个模拟日，当前为第 ${head.receipt.tick} 步、状态版本 ${head.receipt.stateVersion}，两条历史事件分别是天气初始化和首次演化。`:
         `服务器已提交首次天气初始化。当前世界步数为 ${head.receipt.tick}、状态版本为 ${head.receipt.stateVersion}，共有 ${head.receipt.eventCursor} 条历史事件。此次维护经过的模拟时间为 0 秒。`,
-      readVerification:scheduled?`已核验初创至第 3 日的记录、本轮累计预算账本、当前及前一笔存档和收据，以及第 ${record.tick} 日的模型输入、输出与受管进程。最近一次提交的逻辑时间为 ${head.epoch}。`:record.tick>=2?`已核对维护和首日记录，以及此后每一天的七日输入、天气输出、原生进程、事务收据与世界存档。最近一次提交的逻辑时间为 ${head.epoch}。`:advanced?`本地天气模型完成一次计算，系统已核对其受信版本、输入、实际输出、进程回执和前后存档。气温由 ${maintenance.record.worldState.payload.environment.evolution.weather.values[2].toFixed(2)} °C 变为 ${head.record.worldState.payload.environment.evolution.weather.values[2].toFixed(2)} °C，本步结束于 ${head.epoch}。`:
+      readVerification:roadRevision?"已将道路维护回执与上一次天气提交逐项核对，验证了道路、通行范围、历史和随机状态。":scheduled?`已核验初创至第 3 日的记录、本轮累计预算账本、当前及前一笔存档和收据，以及第 ${record.tick} 日的模型输入、输出与受管进程。最近一次提交的逻辑时间为 ${head.epoch}。`:record.tick>=2?`已核对维护和首日记录，以及此后每一天的七日输入、天气输出、原生进程、事务收据与世界存档。最近一次提交的逻辑时间为 ${head.epoch}。`:advanced?`本地天气模型完成一次计算，系统已核对其受信版本、输入、实际输出、进程回执和前后存档。气温由 ${maintenance.record.worldState.payload.environment.evolution.weather.values[2].toFixed(2)} °C 变为 ${head.record.worldState.payload.environment.evolution.weather.values[2].toFixed(2)} °C，本步结束于 ${head.epoch}。`:
         `已分别核验初创时的存档、服务器当前存档、维护事件、事务日志及提交回执。天气初始化的模拟时间为 ${head.epoch}。`}
   }catch(error){
     return {...historical,reason:error?.message==='baseline_head_changed'?'读取期间出现新的存档或事务。下次刷新将重新核对已提交的版本。':'平台未能把当前存档、同一世界的原始事务与相应的执行凭证核对一致。',reasonCode:

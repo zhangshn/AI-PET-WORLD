@@ -308,6 +308,28 @@ test('deployment config malformed contents, bad mode and BOM cases remain bounde
  deploymentCase({nodeEnv:'unsupported',errorCode:'local_v2_deployment_mode_invalid'});
  deploymentCase({files:{'.env.local':`\ufeffAI_PET_WORLD_OPERATOR_SESSION_SECRET=${deploymentA}\n`},expectedKey:deploymentA});
 });
+test('the control process uses the loader version locked by the project and rejects installed file drift',t=>{
+ const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')).packages;
+ const locked=lock['node_modules/@next/env'].version;
+ assert.equal(locked,lock['node_modules/next'].dependencies['@next/env']);
+ const deps=LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES;
+ const read=fs.readFileSync;
+ const bindings=Object.fromEntries(deps.map(({path,sha256})=>[path,{path,sha256}]));
+ assert.deepEqual(verifyLocalOperatorDeploymentDependencyBindings(bindings),{dependenciesVerified:2});
+ for(const dep of deps){
+  assert.equal(dep.version,locked);
+  assert.equal(dep.sha256,sha(read(dep.path)));
+  const file=path.resolve(dep.path);
+  const changed=Buffer.concat([read(file),Buffer.from(' ')]);
+  const replaced={...bindings,[dep.path]:{path:dep.path,sha256:sha(changed)}};
+  const mock=t.mock.method(fs,'readFileSync',function(name,...args){
+   return name===file?changed:read.call(this,name,...args);
+  });
+  try{
+   assert.throws(()=>verifyLocalOperatorDeploymentDependencyBindings(replaced),/loader_source_mismatch/);
+  }finally{mock.mock.restore();}
+ }
+});
 test('deployment dependency closure requires both installed official files and their actual source hashes',()=>{
  const bindings=Object.fromEntries(LOCAL_OPERATOR_DEPLOYMENT_DEPENDENCIES.map((dependency,i)=>['dependency'+i,{path:dependency.path,sha256:sha(fs.readFileSync(dependency.path))}]));
  assert.deepEqual(verifyLocalOperatorDeploymentDependencyBindings(bindings),{dependenciesVerified:2});

@@ -56,6 +56,35 @@ function fixture(bound = true) {
   })
   return { now, time, current, snapshot, query }
 }
+test('AP-03 observes the native service separately when public registration points at a completed review', async () => {
+  const f = fixture()
+  Object.assign(f.current, {
+    activeExecution: null,
+    currentProjectTask: { taskId: 'review', taskKind: 'readonly_post_training_visual_review', executionState: 'completed' },
+    nativeTraining: { kind: 'verified', source: 'local_native_stage0_service', runId: 'stage0-native-256-support-structure-v14',
+      status: 'active', hostPid: 22, hostAlive: true, sourceTime: f.time, workerOwned: true, workerPid: 23,
+      workerPhase: 'training_guard', heartbeatAt: f.time, segmentBound: true, currentSegment: 15, segments: 14,
+      epoch: 8, committed: 336, pendingG: 2, pendingD: 3 },
+  })
+  const result = await f.query(), row = result.records[0]
+  assert.equal(row.activeExecution, false)
+  assert.equal(row.executionState, 'completed')
+  assert.equal(row.currentProjectTaskId, 'review')
+  assert.equal(row.runId, f.current.nativeTraining.runId)
+  assert.equal(row.trainingStatus, '原生训练进行中')
+  assert.equal(row.processId, 23)
+  assert.equal(row.trainingStage, 'stage0')
+  assert.equal(row.metricsSourceIdentity, 'local_native_stage0_service')
+  assert.deepEqual([row.optimizationStep, row.discriminatorOptimizerSteps, row.loss, row.estimatedCompletionAtUtc],
+    [336, 336, null, null])
+  assert.equal(result.provenance.trustStatus, 'direct_observation')
+  f.current.nativeTraining.status = 'stopped'
+  const stopped = (await f.query()).records[0]
+  assert.equal(stopped.training, false)
+  assert.equal(stopped.processId, null)
+  assert.equal(stopped.trainingStatus, '原生训练已停止')
+})
+
 test('AP-03 bound progress matches summary, preserves resource observations and marks absent fields unavailable', async () => {
   const f = fixture(), result = await f.query(), r = result.records[0]
   const summary = model.mapTrainingSummary({ connection: 'ready', snapshot: f.current, errorCode: null }, { connection: 'connected', snapshot: { ...f.snapshot, ok: true } })

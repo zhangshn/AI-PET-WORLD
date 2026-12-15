@@ -74,3 +74,21 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 - Owner明确委托总控衔接与调度时，总控可以在已派工作单的目标、文件范围、资源上限和验收条件内接收交付、核验证据、派发有界返修及已声明的后继步骤；其范围来自该委托，不来自提醒触发。接续前须检查任务当前状态和工作单标识，避免重复派单或打断活动任务。普通子步骤不等待聊天“继续”；真实合同冲突、缺少必要证据或超出工作单边界时明确报告，不擅自补造权限。调度与纯进度提醒的行为必须分开声明，不得把任务空闲写成运行中，也不得保证Codex离线或额度耗尽后外部调度仍可执行。
 - 执行任务交付实际差异、测试命令及通过/失败/未验证结果、证据路径和遗留问题；总控完成证据核验、范围与合同复核、必要的独立审查和集成验证后再收口。不得将执行任务自报完成、文档检查通过或代码合并等同于模型资格、能力发布或MVP验收通过。
 - 总控与执行任务均不得把Codex在线或Token可用作为已迁移本地流程的必要条件。尚未实现的诊断、修复或下一路线不得伪称自主能力；本地流程在证据不足、资源耗尽或真实失败时按生效合同安全停止并保留证据。
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

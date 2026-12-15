@@ -1,0 +1,281 @@
+{
+  "schemaVersion": "world-evolution-policy-v1",
+  "policyId": "first-region-road-end-maintenance",
+  "policyVersion": "natural-first-region-road-coordinate-v1",
+  "scopeId": "first_region_committed_road_end",
+  "ruleVersion": "natural-world-bootstrap-v1",
+  "identity": {
+    "ownerId": "mvp-natural-owner-001",
+    "playerId": "mvp-natural-player-001",
+    "worldId": "mvp-natural-world-001",
+    "worldSeed": "mvp-natural-world-001-seed-v1",
+    "worldProfileId": "mainland-southeast-asia-tropical-monsoon-natural-home-v1",
+    "regionId": "mvp-natural-region-001"
+  },
+  "capabilityRef": {
+    "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/execution-interface.json",
+    "version": "natural-first-region-road-end-maintenance-v1",
+    "sha256": "b83c3732f7072f484fd045c22f2889806c167faf4c0c1178b9ec08862d4e1c24"
+  },
+  "modelRef": {
+    "id": ".runtime/ai-painter/controller-repair-reviews/world-environment-humidity-153-20261029/model-run-v1/checkpoint.pt",
+    "version": "sakaerat-weather-153-runtime-v1",
+    "sha256": "36a5e5973228295f38392b50680868331caab7b1588e3fc10f54d2f084ce05c8"
+  },
+  "validatorRef": {
+    "id": "scripts/lib/natural-world-road-coordinate-adapter.mjs",
+    "version": "natural-first-region-road-coordinate-v1",
+    "sha256": "c7c6d43b83f3023e52cc05af8295d8cbbaf2dc2fba9b47c3eb75dfd19d06dd82"
+  },
+  "inputSchemaRef": {
+    "id": "src/world/runtime/world-runtime-schema.ts",
+    "version": "natural-first-region-road-end-maintenance-v1",
+    "sha256": "e0aad0f7c33a18a573c5d83cd7d8288d30380bc2c04fc98aeb2527320036d8fc"
+  },
+  "domainFields": [
+    {
+      "fieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.160.x",
+      "adapterFieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.160.x",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 1024
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    },
+    {
+      "fieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.160.y",
+      "adapterFieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.160.y",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 768
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    },
+    {
+      "fieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.161.x",
+      "adapterFieldId": "terrainRegions.natural-0be0f1e4cdac9e42613a36df-path.polygon.161.x",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 1024
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    },
+    {
+      "fieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.160.x",
+      "adapterFieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.160.x",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 1024
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    },
+    {
+      "fieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.160.y",
+      "adapterFieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.160.y",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 768
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    },
+    {
+      "fieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.161.x",
+      "adapterFieldId": "walkableRegions.natural-0be0f1e4cdac9e42613a36df-path-walkable.polygon.161.x",
+      "dataType": "integer",
+      "unit": "游戏坐标单位",
+      "constraints": {
+        "min": 0,
+        "max": 1024
+      },
+      "missingPolicy": "reject",
+      "allowedOps": [
+        "replace"
+      ],
+      "evidenceRefs": [
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/candidate.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "eee58d6879d03eb49f704a82e1ed107de318a4995489fdc895cdd363b6e7f700"
+        },
+        {
+          "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+          "version": "natural-region-road-end-v1",
+          "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+        }
+      ]
+    }
+  ],
+  "timePolicy": {
+    "downtimeMode": "freeze",
+    "maxCatchupLogicalSeconds": 0,
+    "maxCatchupSteps": 0,
+    "modelHorizonSeconds": 86400,
+    "scheduleIntervalSeconds": 15,
+    "simulationEpochUtc": "2020-01-08T00:00:00.000Z",
+    "stepSeconds": 86400
+  },
+  "historyPolicy": {
+    "selectorId": "preceding-committed-world-event",
+    "selectorVersion": "natural-first-region-road-end-maintenance-v1",
+    "maxEvents": 1,
+    "maxBytes": 4910,
+    "minimumContextEvents": 1,
+    "summaryMode": "none",
+    "evidenceRefs": [
+      {
+        "id": "data/world-runtime/mvp-natural-owner-001/mvp-natural-world-001.json.evolution/99c5e7de49c116f0f635b22ce0bf2740b5a8c28eef4fb1f7ba197636bb905e81.58f6a43751336b61764ddb66d31dcf2a9f955d0ec3d5017f88c8793e196d0065.event.json",
+        "version": "world-evolution-event-v1",
+        "sha256": "5cbb837b56cc1a7d05eb4dcef085a3f73108169211b45fb3832d1571a0eadcd7"
+      }
+    ]
+  },
+  "executionPolicyRef": {
+    "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/execution-interface.json",
+    "version": "natural-first-region-road-end-maintenance-v1",
+    "sha256": "b83c3732f7072f484fd045c22f2889806c167faf4c0c1178b9ec08862d4e1c24"
+  },
+  "resourceContractRef": {
+    "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/execution-interface.json",
+    "version": "natural-first-region-road-end-maintenance-v1",
+    "sha256": "b83c3732f7072f484fd045c22f2889806c167faf4c0c1178b9ec08862d4e1c24"
+  },
+  "maintenancePolicy": {
+    "mode": "migration",
+    "compatibleFromVersions": [
+      "natural-world-bootstrap-v1"
+    ],
+    "migrationEvidenceRef": {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/path-maintenance-c44d922f/validation.json",
+      "version": "natural-region-road-end-v1",
+      "sha256": "db3020397a0dd06fce664400c5742dbb28cc10aac2af7b8780a58380b3718c83"
+    },
+    "resumeRule": {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/execution-interface.json",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "b83c3732f7072f484fd045c22f2889806c167faf4c0c1178b9ec08862d4e1c24"
+    }
+  },
+  "registrationEvidenceRefs": [
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/qualification.json",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "12c6cd7f2b5c3f2b53b6a2e862182f2898e027e0b944766214148a541b06099d"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/painter-read.json",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "c7b8b99a991408a74d6a60ad41d42614681e60313d587e793d3da71059ef0f16"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-visual-revision-6abdbfd5/final/road-recovery-results.json",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "ee77c27971a8272e40d3d5aee01a0a7e263ed31236ff36226cc3bb0f48a99293"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-coordinate-adapter-20261210-050810/before-prepare-natural-world-road-maintenance.mjs",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "ecf4e52c8ea4685c0770e7747f830c230266d5b13aef486d9ec7323cdd90a984"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-coordinate-adapter-20261210-050810/before-natural-world-road-maintenance.test.mjs",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "24b973808bf1c5879dad609836f727ce402b2cde4a14bd96405cb70a37e648d2"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-maintenance-preparation-20261210-043457/regression-tests.log",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "f6a6c649423a98d844992562d1780b4066404e3d7e1d444c2d2b93af1de128b4"
+    },
+    {
+      "id": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/road-coordinate-adapter-20261210-050810/before-natural-world-road-maintenance.mjs",
+      "version": "natural-first-region-road-end-maintenance-v1",
+      "sha256": "7b4d43f0ecb6c77db2b593c29975bc786d14c3e6d0472027d177c991827fc684"
+    }
+  ],
+  "contentSha256": "ae36e74052770a1bf0210ead09ad9154ffa8526628573446ce51fa1406ee9667"
+}

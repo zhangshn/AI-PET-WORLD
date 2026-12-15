@@ -203,8 +203,30 @@ test('live selected-run timing matches real HTTP and renders through the actual 
   assert.equal(response.status, 200); assert.match(response.headers.get('cache-control'), /no-store/)
   const { record } = await response.json()
   assert.equal(record.runId, runId)
-  assert.deepEqual(record.workerExecutionTiming, current.trainingPresentation.workerExecutionTiming)
   assert.equal(record.workerExecutionTiming.availability, 'available')
+  const binding = current.latestTrainingTerminal
+  assert.equal(record.terminalBinding.path, binding.path)
+  assert.equal(record.terminalBinding.sha256, binding.sha256)
+  assert.equal(current.trainingPresentation.runId, current.currentProjectTask.runId)
+  if (current.currentProjectTask.runId === runId) {
+    assert.deepEqual(record.workerExecutionTiming, current.trainingPresentation.workerExecutionTiming)
+  } else {
+    // A later task (e.g. a review) has its own identity. Follow the selected
+    // training terminal to its worker observation instead of borrowing its successor's clock.
+    const { bytes } = await import('../../src/server/ai-console/training-history-safe-bytes.mjs')
+    const readBound = async ref => JSON.parse((await bytes(process.cwd(), ref.path, 8 * 1024 * 1024, ref.sha256)).value)
+    const terminal = await readBound(binding)
+    assert.equal(terminal.runId, runId)
+    const observation = await readBound(terminal.trainingObservation)
+    assert.equal(observation.runId, runId)
+    const timing = record.workerExecutionTiming
+    assert.equal(timing.sourcePath, terminal.trainingObservation.path)
+    assert.equal(timing.sourceSha256, terminal.trainingObservation.sha256)
+    for (const key of ['scope', 'status', 'startedAtUtc', 'endedAtUtc', 'elapsedSeconds']) {
+      assert.equal(timing[key], observation.workerTiming[key], key)
+    }
+    assert.equal(timing.stopReason, observation.workerTiming.stopReason ?? null)
+  }
   const listResponse = await fetch(new URL('/api/ai-console/training/history?limit=50', origin), { signal: AbortSignal.timeout(20000) })
   assert.equal(listResponse.status, 200); assert.match(listResponse.headers.get('cache-control'), /no-store/)
   const listing = await listResponse.json(), listed = listing.records.find(row => row.runId === runId)
@@ -284,6 +306,19 @@ test('individual oversized Unicode fields have an explicit byte-bounded preview'
   assert.ok(text.includes('本项显示已截断'))
   assert.ok(Buffer.byteLength(text) < 65536)
 })
+test('fixed observations distinguish native prediction and source dimensions without implying approval', () => {
+  const item = { evidenceKind: 'native_stage0_fixed_observation', split: 'validation', epoch: 12, sampleId: 'validation-1',
+    logicalPath: 'run/fixed.png', sha256: '3'.repeat(64), url: '/api/ai-console/training/history/run/artifacts/fixed' }
+  const render = (role, resolution) => renderToStaticMarkup(React.createElement(imageExports.EvidenceImage, {
+    item: { ...item, role, resolution, passed: true, sourceLabel: 'machine approved' }
+  }))
+  assert.match(render('original', [1024, 768]), /验证参考原图 · 1024 × 768/u)
+  const html = render('output', [256, 192])
+  assert.match(html, /本地模型预测 · 256 × 192/u)
+  assert.doesNotMatch(html, /机器审核通过|machine approved/u)
+  assert.doesNotMatch(render('output', [0, 192]), /×/u)
+})
+
 test('verified comparison image renders a clickable artifact and does not claim visual pass', () => {
   const item = { artifactId: 'image-1', role: 'image', sourceLabel: 'comparison.png', sampleId: 'sample-1', logicalPath: '.runtime/ai-painter/run/comparison.png', sha256: 'a'.repeat(64), url: '/api/ai-console/training/history/run-1/artifacts/image-1', verificationStatus: 'binding_verified_bytes_not_read' }
   const html = renderToStaticMarkup(React.createElement(imageExports.EvidenceImage, { item }))

@@ -4,10 +4,11 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir } from 'node:
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import ts from 'typescript'
 import vm from 'node:vm'
-import { listTrainingHistory, readTrainingRun, readTrainingRunSection, readTrainingArtifact } from '../../src/server/ai-console/training-history-store.mjs'
+import { listTrainingCheckpoints, listTrainingHistory, readTrainingRun, readTrainingRunSection, readTrainingArtifact } from '../../src/server/ai-console/training-history-store.mjs'
 import { scanHistoryEvidence, readHistoryEvidenceIndex } from '../../src/server/ai-console/training-history-evidence-index.mjs'
 const REG = '.runtime/ai-painter/current-execution-registry'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -66,6 +67,219 @@ async function fixture(t, count = 2, options = {}) {
   for (let i = 1; i <= count; i++) await append(i)
   return { root, append, db }
 }
+test('registered native batches share history across sealed progress, failed stops and both review epochs',async t=>{
+  const {nativeReviewRuns}=await import('../../src/server/local-backup/native-stage0-history.mjs')
+  const {v12:failed,v13:completed}=nativeReviewRuns
+  const location=run=>'.runtime/ai-painter/native-stage0-formal-training/'+run.runId
+  if (![failed,completed].every(run=>fs.existsSync(location(run)+'/events/terminal.json'))) return t.skip('sealed native V12/V13 not installed')
+  const {root}=await fixture(t)
+  const json=p=>JSON.parse(fs.readFileSync(p))
+  const copy=p=>put(root,p,fs.readFileSync(p))
+  const run=location(completed),runId=completed.runId
+  const detail=async()=> (await readTrainingRun(runId,{root})).record
+  const segment=async receipt=>{
+    const seal=json(receipt.path)
+    for(const file of [receipt.path,seal.result.path,seal.ticket.path])await copy(file)
+  }
+  const base=async policy=>{
+    const spec=json(policy.policy)
+    for(const file of [policy.policy,location(policy)+'/opening.json',spec.sourceOperands.path,spec.trainMembership.path])await copy(file)
+    return spec
+  }
+  const finish=async policy=>{
+    const p=location(policy)
+    await copy(p+'/events/terminal.json')
+    await copy(p+'/terminal.json')
+    await segment(json(p+'/terminal.json').lastSealed)
+  }
+  const spec=await base(completed)
+  const event=async n=>{
+    const id='committed-'+n,p=run+'/events/'+id+'.json',doc=json(p)
+    await segment(doc.receipt)
+    const ref=await copy(p)
+    return {kind:'native_stage0_formal_training',runId,id:runId+'-'+id,action:'native_stage0_formal_'+id,
+      timestamp:doc.atUtc,evidencePath:p,evidenceSha256:ref.sha256}
+  }
+  const ledger=events=>put(root,'.runtime/ai-painter/training-process-ledger/latest.json',
+    {schemaVersion:'ai-painter-training-process-ledger-v1',events})
+  const first=await event('01'),second=await event('02')
+  await ledger([first])
+  await assert.rejects(detail,/history_run_not_found/)
+  await scanHistoryEvidence({root})
+  const listing=await listTrainingHistory({root,limit:1})
+  assert.equal(listing.records[0].sealedPairs,24)
+  await ledger([first,second])
+  const progress=await detail()
+  assert.equal(progress.terminalStatus,'sealed_progress_only')
+  assert.equal(progress.sealedPairs,48)
+  assert.equal(progress.finishedAtUtc,null)
+  assert.equal(progress.terminalBinding,null)
+  assert.equal(progress.artifacts.length,0)
+  await assert.rejects(()=>listTrainingHistory({root,limit:1,cursor:listing.nextCursor}),/cursor_revision_conflict/)
+  await ledger([{...second,evidencePath:first.evidencePath}])
+  await assert.rejects(detail,/history_native_source_conflict/)
+  await ledger([second])
+  await base(failed)
+  await finish(failed)
+  await finish(completed)
+  const release=json(spec.sourceRelease.path),baseline=json(spec.review.baselineCpuReport.path).baseline
+  const pkg=json(baseline.trainingTerminal.path).executionPackage
+  const contract=json(pkg.path).candidateContract
+  for(const p of [spec.sourceRelease.path,spec.validationMembership.path,release.sourceIndex.path,
+    spec.review.baselineCpuReport.path,baseline.trainingTerminal.path,pkg.path,contract.path,json(contract.path).frozenBindings.dryScope.path])await copy(p)
+  for(const epoch of [12,24]){
+    const p=run+'/review/receipt-'+epoch+'.json',receipt=json(p)
+    await segment(receipt.seal)
+    for(const file of [run+'/events/review-'+epoch+'.json',p,receipt.report.path])await copy(file)
+  }
+  await scanHistoryEvidence({root})
+  const all=await listTrainingHistory({root})
+  assert.deepEqual(all.records.slice(0,2).map(r=>[r.runId,r.terminalStatus,r.sealedPairs]),
+    [[runId,'training_completed_fixed_review_failed',1152],[failed.runId,'failed_closed',96]])
+  assert.equal(all.records.filter(r=>r.runId===runId).length,1)
+  const record=await detail()
+  assert.deepEqual(record.detailCoverage.fixedObservations.map(r=>r.status),['stage0_quality_rejected','observation_only'])
+  assert.equal(record.metrics.length,16)
+  assert.equal(new Set(record.artifacts.map(item=>item.artifactId)).size,32)
+  const section=cursor=>readTrainingRunSection(runId,{root,section:'artifacts',limit:20,cursor})
+  const a=await section(null),b=await section(a.nextCursor)
+  assert.deepEqual([a.items.length,b.items.length],[20,12])
+  for(const page of [a,b])for(let i=0;i<page.items.length;i+=2){
+    const [original,output]=page.items.slice(i,i+2)
+    assert.deepEqual([original.role,output.role],['original','output'])
+    assert.equal(original.epoch,output.epoch)
+    assert.equal(original.sampleId,output.sampleId)
+  }
+  const review=run+'/events/review-24.json'
+  await put(root,review,{...json(review),runId:failed.runId})
+  const partial=await detail()
+  assert.equal(partial.artifacts.length,16)
+  assert(partial.artifacts.every(item=>item.epoch===12))
+  await assert.rejects(()=>section(a.nextCursor),/cursor_revision_conflict/)
+  await put(root,run+'/events/terminal.json',{...json(run+'/events/terminal.json'),runId:failed.runId})
+  await assert.rejects(detail,/history_native_source_conflict/)
+  assert.equal((await listTrainingHistory({root})).records[0].runId,failed.runId)
+})
+
+test('sealed native V9 is independent history only after its event, terminal, policy and committed worker agree',async t=>{
+  const runId='stage0-native-256-support-structure-v9',run='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  const eventPath=run+'/events/terminal.json',terminalPath=run+'/terminal.json'
+  if(!fs.existsSync(eventPath))return t.skip('sealed native V9 is not installed')
+  const f=await fixture(t),root=f.root,registryBefore=await readFile(path.join(root,REG,'current.json'))
+  const json=p=>JSON.parse(fs.readFileSync(p)),terminal=json(terminalPath),seal=json(terminal.lastSealed.path)
+  const policy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v9.json'
+  const copy=p=>put(root,p,fs.readFileSync(p)),list=()=>listTrainingHistory({root,limit:1}),detail=()=>readTrainingRun(runId,{root})
+  const spec=json(policy),openingPath=run+'/opening.json'
+  for(const p of [policy,terminalPath,terminal.lastSealed.path,seal.result.path,seal.ticket.path,openingPath,
+    spec.sourceOperands.path,spec.trainMembership.path])await copy(p)
+  await put(root,run+'/copied-event.json',fs.readFileSync(eventPath))
+  await scanHistoryEvidence({root});await assert.rejects(detail,/history_run_not_found/)
+  await copy(eventPath);await scanHistoryEvidence({root})
+  const first=await list(),item=first.records[0],historical=await detail()
+  assert.equal(item.runId,runId);assert.equal(item.runKind,'native_stage0_formal_training')
+  assert.deepEqual(item.optimizerSteps,{generator:624,discriminator:624});assert.equal(item.terminalStatus,'failed_closed')
+  assert.equal(item.unconfirmedSegment,27);assert.equal(item.failureSummary.message,terminal.reason)
+  assert.equal(item.sourceRevision,null);assert.equal(item.startedAtUtc,json(openingPath).startedAtUtc)
+  assert.equal(item.completedEpochs,13);assert.equal(item.targetEpochs,24)
+  assert.equal(historical.record.startedAtUtc,item.startedAtUtc);assert.equal(historical.record.completedEpochs,item.completedEpochs)
+  assert.equal(historical.record.sealedSegments,26);assert.equal(historical.record.finishedAtUtc,terminal.atUtc)
+  assert.deepEqual(historical.record.events,[]);assert.deepEqual(historical.record.artifacts,[])
+  assert.equal(historical.record.detailCoverage.fixedObservation.status,'unavailable')
+  const generic={message:terminal.reason},diagnosis={code:'gpu_status_query_timeout',segment:27,timeoutSeconds:4}
+  assert.deepEqual(historical.record.failureSummary,generic)
+  const {nativeReviewRuns}=await import('../../src/server/local-backup/native-stage0-history.mjs')
+  const stopReport=nativeReviewRuns.v9.stopReadback.path
+  const failedDir=run+'/segments/'+terminal.unconfirmedSegment
+  const evidence=[stopReport,run+'/events/start-'+terminal.unconfirmedSegment+'.json',
+    ...['ticket','heartbeat','worker-failure','pair-failure','ownership','active-pair'].map(id=>failedDir+'/'+id+'.json')]
+  for(const file of evidence)await copy(file)
+  assert.deepEqual((await detail()).record.failureSummary,{...generic,diagnosis})
+  assert.deepEqual((await list()).records[0].failureSummary,generic)
+  async function onlyTerminal(){
+    const r=(await detail()).record
+    assert.deepEqual(r.failureSummary,generic);assert.equal(r.terminalStatus,'failed_closed');assert.equal(r.sealedPairs,624)
+  }
+  for(const file of evidence){
+    await rm(path.join(root,file));await onlyTerminal();await copy(file)
+  }
+  for(const file of [stopReport,...evidence.slice(2)]){
+    // Semantically identical JSON with different bytes cannot inherit a sealed identity.
+    await put(root,file,Buffer.concat([fs.readFileSync(file),Buffer.from(' ')]))
+    await onlyTerminal();await copy(file)
+  }
+  await put(root,evidence[1],{...json(evidence[1]),runId:'stage0-native-256-formal-229'})
+  await onlyTerminal();await copy(evidence[1])
+  assert.deepEqual((await detail()).record.failureSummary,{...generic,diagnosis})
+  // The private checkout contains only JSON. Fixed observation metadata and
+  // image access must never fall back to the installed run or production PNGs.
+  const receiptPath=run+'/review/receipt-12.json',receipt=json(receiptPath),report=json(receipt.report.path)
+  const observationSeal=json(receipt.seal.path),release=json(spec.sourceRelease.path)
+  for(const p of [receiptPath,receipt.report.path,receipt.seal.path,observationSeal.result.path,spec.sourceRelease.path,
+    spec.validationMembership.path,release.sourceIndex.path,spec.review.baselineCpuReport.path])await copy(p)
+  const withObservation=await detail()
+  assert.equal(withObservation.record.detailCoverage.fixedObservation.status,'observation_only')
+  assert.equal(withObservation.record.detailCoverage.fixedObservation.checkpointEligibleForSelection,false)
+  const observed=withObservation.record
+  assert.equal(observed.artifacts.length,16);assert.equal(observed.metrics.length,8)
+  assert(!withObservation.unavailableFields.includes('metrics'))
+  for(const [i,row] of report.rows.entries()){
+    const [original,output]=observed.artifacts.slice(i*2,i*2+2)
+    assert.deepEqual([original.role,original.sha256,output.role,output.sha256],['original',row.sourceImage.sha256,'output',row.prediction.sha256])
+    assert.equal(observed.metrics[i].sampleId,row.sampleId);assert.equal(observed.metrics[i].rgbMae,row.floatRgbMae)
+  }
+  const imageId=observed.samples[0].output.artifactId
+  await assert.rejects(()=>readTrainingArtifact(runId,imageId,{root}),/history_native_observation_image_missing/)
+  await put(root,report.rows[0].prediction.path,Buffer.from('wrong fixture bytes'))
+  await assert.rejects(()=>readTrainingArtifact(runId,imageId,{root}),/history_native_observation_image_conflict/)
+  const section=await readTrainingRunSection(runId,{root,section:'artifacts',limit:3})
+  assert.equal(section.items.length,3);assert.ok(section.nextCursor)
+  const secondPage=await readTrainingRunSection(runId,{root,section:'artifacts',limit:3,cursor:section.nextCursor})
+  assert(!secondPage.items.some(row=>section.items.some(first=>first.artifactId===row.artifactId)))
+  const otherRun='fixture-run-2'
+  await assert.rejects(()=>readTrainingArtifact(otherRun,imageId,{root}),/history_artifact_not_found/)
+  await put(root,receiptPath,Buffer.from(JSON.stringify(receipt))) // same refs, stale receipt identity
+  const stale=await detail();assert.equal(stale.record.artifacts.length,0)
+  assert.equal(stale.record.detailCoverage.fixedObservation.reasonCode,'history_native_observation_identity_changed')
+  await assert.rejects(()=>readTrainingArtifact(runId,imageId,{root}),/history_artifact_not_found/)
+  await copy(receiptPath)
+  await put(root,receipt.report.path,{...report,runId:'stage0-native-256-formal-229'})
+  const swapped=await detail();assert.equal(swapped.record.metrics.length,0);assert.equal(swapped.record.sealedPairs,624)
+  assert.equal(swapped.record.terminalStatus,'failed_closed');await copy(receipt.report.path)
+  assert.equal(historical.dataStatus,'partial');assert.equal(first.total,null)
+  const second=await listTrainingHistory({root,limit:1,cursor:first.nextCursor})
+  assert.equal(second.records[0].runId,'fixture-run-2')
+  await put(root,openingPath,{...json(openingPath),startedAtUtc:terminal.atUtc})
+  assert.equal((await detail()).record.startedAtUtc,null);await copy(openingPath)
+  await put(root,spec.trainMembership.path,{...json(spec.trainMembership.path),sampleIds:json(spec.trainMembership.path).sampleIds.reverse()})
+  const missingOrder=(await detail()).record
+  assert.equal(missingOrder.completedEpochs,null);assert.equal(missingOrder.targetEpochs,24);assert.equal(missingOrder.sealedPairs,624)
+  await copy(spec.trainMembership.path)
+  const committed=readHistoryEvidenceIndex(root).indexRevision
+  for(const [p,value] of [[eventPath,{...json(eventPath),source:{...json(eventPath).source,sha256:'0'.repeat(64)}}],
+    [eventPath,{...json(eventPath),runId:'stage0-native-256-formal-229'}],
+    [terminalPath,{...terminal,status:'training_completed_fixed_review_passed'}],
+    [seal.result.path,{...json(seal.result.path),counts:{generator:625,discriminator:625}}]]){
+    await put(root,p,value)
+    await assert.rejects(detail,/history_native_source_conflict/)
+    assert(!(await list()).records.some(r=>r.runId===runId))
+    await assert.rejects(()=>listTrainingHistory({root,limit:1,cursor:first.nextCursor}),/cursor_revision_conflict/)
+    await copy(p)
+  }
+  assert.equal(readHistoryEvidenceIndex(root).indexRevision,committed)
+  await put(root,eventPath,{...json(eventPath),status:'stopped'})
+  await scanHistoryEvidence({root})
+  assert.equal(readHistoryEvidenceIndex(root,runId).sources[0].status,'partial')
+  await assert.rejects(detail,/history_native_source_conflict/)
+  await copy(eventPath);await scanHistoryEvidence({root});assert.equal((await detail()).record.completedEpochs,13)
+  const foreign=await put(root,run+'/foreign-terminal.json',{runId,status:'other'})
+  await put(root,run+'/foreign-source.json',{schemaVersion:'fixture',runId,trainingTerminal:foreign,workerTerminal:foreign,
+    checkpoint:foreign,candidate:{referenceRgb:foreign,candidateRgb:foreign,sampleId:'fixture',split:'validation'},artifacts:{}})
+  await scanHistoryEvidence({root})
+  await assert.rejects(detail,/history_independent_run_conflict/)
+  assert((await list()).coverage.independentConflicts.includes(runId))
+  assert.deepEqual(await readFile(path.join(root,REG,'current.json')),registryBefore)
+})
+
 test('real reader: pagination, source-bound cursor, new registered Run appears', async t => {
   const f = await fixture(t)
   const first = await listTrainingHistory({ root: f.root, limit: 1 })
@@ -115,6 +329,27 @@ test('precise detail, original/output, Checkpoint metadata and no GET writes', a
   assert.deepEqual(await readdir(path.join(f.root, REG)), entries)
   await writeFile(path.join(f.root, item.logicalPath), Buffer.from('tampered'))
   await assert.rejects(readTrainingArtifact('fixture-run-1', item.artifactId, { root: f.root }), /sha_mismatch/)
+})
+test('checkpoint page preserves run ordering and binding validation across repeated reads', async t => {
+  const { root } = await fixture(t)
+  const page = await listTrainingCheckpoints({ root })
+  const history = await listTrainingHistory({ root })
+  const expected = []
+  for (const run of history.records) {
+    const detail = await readTrainingRun(run.runId, { root })
+    for (const cp of detail.record.checkpoints) {
+      expected.push([run.runId, cp.sha256, cp.artifactId, cp.logicalPath, cp.byteLength, cp.verificationStatus])
+    }
+  }
+  assert.equal(expected.length, 2)
+  assert.deepEqual(page.records.map(cp => [cp.sourceRunId, cp.checkpointIdentity, cp.artifactId, cp.logicalPath,
+    cp.byteLength, cp.verificationStatus]), expected)
+  assert.equal(page.sourceRevision, history.sourceRevision)
+  assert.equal(page.total, null)
+  assert.equal(page.dataStatus, 'partial')
+  const result = `.runtime/ai-painter/${history.records[0].runId}/result.json`
+  await writeFile(path.join(root, result), '{}')
+  await assert.rejects(listTrainingCheckpoints({ root }), /sha|hash/i)
 })
 test('missing older snapshot retains verified prefix, never total zero or skips gap', async t => {
   const f = await fixture(t)

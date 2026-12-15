@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {baselineSha256} from '../lib/natural-world-baseline-proof.mjs'
-import {readBaselineAndCurrentHead,readCommittedHeadBundle,verifyFirstForecastRecord} from '../lib/natural-world-current-head-baseline.mjs'
+import {readBaselineAndCurrentHead,readCommittedHeadBundle,readRoadMaintenanceHead,verifyFirstForecastRecord,verifyRoadMaintenanceParent} from '../lib/natural-world-current-head-baseline.mjs'
 import {rollingBudgetStatus,verifyRollingDays} from '../lib/natural-world-rolling-head.mjs'
 import {readCurrentWorldBaseline} from '../../src/server/local-backup/natural-world-baseline-reader.mjs'
 import {readProjectWorkPlan} from '../../src/server/local-backup/project-progress-work-plan.mjs'
@@ -14,6 +14,17 @@ const root=process.cwd()
 const r=JSON.parse(fs.readFileSync('.runtime/ai-painter/controller-repair-reviews/natural-world-maintenance-policy-179-20261103/formal-readback.json'))
 const head=r.formalStore+'.evolution/'+r.commit.businessKey+'.'+r.commit.fileSha256+'.record.json'
 const snapshot=fs.readFileSync(head)
+test('a weather receipt cannot be relabelled as same-day road maintenance; a different predecessor fails before source reads',()=>{
+  const forecast=JSON.parse(fs.readFileSync('.runtime/ai-painter/world-weather-service/mvp-natural-world-001/steps/30/receipt.json'))
+  const read=logical=>{const bytes=fs.readFileSync(logical);return {bytes,sha256:baselineSha256(bytes)}}
+  const old=read(r.formalStore+'.evolution/'+forecast.businessKey+'.'+forecast.fileSha256+'.record.json')
+  const unexpected=()=>assert.fail('unexpected source read')
+  assert.equal(readRoadMaintenanceHead(unexpected,root,r.formalStore,old),null)
+  const changed=JSON.parse(old.bytes);changed.stateVersion++;changed.eventCursor++
+  const bytes=Buffer.from(JSON.stringify(changed))
+  assert.throws(()=>readRoadMaintenanceHead(read,root,r.formalStore,{bytes,sha256:baselineSha256(bytes)}),/head_journal/)
+  assert.throws(()=>verifyRoadMaintenanceParent(unexpected,{before:old},{live:{sha256:'0'.repeat(64)}}),/head_road_parent/)
+})
 function get(transform=(_,bytes)=>bytes,refresh=transform){
   function reader(change){return (p,max)=>{
     const bytes=change(p,p===r.formalStore?snapshot:fs.readFileSync(p))

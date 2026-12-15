@@ -4337,3 +4337,24 @@
 
 .localBoundary strong { color: #12643f; }
 .localBoundary p { color: var(--console-text-muted); }
+.parameterBranches {
+  display: grid;
+  gap: .4rem;
+  padding: .45rem .75rem;
+}
+.parameterBranches details > summary {
+  cursor: pointer;
+  padding: .55rem 0;
+  font-weight: 600;
+}
+.parameterBranches small {
+  margin-inline-start: .75rem;
+  font-weight: 400;
+}
+.parameterBranches dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .4rem 1rem;
+  margin: .25rem 0 1rem;
+}
+.parameterBranches dd { margin: 0; overflow-wrap: anywhere; }

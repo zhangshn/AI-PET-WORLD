@@ -2,6 +2,7 @@ import { sameSourceFactIds as sameStringSet } from "../runtime-core/source-fact-
 import {runtimeWorkingDirectory,resolveRuntimePath} from '../../../scripts/lib/runtime-working-directory.mjs'
 import { mkdir, readFile, open, rename, rm, lstat } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
+import { hostname } from "node:os"
 import { dirname, join} from 'node:path'
 
 import type { GameMapRuntimeFrame } from "./game-map-runtime-frame-schema"
@@ -12,6 +13,16 @@ import { requiresNaturalWorldPlayerGrant } from "../runtime/natural-world-client
 // The v1 compositor record carries no verified natural-world Painter or review identity.
 function legacyFrameLacksNaturalAuthority(frame: GameMapRuntimeFrame): boolean {
   return frame.schemaVersion === "game-map-runtime-frame-v1" && requiresNaturalWorldPlayerGrant(frame.worldId)
+}
+
+// The schema validates each layer separately. The builder binds both to
+// one world snapshot, so a manifest from a different frame is never valid.
+function matchesFrameIdentity(frame: GameMapRuntimeFrame): boolean {
+  const manifest = frame.composition
+  return manifest.ownerId === frame.ownerId && manifest.worldId === frame.worldId &&
+    manifest.tick === frame.tick && manifest.structureId === frame.structureId &&
+    manifest.gameMapFrameId === frame.gameMapFrameId && sameStringSet(manifest.sourceFactIds, frame.sourceFactIds) &&
+    (manifest.compositeOutput === null || sameStringSet(manifest.compositeOutput.sourceFactIds, frame.sourceFactIds))
 }
 
 export type GameMapRuntimeFrameRecord = {
@@ -48,8 +59,9 @@ export async function writeGameMapRuntimeFrameRecord(input: {
   createdAt?: string
   outputRoot?: string
 }): Promise<GameMapRuntimeFrameWriteResult> {
-  const latestPath = getLatestGameMapRuntimeFramePath(input.outputRoot)
-  const schemaValid = isGameMapRuntimeFrame(input.runtimeFrame)
+  const { outputRoot } = input
+  const latestPath = getLatestGameMapRuntimeFramePath(outputRoot)
+  const schemaValid = isGameMapRuntimeFrame(input.runtimeFrame) && matchesFrameIdentity(input.runtimeFrame)
   if (!schemaValid || legacyFrameLacksNaturalAuthority(input.runtimeFrame)) {
     return {
       status: "blocked_invalid_runtime_frame",
@@ -89,27 +101,63 @@ export async function writeGameMapRuntimeFrameRecord(input: {
   let prepared = false
   const warnings: string[] = []
   try {
-    const worldLatestPath = getWorldLatestGameMapRuntimeFramePath(record.worldId, input.outputRoot)
+    const worldLatestPath = getWorldLatestGameMapRuntimeFramePath(record.worldId, outputRoot)
     const transactionPath = `${worldLatestPath}.transaction.json`
     lockPath = `${worldLatestPath}.lock`
     await mkdir(dirname(worldLatestPath), { recursive: true })
     // Exclusive creation works across calls, module instances and processes.
     // Existing locks are never inferred stale from a PID or a timestamp.
-    lock = await open(lockPath, "wx")
+    try {
+      lock = await open(lockPath, "wx")
+    } catch (error) {
+      if (readErrorCode(error) !== "EEXIST") throw error
+      try {
+        return await recoverFrameWrite(runtimeFrame, outputRoot)
+      } catch (recoveryError) {
+        warnings.push(`game_map_runtime_frame_recovery_refused:${readErrorCode(recoveryError) ?? "unverified"}`)
+        throw error
+      }
+    }
+    const lease = lock
     const transactionId = randomUUID()
-    lockBytes = jsonBytes({ transactionId, worldId: record.worldId, pid: process.pid })
+    const recordBytes = jsonBytes(record)
+    const previousRaw = await readOptionalFile(worldLatestPath)
+    const previousRecordSha256 = previousRaw === null ? null : sha256(previousRaw)
+    lockBytes = jsonBytes({
+      schemaVersion: "game-map-runtime-frame-write-lock-v1", transactionId,
+      ownerId: record.ownerId, worldId: record.worldId, tick: record.tick, index: resolveRuntimePath(worldLatestPath),
+      recordId: record.recordId, recordSha256: sha256(recordBytes), previousRecordSha256,
+      programSha256: publicationCodeHash(), ...await ownerProof(lease),
+    })
     await lock.writeFile(lockBytes, "utf8")
     await lock.sync()
 
-    const publication = await readPublicationState(record.worldId, input.outputRoot)
+    const publication = await readPublicationState(record.worldId, outputRoot)
     if (publication.warning) throw storeError(publication.warning)
-    const previousRaw = await readOptionalFile(worldLatestPath)
+    let predecessor = null
     if (previousRaw !== null) {
       const previous = normalizeGameMapRuntimeFrameRecord(JSON.parse(previousRaw))
       if (!previous || previous.worldId !== record.worldId) {
         throw storeError("game_map_runtime_frame_previous_record_invalid")
       }
-      await assertCommittedRecord(publication.journal, previous, previousRaw, input.outputRoot)
+      await assertCommittedRecord(publication.journal, previous, previousRaw, outputRoot)
+      if (record.ownerId !== previous.ownerId) throw storeError("game_map_runtime_frame_owner_mismatch")
+      predecessor = {recordId: previous.recordId, tick: previous.tick}
+      const prior = publication.journal
+      if (prior?.leaseSha256 && uuid(prior.transactionId) && jsonBytes(previous.runtimeFrame) === jsonBytes(runtimeFrame)) {
+        const archived = join(dirname(worldLatestPath), "transactions", prior.transactionId + ".recovered.lock")
+        const bytes = await recoveryBytes(archived)
+        if (bytes !== null) {
+          requireRecovery(sha256(bytes) === prior.leaseSha256 && JSON.parse(bytes).transactionId === prior.transactionId,
+            "archive_conflict")
+          const refreshed = await readPublicationState(record.worldId, outputRoot)
+          requireRecovery(!refreshed.warning && refreshed.fingerprint === publication.fingerprint &&
+            await readOptionalFile(worldLatestPath) === previousRaw, "evidence_changed")
+          await releaseOwnedLock(lease, lockPath, lockBytes)
+          lock = null
+          return recoveredWrite(previous, outputRoot)
+        }
+      }
       if (record.tick < previous.tick) {
         throw storeError("game_map_runtime_frame_stale_tick")
       }
@@ -117,37 +165,81 @@ export async function writeGameMapRuntimeFrameRecord(input: {
       throw storeError("game_map_runtime_frame_previous_record_missing")
     }
 
-    recordPath = getGameMapRuntimeFrameRecordPath(record, input.outputRoot)
-    await mkdir(getGameMapRuntimeFrameRecordDir(record, input.outputRoot), { recursive: true })
+    recordPath = getGameMapRuntimeFrameRecordPath(record, outputRoot)
+    await mkdir(getGameMapRuntimeFrameRecordDir(record, outputRoot), { recursive: true })
     const transactionDir = join(dirname(worldLatestPath), "transactions")
     await mkdir(transactionDir, { recursive: true })
-    const recordBytes = jsonBytes(record)
     const intent = {
       schemaVersion: "game-map-runtime-frame-transaction-v1",
       transactionId, state: "prepared", recordPath, latestPath, worldLatestPath,
       recordId: record.recordId, recordSha256: sha256(recordBytes),
       worldId: record.worldId, tick: record.tick,
-      previousRecordSha256: previousRaw === null ? null : sha256(previousRaw),
+      previousRecordSha256, previous: predecessor, leaseSha256: sha256(lockBytes),
       createdAtUtc: new Date().toISOString(),
     }
+    const intentBytes = jsonBytes(intent)
+    const assertLease = () => releaseOwnedLock(lease, lockPath, lockBytes, "verify")
+    // The previous check can be separated from the rename by durable writes.
+    // Compare the exact predecessor under our lease at the switch itself.
+    async function assertPending(expectedIndex: string | null) {
+      if (await readOptionalFile(transactionPath) !== intentBytes ||
+          await readOptionalFile(worldLatestPath) !== expectedIndex) {
+        throw storeError("game_map_runtime_frame_publication_changed")
+      }
+      await assertLease()
+    }
+    async function assertStaged(expectedIndex: string | null) {
+      if (await readOptionalFile(intent.recordPath) !== recordBytes) {
+        throw storeError("game_map_runtime_frame_staged_record_conflict")
+      }
+      await assertPending(expectedIndex)
+    }
+
     // Preserve the original intent even after the active journal commits.
-    // Any failure from here retains this call's lock and all written bytes.
+    // Any failure from here retains this call's lock and all written evidence.
     prepared = true
-    await writeExclusive(join(transactionDir, `${transactionId}.prepared.json`), jsonBytes(intent))
-    await writeAtomic(transactionPath, intent)
+    await writeExclusive(join(transactionDir, `${transactionId}.prepared.json`), intentBytes)
+    await writeAtomic(transactionPath, intentBytes, async () => {
+      const head = await readPublicationState(record.worldId, outputRoot)
+      if (head.warning || head.fingerprint !== publication.fingerprint ||
+          await readOptionalFile(worldLatestPath) !== previousRaw) {
+        throw storeError("game_map_runtime_frame_publication_changed")
+      }
+      await assertLease()
+    })
     await writeExclusive(recordPath, recordBytes)
-    await writeAtomic(worldLatestPath, record)
+    await writeAtomic(worldLatestPath, recordBytes, () => assertStaged(previousRaw))
     const committed = {
       ...intent, state: "committed",
       committedAtUtc: new Date().toISOString(),
     }
-    await writeExclusive(join(transactionDir, `${transactionId}.committed.json`), jsonBytes(committed))
-    await writeAtomic(transactionPath, committed)
+    try {
+      const committedBytes = jsonBytes(committed)
+      const receipt = join(transactionDir, `${transactionId}.committed.json`)
+      await writeExclusive(receipt, committedBytes)
+      await writeAtomic(transactionPath, committedBytes, async () => {
+        if (await readOptionalFile(receipt) !== committedBytes) throw storeError("game_map_runtime_frame_commit_conflict")
+        await assertStaged(recordBytes)
+      })
+    } catch (error) {
+      // Only undo this call's exact, still-prepared switch. A changed lease,
+      // newer index or uncertain commit must never be overwritten. Retain
+      // the journal and lock so the old bytes cannot pass for a new tick.
+      if (previousRaw !== null) {
+        try {
+          await assertPending(recordBytes)
+          await writeAtomic(worldLatestPath, previousRaw, () => assertPending(recordBytes))
+        } catch (restoreError) {
+          warnings.push(`game_map_runtime_frame_restore_blocked:${readErrorCode(restoreError) ?? "unknown"}`)
+        }
+      }
+      throw error
+    }
 
     // Root latest is a best-effort diagnostic only, outside the world commit.
     // A diagnostic failure must not invalidate another world's publication.
     try {
-      await writeAtomic(latestPath, record)
+      await writeAtomic(latestPath, recordBytes)
     } catch (error) {
       warnings.push(`game_map_runtime_frame_diagnostic_write_failed:${readErrorCode(error) ?? "unknown"}`)
     }
@@ -193,6 +285,8 @@ export async function readLatestGameMapRuntimeFrameRecord(input?: {
   filePath?: string
   outputRoot?: string
 }): Promise<GameMapRuntimeFrameReadResult> {
+  // Do not let a caller change the lookup identity or storage root during I/O.
+  if (input) input = { ...input, currentSourceFactIds: input.currentSourceFactIds?.slice() }
   if (!input?.filePath && !input?.worldId) {
     return invalid(getLatestGameMapRuntimeFramePath(input?.outputRoot), ["world_id_required_for_runtime_frame_read"])
   }
@@ -210,6 +304,15 @@ export async function readLatestGameMapRuntimeFrameRecord(input?: {
     if (before?.warning) return invalid(filePath, [before.warning])
     const raw = await readOptionalFile(filePath)
     if (raw === null) {
+      // A first publication can start between the journal lookup and a missing
+      // index. Apply the same transaction check as for a populated slot.
+      if (before && input?.worldId) {
+        const after = await readPublicationState(input.worldId, input.outputRoot, filePath)
+        if (after.warning) return invalid(filePath, [after.warning])
+        if (before.fingerprint !== after.fingerprint) {
+          return invalid(filePath, ["game_map_runtime_frame_transaction_changed_during_read"])
+        }
+      }
       if (before?.journal) {
         return invalid(filePath, ["game_map_runtime_frame_committed_record_missing"])
       }
@@ -238,13 +341,17 @@ export async function readLatestGameMapRuntimeFrameRecord(input?: {
         return invalid(filePath, ["game_map_runtime_frame_record_changed_during_read"])
       }
     }
+    if (resolveRuntimePath(filePath) === resolveRuntimePath(getWorldLatestGameMapRuntimeFramePath(record.worldId, input?.outputRoot))) {
+      await assertCommittedRecord(before.journal, record, raw, input?.outputRoot)
+      if (await readOptionalFile(filePath) !== raw) {
+        return invalid(filePath, ["game_map_runtime_frame_record_changed_during_read"])
+      }
+    }
+    // A peer may commit while the immutable copy is being read.
     const publication = await readPublicationState(input?.worldId ?? record.worldId, input?.outputRoot, filePath)
     if (publication.warning) return invalid(filePath, [publication.warning])
     if (before && before.fingerprint !== publication.fingerprint) {
       return invalid(filePath, ["game_map_runtime_frame_transaction_changed_during_read"])
-    }
-    if (resolveRuntimePath(filePath) === resolveRuntimePath(getWorldLatestGameMapRuntimeFramePath(record.worldId, input?.outputRoot))) {
-      await assertCommittedRecord(publication.journal, record, raw, input?.outputRoot)
     }
 
     const warnings = validateCurrentRuntimeFrameRecord(record, input)
@@ -287,9 +394,209 @@ export async function readLatestGameMapRuntimeFrameRecord(input?: {
   }
 }
 
-async function writeAtomic(filePath: string, value: unknown): Promise<void> {
+// The lease and the immutable prepared receipt must agree. Legacy locks
+// containing only a PID and transaction ID never grant recovery authority.
+function publicationCodeHash(): string {
+  return sha256([writeGameMapRuntimeFrameRecord, recoverFrameWrite, acquireRecoveryClaim,
+    assertDeadOwner, ownerProof, readLease, recoveryBytes, readPublicationState, recoveredWrite, assertCommittedRecord, writeAtomic,
+    normalizeGameMapRuntimeFrameRecord, matchesFrameIdentity, isGameMapRuntimeFrame,
+    legacyFrameLacksNaturalAuthority, sameStringSet, writeExclusive, releaseOwnedLock, getGameMapRuntimeFrameRecordPath,
+    getWorldLatestGameMapRuntimeFramePath, jsonBytes, sha256, uuid, requireRecovery].map(fn => Function.prototype.toString.call(fn)).join("\n"))
+}
+
+async function ownerProof(handle: Awaited<ReturnType<typeof open>>) {
+  const stat = await handle.stat({ bigint: true })
+  return {
+    host: hostname(), pid: process.pid, processStartMs: performance.timeOrigin,
+    dev: String(stat.dev), ino: String(stat.ino), birth: String(stat.birthtimeNs),
+    lockToken: randomUUID(), acquiredAtUtc: new Date().toISOString(),
+  }
+}
+
+type OwnerProof = Awaited<ReturnType<typeof ownerProof>>
+function requireRecovery(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw storeError("game_map_runtime_frame_recovery_" + reason)
+}
+
+function assertDeadOwner(owner: OwnerProof) {
+  requireRecovery(owner.host === hostname() && Number.isSafeInteger(owner.pid) &&
+    owner.pid > 0 && owner.pid !== process.pid && Number.isFinite(owner.processStartMs) &&
+    owner.processStartMs > 0 && owner.processStartMs <= Date.parse(owner.acquiredAtUtc) + 1 &&
+    Date.parse(owner.acquiredAtUtc) <= Date.now() && uuid(owner.lockToken), "owner_unknown_or_live")
+  // As for a world transition, only a local ESRCH proves absence. A reused
+  // PID, a permission error or a clock observation cannot authorize takeover.
+  let absent = false
+  try { process.kill(owner.pid, 0) } catch (error) { absent = readErrorCode(error) === "ESRCH" }
+  requireRecovery(absent, "owner_unknown_or_live")
+}
+
+function uuid(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)
+}
+
+async function recoveryBytes(filePath: string): Promise<string | null> {
+  let stat
+  try { stat = await lstat(filePath) } catch (error) {
+    if (readErrorCode(error) === "ENOENT") return null
+    throw error
+  }
+  requireRecovery(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, "file_identity")
+  return readFile(resolveRuntimePath(filePath), "utf8")
+}
+
+async function readLease(filePath: string) {
+  const raw = await recoveryBytes(filePath)
+  requireRecovery(raw, "lease_missing")
+  const value = JSON.parse(raw)
+  const stat = await lstat(filePath, { bigint: true })
+  requireRecovery(jsonBytes(value) === raw && stat.isFile() && stat.nlink === BigInt(1) &&
+    value.dev === String(stat.dev) && value.ino === String(stat.ino) &&
+    value.birth === String(stat.birthtimeNs) && stat.ino !== BigInt(0), "lease_identity")
+  return {raw, value}
+}
+
+// Each interrupted reclaimer leaves its own exclusive claim. A successor
+// must prove the entire chain dead. Nobody unlinks a competing claim.
+async function acquireRecoveryClaim(prefix: string, transactionId: string, leaseHash: string) {
+  const earlier: {claim: string; raw: string}[] = []
+  let parent = leaseHash
+  // Bound inspection work independently of execution or training budgets.
+  for (let depth = 0; depth < 32; depth++) {
+    const claim = prefix + ".recovery." + parent
+    let handle
+    try { handle = await open(claim, "wx") }
+    catch (error) {
+      if (readErrorCode(error) !== "EEXIST") throw error
+      const prior = await readLease(claim)
+      requireRecovery(prior.value.transactionId === transactionId && prior.value.parent === parent, "claim_conflict")
+      assertDeadOwner(prior.value)
+      earlier.push({claim, raw:prior.raw})
+      parent = sha256(prior.raw)
+      continue
+    }
+    try {
+      const raw = jsonBytes({transactionId, parent, ...await ownerProof(handle)})
+      await handle.writeFile(raw, "utf8")
+      await handle.sync()
+      return async () => {
+        for (const prior of earlier) {
+          const stored = await readLease(prior.claim)
+          requireRecovery(stored.raw === prior.raw, "claim_changed")
+          assertDeadOwner(stored.value)
+        }
+        requireRecovery((await readLease(claim)).raw === raw, "claim_changed")
+      }
+    } finally { await handle.close() }
+  }
+  throw storeError("game_map_runtime_frame_recovery_chain_limit")
+}
+
+function recoveredWrite(record: GameMapRuntimeFrameRecord, outputRoot?: string): GameMapRuntimeFrameWriteResult {
+  return {status:"written", record, recordPath:getGameMapRuntimeFrameRecordPath(record, outputRoot),
+    // Recovery never replaces a different world's global diagnostic.
+    latestPath:getWorldLatestGameMapRuntimeFramePath(record.worldId, outputRoot), warnings:["game_map_runtime_frame_recovered"],
+    tags:["game_map_runtime_frame_write", "written", "recovered"]}
+}
+
+// Called only by the normal writer for a byte-identical retry. The reader
+// must never publish, recover a transaction or clear a lease.
+async function recoverFrameWrite(runtimeFrame: GameMapRuntimeFrame, outputRoot?: string): Promise<GameMapRuntimeFrameWriteResult> {
+  const {worldId, ownerId, tick} = runtimeFrame
+  const index = getWorldLatestGameMapRuntimeFramePath(worldId, outputRoot)
+  const journal = index + ".transaction.json", lock = index + ".lock"
+  const root = getGameMapRuntimeFrameRoot(outputRoot)
+  const realDirectory = async (dir: string) => {
+    const stat = await lstat(dir)
+    requireRecovery(stat.isDirectory() && !stat.isSymbolicLink(), "directory_identity")
+  }
+  for (const dir of [join(root, "worlds"), dirname(index), join(dirname(index), "transactions")]) await realDirectory(dir)
+  const lease = await readLease(lock)
+  const {transactionId, recordId, recordSha256} = lease.value
+  requireRecovery(lease.value.schemaVersion === "game-map-runtime-frame-write-lock-v1" &&
+    lease.value.programSha256 === publicationCodeHash() && lease.value.worldId === worldId &&
+    lease.value.ownerId === ownerId && lease.value.tick === tick && lease.value.index === resolveRuntimePath(index) &&
+    uuid(transactionId) && typeof recordId === "string" && uuid(recordId.slice(-36)), "request_identity")
+  assertDeadOwner(lease.value)
+  const prefix = join(dirname(index), "transactions", transactionId)
+  const preparedPath = prefix + ".prepared.json", committedPath = prefix + ".committed.json"
+  const archivedLock = prefix + ".recovered.lock"
+  const preparedRaw = (await recoveryBytes(preparedPath)) ?? ""
+  requireRecovery(preparedRaw, "intent_missing")
+  const intent = JSON.parse(preparedRaw)
+  const recordPath = getGameMapRuntimeFrameRecordPath({worldId,tick,recordId},outputRoot)
+  const leaseHash = sha256(lease.raw)
+  requireRecovery(jsonBytes(intent) === preparedRaw && intent.schemaVersion === "game-map-runtime-frame-transaction-v1" &&
+    intent.state === "prepared" && intent.transactionId === transactionId && intent.worldId === worldId &&
+    intent.recordId === recordId && intent.tick === tick && intent.recordPath === recordPath &&
+    intent.recordSha256 === recordSha256 && intent.leaseSha256 === leaseHash && intent.worldLatestPath === index &&
+    intent.latestPath === getLatestGameMapRuntimeFramePath(outputRoot), "intent_conflict")
+  for (const dir of [join(root,"records"), join(root,"records",worldId), dirname(recordPath)]) await realDirectory(dir)
+  const bytes = await recoveryBytes(recordPath)
+  requireRecovery(bytes && sha256(bytes) === recordSha256, "record_conflict")
+  const record = normalizeGameMapRuntimeFrameRecord(JSON.parse(bytes))
+  requireRecovery(record && record.recordId === recordId && jsonBytes(record.runtimeFrame) === jsonBytes(runtimeFrame) &&
+    !legacyFrameLacksNaturalAuthority(record.runtimeFrame), "different_frame")
+  const previousHash = intent.previousRecordSha256
+  requireRecovery(previousHash === lease.value.previousRecordSha256, "predecessor_hash")
+  let priorPath: string | null = null
+  let previous: string | null = null
+  if (previousHash !== null) {
+    const prior = intent.previous
+    requireRecovery(prior && typeof prior.recordId === "string" && prior.recordId !== recordId &&
+      Number.isSafeInteger(prior.tick) && prior.tick >= 0 && prior.tick <= tick, "predecessor_identity")
+    priorPath = getGameMapRuntimeFrameRecordPath({worldId,tick:prior.tick,recordId:prior.recordId}, outputRoot)
+    await realDirectory(dirname(priorPath))
+    previous = await recoveryBytes(priorPath)
+    requireRecovery(previous && sha256(previous) === previousHash, "predecessor_missing")
+    const before = normalizeGameMapRuntimeFrameRecord(JSON.parse(previous))
+    requireRecovery(before && before.recordId === prior.recordId && before.ownerId === ownerId &&
+      before.worldId === worldId && before.tick === prior.tick, "predecessor_conflict")
+  } else requireRecovery(intent.previous === null, "predecessor_conflict")
+  const existing = await recoveryBytes(committedPath)
+  const committedAtUtc = existing === null ? new Date().toISOString() : JSON.parse(existing).committedAtUtc
+  const committedRaw = jsonBytes({...intent, state:"committed", committedAtUtc})
+  requireRecovery(typeof committedAtUtc === "string" && new Date(committedAtUtc).toISOString() === committedAtUtc &&
+    (existing === null || existing === committedRaw), "receipt_conflict")
+  const active = await recoveryBytes(journal)
+  const current = await recoveryBytes(index)
+  requireRecovery((active === preparedRaw && (current === previous || current === bytes)) ||
+    (active === committedRaw && existing === committedRaw && current === bytes), "head_conflict")
+
+  async function verify(expectedJournal: string, expectedIndex: string | null, receipt: string | null) {
+    const view = await readPublicationState(worldId, outputRoot, undefined, preparedRaw)
+    requireRecovery(!view.warning, "journal_conflict")
+    requireRecovery((!priorPath || await recoveryBytes(priorPath) === previous) &&
+      await recoveryBytes(preparedPath) === preparedRaw && await recoveryBytes(recordPath) === bytes &&
+      await recoveryBytes(committedPath) === receipt && await recoveryBytes(archivedLock) === null &&
+      await recoveryBytes(journal) === expectedJournal && await recoveryBytes(index) === expectedIndex &&
+      (await readLease(lock)).raw === lease.raw, "evidence_changed")
+    assertDeadOwner(lease.value)
+  }
+  await verify(active, current, existing)
+  const claim = await acquireRecoveryClaim(prefix, transactionId, leaseHash)
+  const guard = async (state: string, head: string | null, receipt: string | null) => {
+    await claim()
+    await verify(state, head, receipt)
+  }
+  if (active === preparedRaw) {
+    if (current !== bytes) await writeAtomic(index, bytes, () => guard(preparedRaw, previous, existing))
+    if (existing === null) {
+      await guard(preparedRaw, bytes, null)
+      await writeExclusive(committedPath, committedRaw)
+    }
+    await writeAtomic(journal, committedRaw, () => guard(preparedRaw, bytes, committedRaw))
+  }
+  await guard(committedRaw, bytes, committedRaw)
+  // Atomic archival, not PID-based deletion. Keep the original receipt,
+  // lease and claim chain for a lost reply or further interruption.
+  await rename(lock, archivedLock)
+  return recoveredWrite(record, outputRoot)
+}
+
+async function writeAtomic(filePath: string, bytes: string, beforeRename?: () => Promise<void>): Promise<void> {
   const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`
-  await writeExclusive(temporaryPath, jsonBytes(value))
+  await writeExclusive(temporaryPath, bytes)
+  await beforeRename?.()
   await rename(temporaryPath, filePath)
 }
 
@@ -311,7 +618,7 @@ async function writeExclusive(filePath: string, bytes: string): Promise<void> {
 }
 
 async function releaseOwnedLock(
-  handle: Awaited<ReturnType<typeof open>>, filePath: string, bytes: string
+  handle: Awaited<ReturnType<typeof open>>, filePath: string, bytes: string, mode: "verify" | "release" = "release"
 ): Promise<void> {
   const owned = await handle.stat({ bigint: true })
   const current = await lstat(filePath, { bigint: true })
@@ -319,6 +626,7 @@ async function releaseOwnedLock(
       await readFile(resolveRuntimePath(filePath), "utf8") !== bytes) {
     throw storeError("game_map_runtime_frame_lock_identity_conflict")
   }
+  if (mode !== "release") return
   await rm(filePath)
   await handle.close()
 }
@@ -331,6 +639,7 @@ type TransactionJournal = {
   transactionId?: string
   recordId?: string
   recordSha256?: string
+  leaseSha256?: string
   recordPath?: string
   worldLatestPath?: string
 }
@@ -344,7 +653,7 @@ async function readOptionalFile(filePath: string): Promise<string | null> {
   }
 }
 
-async function readPublicationState(worldId: string, outputRoot?: string, filePath?: string): Promise<{
+async function readPublicationState(worldId: string, outputRoot?: string, filePath?: string, ownPrepared?: string): Promise<{
   journal: TransactionJournal | null; fingerprint: string; warning: string | null
 }> {
   const worldPath = `${getWorldLatestGameMapRuntimeFramePath(worldId, outputRoot)}.transaction.json`
@@ -380,6 +689,7 @@ async function readPublicationState(worldId: string, outputRoot?: string, filePa
     // It remains untouched, including when a new scoped journal exists.
     if (value.worldId !== worldId) continue
     if (scope === "root") matchingRootRaw = raw
+    if (scope === "world" && raw === ownPrepared) continue
     if (value.state === "prepared") {
       warning = "game_map_runtime_frame_transaction_incomplete"
       break
@@ -433,6 +743,7 @@ function normalizeGameMapRuntimeFrameRecord(
     typeof value.canShowInWorld !== "boolean" ||
     !Array.isArray(value.tags) ||
     !isGameMapRuntimeFrame(value.runtimeFrame) ||
+    !matchesFrameIdentity(value.runtimeFrame) ||
     value.ownerId !== value.runtimeFrame.ownerId ||
     value.worldId !== value.runtimeFrame.worldId ||
     value.tick !== value.runtimeFrame.tick ||

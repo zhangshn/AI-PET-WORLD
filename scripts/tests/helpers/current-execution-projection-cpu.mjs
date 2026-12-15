@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
+import * as nativeTraining from '../../../src/server/local-backup/native-stage0-training-progress.mjs';
 import * as liveRegistry from '../../../src/server/ai-painter-current-execution-registry.mjs';
 import * as trainingPresentation from '../../../src/server/ai-console/bound-training-presentation.mjs';
 import * as trainingDetail from '../../../src/server/ai-console/training-history-detail-adapters.mjs';
@@ -20,6 +21,7 @@ export function loadCurrentExecutionProjectionForCpu(root, registry = liveRegist
   };
   const contract=compile('src/server/ai-console/projection-contract.ts',id=>{throw new Error(`unexpected projection contract import: ${id}`);});
   return compile('src/server/ai-console/ai-painter-current-execution-projection.ts',id=>{
+    if(id==='../local-backup/native-stage0-training-progress.mjs')return nativeTraining;
     if(id==='../ai-painter-current-execution-registry.mjs')return registry;
     if(id==='./projection-contract')return contract;
     if(id==='./bound-training-presentation.mjs')return trainingPresentation;

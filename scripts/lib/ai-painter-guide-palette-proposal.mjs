@@ -10,6 +10,7 @@ import {THRESHOLD} from "./ai-painter-source-correction-review-v1.mjs"
 import {auditStyleFeatures, buildStyleFingerprintModel, extractStyleFeatures} from "./ai-assisted-style-fingerprint.mjs"
 import {auditAiAssistedConditionAlignment} from "./ai-assisted-condition-alignment.mjs"
 import {auditCompleteMapWorldFrameIntegrity} from "./complete-map-world-frame-integrity.mjs"
+import {decomposeApprovedStyleDistance, styleDistanceProgram} from "./ai-assisted-style-distance-attribution.mjs"
 
 const base = ".runtime/ai-painter/ai-assisted-cold-start/source-failure-cases/"
 const styleIssue = "style_fingerprint_outside_approved_envelope"
@@ -26,19 +27,8 @@ function percentile(values, q) {
 // for a color instruction comes from its signed raw frequency, not its squared distance.
 function paletteAttribution(features, fingerprint, audit) {
   const names = features.featureNames, vector = features.vector
-  const {scale} = fingerprint.model.normalization
-  const neighbors = audit.metrics.nearestApprovedRecordIds.map(id => {
-    const reference = fingerprint.positiveSamples.filter(x => x.recordId === id)
-    assert.equal(reference.length, 1)
-    const values = reference[0].features.vector
-    const z = vector.map((v,i) => (v-values[i])/scale[i])
-    return {values,z,distance:Math.sqrt(mean(z.map(x => x*x)))}
-  })
-  assert.equal(neighbors.length, 3)
-  const distance = mean(neighbors.map(n => n.distance))
-  assert(distance > 0 && Math.abs(distance - audit.metrics.nearestApprovedDistance) <= 0.00000051)
-  const terms = names.map((_,i) => mean(neighbors.map(n => n.distance ? n.z[i]**2/(names.length*n.distance) : 0)))
-  assert(Math.abs(terms.reduce((s,n) => s+n,0) - distance) < 1e-10)
+  const {distance,terms,peerValues} = decomposeApprovedStyleDistance(features,fingerprint,audit)
+  assert(distance > 0)
   const bins = []
   for (const [i,name] of names.entries()) {
     if (!/^color_hist_\d{2}$/.test(name)) continue
@@ -46,7 +36,7 @@ function paletteAttribution(features, fingerprint, audit) {
     assert(bin < 64)
     const values = fingerprint.positiveSamples.map(x => x.features.vector[i])
     const low = percentile(values,0.1), high = percentile(values,0.9)
-    const nearestMean = mean(neighbors.map(n => n.values[i]))
+    const nearestMean = mean(peerValues.map(values => values[i]))
     const direction = vector[i] > high && vector[i] > nearestMean ? "reduce"
       : vector[i] < low && vector[i] < nearestMean ? "increase" : "no_direction"
     const rgbRanges = [bin >> 4,(bin >> 2)&3,bin&3].map(n => [n*64,n*64+63])
@@ -140,9 +130,10 @@ export async function proposeGuidePaletteCorrection(options) {
   const attribution = paletteAttribution(features,fingerprint,style)
   const selected = attribution.bins.filter(b => b.direction !== "no_direction").slice(0,2)
   const directives = selected.map(instructions)
+  const attributionProgram = {path:styleDistanceProgram,sha256:createHash("sha256").update(reader.bytes(styleDistanceProgram)).digest("hex")}
   reader.verifyStable()
   return {schema:"guide-palette-proposal-v1",status:"inconclusive",executionGranted:false,caseId,review,problem,observation,
-    calibration:{threshold:THRESHOLD,fingerprint:threshold.styleFingerprint,extractor,metrics:style.metrics,
+    calibration:{threshold:THRESHOLD,fingerprint:threshold.styleFingerprint,extractor,attributionProgram,metrics:style.metrics,
       approvedCount:fingerprint.positiveSamples.length,rejectedCount:fingerprint.negativeSamples.length,
       scope:"失败图仅用于数值诊断，校准仅使用已绑定的特征向量；直方图不能定位产生偏色的物体。"},
     attribution,repairInstructions:directives,

@@ -102,8 +102,18 @@ class Stage0Training:
         self.reader_check();resource()
         self.history_hash=self.next_hash(self.history_hash,p)
         self.healthy=True
-        return {"position":p,"counts":dict(self.counts),"image":identity["image"],"ledger":ledger,
+        row = {"position":p,"counts":dict(self.counts),"image":identity["image"],"ledger":ledger,
                 "generatorLoss":result["generatorLoss"],"discriminatorLoss":result["discriminatorLoss"],"historySha256":self.history_hash}
+        if self.lineage.get("runId") in ("stage0-native-256-support-structure-v11",
+                                         "stage0-native-256-support-structure-v12",
+                                         "stage0-native-256-support-structure-v13",
+                                         "stage0-native-256-support-structure-v14"):
+            facts = result["fiveGradientFacts"]
+            require(facts["trainingObjective"] == original.CAPABILITY and "objectSupportStructureWeight" not in facts
+                    and facts["autogradGradCalls"] == 5 and facts["scalarValues"]["actualTotal"] == row["generatorLoss"],
+                    "unexpected generator objective or incomplete loss evidence")
+            row["lossEvidence"] = {key: facts[key] for key in ("trainingObjective", "autogradGradCalls", "scalarValues")}
+        return row
 
     @staticmethod
     def next_hash(previous,p):

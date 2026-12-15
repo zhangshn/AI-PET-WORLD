@@ -46,6 +46,21 @@ export function compareNaturalFrameSourceSnapshots(current,rendered){
   return {sameSnapshot:mismatched.length===0,mismatched}
 }
 
+// A PNG decoder can return the default image without reporting any APNG
+// frames. Read chunk boundaries, never search compressed pixels for names.
+function assertSingleFrame(bytes){
+  let offset=8
+  while(offset+12<=bytes.length){
+    const length=bytes.readUInt32BE(offset)
+    const type=bytes.toString('latin1',offset+4,offset+8)
+    offset+=12+length
+    assert(offset<=bytes.length,'truncated native PNG chunk')
+    assert(type!=='acTL'&&type!=='fcTL'&&type!=='fdAT','expected a single static RGB frame')
+    if(type==='IEND')return
+  }
+  assert.fail('missing native PNG end')
+}
+
 // The current native Painter's recorded export is opaque 8-bit RGB PNG. Check the file
 // bytes and the actually decoded RGB buffer, independently of a suffix, tags or metadata.
 export async function inspectNaturalFrameRgbPng(bytes,expectedFileSha256,expectedPixelSha256){
@@ -56,6 +71,8 @@ export async function inspectNaturalFrameRgbPng(bytes,expectedFileSha256,expecte
   const {default:sharp}=await import('sharp'),image=sharp(bytes,{limitInputPixels:1024*768,failOn:'error'})
   const m=await image.metadata()
   assert.deepEqual([m.format,m.width,m.height,m.channels,m.depth,m.hasAlpha],['png',1024,768,3,'uchar',false],'native RGB geometry or encoding differs')
+  assertSingleFrame(bytes)
+  assert(m.orientation===undefined||m.orientation===1,'display orientation differs from reviewed RGB')
   const decoded=await image.raw().toBuffer()
   assert.equal(decoded.length,1024*768*3)
   assert.equal(digest(decoded),expectedPixelSha256,'frame decoded pixels differ')

@@ -3,7 +3,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import test from "node:test"
 import { executeStage4V2FormalStage0ToStage2 } from "../run-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs"
 
@@ -707,3 +707,108 @@ for (const file of ["manifest.json", "review.json"]) {
     assert.equal(terminal.completedStages.length, 2)
   })
 }
+
+for (const failure of ["preflight", "process"]) {
+  test(`batch CLI preserves the first ${failure} receipt on repeat`, (t) => {
+    const f = fixture(t)
+    nativeRunner(f, "import fs from 'node:fs'; fs.appendFileSync('fixture-starts', 'started\\n'); process.exitCode = 3;")
+    if (failure === "preflight") updatePackage(f, f.inputs[2], pkg => { pkg.parentStage = 0 })
+    const plan = f.write("plan.json", f.plan)
+    f.write("inputs.json", f.inputs)
+    const args = [path.resolve("scripts/run-ai-painter-stage4-v2-formal-stage0-to-stage2.mjs"),
+      "--plan", plan.path, "--plan-sha256", plan.sha256, "--stage-inputs", "inputs.json"]
+    const run = () => spawnSync(process.execPath, args, { cwd: f.root, encoding: "utf8", timeout: 10000, windowsHide: true })
+    const first = run()
+    assert.ifError(first.error)
+    assert.equal(first.status, 2, first.stderr)
+    const r = JSON.parse(first.stdout)
+    assert.equal(r.status, failure === "preflight" ? "blocked" : "failed_closed")
+    assert.equal(r.failedTrainingStage, failure === "preflight" ? 2 : 0)
+    assert.equal(r.activityEvidenceStatus, failure === "preflight" ? "not_started" : "unknown")
+    assert.equal(r.trainingStarted, failure === "preflight" ? false : null)
+    assert.deepEqual(r.completedStages, [])
+    const terminal = path.join(f.root, r.terminalPath)
+    const state = path.join(path.dirname(terminal), "execution-state.json")
+    const readReceipts = () => [fs.readFileSync(terminal), fs.readFileSync(state)]
+    const saved = readReceipts()
+    const second = run()
+    assert.ifError(second.error)
+    assert.equal(second.status, 1)
+    assert.match(second.stderr, /identity already exists/)
+    assert.deepEqual(readReceipts(), saved)
+    const starts = path.join(f.root, "fixture-starts")
+    if (failure === "preflight") assert(!fs.existsSync(starts))
+    else assert.equal(fs.readFileSync(starts, "utf8"), "started\n")
+  })
+}
+
+test("Stage1 supervisor error retains the accepted Stage0 and the bound failed-stage activity", async t => {
+  const f = fixture(t)
+  let beforeNextCheck
+  const r = await f.execute({ commandRunner: async args => {
+    if (args.stage.stage === 0) {
+      const result = await f.emit(args)
+      beforeNextStagePreflight(f, 1, () => {
+        const dir = path.dirname(path.dirname(path.dirname(path.join(f.root, args.input.outputTerminalPath))))
+        beforeNextCheck = JSON.parse(fs.readFileSync(path.join(dir, "execution-state.json"), "utf8"))
+      })
+      return result
+    }
+    await f.emit(args, ({ terminal }) => {
+      terminal.status = "failed_closed"
+      terminal.executionState = "failed_closed"
+    })
+    throw new Error("fixture supervisor lost exit result")
+  } })
+  assert.equal(r.status, "failed_closed")
+  assert.deepEqual(r.completedStages.map(x => x.stage), [0])
+  assert.deepEqual(beforeNextCheck.completedStages, r.completedStages)
+  assert.equal(r.failedTrainingStage, 1)
+  assert.equal(r.activityEvidenceStatus, "verified")
+  assert.match(r.blocker, /fixture supervisor lost exit result/)
+  const child = fs.readFileSync(path.join(f.root, f.inputs[1].outputTerminalPath))
+  assert.deepEqual(r.processResult.activity, { gpuStarted: true, trainingStarted: true,
+    terminal: { path: f.inputs[1].outputTerminalPath, sha256: crypto.createHash("sha256").update(child).digest("hex") } })
+  const saved = JSON.parse(fs.readFileSync(path.join(f.root, r.terminalPath), "utf8"))
+  assert.deepEqual(saved.processResult, r.processResult)
+  assert.deepEqual(saved.completedStages, r.completedStages)
+  await assert.rejects(f.execute(), /identity already exists/)
+  assert.deepEqual(f.emitted.map(x => x.stage), [0, 1])
+})
+
+test("failed child cannot report no training against its completed training manifest", async t => {
+  const f = fixture(t)
+  const r = await f.execute({ commandRunner: async args => {
+    await f.emit(args, ({ terminal }) => {
+      terminal.status = terminal.executionState = "failed_closed"
+      terminal.trainingStarted = false
+    })
+    return { exitCode: 2 }
+  } })
+  assert.equal(r.status, "failed_closed")
+  assert.equal(r.activityEvidenceStatus, "unknown")
+  assert.equal(r.trainingStarted, null)
+  assert.equal(r.processResult.activity, null)
+  assert.match(r.blocker, /training activity contradicts completed manifest/)
+  assert.equal(r.completedStages.length, 0)
+})
+
+test("missing Stage1 terminal preserves confirmed batch activity without attributing it to Stage1", async t => {
+  const f = fixture(t)
+  const calls = []
+  const r = await f.execute({ commandRunner: async args => {
+    calls.push(args.stage.stage)
+    if (args.stage.stage === 0) return f.emit(args)
+    return { exitCode: 2, stderr: "CPU fixture exited before a stage terminal" }
+  } })
+  assert.deepEqual(calls, [0, 1])
+  assert.deepEqual(r.completedStages.map(x => x.stage), [0])
+  assert.equal(r.processResult.stage, 1)
+  assert.equal(r.processResult.activity, null)
+  assert.equal(r.activityEvidenceStatus, "unknown")
+  assert.equal(r.gpuStarted, true)
+  assert.equal(r.trainingStarted, true)
+  const terminal = JSON.parse(fs.readFileSync(path.join(f.root, r.terminalPath), "utf8"))
+  assert.deepEqual(terminal.processResult, r.processResult)
+  assert.deepEqual(terminal.completedStages, r.completedStages)
+})

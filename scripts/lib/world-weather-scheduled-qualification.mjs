@@ -115,6 +115,7 @@ function verifyLedger(root,r,t){
   const rel=q+'/accounting/accounting.sqlite';r.read(rel,1024*1024)
   const db=new DatabaseSync(path.resolve(fs.realpathSync(path.join(root,'.runtime')),rel.slice(9)),{readOnly:true})
   try{
+    db.exec('PRAGMA busy_timeout=2000; BEGIN')
     assert.equal(db.prepare('PRAGMA quick_check').get().quick_check,'ok')
     const ledger=db.prepare('SELECT * FROM service WHERE id=1').get(),slots=db.prepare('SELECT * FROM slots ORDER BY target_tick').all()
     const batches=db.prepare('SELECT seq,batch_id,first_tick,last_tick FROM batches ORDER BY seq').all().map(row=>({...row}))
@@ -124,6 +125,7 @@ function verifyLedger(root,r,t){
     assert.deepEqual(t.repeatAdmission.usage,t.finalRead.usage);assert.equal(t.repeatAdmission.usage.remainingModelStarts,0)
     assert.equal(t.repeatAdmission.usage.remainingAuthorizedDays,0);assert.equal(t.repeatAdmission.usage.chargedModelStartSlots,slots.length)
     assert.equal(t.repeatAdmission.usage.batchesIssued,batches.length);assert.equal(t.repeatAdmission.usage.outstanding,null)
+    db.exec('COMMIT')
     return {ledger,slots,batches}
   }finally{db.close()}
 }

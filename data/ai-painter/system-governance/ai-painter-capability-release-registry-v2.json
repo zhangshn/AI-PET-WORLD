@@ -2,7 +2,7 @@
   "schemaVersion": "ai-painter-capability-release-registry-v2",
   "contractId": "ai-painter-capability-release-registry-v2",
   "status": "active_with_capability_release",
-  "registryRevision": 3,
+  "registryRevision": 4,
   "releaseRoot": "data/ai-painter/capability-releases",
   "uniqueWriter": {
     "identity": "local_ai_capability_release_orchestrator",
@@ -62,6 +62,21 @@
       "bindingSetSha256": "22dffaa3c069646092ebbb8c76353d497f7fed02e8b04db2f8551f9e8228243a",
       "machineReleaseAdjudicationPath": "data/ai-painter/capability-releases/sakaerat-weather-153-scheduled-v5/machine-release-adjudication.json",
       "machineReleaseAdjudicationSha256": "10f460d9d6ffdf424273ba8d325df2b9621619a2c1e685ee532842372e27dcca",
+      "ticketIssuerIdentity": null,
+      "ticketIssuerKeyId": null,
+      "ticketIssuerPublicKeySha256": null
+    },
+    {
+      "capabilityScope": "world_evolution",
+      "capabilityReleaseIdentity": "natural-first-region-road-coordinate-v1",
+      "status": "released_trusted",
+      "registryRevision": 4,
+      "releasePath": "data/ai-painter/capability-releases/natural-first-region-road-coordinate-v1/release.json",
+      "releaseSha256": "f6ef276972697ad37ecbadd29c8f8eace7b867695d5c632e1ac8f6dd9c2079b2",
+      "policyContractSha256": "fac804ce6090f3dbb110203205a034dfc3bd1f25de982edafd649f4013895a9c",
+      "bindingSetSha256": "7104322fc84fcf75395c165ee79fe05da8a44d6d64fad482d9d8d939c85b1078",
+      "machineReleaseAdjudicationPath": "data/ai-painter/capability-releases/natural-first-region-road-coordinate-v1/machine-release-adjudication.json",
+      "machineReleaseAdjudicationSha256": "111fd70ce37eaadea33645bea1169f0a2985d978348f478e28911f7c2d60973e",
       "ticketIssuerIdentity": null,
       "ticketIssuerKeyId": null,
       "ticketIssuerPublicKeySha256": null

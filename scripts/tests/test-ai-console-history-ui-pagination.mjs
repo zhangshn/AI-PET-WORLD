@@ -91,6 +91,15 @@ function harness(initialUrl = null, { hydrating = false } = {}) {
     disconnect() { poll.failed(new Error('test_disconnect')); render() } }
 }
 
+test('history opens before the list responds and displays a partial history after polling', async () => {
+  const ui = harness()
+  assert.equal(ui.button('ui-run'), undefined)
+  await ui.tick()
+  assert.ok(ui.button('ui-run'))
+  assert.ok(ui.nodes().some(node => node.props?.role === 'status'
+    && node.props.children.some(child => typeof child === 'string' && child.includes('覆盖未完整'))))
+})
+
 test('actual UI handlers load only the artifact page and keep selection after refresh and disconnect', async () => {
   const ui = harness()
   await ui.tick()
@@ -104,6 +113,65 @@ test('actual UI handlers load only the artifact page and keep selection after re
   ui.listing.records = [] // Selection survives disappearance from a refreshed list page.
   await ui.tick()
   assert.ok(ui.nodes().some(node => node.type === 'code' && node.props.children === 'ui-run'))
+})
+
+test('native history separates committed pairs from a stopped segment using only verified counts', async () => {
+  const ui = harness()
+  const run = { runKind: 'native_stage0_formal_training', identityStatus: 'verified_independent_source',
+    terminalStatus: 'failed_closed', sourceRevision: null, sealedPairs: 96, sealedSegments: 4,
+    unconfirmedSegment: 5, completedEpochs: 2, targetEpochs: 24, failureSummary: { message: 'sensitive-text' } }
+  Object.assign(ui.row, run)
+  Object.assign(ui.detail.record, run)
+  await ui.tick(); ui.button('ui-run').props.onClick(); ui.render(); await ui.tick()
+  const component = ui.nodes().find(node => node.type?.name === 'TrainingFailureSummary')
+  const render = fields => component.type({ run: { ...component.props.run, ...fields } })
+  const text = value => Array.isArray(value) ? value.map(text).join('') :
+    typeof value === 'object' && value ? text(value.props?.children) :
+      typeof value === 'number' || typeof value === 'string' ? String(value) : ''
+  const counts = { generator: 96, discriminator: 96 }
+  const actual = render({ optimizerSteps: counts })
+  assert.match(text(actual), /封存轮次 2 \/ 24.*共封存 4 段、96 对更新。第 5 段未封存/u)
+  assert.doesNotMatch(text(actual), /sensitive-text/u)
+  assert.match(JSON.stringify(actual), /local-backup\/work#current-delivery/u)
+    const diagnosis = { code: 'gpu_status_query_timeout', segment: 5, timeoutSeconds: 4 }
+    const withCause = (override, steps = counts) => text(render({
+      optimizerSteps: steps, failureSummary: { message: 'sensitive-text', diagnosis: { ...diagnosis, ...override } }
+    }))
+    assert.match(withCause({}), /第 5 段查询显卡状态.*nvidia-smi 超过 4 秒未返回/u)
+    assert.doesNotMatch(withCause({}), /sensitive-text/u)
+    for (const override of [{ segment: 4 }, { timeoutSeconds: 9 }, { code: 'arbitrary_value' }]) {
+      assert.doesNotMatch(withCause(override), /nvidia-smi|arbitrary_value|sensitive-text/u)
+    }
+    assert.doesNotMatch(withCause({}, { generator: 95, discriminator: 96 }), /nvidia-smi/u)
+  for (const optimizerSteps of [null, {}, { generator: 96, discriminator: 97 }]) {
+    const missing = text(render({ optimizerSteps }))
+    assert.match(missing, /封存计数无法核对/u)
+    assert.doesNotMatch(missing, /96 对|第 5 段/u)
+  }
+  assert.doesNotMatch(text(render({ optimizerSteps: counts, unconfirmedSegment: 7 })), /第 7 段/u)
+})
+
+test('native validation images pair by sample and epoch without dropping unmatched page items', async () => {
+  const ui = harness()
+  Object.assign(ui.detail.record, { runKind: 'native_stage0_formal_training', identityStatus: 'verified_independent_source' })
+  const item = (artifactId, role, sampleId, epoch = 12) => ({ artifactId, role, sampleId, epoch, split: 'validation', evidenceKind: 'native_stage0_fixed_observation' })
+  const images = [item('out-a', 'output', 'a'), item('out-b', 'output', 'b'),
+    item('ref-b', 'original', 'b', 24), item('ref-a', 'original', 'a')]
+  ui.setPage({ ...ui.getPage(), items: images })
+  await ui.tick(); ui.button('ui-run').props.onClick(); ui.render(); await ui.tick()
+  const cards = () => ui.nodes().filter(n => n.type?.name === 'EvidenceImage').map(n => n.props.item.artifactId)
+  const paired = () => ui.nodes().some(n => n.props?.['aria-label'] === '固定验证图对照')
+  assert(paired())
+  assert.deepEqual(cards(), ['ref-a', 'out-a', 'out-b', 'ref-b'])
+  images[0].evidenceKind = 'another_observation'
+  await ui.tick()
+  assert(!paired())
+  assert.deepEqual(cards(), images.map(row => row.artifactId))
+  images[0].evidenceKind = 'native_stage0_fixed_observation'
+  images.push(item('ref-a-2', 'original', 'a'))
+  await ui.tick()
+  assert(!paired())
+  assert.deepEqual(cards(), images.map(row => row.artifactId))
 })
 
 test('actual section pagination sends the opaque cursor and recovers revision conflict without losing Run', async () => {

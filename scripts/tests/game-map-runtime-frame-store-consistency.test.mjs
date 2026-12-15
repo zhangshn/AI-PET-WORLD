@@ -9,7 +9,7 @@ import test from "node:test"
 import ts from "typescript"
 
 // CPU-only: actual store and schema, closed import table, private cwd and I/O.
-// No child process, native owner, service, GPU or production runtime access.
+// No real account, service, GPU or production runtime access.
 // Each fixture retains its bytes for controller inspection, including failures.
 const require = createRequire(import.meta.url)
 const sources = new Map()
@@ -124,7 +124,7 @@ function fixture(t) {
           runtimeWorkingDirectory: () => root, resolveRuntimePath: path.resolve,
         }
         if (id === "node:fs/promises") return guarded
-        if (["node:crypto", "node:path"].includes(id)) return require(id)
+        if (["node:crypto", "node:path", "node:os"].includes(id)) return require(id)
         if (id === "../runtime/runtime-path-security") {
           return { assertRuntimePathSegment: load("runtime/runtime-path-security").assertRuntimePathSegment }
         }
@@ -616,6 +616,26 @@ test("world A journal read denial does not turn empty or touch world B", async (
   assert.equal((await f.read("world-b")).status, "found")
 })
 
+test("a natural frame transaction starting during a missing image lookup is not an empty slot", async (t) => {
+  for (const state of ["prepared", "committed"]) {
+    const f = fixture(t)
+    const world = "mvp-natural-world-001"
+    let started = false
+    f.hook(async (event) => {
+      if (!started && event.operation === "readFile" && event.path === f.latest(world)) {
+        started = true
+        f.seed(f.journal(world), legacyJournal(world, state))
+      }
+    })
+    const result = await f.read(world)
+    assert.ok(started)
+    assert.equal(result.status, "invalid")
+    assert.deepEqual(result.warnings, [state === "prepared" ?
+      "game_map_runtime_frame_transaction_incomplete" : "game_map_runtime_frame_transaction_changed_during_read"])
+    assert.equal((await f.read("world-b")).status, "empty")
+  }
+})
+
 test("a committed journal without a current record is invalid rather than a fresh empty slot", async (t) => {
   const f = fixture(t)
   f.seed(f.journal(), legacyJournal("world-a", "committed"))
@@ -645,4 +665,448 @@ test("input/output API, explicit file reads, identity checks and existing displa
   const broken = frame()
   broken.schemaVersion = "invalid"
   assert.equal((await f.write(broken)).status, "blocked_invalid_runtime_frame")
+})
+
+test("world pointer cannot be displaced by a different owner at the same or a later tick", async (t) => {
+  const f = fixture(t)
+  const first = await f.write()
+  assert.equal(first.status, "written")
+  const original = f.raw(f.latest())
+  const journal = f.raw(f.journal())
+  for (const tick of [7, 8]) {
+    const foreign = frame("world-a", tick)
+    foreign.ownerId = foreign.composition.ownerId = "other-owner"
+    const result = await f.write(foreign)
+    assert.equal(result.status, "failed")
+    rejected(result, "owner_mismatch")
+    assert.equal(f.raw(f.latest()), original)
+    assert.equal(f.raw(f.journal()), journal)
+    assert.equal(fs.existsSync(f.lock()), false)
+  }
+  assert.equal((await f.read("world-a", {ownerId:first.record.ownerId}, f.loadStore())).record.recordId, first.record.recordId)
+})
+
+test("world pointer rejects a manifest for other facts or identity on both write and legacy read", async (t) => {
+  const f = fixture(t)
+  const first = await f.write()
+  const original = f.raw(f.latest())
+  for (const replacement of [
+    {ownerId:"other-owner"}, {worldId:"mvp-natural-world-001"}, {tick:8},
+    {structureId:"foreign-structure"}, {gameMapFrameId:"foreign-map"}, {sourceFactIds:["foreign-fact"]},
+  ]) {
+    const mixed = frame()
+    Object.assign(mixed.composition, replacement)
+    const result = await f.write(mixed)
+    assert.equal(result.status, "blocked_invalid_runtime_frame")
+    assert.equal(f.raw(f.latest()), original)
+    const filePath = path.join(f.root, "legacy-" + Object.keys(replacement)[0] + ".json")
+    f.seed(filePath, {...first.record, runtimeFrame:mixed})
+    const read = await f.read("world-a", {filePath})
+    assert.equal(read.status, "invalid")
+    assert.equal(read.record, null)
+  }
+})
+
+for (const changed of ["lock", "latest", "journal", "record"]) {
+  test(`world pointer rechecks ${changed} before replacing the prior committed index`, async (t) => {
+    const f = fixture(t)
+    const first = await f.write()
+    assert.equal(first.status, "written")
+    const original = f.raw(f.latest())
+    let fired = false
+    f.hook(async (event) => {
+      if (!fired && event.operation === "handle.sync" && event.path.startsWith(f.latest() + ".") &&
+          !event.path.startsWith(f.journal()) && event.path.endsWith(".tmp")) {
+        fired = true
+        const next = JSON.parse(f.raw(f.journal()))
+        const target = {lock:f.lock(), latest:f.latest(), journal:f.journal(), record:next.recordPath}[changed]
+        f.overwrite(target, "foreign bytes\n")
+      }
+    })
+    const result = await f.write(frame("world-a",8))
+    assert(fired)
+    assert.equal(result.status, "failed")
+    assert.equal(f.raw(f.latest()), changed === "latest" ? "foreign bytes\n" : original)
+    assert.equal(f.raw(first.recordPath), original)
+    assert(fs.existsSync(f.lock()))
+    if (changed === "lock") assert.equal(f.raw(f.lock()), "foreign bytes\n")
+    if (changed === "journal") assert.equal(f.raw(f.journal()), "foreign bytes\n")
+    assert.notEqual((await f.read("world-a",{currentTick:8},f.loadStore())).status, "found")
+  })
+}
+
+for (const fault of ["commit receipt", "journal switch"]) {
+  test(`world pointer retains exact prior bytes on ${fault} failure and preserves the open intent`, async (t) => {
+    const f = fixture(t)
+    const first = await f.write()
+    const original = f.raw(f.latest())
+    let fired = false
+    f.hook(async (event) => {
+      if (!fired && (fault === "commit receipt" ? event.operation === "open" && event.path.endsWith(".committed.json") :
+          event.operation === "rename" && event.target === f.journal() && JSON.parse(f.raw(event.path)).state === "committed")) {
+        fired = true
+        throw Object.assign(new Error("commit interrupted"), {code:"EIO"})
+      }
+    })
+    const failed = await f.write(frame("world-a", 8))
+    assert(fired)
+    rejected(failed, "EIO")
+    assert.equal(JSON.parse(f.raw(f.latest())).recordId, first.record.recordId)
+    assert.equal(f.raw(f.latest()), original)
+    assert.equal(f.raw(first.recordPath), original)
+    assert.equal(f.raw(f.rootLatest), original)
+    assert.equal(JSON.parse(f.raw(f.journal())).state, "prepared")
+    assert(fs.existsSync(f.lock()))
+    const reopened = f.loadStore()
+    assert.equal((await f.read("world-a", {currentTick:8}, reopened)).status, "invalid")
+    rejected(await f.write(frame("world-a", 8), reopened), "EEXIST")
+    assert.equal(f.raw(f.latest()), original)
+  })
+}
+
+test("world pointer cannot return a stale current frame if a peer publishes during immutable verification", async (t) => {
+  const f = fixture(t)
+  const first = await f.write()
+  let fired = false
+  f.hook(async (event) => {
+    if (!fired && event.operation === "readFile" && event.path === first.recordPath) {
+      fired = true
+      assert.equal((await f.write(frame("world-a", 8), f.loadStore())).status, "written")
+    }
+  })
+  const result = await f.read("world-a", {currentTick:7})
+  assert(fired)
+  assert.equal(result.status, "invalid")
+  assert.equal(result.record, null)
+  assert.equal((await f.read("world-a", {currentTick:8})).status, "found")
+})
+
+for (const takeover of ["lock", "head", "already committed"]) {
+  test(`world pointer recovery never replaces a foreign or uncertain commit after a change to ${takeover}`, async (t) => {
+    const f = fixture(t)
+    const first = await f.write()
+    const original = f.raw(f.latest())
+    let observed
+    f.hook(async (event) => {
+      if (!observed && event.operation === "rename" && event.target === f.journal() && JSON.parse(f.raw(event.path)).state === "committed") {
+        if (takeover === "lock") f.overwrite(f.lock(), "different publisher\n")
+        if (takeover === "head") f.overwrite(f.latest(), "different index\n")
+        if (takeover === "already committed") f.overwrite(f.journal(), f.raw(event.path))
+        observed = [f.raw(f.lock()), f.raw(f.journal()), f.raw(f.latest())]
+        throw Object.assign(new Error("indeterminate journal write"), {code:"EIO"})
+      }
+    })
+    const result = await f.write(frame("world-a", 8))
+    rejected(result, "EIO")
+    assert.ok(result.warnings.some(s => s.includes("restore_blocked")))
+    assert.deepEqual([f.raw(f.lock()), f.raw(f.journal()), f.raw(f.latest())], observed)
+    assert.equal(f.raw(first.recordPath), original)
+    const reopened = f.loadStore()
+    const current = await f.read("world-a", {currentTick:8}, reopened)
+    assert.equal(current.status, takeover === "already committed" ? "found" : "invalid")
+    rejected(await f.write(frame("world-a", 8), reopened), "EEXIST")
+  })
+}
+
+test("world pointer refuses a composite using only part of the bound source facts", async (t) => {
+  const f = fixture(t)
+  const first = await f.write()
+  const partial = frame("world-a", 8)
+  partial.composition.compositeOutput.sourceFactIds = partial.sourceFactIds.slice()
+  partial.sourceFactIds.push("fact-two")
+  const rejectedWrite = await f.write(partial)
+  assert.equal(rejectedWrite.status, "blocked_invalid_runtime_frame")
+  assert.equal(f.raw(f.latest()), f.raw(first.recordPath))
+  const filePath = path.join(f.root, "partial-output.json")
+  f.seed(filePath, {...first.record, tick:8, sourceFactIds:partial.sourceFactIds, runtimeFrame:partial})
+  assert.equal((await f.read("world-a", {filePath})).status, "invalid")
+  partial.composition.compositeOutput.sourceFactIds = partial.sourceFactIds.slice().reverse()
+  assert.equal((await f.write(partial)).status, "written")
+})
+
+test("world pointer holds its original storage root and requested identity across awaits", async (t) => {
+  const f = fixture(t)
+  const store = f.loadStore()
+  const write = {runtimeFrame:frame(), outputRoot:f.outputRoot}
+  const other = path.join(f.root,"changed-root")
+  const pending = store.writeGameMapRuntimeFrameRecord(write)
+  write.outputRoot = other
+  const first = await pending
+  assert.equal(first.status, "written")
+  assert.equal(fs.existsSync(other), false)
+  const read = {worldId:"world-a",ownerId:"other-owner",currentTick:8,currentSourceFactIds:["other"],outputRoot:f.outputRoot}
+  const awaiting = store.readLatestGameMapRuntimeFrameRecord(read)
+  read.ownerId = first.record.ownerId
+  read.currentTick = first.record.tick
+  read.currentSourceFactIds[0] = first.record.sourceFactIds[0]
+  const result = await awaiting
+  assert.equal(result.status, "invalid")
+  assert.deepEqual(result.warnings,["owner_id_mismatch","tick_mismatch","source_fact_ids_mismatch"])
+})
+
+// Only the restart cases below use subprocesses. They load the same TS writer
+// as the app, scoped to this test's private world, without a service or model.
+async function frameWorker() {
+  const fs = await import("node:fs")
+  const path = await import("node:path")
+  const { registerHooks, syncBuiltinESMExports } = await import("node:module")
+  const { pathToFileURL } = await import("node:url")
+  const { mode, outputRoot, runtimeFrame } = JSON.parse(process.env.FRAME_PRIVATE_INPUT)
+  const { worldId, ownerId } = runtimeFrame
+  if (worldId !== "world-a" || path.basename(outputRoot) !== "private-store" ||
+      !path.basename(path.dirname(outputRoot)).startsWith("game-map-runtime-frame-consistency-")) throw Error("fixture root")
+  const pipeline = mode.startsWith("pipeline-")
+  const index = path.join(outputRoot, "worlds", pipeline ? "sample-natural-home-world" : worldId, "latest-runtime-frame.json")
+  const journal = index + ".transaction.json"
+  const originalOpen = fs.promises.open
+  if (mode === "pause-claim") {
+    fs.promises.open = async (file, ...args) => {
+      if (typeof file === "string" && file.startsWith(index+".") && !file.startsWith(journal) && file.endsWith(".tmp")) {
+        process.stdout.write("ready\n")
+        await new Promise(resolve => process.stdin.once("data", resolve))
+        process.stdin.pause()
+      }
+      return originalOpen(file,...args)
+    }
+  }
+  const rename = fs.promises.rename
+  fs.promises.rename = async (from, to) => {
+    if (to === index && mode === "before-index") process.exit(67)
+    if (to === journal && JSON.parse(fs.readFileSync(from)).state === "committed" && mode === "before-commit") process.exit(70)
+    if (to === index && mode === "pause") {
+      process.stdout.write("ready\n")
+      await new Promise(resolve => process.stdin.once("data", resolve))
+      process.stdin.pause()
+    }
+    const result = await rename(from, to)
+    if (mode === "after-archive" && to.endsWith(".recovered.lock")) process.exit(71)
+    if (to === index && (mode === "after-index" || mode === "pipeline-interrupt")) process.exit(68)
+    if (to === journal && JSON.parse(fs.readFileSync(to)).state === "committed" && mode === "after-commit") process.exit(69)
+    return result
+  }
+  syncBuiltinESMExports()
+  const prefix = pathToFileURL(path.resolve("src/world") + path.sep).href
+  registerHooks({ resolve(id, ctx, next) {
+    if (ctx.parentURL?.startsWith(prefix) && id.startsWith(".") && !path.extname(id)) return next(id + ".ts", ctx)
+    return next(id, ctx)
+  } })
+  const store = await import(prefix + "game-map-frame/game-map-runtime-frame-store.ts")
+  if (pipeline) {
+    const { naturalHomeMvpHomeMapStructure: structure } = await import(prefix + "game-map-frame/natural-home-mvp-sample.ts")
+    const { runGameMapRuntimeFramePipeline } = await import(prefix + "game-map-frame/game-map-runtime-frame-pipeline.ts")
+    const result = await runGameMapRuntimeFramePipeline({structure,approvedFrame:null,allowStructuredFallback:true,outputRoot})
+    console.log(JSON.stringify({status:result.status,warnings:result.writeResult?.warnings,recordId:result.writeResult?.record?.recordId,
+      canShow:result.runtimeFrame?.worldPageContract.canShowInWorld,source:result.runtimeFrame?.visual.source,latestPath:result.writeResult?.latestPath}))
+    return
+  }
+  const result = mode === "read"
+    ? await store.readLatestGameMapRuntimeFrameRecord({ outputRoot, ownerId, worldId, currentTick: runtimeFrame.tick })
+    : await store.writeGameMapRuntimeFrameRecord({ outputRoot, runtimeFrame })
+  console.log(JSON.stringify({ status:result.status, warnings:result.warnings, recordId:result.record?.recordId, recordPath:result.recordPath, latestPath:result.latestPath }))
+}
+
+async function restartSuite(t) {
+  const { spawn, spawnSync } = await import("node:child_process")
+  const f = fixture(t)
+  const args = ["--v8-pool-size=1", "--input-type=module", "--eval", "await (" + frameWorker.toString() + ")()"]
+  const options = (mode, runtimeFrame) => ({
+    cwd:process.cwd(), windowsHide:true, timeout:15000, maxBuffer:131072, encoding:"utf8",
+    env:{...process.env, FRAME_PRIVATE_INPUT:JSON.stringify({ mode, outputRoot:f.outputRoot, runtimeFrame })},
+  })
+  function invoke(mode, request = frame("world-a", 8), code = 0) {
+    const child = spawnSync(process.execPath, args, options(mode, request))
+    assert.equal(child.status, code, String(child.stderr).slice(0,500))
+    const value = code === 0 ? JSON.parse(child.stdout) : null
+    t.diagnostic(JSON.stringify({mode, pid:child.pid, exit:child.status, status:value?.status,
+      recordId:value?.recordId, warnings:value?.warnings}))
+    return value
+  }
+  async function pause(action, mode = "pause") {
+    const child = spawn(process.execPath, args, options(mode, frame("world-a", 8)))
+    let out = "", err = ""
+    child.stdout.setEncoding("utf8").on("data", chunk => { out += chunk })
+    child.stderr.on("data", chunk => { err += chunk })
+    const exited = new Promise(resolve => child.once("close", resolve))
+    const ready = await Promise.race([exited.then(()=>false),new Promise(resolve=>child.stdout.once("data",()=>resolve(true)))])
+    try {
+      assert(ready && out.startsWith("ready"), err.slice(0,500) + out)
+      action()
+    } finally {
+      child.stdin.end("resume")
+      await exited
+    }
+    assert.equal(child.exitCode, 0, err.slice(0,500))
+    const value = JSON.parse(out.slice(6))
+    t.diagnostic(JSON.stringify({mode, pid:child.pid, exit:child.exitCode, status:value.status, recordId:value.recordId}))
+    return value
+  }
+  function inventory() {
+    return fs.readdirSync(f.outputRoot,{recursive:true}).sort().map(name=>{
+      const file = path.join(f.outputRoot,name)
+      return [name,fs.statSync(file).isFile() ? f.raw(file) : null]
+    })
+  }
+  const first = invoke("write", frame())
+  assert.equal(first.status, "written")
+  return {f, invoke, pause, inventory, first}
+}
+
+for (const [phase, exit] of [["before-index",67],["after-index",68],["before-commit",70],["after-commit",69]]) {
+  test("same frame restarts a proven local transaction at " + phase, {timeout:60000}, async t => {
+    const {f, invoke, inventory, first} = await restartSuite(t)
+    invoke(phase, undefined, exit)
+    const pending = JSON.parse(f.raw(f.journal()))
+    const original = f.raw(pending.recordPath)
+    const oldLock = f.raw(f.lock())
+    const before = inventory()
+    const check = invoke("read")
+    assert.equal(check.status, phase === "after-commit" ? "found" : "invalid")
+    assert.deepEqual(inventory(), before)
+    const recovered = invoke("retry")
+    assert.equal(recovered.status, "written", JSON.stringify(recovered.warnings))
+    assert.equal(recovered.recordId, pending.recordId)
+    assert.equal(recovered.latestPath,f.latest())
+    assert.equal(JSON.parse(f.raw(recovered.latestPath)).recordId,pending.recordId)
+    assert.deepEqual(recovered.warnings, ["game_map_runtime_frame_recovered"])
+    assert.equal(f.raw(f.latest()), original)
+    assert.equal(fs.existsSync(f.lock()), false)
+    const journal = JSON.parse(f.raw(f.journal()))
+    assert.equal(journal.state, "committed")
+    assert.equal(journal.transactionId, pending.transactionId)
+    const prefix = path.join(path.dirname(f.latest()),"transactions",pending.transactionId)
+    assert.equal(f.raw(prefix+".recovered.lock"), oldLock)
+    assert.equal(f.raw(prefix+".committed.json"), f.raw(f.journal()))
+    assert.equal(invoke("read").recordId,pending.recordId)
+    const complete = inventory()
+    assert.equal(invoke("retry").recordId, pending.recordId)
+    assert.deepEqual(inventory(), complete)
+    assert.equal(JSON.parse(f.raw(first.recordPath)).recordId,first.recordId)
+    assert.equal(invoke("next",frame("world-a",9)).status,"written")
+  })
+}
+
+test("same frame recovery survives repeated interruption, a competing process and lost acknowledgement", {timeout:60000}, async t => {
+  const {f, invoke, pause, inventory} = await restartSuite(t)
+  invoke("before-index", undefined, 67)
+  const pending = JSON.parse(f.raw(f.journal()))
+  const firstLock = f.raw(f.lock())
+  const recovered = await pause(() => {
+    const snapshot = inventory()
+    const refused = invoke("racing-retry")
+    rejected(refused,"owner_unknown_or_live")
+    assert.deepEqual(inventory(),snapshot)
+  })
+  assert.equal(recovered.status, "written")
+  assert.equal(recovered.recordId,pending.recordId)
+  assert.equal(f.raw(path.join(path.dirname(f.latest()),"transactions",pending.transactionId+".recovered.lock")),firstLock)
+  const snapshot = inventory()
+  assert.equal(invoke("retry").recordId,pending.recordId)
+  assert.deepEqual(inventory(),snapshot)
+})
+
+test("same frame retries only the interrupted transaction across three recovery exits", {timeout:60000}, async t => {
+  const {f, invoke, inventory} = await restartSuite(t)
+  invoke("before-index", undefined, 67)
+  const pending = JSON.parse(f.raw(f.journal()))
+  const lock = f.raw(f.lock())
+  for (const [phase, exit] of [["after-index",68], ["before-commit",70], ["after-commit",69]]) {
+    invoke(phase, undefined, exit)
+    assert.equal(f.raw(f.lock()), lock)
+    assert.equal(JSON.parse(f.raw(f.journal())).transactionId, pending.transactionId)
+  }
+  const resumed = invoke("retry")
+  assert.equal(resumed.status, "written", JSON.stringify(resumed.warnings))
+  assert.equal(resumed.recordId,pending.recordId)
+  const snapshot = inventory()
+  assert.equal(snapshot.filter(([name])=>name.includes(pending.transactionId+".recovery.")).length,4)
+  assert.equal(invoke("retry").recordId,pending.recordId)
+  assert.deepEqual(inventory(),snapshot)
+})
+
+test("same frame recovery rejects alien requests, live and legacy leases and evidence conflicts unchanged", {timeout:90000}, async t => {
+  const {f, invoke, pause, inventory, first} = await restartSuite(t)
+  const published = await pause(() => {
+    const before = inventory()
+    rejected(invoke("retry"),"owner_unknown_or_live")
+    assert.deepEqual(inventory(),before)
+  })
+  assert.equal(published.status, "written")
+  invoke("before-commit", frame("world-a",9), 70)
+  const pending = JSON.parse(f.raw(f.journal()))
+  const prefix = path.join(path.dirname(f.latest()),"transactions",pending.transactionId)
+  const request = () => frame("world-a",9)
+  function refuse(candidate, reason) {
+    const snapshot = inventory()
+    const denied = invoke("refuse",candidate)
+    rejected(denied,reason)
+    assert.deepEqual(inventory(),snapshot)
+  }
+  const differentOwner = request()
+  differentOwner.ownerId = differentOwner.composition.ownerId = "other-owner"
+  refuse(differentOwner, "request_identity")
+  refuse(frame("world-a",10), "request_identity")
+  const different = request()
+  different.composition.compositeOutput.imageSha256 = "b".repeat(64)
+  refuse(different, "different_frame")
+  const lease = JSON.parse(f.raw(f.lock()))
+  const committed = JSON.parse(f.raw(prefix+".committed.json"))
+  const alternatives = [
+    [f.lock(),{pid:lease.pid,worldId:lease.worldId,transactionId:lease.transactionId},"lease_identity"],
+    [f.lock(),{...lease,host:"another-machine.invalid"},"owner_unknown_or_live"],
+    [f.lock(),{...lease,programSha256:"0".repeat(64)},"request_identity"],
+    [f.journal(),{...pending,tick:10},"head_conflict"],
+    [prefix+".prepared.json",{...pending,leaseSha256:"1".repeat(64)},"intent_conflict"],
+    [prefix+".committed.json",{...committed,recordId:"another"},"receipt_conflict"],
+    [pending.recordPath,"corrupted record","record_conflict"],
+    [f.latest(),f.raw(first.recordPath),"head_conflict"],
+    [published.recordPath,"changed predecessor","predecessor_missing"],
+  ]
+  for (const [file, changed, reason] of alternatives) {
+    const saved = f.raw(file)
+    f.overwrite(file,changed)
+    try { refuse(request(),reason) } finally { f.overwrite(file,saved) }
+  }
+  const result = invoke("retry",request())
+  assert.equal(result.status,"written")
+  assert.equal(result.recordId,pending.recordId)
+})
+
+test("same frame revalidates prior evidence even after claiming the interrupted write", {timeout:60000}, async t => {
+  const {f, first, invoke, pause} = await restartSuite(t)
+  invoke("before-index", undefined, 67)
+  const previous = f.raw(first.recordPath)
+  const journal = f.raw(f.journal())
+  const original = f.raw(f.lock())
+  const denied = await pause(() => f.overwrite(first.recordPath,"prior bytes changed"), "pause-claim")
+  rejected(denied,"evidence_changed")
+  assert.equal(f.raw(f.latest()),previous)
+  assert.equal(f.raw(f.journal()),journal)
+  assert.equal(f.raw(f.lock()),original)
+  f.overwrite(first.recordPath,previous)
+  invoke("after-archive", undefined, 71)
+  assert.equal(fs.existsSync(f.lock()),false)
+  assert.equal(invoke("retry").recordId,JSON.parse(journal).recordId)
+})
+
+test("same frame pipeline retry completes the initial private fallback transaction without making it visible", {timeout:60000}, async t => {
+  const {f,invoke,inventory} = await restartSuite(t)
+  const world = "sample-natural-home-world"
+  const globalDiagnostic = f.raw(f.rootLatest)
+  invoke("pipeline-interrupt",undefined,68)
+  const pending = JSON.parse(f.raw(f.journal(world)))
+  assert.equal(pending.previousRecordSha256,null)
+  assert.equal(pending.state,"prepared")
+  const resumed = invoke("pipeline-resume")
+  assert.equal(resumed.status,"runtime_frame_written")
+  assert.equal(resumed.recordId,pending.recordId)
+  assert.equal(resumed.source,"structured_fallback_skin")
+  assert.equal(resumed.canShow,false)
+  assert.equal(f.raw(f.rootLatest),globalDiagnostic)
+  assert.equal(JSON.parse(f.raw(resumed.latestPath)).recordId,pending.recordId)
+  assert.equal(resumed.latestPath,f.latest(world))
+  assert.equal(JSON.parse(f.raw(f.journal(world))).state,"committed")
+  assert.equal((await f.read(world)).status,"invalid")
+  const after = inventory()
+  assert.equal(invoke("pipeline-retry").recordId,pending.recordId)
+  assert.deepEqual(inventory(),after)
 })

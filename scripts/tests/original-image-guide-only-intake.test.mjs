@@ -148,8 +148,152 @@ test("a split-bound original retry requires the intact archived image and eviden
     assert.deepEqual(fs.readFileSync(indexPath), originalIndex)
     fs.writeFileSync(file, original)
   }
+  const changedIndex = JSON.parse(originalIndex)
+  changedIndex.records[0].conditionBinding.split = "train"
+  fs.writeFileSync(indexPath, JSON.stringify(changedIndex))
+  assert.match(intake().stderr, /index differs from its record/)
+  fs.writeFileSync(indexPath, originalIndex)
   const replay = intake()
   assert.equal(replay.status, 0, replay.stderr)
   assert.equal(JSON.parse(replay.stdout).status, "already_intaked")
   assert.deepEqual(fs.readFileSync(indexPath), originalIndex)
+})
+
+async function artistFixture(t) {
+  const f = await fixture(t)
+  const get = file => JSON.parse(fs.readFileSync(path.join(f.root, file)))
+  const run = (name, args) => spawnSync(process.execPath, [path.join(project, "scripts", name), ...args],
+    { cwd: f.root, encoding: "utf8", timeout: 20000 })
+  const taskPath = "data/artist/task.json"
+  const profile = f.request.worldBinding
+  const datasetReleaseIdentity = "unreleased-evaluation-input-fixture"
+  const assignment = { candidateId: "fixture-window", slotId: "fixture-slot", split: "challenge" }
+  const measurementPlan = f.put("data/artist/measurement-input.json", { assignment })
+  const sourceGeometry = f.put("data/artist/geometry.json", {
+    worldId: "engineering-fixture", regionId: "fixture-region", worldFacts: { v7SlotBinding: {
+      ...assignment, measurementWindowPlanPath: measurementPlan.path, measurementWindowPlanSha256: measurementPlan.sha256 } } })
+  const canonical = { taskId: "artist-fixture-task", dictionaryVersionId: "fixture-v1", worldId: "engineering-fixture",
+    regionId: "fixture-region", worldProfileId: profile.worldProfileId, sourceBindings: { sourceGeometry },
+    tick: 0, datasetReleaseIdentity, directorPlan: { measuredWindowIdentity: "fixture-window" } }
+  const task = f.put(taskPath, { ...canonical, taskSha256: createHash("sha256").update(JSON.stringify(canonical)).digest("hex") })
+  const pack = f.put("data/artist/compiled-conditions/condition-pack.json", {
+    ...get(f.pack.path), ...get(task.path), sourceBindings: { taskPackagePath: task.path } })
+  const freeze = f.put("data/artist/purpose-freeze.json", { windows: [
+    { window: "fixture-window", localNumericSlot: "fixture-slot", role: "challenge" }] })
+  f.put(f.library + "/library.json", { ...get(f.library + "/library.json"), provisionalVisualSnapshotPath: profile.snapshotPath })
+  f.put("data/world-visual-data-dictionary/latest.json", { dictionaryVersionId: "fixture-v1" })
+  const layer = f.put("data/artist/layer.txt", Buffer.from("synthetic editable-source stand-in"))
+  const rights = f.put("data/artist/rights.txt", Buffer.from("engineering fixture only, no rights conveyed"))
+  const request = {
+    schemaVersion: "original-image-intake-request-v1", categoryId: "complete-maps", recordId: "engineering-original",
+    title: "Synthetic engineering fixture", imagePath: f.image.path, classification: f.request.classification,
+    worldBinding: profile, source: { sourceType: "owner_created", creationMethod: "synthetic_fixture",
+      rightsHolder: "engineering-fixture-only", thirdPartyContentUsed: false, thirdPartyGenerativeModelUsed: false, copiedFromExistingWork: false },
+    conditionBinding: { taskId: get(task.path).taskId, split: "challenge", task, conditionPack: pack, purposeFreeze: freeze },
+    conditionFiles: [task.path, pack.path, freeze.path], layerFiles: [layer.path], rightsFiles: [rights.path],
+  }
+  return { ...f, get, run, task, pack, freeze, layer, rights, request, intake: (r = request) => runIntake({ ...f, request: r }) }
+}
+
+test("measured original template and first intake agree with the frozen window purpose", async t => {
+  const f = await artistFixture(t)
+  const build = split => f.run("build-project-owned-sample-intake-template.mjs", [
+    "--task", f.task.path, "--split", split, "--purpose-freeze", f.freeze.path, "--purpose-freeze-sha256", f.freeze.sha256])
+  const result = build("challenge")
+  assert.equal(result.status, 0, result.stderr)
+  const template = f.get(JSON.parse(result.stdout).templatePath)
+  assert.deepEqual(template.conditionBinding.purposeFreeze, f.freeze)
+  assert.equal(template.conditionBinding.split, "challenge")
+  assert.deepEqual(template.conditionBinding.task, f.task)
+  assert.deepEqual(template.conditionBinding.conditionPack, f.pack)
+  assert.match(build("train").stderr, /frozen window purpose/)
+  assert.match(f.intake({ ...f.request, imagePath: "data/missing.png" }).stderr, /source image does not exist/)
+  const wrong = structuredClone(f.request)
+  wrong.conditionBinding.split = "train"
+  assert.match(f.intake(wrong).stderr, /frozen window purpose/)
+  delete wrong.conditionBinding.purposeFreeze
+  assert.match(f.intake(wrong).stderr, /frozen window purpose/)
+  wrong.conditionBinding.purposeFreeze = f.put("data/artist/altered-purpose.json", { windows: [
+    { window: "fixture-window", localNumericSlot: "fixture-slot", role: "train" }] })
+  wrong.conditionFiles.push(wrong.conditionBinding.purposeFreeze.path)
+  assert.match(f.intake(wrong).stderr, /frozen window purpose/)
+  const legal = structuredClone(f.request)
+  delete legal.conditionBinding.purposeFreeze
+  assert.match(f.intake({ ...legal, imagePath: "data/absent.png" }).stderr, /source image does not exist/)
+  const missing = structuredClone(f.request)
+  missing.rightsFiles = ["data/absent-rights"]
+  assert.match(f.intake(missing).stderr, /evidence file does not exist/)
+  const geometry = f.get(f.get(f.task.path).sourceBindings.sourceGeometry.path)
+  const measuredInput = geometry.worldFacts.v7SlotBinding.measurementWindowPlanPath
+  f.put(measuredInput, { assignment: { candidateId: "fixture-window", slotId: "fixture-slot", split: "train" } })
+  assert.match(f.intake().stderr, /SHA mismatch/)
+  assert.equal(f.get(f.library + "/index.json").records.length, 0)
+})
+
+test("split-bound original retry detects changed submitted rights and layers at the same path", async t => {
+  const f = await artistFixture(t)
+  const initial = f.intake()
+  assert.equal(initial.status, 0, initial.stderr)
+  const output = JSON.parse(initial.stdout), record = f.get(output.recordPath)
+  assert.equal(record.trainingEligibility, "not_yet_registered")
+  assert.equal(record.conditionBinding.split, "challenge")
+  assert.equal(record.originalImage.sha256, f.image.sha256)
+  assert.equal(record.copiedArtifacts.rights[0].sha256, f.rights.sha256)
+  assert.equal(record.copiedArtifacts.layers[0].sha256, f.layer.sha256)
+  assert.equal(JSON.parse(f.intake().stdout).status, "already_intaked")
+  const index = fs.readFileSync(path.join(f.root, f.library, "index.json"))
+  for (const binding of [f.rights, f.layer]) {
+    const file = path.join(f.root, binding.path)
+    const original = fs.readFileSync(file)
+    fs.appendFileSync(file, "revised engineering fixture")
+    const retry = f.intake()
+    assert.equal(retry.status, 1, retry.stdout)
+    assert.match(retry.stderr, /submitted evidence differs/)
+    assert.deepEqual(fs.readFileSync(path.join(f.root, f.library, "index.json")), index)
+    fs.writeFileSync(file, original)
+  }
+})
+
+test("formal registrar cannot convert a pending reserved original by changing review labels", async t => {
+  const f = await artistFixture(t)
+  const output = f.intake()
+  assert.equal(output.status, 0, output.stderr)
+  const r = f.get(JSON.parse(output.stdout).recordPath)
+  const registryRequest = {
+    schemaVersion: "complete-map-sample-registration-request-v1", sampleType: "machine_negative", sampleScope: "complete_map",
+    sourceType: "owner_created", sourceLicense: { status: "project_owned" },
+    dictionaryVersionId: "fixture-v1", imagePath: r.relativeDirectory + "/" + r.originalImage.path, sourcePath: f.layer.path,
+    blueprintHash: f.get(f.task.path).taskSha256, conditionHashes: f.get(f.pack.path).channels.map(c => c.sha256),
+    directorPlanId: r.conditionBinding.taskId, taskPackageId: r.conditionBinding.taskId, split: "challenge",
+    trainingUsage: "negative", machineReviewStatus: "machine_rejected", ownerReviewStatus: "not_reached_machine_failed",
+    rejectedBy: "complete_map_machine_review", mustNotTrainAsPositive: true, failureCodes: ["fixture"],
+    failureRegions: ["fixture"], rootCauses: ["fixture"], nextTrainingTask: "engineering fixture only",
+  }
+  const register = request => {
+    f.put("data/sample-request.json", request)
+    return f.run("register-complete-map-training-sample.mjs", ["--request", "data/sample-request.json"])
+  }
+  assert.match(register({ ...registryRequest, split: "validation" }).stderr, /conflicts with bound original purpose/)
+  const same = register(registryRequest)
+  assert.equal(same.status, 1, same.stdout)
+  assert.match(same.stderr, /pending original/)
+  const alias = f.put("data/alias.png", fs.readFileSync(path.join(f.root, f.image.path)))
+  assert.match(register({ ...registryRequest, imagePath: alias.path, taskPackageId: "different-task" }).stderr, /pending original/)
+  assert.match(register({ ...registryRequest, sampleType: "complete_map_positive", visualTags: ["fixture"], qualityTags: ["fixture"],
+    ownerApproval: { status: "approved" }, ownerReviewStatus: "approved", trainingUsage: "positive" }).stderr, /historical positive approval/)
+  const recordsDirectory = "data/world-samples/registry/fixture-v1/records"
+  assert.equal(fs.existsSync(path.join(f.root, recordsDirectory)), false)
+
+  // The training-capacity reader must not open a held-out target, even for a recorded machine negative.
+  f.put(recordsDirectory + "/reserved-fixture.json", { ...registryRequest, sampleId: "reserved-fixture",
+    schemaVersion: "complete-map-training-sample-v1", imagePath: "data/absent-reserved-target.png" })
+  // Original intake can archive arbitrary JSON attachments. They are never registered training records.
+  f.put(f.library + "/archived-artist-layer.json", { ...registryRequest, split: "train", sampleId: "layer-only" })
+  const audit = f.run("audit-complete-map-data-sufficiency.mjs", [])
+  assert.equal(audit.status, 0, audit.stderr)
+  const report = f.get("data/world-samples/dataset-blueprints/natural-home-complete-map-v0.2/data-sufficiency-audit.json")
+  assert(report.historicalOrNonIndependentRecords.some(row => row.sampleId === "reserved-fixture"
+    && row.reasons.includes("reserved_split_excluded_from_training_capacity")))
+  assert.equal(report.observed.completeMapNegative, 0)
+  assert(!report.invalidSampleRecords.some(row => row.sampleId === "layer-only"))
 })

@@ -121,10 +121,22 @@ test('configuration digest agrees with producer Python canonical exponent and Un
     'cbbc9016827ddeadb71be5c96bb6bb6850e4afdd456938610e8c32b36e16376a')
 })
 
-for (const version of [2, 3, 4, 5]) test(`registered v${version} policy original bytes work with a fresh isolated plan/package, no pinned policy SHA`, async t => {
+function assertRetiredPreview(result) {
+  assert.equal(result.status, 'unsupported_schema')
+  assert.equal(result.reasonCode, 'unsupported_schema')
+  assert.equal(result.verifiedCount, 0)
+  assert.deepEqual(result.images, [])
+  assert.deepEqual(result.gaps, [{ status: 'unsupported_schema', reasonCode: 'training_preview_parent_unavailable' }])
+}
+
+for (const version of [2, 3, 4, 5]) test(version === 3
+  ? 'retired v3 policy bytes cannot re-enable previews even with valid parent bindings'
+  : `registered v${version} policy original bytes work with a fresh isolated plan/package, no pinned policy SHA`, async t => {
   const f = fixture(t, 1, version)
   const logical = `data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v${version}.json`
-  const raw = fs.readFileSync(new URL(`../../${logical}`, import.meta.url)), policy = JSON.parse(raw)
+  // A retired selector must be rejected without requiring its archived policy in the checkout.
+  const raw = version === 3 ? Buffer.from(JSON.stringify(f.policy)) : fs.readFileSync(new URL(`../../${logical}`, import.meta.url))
+  const policy = JSON.parse(raw)
   const policyBinding = f.put(logical, raw)
   assert.equal(policyBinding.sha256, digest(raw))
   f.plan.trainingPreviewPolicy = f.config.trainingPreviewPolicy = policyBinding
@@ -139,20 +151,34 @@ for (const version of [2, 3, 4, 5]) test(`registered v${version} policy original
     configurationSha256: previewIdentityHash(f.config), programBindingsSha256: previewIdentityHash(f.plan.programBindings) })
   f.commit()
   const result = await f.read()
+  if (version === 3) return assertRetiredPreview(result)
   assert.equal(result.status, 'available', JSON.stringify(result))
   assert.equal(result.images[0].metadata.qualificationEvidence, false)
   t.diagnostic(JSON.stringify({ policySha256: policyBinding.sha256, scope: 'synthetic_fixture_only_not_production_acceptance' }))
 })
 
-test('v3 final-RGB capability and new root preserve terminal and verified-current preview ABI', async t => {
+test('retired v3 cannot expose terminal or verified-current preview bytes', async t => {
   const f = fixture(t, 2, 3)
-  assert.match(f.plan.outputRoot, /^\.runtime\/ai-painter\/final-rgb-base-weight-quality-executions\//u)
-  assert.equal((await f.read()).images.length, 2)
   const progress = { ...f.parent, latestTrainingPreview: f.collection.entries[1] }
-  const live = await f.read({ manifestBinding: null, progress, progressVerified: true })
-  assert.equal(live.status, 'available', JSON.stringify(live))
-  assert.equal(live.images[0].metadata.epoch, 2)
-  assert.equal(live.images[0].metadata.formalOutput, false)
+  for (const options of [{}, { manifestBinding: null, progress, progressVerified: true }]) {
+    for (const metadataOnly of [true, false]) {
+      assertRetiredPreview(await f.read({ ...options, metadataOnly }))
+    }
+  }
+})
+
+test('retired v3 rejects all 24 preview entries and exact-image requests before opening image bytes', async t => {
+  const f = fixture(t, 24, 3)
+  const reads = new Set()
+  const readBytes = (b, max) => { reads.add(b.path); return f.options.readBytes(b, max) }
+  assertRetiredPreview(await f.read({ metadataOnly: true, readBytes }))
+  for (const {image} of f.frames) {
+    const artifactId = digest(JSON.stringify([f.parent.runId, 'image', image.path, image.sha256]))
+    assertRetiredPreview(await f.read({ artifactId, readBytes }))
+    assert(!reads.has(image.path))
+  }
+  assert(!reads.has(f.frames[0].sourceRgb.path))
+  assert(!reads.has(f.frames[0].worldFacts.path))
 })
 
 for (const version of [4, 5]) test(`v${version} joint-priority capability preserves terminal and verified-current preview ABI without new plan schemas`, async t => {
@@ -243,9 +269,9 @@ for (const version of [4, 5]) for (const variant of ['duplicate', 'mixed-version
 
 for (const [label, mutate] of [
   ['unknown policy path', f => { f.plan.trainingPreviewPolicy.path = 'data/ai-painter/system-governance/preview-v99.json' }],
-  ['v3 path with v2 schema', f => { f.policy.schemaVersion = 'ai-painter-training-preview-observation-policy-v2' }],
-  ['v2 path with v3 schema', f => { f.plan.trainingPreviewPolicy.path = 'data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v2.json' }],
-  ['v3 under the old output root', f => { f.plan.outputRoot = `.runtime/ai-painter/object-support-structure-quality-executions/${f.parent.runId}` }],
+  ['v4 path with v2 schema', f => { f.policy.schemaVersion = 'ai-painter-training-preview-observation-policy-v2' }],
+  ['v2 path with v4 schema', f => { f.plan.trainingPreviewPolicy.path = 'data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v2.json' }],
+  ['v4 under the old output root', f => { f.plan.outputRoot = `.runtime/ai-painter/object-support-structure-quality-executions/${f.parent.runId}` }],
   ['other Run directory', f => { f.plan.outputRoot += '-other-run' }],
   ['cross-version capability', f => {
     const old = 'stage4_mvp256_dry_object_support_structure_quality24_v1'
@@ -254,10 +280,12 @@ for (const [label, mutate] of [
   ['policy capability scope', f => { f.policy.scope.capabilityVersion = 'foreign' }],
   ['policy model scope', f => { f.policy.scope.modelCapabilityVersion = 'foreign' }],
   ['policy output scope', f => { f.policy.scope.outputRootPrefix = '.runtime/ai-painter/other/' }],
-  ['missing v3 scope', f => { delete f.policy.scope.capabilityVersion }],
+  ['missing v4 scope', f => { delete f.policy.scope.capabilityVersion }],
   ['configuration model identity', f => { f.config.modelCapabilityVersion = 'foreign' }],
-]) test(`v3 rejects ${label} after re-signing fixture parents`, async t => {
-  const f = fixture(t, 1, 3); mutate(f); f.resign()
+]) test(`v4 rejects ${label} after re-signing fixture parents`, async t => {
+  const f = fixture(t, 1, 4)
+  assert.equal((await f.read()).status, 'available')
+  mutate(f); f.resign()
   const opened = [], result = await f.read({ readBytes: async (bound, maximum) => {
     opened.push(bound.path); return f.options.readBytes(bound, maximum)
   } })
@@ -267,13 +295,14 @@ for (const [label, mutate] of [
 })
 
 for (const variant of ['duplicate', 'both-versions', 'package-sha', 'different-plan-config', 'missing-plan', 'missing-configuration'])
-  test(`v3 rejects ambiguous or inconsistent policy declarations: ${variant}`, async t => {
-    const f = fixture(t, 1, 3)
+  test(`v4 rejects ambiguous or inconsistent policy declarations: ${variant}`, async t => {
+    const f = fixture(t, 1, 4)
+    assert.equal((await f.read()).status, 'available')
     if (variant === 'duplicate') f.envelope.inputEvidence.push(structuredClone(f.plan.trainingPreviewPolicy))
     if (variant === 'both-versions') f.envelope.inputEvidence.push(f.put(
       'data/ai-painter/system-governance/ai-painter-training-preview-observation-policy-v2.json',
       { schemaVersion: 'ai-painter-training-preview-observation-policy-v2' }))
-    if (variant === 'package-sha') f.envelope.inputEvidence.find(item => item.path.endsWith('policy-v3.json')).sha256 = 'a'.repeat(64)
+    if (variant === 'package-sha') f.envelope.inputEvidence.find(item => item.path.endsWith('policy-v4.json')).sha256 = 'a'.repeat(64)
     if (variant === 'different-plan-config') f.config.trainingPreviewPolicy = { ...f.config.trainingPreviewPolicy, sha256: 'b'.repeat(64) }
     if (variant === 'missing-plan') delete f.plan.trainingPreviewPolicy
     if (variant === 'missing-configuration') delete f.config.trainingPreviewPolicy
@@ -285,8 +314,9 @@ for (const variant of ['duplicate', 'both-versions', 'package-sha', 'different-p
     assert.notEqual(result.status, 'available')
   })
 
-for (const variant of ['cross-run', 'image-sha', 'policy-byte-change']) test(`v3 preserves byte/Run rejection: ${variant}`, async t => {
-  const f = fixture(t, 1, 3)
+for (const variant of ['cross-run', 'image-sha', 'policy-byte-change']) test(`v4 preserves byte/Run rejection: ${variant}`, async t => {
+  const f = fixture(t, 1, 4)
+  assert.equal((await f.read()).status, 'available')
   if (variant === 'cross-run') { f.frames[0].runId = 'foreign'; f.commit() }
   if (variant === 'image-sha') fs.appendFileSync(path.join(f.root, f.frames[0].image.path), 'changed')
   if (variant === 'policy-byte-change') fs.appendFileSync(path.join(f.root, f.plan.trainingPreviewPolicy.path), 'changed')
@@ -453,7 +483,7 @@ test('source file mutations are re-read even after a successful preview request'
   assert.equal(second.gaps[0].status, 'hash_conflict')
 })
 
-for (const version of [3, 4, 5]) test(`v${version}: all 24 preview bindings remain listable without eager image/source bodies; exact last-image GET still fully verifies`, async t => {
+for (const version of [2, 4, 5]) test(`v${version}: all 24 preview bindings remain listable without eager image/source bodies; exact last-image GET still fully verifies`, async t => {
   const f = fixture(t, 24, version), reads = []
   f.parent.completedEpochs = 24
   f.parent.optimizerSteps = { generator: 1152, discriminator: 1152 }
@@ -487,7 +517,7 @@ for (const version of [3, 4, 5]) test(`v${version}: all 24 preview bindings rema
   assert.equal(changed.gaps[0].status, 'hash_conflict')
 })
 
-for (const version of [3, 4, 5]) test(`v${version}: metadata binding never bypasses exact-image source, world-facts or PNG validation`, async t => {
+for (const version of [2, 4, 5]) test(`v${version}: metadata binding never bypasses exact-image source, world-facts or PNG validation`, async t => {
   for (const target of ['sourceRgb', 'worldFacts', 'image']) {
     const f = fixture(t, 1, version), frame = f.frames[0]
     const artifactId = digest(JSON.stringify([f.parent.runId, 'image', frame.image.path, frame.image.sha256]))
@@ -499,7 +529,9 @@ for (const version of [3, 4, 5]) test(`v${version}: metadata binding never bypas
   }
 })
 
-for (const version of [2, 3, 4, 5]) test(`v${version}: existing detail adapter appends previews and retains real failure counts and all original evidence`, async t => {
+for (const version of [2, 3, 4, 5]) test(version === 3
+  ? 'retired v3 keeps terminal evidence and real failure counts while withholding previews'
+  : `v${version}: existing detail adapter appends previews and retains real failure counts and all original evidence`, async t => {
   const f = fixture(t, 1, version)
   const previous = process.env.AI_CONSOLE_HISTORY_ROOT
   process.env.AI_CONSOLE_HISTORY_ROOT = f.root
@@ -512,9 +544,9 @@ for (const version of [2, 3, 4, 5]) test(`v${version}: existing detail adapter a
     readJson: async b => JSON.parse((await bytes(f.root, b.path, 2 * 1024 * 1024, b.sha256)).value),
     makeArtifact: (role, b, metadata) => ({ role, logicalPath: b.path, sha256: b.sha256, artifactId: digest(b.path + b.sha256), ...metadata }),
     checkpointMetadata: async () => { throw new Error('no checkpoint should be read') } })
-  assert.equal(result.record.detailCoverage.trainingPreview.status, 'available', JSON.stringify(result))
+  assert.equal(result.record.detailCoverage.trainingPreview.status, version === 3 ? 'unsupported_schema' : 'available', JSON.stringify(result))
   assert.ok(result.record.artifacts.includes(initial))
-  assert.equal(result.record.artifacts.filter(image => image.role === 'image').length, 1)
+  assert.equal(result.record.artifacts.filter(image => image.role === 'image').length, version === 3 ? 0 : 1)
   assert.deepEqual(result.record.optimizerSteps, { generator: 539, discriminator: 540 })
   assert.equal(result.record.checkpoints.length, 0)
 })

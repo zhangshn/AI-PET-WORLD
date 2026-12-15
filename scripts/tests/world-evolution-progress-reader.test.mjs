@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {baselineDigest as digest} from '../lib/natural-world-baseline-proof.mjs'
+import {BASELINE_IDENTITY,baselineDigest as digest} from '../lib/natural-world-baseline-proof.mjs'
+import {SCHEDULED_WEATHER_VERSION, TRUSTED_RELEASE_REGISTRY_PATH, TRUSTED_RELEASE_REGISTRY_SCHEMA,
+  roadReleaseProfile, weatherReleaseProfile} from '../lib/ai-painter-capability-scope-admission.mjs'
 import {readWorldEvolutionProgress,WORLD_EVOLUTION_SELECTION} from '../../src/server/local-backup/world-evolution-progress-reader.mjs'
 const hash=b=>createHash('sha256').update(b).digest('hex'),encode=v=>Buffer.from(JSON.stringify(v))
 const base='.runtime/ai-painter/controller-repair-reviews/',protocol=base+'world-evolution-loop-158-20261030',execution=base+'world-evolution-verification-159-20261030'
@@ -63,4 +65,53 @@ test('verified same-world genesis archive permits the historical audit alongside
  assert(good.sources.some(s=>s.path===archive))
  baseline.currentHead.fileSha256=originSha;assert.equal(inspect().status,'conflict')
  baseline.currentHead.fileSha256=live.sha256;f.files.set(archive,Buffer.from('{}'));assert.equal(inspect().status,'conflict')
+})
+
+test('official progress survives missing private replay and refuses unsettled, replaced or foreign heads on refresh', () => {
+  const f = fixture()
+  f.files.delete(WORLD_EVOLUTION_SELECTION)
+  const record = {...BASELINE_IDENTITY, tick: 9, stateVersion: 11, eventCursor: 11}
+  const current = f.put(formal, record)
+  const key = 'a'.repeat(64), receiptPath = formal + '.evolution/' + key + '.receipt.json'
+  const receipt = f.put(receiptPath, {businessKey: key, fileSha256: current.sha256})
+  const baseline = {status: 'baseline_verified', identity: BASELINE_IDENTITY, worldId: record.worldId,
+    currentHead: {...record, fileSha256: current.sha256, businessKey: key, receiptSha256: receipt.sha256,
+      kind: 'maintenance', logicalEndUtc: '2020-01-17T00:00:00.000Z', pendingTransaction: false,
+      scheduled: {status: 'completed_exhausted', accounted: 7, remaining: 0}}}
+  const project = () => readWorldEvolutionProgress({worldBaseline: baseline, read: f.read, readFresh: f.read})
+  const saved = project()
+  assert.equal(saved.status, 'unavailable')
+  assert.deepEqual(saved.steps, [])
+  assert.equal(saved.formal.status, 'verified')
+  assert.deepEqual([saved.formal.tick, saved.formal.stateVersion, saved.formal.eventCursor], [9, 11, 11])
+  assert.deepEqual(saved.formal.scheduled, {status: 'completed_exhausted', accounted: 7, remaining: 0})
+  assert.equal(saved.formal.handoff, null)
+  const registry = {schemaVersion: TRUSTED_RELEASE_REGISTRY_SCHEMA, status: 'active_with_capability_release', registryRevision: 5,
+    releaseRecords: [weatherReleaseProfile(SCHEDULED_WEATHER_VERSION), roadReleaseProfile].map((p, i) => ({
+      capabilityScope: 'world_evolution', capabilityReleaseIdentity: p.version, releasePath: p.releasePath,
+      registryRevision: 4 + i, status: 'released_trusted'
+    }))}
+  f.put(TRUSTED_RELEASE_REGISTRY_PATH, registry)
+  assert.equal(project().formal.handoff.registryRevision, 5)
+  assert.equal(project().formal.handoff.source.sha256, hash(f.files.get(TRUSTED_RELEASE_REGISTRY_PATH)))
+  const refreshed = readWorldEvolutionProgress({worldBaseline: baseline, read: f.read,
+    readFresh: (p, max) => p === TRUSTED_RELEASE_REGISTRY_PATH ? {bytes: Buffer.from('{}')} : f.read(p, max)})
+  assert.equal(refreshed.formal.handoff, null)
+  registry.releaseRecords.push({...registry.releaseRecords.at(-1), capabilityReleaseIdentity: 'unreviewed-other-release', registryRevision: ++registry.registryRevision})
+  f.put(TRUSTED_RELEASE_REGISTRY_PATH, registry)
+  assert.equal(project().formal.handoff, null)
+  f.put(formal + '.transaction.json', {})
+  assert.deepEqual(project().formal, {status: 'pending'})
+  f.files.delete(formal + '.transaction.json')
+  f.files.delete(receiptPath)
+  assert.equal(project().formal, null)
+  f.put(receiptPath, {businessKey: key, fileSha256: current.sha256})
+  f.put(formal, {...record, stateVersion: 12})
+  assert.equal(project().formal, null)
+  f.put(formal, record)
+  baseline.currentHead.stateVersion++
+  assert.equal(project().formal, null)
+  baseline.currentHead.stateVersion--
+  baseline.identity = {...record, regionId: 'foreign-region'}
+  assert.equal(project().formal, null)
 })

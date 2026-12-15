@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {projectNativeStage0Status as project,projectStage0Continuation,projectNativeStage0Polling as polling} from '../../src/server/local-backup/native-stage0-training-progress.mjs'
+import {verifyStage1FinalVerdict,readCurrentNativeTraining,readNativeStage0TrainingProgress,projectCorrectedStage0Status as corrected,projectNativeStage0Status as project,projectStage0Continuation,projectNativeStage0Polling as polling} from '../../src/server/local-backup/native-stage0-training-progress.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
+import {createHash} from 'node:crypto'
 import path from 'node:path'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
+import {nativeHistoryRoot,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
+
+test('native history paths only come from pinned batches',()=>{
+  for(const id of [undefined,'../fake','stage0-native-256-support-structure-v14/../v9','stage0-native-256-support-structure-v99']){
+    assert.throws(()=>nativeHistoryRoot(id),/unregistered native training run/)
+  }
+})
 
 test('future Stage0 observations are unavailable and the original cached evidence is retained',()=>{
   const now=Date.parse('2026-11-12T00:00:00Z')
@@ -24,10 +31,11 @@ test('a clock rollback permits a fresh read without waiting for the previous wal
 test('Stage0 freshness retains zero age and the original exclusive 45 second limit',()=>{
   const now=Date.parse('2026-11-12T00:00:00Z')
   for(const age of [0,44999,45000,45001]){
-    const last={kind:'verified',sourceTime:new Date(now-age).toISOString(),committed:312}
+    const last={kind:'verified',sourceTime:new Date(now-age).toISOString(),committed:312,reviews:[{reviewAvailable:true}]}
     const result=polling({pending:false,lastAttempt:now,last,problem:null},now)
     assert.equal(result.view.kind,age<45000?'verified':'reading')
     if(age<45000)assert.equal(result.view,last)
+    else assert.equal(result.view.reviews,undefined)
     assert.equal(result.shouldPoll,false)
   }
 })
@@ -87,6 +95,91 @@ test('qualification fixtures, altered contract and inconsistent sealed counts ca
 })
 
 const historyRoot='.runtime/ai-painter/native-stage0-formal-training/'+runId
+test('an unreceipted report file cannot authorize a fixed review or hide the training terminal',t=>{
+  const root=historyFixture(t),previous=process.cwd(),reportPath=historyRoot+'/review/epoch-12.json'
+  const bytes=Buffer.from('{}'),review={path:reportPath,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
+  fs.mkdirSync(path.dirname(path.join(root,reportPath)),{recursive:true})
+  fs.writeFileSync(path.join(root,reportPath),bytes)
+  const snapshot={...state,sourceRunRoot:historyRoot,status:'failed_closed',terminal:{status:'failed_closed',reason:'stored stop'},
+    sealedSegments:24,sealedPairs:576,counts:{generator:576,discriminator:576},
+    validation:[{epoch:12,eligibility:'observation_only',rows:Array(8).fill({}),review}]}
+  try{
+    process.chdir(root)
+    const view=project(snapshot)
+    assert.equal(view.status,'failed_closed');assert.equal(view.committed,576)
+    assert.deepEqual(view.reviews,[{epoch:12,rows:8,reviewAvailable:false,eligibility:'observation'}])
+  }finally{process.chdir(previous)}
+})
+
+test('progress and the fixed review reader require the same sealed observation',t=>{
+  const receiptPath=historyRoot+'/review/receipt-12.json',sealPath=historyRoot+'/segments/24/seal.json'
+  if(!fs.existsSync(receiptPath))return t.skip('historical epoch 12 is not sealed on this installation')
+  const json=p=>JSON.parse(fs.readFileSync(p)),{report}=json(receiptPath),{result}=json(sealPath)
+  const {rows,eligibility}=json(result.path).validation
+  const observation={epoch:12,review:report,source:result,rows,eligibility}
+  const snapshot={...state,sourceRunRoot:historyRoot,sealedSegments:24,sealedPairs:576,counts:{generator:576,discriminator:576}}
+  const available=(patch={},status={})=>project({...snapshot,...status,validation:[{...observation,...patch}]}).reviews[0].reviewAvailable
+  assert.equal(available(),true)
+  for(const patch of [{source:{...result,sha256:'0'.repeat(64)}},{review:{...report,bytes:report.bytes+1}},
+    {review:{...report,sha256:'0'.repeat(64)}},
+    {review:{...report,path:historyRoot+'/review/epoch-24.json'}},{rows:[...rows].reverse()},{eligibility:'sole_selection_candidate'}])
+    assert.equal(available(patch),false)
+  assert.equal(available({},{sourceRunRoot:'another-run'}),false)
+  assert.equal(available({},{sealedSegments:23,sealedPairs:552,counts:{generator:552,discriminator:552}}),false)
+  // Simulate loss of each dependency without touching the sealed originals.
+  const open=fs.openSync
+  let missing
+  t.mock.method(fs,'openSync',function(p,...args){
+    if(p===missing)throw Object.assign(Error('fixture file missing'),{code:'ENOENT'})
+    return open.call(this,p,...args)
+  })
+  for(const p of [receiptPath,report.path,sealPath,result.path]){
+    missing=fs.realpathSync(p)
+    assert.equal(available(),false,p)
+  }
+  missing=null
+  assert.equal(available(),true)
+})
+
+test('the 512 handoff reports the stopped native run without consuming its checkpoint',t=>{
+  const id='stage0-native-256-support-structure-v9',run='.runtime/ai-painter/native-stage0-formal-training/'+id
+  if(!fs.existsSync(run+'/events/terminal.json'))return t.skip('native terminal is not installed')
+  const json=p=>JSON.parse(fs.readFileSync(p)),terminal=json(run+'/terminal.json')
+  if(terminal.status!=='failed_closed'||terminal.sealedPairs!==624)return t.skip('fixture is the stopped 624-pair run')
+  const snapshot=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',id,'--status'],
+    {encoding:'utf8',timeout:12000,windowsHide:true,maxBuffer:2*1024*1024}))
+  const root=historyFixture(t)
+  const n=terminal.sealedSegments,dir=run+'/segments/'+n,policy=json(snapshot.policy.path)
+  const copy=p=>{
+    const target=path.join(root,p)
+    fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(p,target)
+    return target
+  }
+  const update=(p,value)=>fs.writeFileSync(path.join(root,p),JSON.stringify(value))
+  const projectParent=(change={})=>corrected({...snapshot,...change},root).stage1Parent
+  for(const p of [snapshot.policy.path,policy.sourceRelease.path,run+'/opening.json',run+'/events/terminal.json',run+'/terminal.json',
+    run+'/events/committed-'+n+'.json',dir+'/seal.json',dir+'/result.json'])copy(p)
+  const stopped=projectParent()
+  assert.deepEqual(stopped,{status:'blocked',sourceRelease:{sha256:policy.sourceRelease.sha256},terminalStatus:'failed_closed',stopReason:terminal.reason,committed:624,
+    requiredPairs:1152,finalReload:'missing',fixedReview:'missing'})
+  assert.equal(fs.existsSync(path.join(root,terminal.mostRecentSealedCheckpoint.path)),false)
+  assert.equal(projectParent({terminal:null}).status,'evidence_unavailable')
+  assert.equal(projectParent({latestCheckpoint:{...snapshot.latestCheckpoint,sha256:'0'.repeat(64)}}).status,'evidence_unavailable')
+  assert.equal(projectParent({terminal:{...terminal,status:'training_completed_fixed_review_passed'},status:'training_completed_fixed_review_passed'}).status,'evidence_unavailable')
+  const opening=run+'/opening.json'
+  update(opening,{...json(opening),runId:'stage0-native-256-formal-229'})
+  assert.equal(projectParent().status,'evidence_unavailable');copy(opening)
+  fs.mkdirSync(path.join(root,run,'review'),{recursive:true})
+  const receipt=run+'/review/receipt-24.json'
+  update(receipt,{status:'stage0_quality_passed'})
+  assert.equal(projectParent().status,'evidence_unavailable');fs.unlinkSync(path.join(root,receipt))
+  const final=run+'/segments/48/final-readback-seal.json'
+  fs.mkdirSync(path.dirname(path.join(root,final)),{recursive:true});update(final,{optimizerUpdates:0})
+  assert.equal(projectParent().status,'evidence_unavailable');fs.unlinkSync(path.join(root,final))
+  fs.unlinkSync(path.join(root,dir,'result.json'));assert.equal(projectParent().status,'evidence_unavailable')
+  copy(dir+'/result.json');assert.deepEqual(projectParent(),stopped)
+})
+
 function historyRecords(){
   return new Map([['opening.json','opening.json'],['terminal.json','terminal.json'],['segments/13/seal.json','seal13.json']]
     .map(([logical,name])=>[historyRoot+'/'+logical,fs.readFileSync(new URL('./fixtures/native-stage0-history/'+name,import.meta.url))]))
@@ -143,6 +236,96 @@ const componentDependencies={'react/jsx-runtime':require('react/jsx-runtime'),'.
   'next/link':{default:props=>React.createElement('a',props)}}
 new Function('require','exports',compiled)(name=>{assert(Object.hasOwn(componentDependencies,name),'unregistered test component dependency: '+name);return componentDependencies[name]},component)
 const render=data=>renderToStaticMarkup(React.createElement(component.CurrentNativeTraining,{data}))
+test('historical V10 rejection stays readable without V11 eligibility',async t=>{
+  const id='stage0-native-256-support-structure-v10'
+  if(!fs.existsSync('.runtime/ai-painter/native-stage0-formal-training/'+id+'/terminal.json'))return t.skip('V10 not sealed')
+  const status=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',id,'--status'],{encoding:'utf8'}))
+  const view=corrected(status,process.cwd())
+  assert.equal(view.runId,id)
+  assert.equal(view.stage1Parent.fixedReview,'stage0_quality_rejected')
+  assert.equal(view.stage1Parent.status,'blocked')
+  assert.equal(view.stage1Parent.finalReload,'recorded')
+  const html=render(view)
+  assert(html.includes('V10 受管采样批次')&&!html.includes('batch=v11'))
+  assert.throws(()=>corrected({...status,runId:id.replace('v10','v11')},process.cwd()))
+})
+
+test('current delivery verifies the installed V14 reporter and never aliases older data',async t=>{
+  const root=process.cwd()
+  if(!fs.existsSync('data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json'))return t.skip('V14 not installed')
+  const start=performance.now()
+  let view=readNativeStage0TrainingProgress(root)
+  while(view?.kind==='reading'&&performance.now()-start<12000){
+    await new Promise(resolve=>setTimeout(resolve,100));view=readNativeStage0TrainingProgress(root)
+  }
+  assert.equal(view?.kind,'verified',view?.message)
+  assert.equal(view.runId,'stage0-native-256-support-structure-v14')
+  const consoleView=readCurrentNativeTraining(root)
+  for(const field of ['runId','status','sourceTime','committed','currentSegment','hostPid','workerPid','pendingG','pendingD']){
+    assert.equal(consoleView[field],view[field],field)
+  }
+  for(const field of ['historicalStop','links','stage1Parent','reviews','admission'])assert.equal(Object.hasOwn(consoleView,field),false)
+  assert.equal(readCurrentNativeTraining(path.join(root,'tmp')),null)
+  assert.equal(view.admission.length,5)
+  if(view.status==='training_completed_fixed_review_failed'){
+    assert.equal(view.stage1Parent.status,'blocked')
+    assert.equal(view.stage1Parent.fixedReview,'stage0_quality_rejected')
+    assert.equal(view.stage1Parent.finalReload,'recorded')
+    assert.equal(view.stage1Parent.checkpointSha256,undefined)
+  }
+  const html=render(view)
+  assert(html.includes('V14 对象原图纠正批次')&&!html.includes('batch=v13')&&!html.includes('batch=v12')&&!html.includes('batch=v11')&&!html.includes('batch=v9')&&!html.includes('batch=v10'))
+})
+
+test('historical delivery renders the installed V9 handoff through its own service status',t=>{
+  const root=process.cwd(),terminal='.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v9/terminal.json'
+  if(!fs.existsSync(terminal)||JSON.parse(fs.readFileSync(terminal)).sealedPairs!==624)return t.skip('624-pair V9 stop not installed')
+  const service=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',
+    'stage0-native-256-support-structure-v9','--status'],{cwd:root,encoding:'utf8',timeout:12000}))
+  const view=corrected(service,root)
+  assert.equal(view.kind,'verified');assert.equal(view.stage1Parent.status,'blocked')
+  const html=render(view)
+  for(const text of ['624 / 1152','当前没有可供 512 阶段继承的父权重','缺少独立进程重新载入末轮权重的记录',
+    '缺少第 24 轮固定审核结果','第 12 轮固定观察已保存 8 张图','epoch=12&amp;batch=v9','db31cac1ac7a','工单 237 已验证旧数据可读'])
+    assert(html.includes(text),text)
+  assert.equal(html.match(/624 \/ 1152/g)?.length,1)
+  assert(!html.includes('data/world-samples'));assert(!html.includes('recovery.pt'))
+  assert.deepEqual(Object.keys(view.stage1Parent.sourceRelease),['sha256'])
+})
+
+test('delivery distinguishes older and incomplete handoffs, active runs and a recorded review rejection',()=>{
+  const view=project(state)
+  assert(render(view).includes('这份进度记录未提供交接信息'))
+  assert(render({...view,stage1Parent:{status:'evidence_unavailable'}}).includes('交接记录缺失或不一致'))
+  assert(render({...view,stage1Parent:{status:'awaiting_terminal'}}).includes('等待 256 阶段产生最终训练记录'))
+  const parent={status:'blocked',sourceRelease:{sha256:'1'.repeat(64)},finalReload:'recorded',fixedReview:'stage0_quality_rejected'}
+  const rejected=render({...view,stage1Parent:parent})
+  assert(rejected.includes('第 24 轮固定审核未通过'));assert(rejected.includes('独立进程已重新载入'))
+  const complete=render({...view,stage1Parent:{...parent,status:'parent_evidence_complete',fixedReview:'stage0_quality_passed'}})
+  assert(complete.includes('256 阶段的父权重证据已齐备'));assert(complete.includes('本阶段运行资格'))
+})
+
+test('final report quality, event and terminal must all agree on the same document for either verdict',()=>{
+  const segmentSeal={path:'segments/48/seal.json',sha256:'c'.repeat(64)}
+  const receipt={report:{sha256:'a'.repeat(64)},seal:{...segmentSeal,bytes:2185}}
+  for(const passed of [false,true]){
+    const terminal={lastSealed:receipt.seal,status:passed?'training_completed_fixed_review_passed':'training_completed_fixed_review_failed',
+      reason:{review:receipt.report,qualityPassed:passed,checkpointEligibleForSelection:true}}
+    const report={segmentSeal,qualityPassed:passed,status:passed?'stage0_quality_passed':'stage0_quality_rejected',checkpointEligibleForSelection:true}
+    const event={qualityPassed:passed,review:receipt.report}
+    verifyStage1FinalVerdict(terminal,receipt,report,event)
+    const other={sha256:'b'.repeat(64)}
+    for(const forged of [{...segmentSeal,...other},{...segmentSeal,path:'wrong'},{...segmentSeal,bytes:1},undefined])
+      assert.throws(()=>verifyStage1FinalVerdict(terminal,receipt,{...report,segmentSeal:forged},event))
+    assert.throws(()=>verifyStage1FinalVerdict({...terminal,lastSealed:{...receipt.seal,bytes:1}},receipt,report,event))
+    for(const [r,e,z] of [[{...report,qualityPassed:!passed},event,terminal],[report,{...event,qualityPassed:!passed},terminal],
+      [{...report,qualityPassed:!passed},{...event,qualityPassed:!passed},terminal],
+      [report,event,{...terminal,reason:{...terminal.reason,qualityPassed:!passed}}],
+      [report,{...event,review:other},terminal],[report,event,{...terminal,reason:{...terminal.reason,review:other}}]])
+      assert.throws(()=>verifyStage1FinalVerdict(z,receipt,r,e))
+  }
+})
+
 function historyView(){return {...verifyNativeStage0HistoricalStop(p=>historyRecords().get(p)),verifiedAtUtc:'2026-11-12T02:00:00Z'}}
 test('unavailable current UI shows historical counts with explicit scope, never a live progress bar',()=>{
   const html=render({kind:'unavailable',message:'当前查询失败',historicalStop:historyView()})
@@ -186,8 +369,96 @@ test('each damaged or missing continuation record is rejected without discarding
     assert.equal(readNativeStage0HistoricalStop(root).continuation.status,'verified')
   }
 })
+test('corrected input admission never borrows the previous training count, status or review',()=>{
+  const report={runId:'stage0-native-256-support-structure-v9',phase:'train',status:'not_started',
+    startedAtUtc:null,sealedPairs:0,snapshotAtUtc:at,source:'local_native_stage0_service',
+    qualifications:{cpu:'completed','gpu-first24':'reserved','gpu-last24':null,pair:null,restore:null}}
+  const view=corrected(report),html=render(view)
+  assert.equal(view.committed,0);assert.equal(view.percentage,0)
+  assert(html.includes('V9 修正数据批次')&&html.includes('已登记，尚无结果')&&html.includes('48 张训练图读取'))
+  assert(!html.includes('native-stage0-review?epoch='))
+  const sealed=render({...view,reviews:[{epoch:12,rows:8,reviewAvailable:true,eligibility:'observation'}]})
+  assert(sealed.includes('native-stage0-review?epoch=12&amp;batch=v9'))
+  const next=corrected({...report,runId:'stage0-native-256-support-structure-v10'})
+  const nextReview=render({...next,reviews:[{epoch:12,rows:8,reviewAvailable:true,eligibility:'observation'}]})
+  assert(nextReview.includes('native-stage0-review?epoch=12&amp;batch=v10')&&!nextReview.includes('batch=v9'))
+  for(const reviewBatch of [undefined,view.reviewBatch]){
+    const invalid=render({...next,reviewBatch,reviews:[{epoch:12,rows:8,reviewAvailable:true,eligibility:'observation'}]})
+    assert(!invalid.includes('native-stage0-review?epoch='))
+  }
+  const old=render({...project(state),reviews:[{epoch:12,rows:8,reviewAvailable:true,eligibility:'observation'}]})
+  assert(old.includes('native-stage0-review?epoch=12')&&!old.includes('batch=v9'))
+  assert.throws(()=>corrected({...report,runId}))
+  assert.throws(()=>corrected({...report,sealedPairs:96}))
+  assert.throws(()=>corrected({...report,qualifications:{...report.qualifications,restore:'completed'}}))
+  assert.throws(()=>corrected({...report,qualifications:{...report.qualifications,cpu:'passed'}}))
+  assert.throws(()=>corrected({...state,runId:report.runId,qualifications:report.qualifications}))
+})
+
 test('valid current progress remains visible when the continuation history cannot be verified',()=>{
   const history={...historyView(),continuation:{status:'unavailable',message:'接续终态校验失败'}}
   const html=render({...project(state),historicalStop:history})
   assert(html.includes('2.1%'));assert(html.includes('312'));assert(html.includes('接续终态校验失败'));assert(!html.includes('1152 对更新、48'))
+})
+
+test('V9 requires matching terminal, ticket, worker and host evidence for each telemetry timeout',t=>{
+  const root=historyFixture(t),id='stage0-native-256-support-structure-v9'
+  const policy={path:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v9.json',
+    sha256:'aae63fc1f8196bf0b804633a733e7213236239b486be9601fa1f86c0b1e29a50'}
+  const run='.runtime/ai-painter/native-stage0-formal-training/'+id,reason='owned worker failed or cleanup unconfirmed'
+  const detail="Command '['nvidia-smi', '--query-gpu=uuid,memory.total,memory.used,memory.free,temperature.gpu', '--format=csv,noheader,nounits']' timed out after 4 seconds"
+  const stamp=i=>new Date(Date.UTC(2026,0,1,1,0,i)).toISOString()
+  for(const n of [2,30]){
+    const dir=run+'/segments/'+String(n).padStart(2,'0'),committed=(n-1)*24,pid=100+n
+    const counts={D:committed+4,G:committed+4}
+    const worker={atUtc:stamp(5),pid,segment:n,errorType:'TimeoutExpired',detail}
+    const terminal={runId:id,phase:'train',status:'failed_closed',reason,atUtc:stamp(6),reservedSegments:n,
+      sealedSegments:n-1,sealedPairs:committed,unconfirmedSegment:n}
+    const ticket={runId:id,phase:'train',segment:n,policySha256:policy.sha256,ownerRunnerPid:10,
+      startPair:committed,endPair:n*24,issuedAtUtc:stamp(1),segmentDeadlineUtc:stamp(20)}
+    const stderr='subprocess.TimeoutExpired: '+detail+'\n'
+    const owner={ok:false,code:1,reason,stderr,receipt:{proof:{rootPid:pid,exitCode:1,rootCreationDateUtc:stamp(2),stderrBytes:Buffer.byteLength(stderr)}}}
+    const pair={atUtc:stamp(4),errorType:'TimeoutExpired',firstError:detail,officialSegmentCommitted:false,completedInMemory:counts}
+    const heartbeat={runId:id,segment:n,workerPid:pid,utc:stamp(3),completedInMemory:counts}
+    const files=new Map([[dir+'/heartbeat.json',heartbeat],[run+'/terminal.json',terminal],[dir+'/ticket.json',ticket],[dir+'/worker-failure.json',worker],
+      [dir+'/pair-failure.json',pair],[dir+'/ownership.json',owner]])
+    const write=(p,v)=>fs.writeFileSync(path.join(root,p),JSON.stringify(v))
+    fs.mkdirSync(path.join(root,dir),{recursive:true})
+    for(const [p,v] of files)write(p,v)
+    const workerPath=dir+'/worker-failure.json'
+    const mark=v=>({path:workerPath,bytes:Buffer.byteLength(JSON.stringify(v)),sha256:createHash('sha256').update(JSON.stringify(v)).digest('hex')})
+    const report={...state,runId:id,status:terminal.status,sourceRunRoot:run,policy,currentSegment:n,currentEpoch:Math.ceil(n/2),
+      sealedSegments:n-1,sealedPairs:committed,counts:{generator:committed,discriminator:committed},
+      startedAtUtc:stamp(0),endedAtUtc:stamp(6),snapshotAtUtc:stamp(7),lastSegmentTicket:ticket,terminal,firstFailure:mark(worker),
+      qualifications:Object.fromEntries(['cpu','gpu-first24','gpu-last24','pair','restore'].map(name=>[name,'completed'])),
+      host:{pid:10,alive:false},worker:{currentlyOwned:false,heartbeat}}
+    const project=patch=>corrected({...report,...patch},root)
+    const fallback=patch=>{
+      const v=project(patch);assert.equal(v.reason,reason)
+      assert.deepEqual([v.committed,v.segments,v.pendingD,v.pendingG],[committed,n-1,4,4])
+    }
+    assert.match(render(project({})),new RegExp('第 '+n+' 段.*nvidia-smi.*4 秒'))
+    assert.deepEqual([project({}).committed,project({}).pendingG],[committed,4])
+    for(const [p,v] of files){
+      fs.unlinkSync(path.join(root,p));fallback({});write(p,v)
+    }
+    fs.appendFileSync(path.join(root,workerPath),' ');fallback({});write(workerPath,worker)
+    for(const detail of ['unrelated error',worker.detail.replace('4 seconds','8 seconds'),worker.detail.replace('memory.free','memory.other')]){
+      const forged={...worker,detail};write(workerPath,forged);fallback({firstFailure:mark(forged)})
+    }
+    write(workerPath,worker)
+    write(dir+'/ownership.json',{...owner,stderr:'different failure'});fallback({});write(dir+'/ownership.json',owner)
+    write(dir+'/pair-failure.json',{...pair,firstError:'different failure'});fallback({});write(dir+'/pair-failure.json',pair)
+    for(const patch of [{sourceRunRoot:historyRoot},{sourceRunRoot:run+'/../'+id},{snapshotAtUtc:stamp(1)},
+      {firstFailure:{...report.firstFailure,path:dir+'/../worker-failure.json'}},
+      {firstFailure:{...report.firstFailure,sha256:'0'.repeat(64)}},{firstFailure:{...report.firstFailure,bytes:1}},
+      {lastSegmentTicket:{...ticket,ownerRunnerPid:1}},{terminal:{...terminal,unconfirmedSegment:n+1}},
+      {worker:{...report.worker,heartbeat:{...report.worker.heartbeat,workerPid:1}}}])fallback(patch)
+    assert.throws(()=>project({runId}));assert.throws(()=>project({policy:state.policy}))
+    // All bytes remain valid behind the redirected directory; traversal must still fail closed.
+    const canonical=path.join(root,dir),redirected=canonical+'-fixture'
+    fs.renameSync(canonical,redirected)
+    fs.symlinkSync(redirected,canonical,process.platform==='win32'?'junction':'dir')
+    try{fallback({})}finally{fs.unlinkSync(canonical);fs.renameSync(redirected,canonical)}
+  }
 })

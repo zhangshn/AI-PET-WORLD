@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[5]
 WORK = ROOT / ".runtime/ai-painter/controller-repair-reviews/native-stage0-formal-training-229-20261103"
@@ -15,6 +16,28 @@ POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-form
 ACTIVE = ROOT / ".runtime/ai-painter/owned-worker-guards/active.json"
 MIB = 2**20
 WRITE_LOCK = threading.RLock()
+CONTINUATION = None
+CONTINUATION_BASE = None
+
+
+def segment_folder(root, number):
+    if CONTINUATION is not None and root == RUN and number <= CONTINUATION["sealedSegments"]:
+        root = CONTINUATION_BASE
+    return root / "segments" / f"{number:02d}"
+
+
+def execution_programs(policy):
+    if CONTINUATION is None:
+        return policy["programs"]
+    changes = {entry["before"]["path"]: entry for entry in CONTINUATION["publicationRepairs"]}
+    programs = []
+    for original in policy["programs"]:
+        change = changes.pop(original["path"], None)
+        if change:
+            need(original == change["before"] and change["after"]["path"] == original["path"], "continuation source identity")
+        programs.append(change["after"] if change else original)
+    need(not changes, "unknown continuation source")
+    return programs
 
 
 def need(value, reason):
@@ -71,12 +94,28 @@ def usage(root):
 
 
 def room(root, additional=0, reserve=0):
-    used = usage(root)
+    used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
     need(used + additional + reserve <= 128*MIB, "128MiB output budget")
     return used
 
 
-def publish(path, raw, root, *, reserve=0, replace=False):
+def replace_status(temp, path, deadline):
+    """Retry only the staged write while a Windows reader denies a rename."""
+    end = time.monotonic() + min(.250, max(0., deadline - time.time())) if deadline is not None else time.monotonic() + .250
+    for delay in (.010, .020, .040, .080, None):
+        if time.monotonic() >= end:
+            raise TimeoutError("status publication deadline")
+        try:
+            os.replace(temp, path)
+            return
+        except OSError as error:
+            if (os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33)
+                    or delay is None or time.monotonic() + delay >= end):
+                raise
+            time.sleep(delay)
+
+
+def publish(path, raw, root, *, reserve=0, replace=False, deadline=None):
     need(path.is_relative_to(root) and isinstance(raw, bytes), "output location or bytes")
     with WRITE_LOCK:
         room(root, len(raw), reserve)
@@ -84,7 +123,7 @@ def publish(path, raw, root, *, reserve=0, replace=False):
         with temp.open("xb") as f:
             f.write(raw); f.flush(); os.fsync(f.fileno())
         if replace:
-            os.replace(temp, path)
+            replace_status(temp, path, deadline)
         else:
             # Windows os.rename refuses an existing destination and moves same-volume bytes without a second copy.
             need(os.name == "nt", "require registered Windows atomic publication")
@@ -106,7 +145,7 @@ def verify_ticket(root, segment, *, cpu, policy_sha, current_time):
     if segment==1:
         need(previous is None,"fresh run cannot accept a parent")
     else:
-        prev=root/"segments"/f"{segment-1:02d}"
+        prev=segment_folder(root,segment-1)
         seal=read(bound(previous["receipt"],prev/"seal.json"))
         result=read(bound(seal["result"],prev/"result.json"))
         own=read(bound(seal["ownership"],prev/"ownership.json"))

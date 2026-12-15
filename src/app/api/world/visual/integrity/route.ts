@@ -28,20 +28,23 @@ export async function GET() {
   const runtimeReadResult = await readWorldRuntimeSaveRecord()
 
   if (runtimeReadResult.status !== "found" || !runtimeReadResult.record) {
+    const errors = {
+      empty: { http: 409, status: "runtime_world_missing", zh: "当前没有可读的世界记录。", en: "No current world record exists." },
+      invalid: { http: 422, status: "runtime_world_invalid", zh: "当前世界索引或记录未通过校验。", en: "The current world index or record failed validation." },
+      failed: { http: 500, status: "runtime_world_read_failed", zh: "读取当前世界记录失败。", en: "The current world record could not be read." },
+    } as const
+    const issue = errors[runtimeReadResult.status === "found" ? "invalid" : runtimeReadResult.status]
     return NextResponse.json(
       {
         ok: false,
-        status: "runtime_world_missing",
-        message: "世界尚未创建，不能执行视觉链路完整性检查。",
-        messageEn:
-          "Runtime world has not been created, so visual pipeline integrity cannot be checked.",
+        status: issue.status,
+        message: issue.zh,
+        messageEn: issue.en,
         canShowToPlayer: false,
-        checks: [
-          check("runtime_world_exists", false, "high", "缺少正式世界运行记录。", "Runtime world record is missing.", ["runtime_world_missing"]),
-        ],
-        tags: ["world_visual_integrity_api", "runtime_save_required"],
+        checks: [check("runtime_world_exists", false, "high", issue.zh, issue.en, [issue.status])],
+        tags: ["world_visual_integrity_api", "runtime_save_required", issue.status],
       },
-      { status: 409 }
+      { status: issue.http }
     )
   }
 
@@ -136,6 +139,22 @@ export async function GET() {
       ["candidate", "read_gate"]
     ),
     check(
+      "fix_plan_read_gate_if_exists",
+      fixPlanReadResult.status !== "invalid" && fixPlanReadResult.status !== "failed",
+      "high",
+      "已登记的视觉修正计划必须可读并且有效。",
+      "An indexed visual fix plan must be readable and valid.",
+      ["visual_fix", "read_gate"]
+    ),
+    check(
+      "approved_frame_read_gate_if_exists",
+      approvedFrameReadResult.status !== "invalid" && approvedFrameReadResult.status !== "failed",
+      "high",
+      "已登记的批准帧必须可读、有效且属于当前世界状态。",
+      "An indexed approved frame must be readable, valid and bound to the current world state.",
+      ["approved_frame", "read_gate"]
+    ),
+    check(
       "candidate_hidden_if_exists",
       !candidate || candidate.canShowToPlayer === false,
       "high",
@@ -202,7 +221,7 @@ export async function GET() {
       !approvedFrameRecord || controlledMvpBoundaryPassed,
       "high",
       "ApprovedFrame 如存在，只能是通过 VJ-0 与 VJ-1 的受控 MVP 批准帧，并且必须明确 VJ-2 未实现、非生产批准。",
-      "If an ApprovedFrame exists, it may only be a VJ-0 controlled MVP approval frame and must explicitly mark VJ-1/VJ-2 as not implemented and production approval as blocked.",
+      "A controlled MVP ApprovedFrame must pass VJ-0 and VJ-1, record VJ-2 as unimplemented, and keep production display blocked.",
       ["approved_frame", "controlled_mvp", "not_production_approved"]
     ),
     check(
@@ -318,16 +337,16 @@ export async function GET() {
       highSeverityFailedCount: highSeverityFailedChecks.length,
       canShowToPlayer: controlledMvpCanShow,
       canShowToPlayerScope: "controlled_mvp_only",
-      displayRule: "Runtime Render 当前只允许展示通过 VJ-0 完整性检查、匹配当前 tick/sourceFactIds 且明确非生产批准的受控 MVP ApprovedFrame。",
+      displayRule: "受控 MVP 审核要求 VJ-0 和 VJ-1 均通过，并匹配当前 tick 和世界事实。玩家展示另须通过完整游戏帧审核。",
       displayRuleEn:
-        "Runtime Render currently may only display a controlled MVP ApprovedFrame that passes VJ-0 integrity, matches the current tick/sourceFactIds, and is explicitly not production approved.",
+        "Controlled MVP review requires both VJ-0 and VJ-1 and a match to the current tick and world facts. Player display requires separate review of the complete game frame.",
       tags: [
         "world_visual_integrity_api",
         ok ? "integrity_passed" : "integrity_failed",
-        "vj_0_only",
+        approvedFrame?.vj0Status ?? "vj_0_failed",
         approvedFrame?.vj1Status ?? "vj_1_failed",
         "vj_2_not_implemented",
-        "approved_for_controlled_mvp",
+        controlledMvpCanShow ? "approved_for_controlled_mvp" : "not_approved",
         "not_approved_for_production",
         "production_display_blocked",
         "current_tick_gate_checked",

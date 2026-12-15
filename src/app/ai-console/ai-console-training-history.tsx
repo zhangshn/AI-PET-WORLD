@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { startHistoryPolling } from './ai-console-history-poll'
 import { AiConsoleTrainingSummary } from './ai-console-training-summary'
@@ -6,9 +7,9 @@ import { formatTrainingTime, mapWorkerTiming, type WorkerExecutionTiming } from 
 import { LegacyExperimentTiming, ImageExecutionTiming, ControllerExecutionTiming, type ExperimentTiming } from './ai-console-experiment-time'
 import styles from './ai-console-training-history.module.css'
 
-type Artifact = { artifactId: string; role: string; url: string | null; evidenceKind?: string; sampleId?: string; split?: string; arm?: string; seed?: number; inferenceMode?: string; sourceLabel?: string; epoch?: number | null; passed?: boolean; issueCodes?: string[]; logicalPath: string; sha256: string; byteLength?: number; optimizerSteps?: unknown; verificationStatus: string; previewStatus?: string; imageTiming?: unknown }
+type Artifact = { artifactId: string; role: string; url: string | null; evidenceKind?: string; sampleId?: string; split?: string; arm?: string; seed?: number; inferenceMode?: string; sourceLabel?: string; epoch?: number | null; passed?: boolean; issueCodes?: string[]; logicalPath: string; sha256: string; byteLength?: number; optimizerSteps?: unknown; verificationStatus: string; previewStatus?: string; imageTiming?: unknown; resolution?: unknown }
 type RegistryEvent = { eventSequence: number; registryRevision: number; transactionId: string; taskId: string; runId: string; action: string | null; recordedAtUtc: string | null; currentSha256: string; evidenceReferences: string[] }
-type Run = { runId: string; recordId?: string; runKind: string; terminalStatus: string; sourceRevision: number; startedAtUtc?: string | null; finishedAtUtc: string | null; workerExecutionTiming?: WorkerExecutionTiming | null; recordedAtUtc?: string | null; registeredAtUtc?: string | null; independentReviewStatus?: string; independentReviewIssueCodes?: string[]; reviewStatusSource?: string; optimizerSteps?: unknown; completedEpochs?: unknown; targetEpochs?: unknown; trainingPlan?: unknown; detailCoverage?: unknown; resolution?: unknown; qualification?: unknown; failureSummary?: unknown; artifacts?: Artifact[]; metrics?: unknown[]; checkpoints?: Artifact[]; events?: RegistryEvent[]; eventCoverage?: { scope: string; complete: boolean; gap: unknown } }
+type Run = { runId: string; recordId?: string; runKind: string; terminalStatus: string; sourceRevision: number | null; identityStatus?: string; sealedPairs?: number; sealedSegments?: number; unconfirmedSegment?: number | null; startedAtUtc?: string | null; finishedAtUtc: string | null; workerExecutionTiming?: WorkerExecutionTiming | null; recordedAtUtc?: string | null; registeredAtUtc?: string | null; independentReviewStatus?: string; independentReviewIssueCodes?: string[]; reviewStatusSource?: string; optimizerSteps?: unknown; completedEpochs?: unknown; targetEpochs?: unknown; trainingPlan?: unknown; detailCoverage?: unknown; resolution?: unknown; qualification?: unknown; failureSummary?: unknown; artifacts?: Artifact[]; metrics?: unknown[]; checkpoints?: Artifact[]; events?: RegistryEvent[]; eventCoverage?: { scope: string; complete: boolean; gap: unknown } }
 type Listing = { schemaVersion: string; dataStatus: string; reasonCode: string | null; sourceRevision: number; indexRevision?: number | null; observedAtUtc: string; records: Run[]; nextCursor: string | null; total: number | null; coverage: unknown }
 type Detail = { schemaVersion: string; dataStatus: string; reasonCode: string | null; unavailableFields?: string[]; record: Run & { detailCoverage?: unknown } }
 type Section = 'artifacts' | 'metrics' | 'events' | 'logs'
@@ -16,6 +17,7 @@ type SectionPage = { schemaVersion: string; dataStatus: string; reasonCode: stri
 const sectionLabels: Record<Section, string> = { artifacts: '图像与证据', metrics: '指标与观测', events: '登记事件', logs: '历史程序日志' }
 const kindLabels: Record<string, string> = { decoder_binding_ab: '解码器绑定对照实验', timestep_ab: '时间步对照实验', rgb_head_adaptation: 'RGB输出分支适配实验', learning_capacity: '学习能力实验', interrupted_experiment: '已中断实验', registered_experiment: '已登记实验', bounded_endpoint_ab_experiment: '端点对照实验' }
 function kindLabel(run: Run) {
+  if (run.runKind === 'native_stage0_formal_training') return '原生地图训练 · 256 × 192'
   if (run.runKind === 'single_map_checkpoint_fit') return '固定单图续训实验'
   if (run.runKind === 'spatial_affine_controlled_smoke') return '空间仿射受控训练'
   if (run.runKind === 'independent_materialization') return '独立证据（未纳入已核验登记区间）'
@@ -27,6 +29,9 @@ function kindLabel(run: Run) {
   return run.runKind === 'unclassified' ? '已登记实验（类别未记录）' : '已登记实验'
 }
 function statusLabel(status: string) {
+  if (status === 'sealed_progress_only') return '已有封存进度，尚无结束记录'
+  if (status === 'training_completed_fixed_review_failed') return '训练完成，固定画质审核未通过'
+  if (status === 'training_completed_fixed_review_passed') return '训练完成，固定画质审核通过'
   if (status === 'independent_evidence_only') return '独立证据可查 · 登记链未证明'
   if (/fail|interrupt|error|blocked/i.test(status)) return '已失败或受阻 · 证据保留'
   if (/not.*qualif|not_visual|not.*qualified/i.test(status)) return '实验已完成 · 未获正式资格'
@@ -41,8 +46,11 @@ function runStatusLabel(run: Run) {
   return statusLabel(run.terminalStatus)
 }
 function reasonLabel(reason: string | null) {
+  if (reason === 'history_independent_not_in_verified_registry_prefix') return '已核验独立历史来源。当前执行登记未覆盖这次运行。'
+  if (reason === 'history_independent_not_in_verified_registry_prefix') return '本批次来自训练程序的独立记录，控制台分别核对了训练批次、策略和封存结果。'
+  if (reason === 'history_native_metadata_only') return '原生训练的终态可以核对。图片、指标和检查点按各自的证据范围显示。'
   if (reason === 'history_spatial_affine_detail_partial') return '已展开历史训练指标、可用图像及权重信息；尚未记录的逐图关联或其他缺口见“内容覆盖与缺失项”。'
-  const labels: Record<string, string> = { history_terminal_schema_unsupported: '此历史格式暂未展开图像与指标；终态证据和已核验登记事件仍可查看。', history_index_coverage_incomplete: '所选Run的图像与审核绑定已核验；独立历史索引仍在补齐其他范围，不能宣称全盘历史完整。', history_independent_only_records: '存在独立可核验的Run，但登记链未证明其历史事件；可查询其绑定证据，不能当作正式资格。', history_independent_review_not_indexed: '训练图像已核验，独立审核尚未被索引，不能推断审核通过。', history_output_association_not_recorded: '原图、登记图像、指标和权重元数据可查。旧结果没有逐图用途/样本/实验臂对应，不能按文件名猜配对。', history_detail_evidence_exceeds_limit: '结果证据超过8MiB安全读取上限。本页保留终态、登记事件和证据入口，不伪造缺失指标。', history_failed_before_artifact_registration: '此轮失败，未登记输出制品。可查看已绑定原图、失败结果和登记事件。', history_snapshot_missing: '较早历史快照缺失，仅展示连续核验通过的区间。', history_mvp_stage0_review_not_registered: '训练已完成，但当前登记链尚未绑定对应机器审核；仅显示已核验训练证据。', history_mvp_stage0_review_evidence_missing: '机器审核终态已登记，但候选图或报告证据不完整。' }
+  const labels: Record<string, string> = { history_terminal_schema_unsupported: '此历史格式暂未展开图像与指标；终态证据和已核验登记事件仍可查看。', history_index_coverage_incomplete: '所选Run的图像与审核绑定已核验；独立历史索引仍在补齐其他范围，不能宣称全盘历史完整。', history_independent_only_records: '存在独立可核验的Run，但登记链未证明其历史事件；可查询其绑定证据，不能当作正式资格。', history_independent_review_not_indexed: '训练图像已核验，独立审核尚未被索引，不能推断审核通过。', history_output_association_not_recorded: '原图、登记图像、指标和权重元数据可查。旧结果没有逐图用途/样本/实验臂对应，不能按文件名猜配对。', history_detail_evidence_exceeds_limit: '结果证据超过8MiB安全读取上限。本页保留终态、登记事件和证据入口，不伪造缺失指标。', history_failed_before_artifact_registration: '此轮失败，未登记输出制品。可查看已绑定原图、失败结果和登记事件。', history_snapshot_missing: '较早的登记快照缺失。登记历史仅展示连续核验通过的区间，独立核验的训练批次仍可查看。', history_mvp_stage0_review_not_registered: '训练已完成，但当前登记链尚未绑定对应机器审核；仅显示已核验训练证据。', history_mvp_stage0_review_evidence_missing: '机器审核终态已登记，但候选图或报告证据不完整。' }
   if (reason === 'history_index_partial_sources') return '独立来源中有未支持或验证失败的条目；已核验记录仍可查，来源缺口见覆盖说明。'
   if (reason === 'history_independent_run_conflict') return '独立来源的同一Run绑定冲突；冲突项未并入可信记录。'
   if (reason === 'history_package_schema_unsupported' || reason === 'history_mvp_stage0_review_schema_unsupported') return '绑定证据可查，部分历史格式尚未适配；不把未支持内容解释为未保存。'
@@ -83,6 +91,15 @@ function RunTiming({ run, compact = false, stale = false }: { run: Run; compact?
   // Raw run times retain their own scope. Never combine them with worker times
   // or calculate an elapsed duration from them, even when both are present.
   const hasWorker = run.workerExecutionTiming != null
+  if (run.runKind === 'native_stage0_formal_training' && typeof run.sealedPairs === 'number') {
+    const counts = <span>已封存 {run.sealedPairs} 对更新，完成 {recordedEpoch(run.completedEpochs)} / {recordedEpoch(run.targetEpochs)} 轮</span>
+    const times = <span>开始于 {timeLabel(run.startedAtUtc)}{run.finishedAtUtc ? <>，结束于 {timeLabel(run.finishedAtUtc)}</> : <>，最近封存于 {timeLabel(run.recordedAtUtc)}</>}</span>
+    if (compact) return <span>{counts}<br />{times}</span>
+    return <section aria-label="原生训练封存记录"><p>{counts}</p><p>{times}</p>
+      {stale && <p role="status">当前显示上次成功查询的记录。</p>}
+      {run.terminalStatus === 'sealed_progress_only' && <p>这里统计已保存的训练结果。<Link prefetch={false} href="/local-backup/work#current-delivery">查看工作台当前运行情况</Link></p>}
+    </section>
+  }
   if (compact && timing.available) return <span>worker开始时间：{timing.startedAt} · worker结束时间：{timing.endedAt}<br />
     worker实际耗时：{timing.elapsed}；计时范围：{timing.scope}
   </span>
@@ -109,8 +126,33 @@ function recordedEpoch(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : '数据格式异常'
 }
 function TrainingFailureSummary({ run }: { run: Run }) {
+  if (run.runKind === 'native_stage0_formal_training' && run.terminalStatus === 'training_completed_fixed_review_failed') {
+    return <p>本批次已完成训练，最终画质审核未通过，不能用于正式游戏画面。</p>
+  }
   const failed = /fail|interrupt|error|blocked/i.test(run.terminalStatus)
   if (!failed && run.failureSummary == null) return null
+  if (run.runKind === 'native_stage0_formal_training' && run.identityStatus === 'verified_independent_source' &&
+      run.terminalStatus === 'failed_closed') {
+    const { sealedPairs, sealedSegments, unconfirmedSegment } = run
+    const counts = run.optimizerSteps as { generator?: number; discriminator?: number } | null
+    const sealed = typeof sealedPairs === 'number' && Number.isSafeInteger(sealedPairs) && sealedPairs >= 0 &&
+      counts?.generator === sealedPairs && counts?.discriminator === sealedPairs &&
+      typeof sealedSegments === 'number' && Number.isSafeInteger(sealedSegments) && sealedSegments > 0
+    const failure = run.failureSummary as { diagnosis?: { code?: string; segment?: number; timeoutSeconds?: number } } | null
+    const diagnosis = failure?.diagnosis
+    const nextSegment = sealed && unconfirmedSegment === sealedSegments + 1
+    const timeout = nextSegment && diagnosis?.code === 'gpu_status_query_timeout' &&
+      diagnosis.segment === unconfirmedSegment && diagnosis.timeoutSeconds === 4
+    return <section aria-label="原生训练停止记录"><h4>该次训练已保护停止</h4>
+      {timeout && <p>第 {diagnosis.segment} 段查询显卡状态时，nvidia-smi 超过 {diagnosis.timeoutSeconds} 秒未返回。
+        该记录只能确认查询超时，无法据此判断显存不足。</p>}
+      <p>封存轮次 {recordedEpoch(run.completedEpochs)} / {recordedEpoch(run.targetEpochs)}。
+        {sealed ? <>共封存 {sealedSegments} 段、{sealedPairs} 对更新。</> : '封存计数无法核对。'}
+        {nextSegment && <>第 {unconfirmedSegment} 段未封存，未计入已保存进度。</>}
+      </p>
+      <p>此记录来自原生训练程序。<Link prefetch={false} href="/local-backup/work#current-delivery">按运行编号核对固定观察与下一阶段条件</Link></p>
+    </section>
+  }
   const value = run.failureSummary
   const failure = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
   const type = typeof failure?.type === 'string' && ['Error', 'AssertionError', 'ValueError', 'RuntimeError', 'TypeError', 'RangeError', 'TimeoutError'].includes(failure.type) ? failure.type : null
@@ -142,6 +184,20 @@ function TrainingFailureSummary({ run }: { run: Run }) {
   </section>
 }
 function TrainingArtifactStatus({ run }: { run: Run }) {
+  if (run.runKind === 'native_stage0_formal_training' && run.identityStatus === 'verified_independent_source') {
+    const coverage = run.detailCoverage as { fixedObservation?: { status?: string; checkpointEligibleForSelection?: boolean }; fixedObservations?: { epoch: number; status: string }[] } | null
+    const unavailable = coverage?.fixedObservations?.filter(item => item.status === 'unavailable')
+    if (unavailable?.length) return <p role="status">第 {unavailable.map(item => item.epoch).join('、')} 轮固定验证图与指标未能核对。其他已核验记录仍可查看。</p>
+    const observation = coverage?.fixedObservation
+    if (observation?.status === 'not_reached') return <p>本批次尚未封存到第 12 轮，暂无固定验证图。</p>
+    if (observation?.status === 'stage0_quality_rejected' || observation?.status === 'stage0_quality_passed') {
+      return <p>第 24 轮用于固定画质审核，第 12 轮用于观察训练效果。两轮均按样本标注原图和预测图。</p>
+    }
+    if (observation?.status === 'unavailable') return <p role="status">本次未能核对固定验证图与逐图指标。训练记录仍可查，不能据此判断图片丢失。</p>
+    if (observation?.status === 'observation_only' && observation.checkpointEligibleForSelection === false) {
+      return <p>这些图用于比较训练效果。该轮结果不能用于选择模型权重，也未获准发布到游戏。</p>
+    }
+  }
   const artifacts = Array.isArray(run.artifacts) ? run.artifacts : []
   const checkpoint = artifacts.some(item => item?.role === 'checkpoint')
     || Array.isArray(run.checkpoints) && run.checkpoints.length > 0
@@ -183,15 +239,42 @@ function EvidenceEntry({ item }: { item: Artifact }) {
 function MetricSummary({ metrics }: { metrics: unknown[] }) {
   return <><p>已返回 {metrics.length} 项指标，逐项独立展开；整表预览截断不影响下方每项读取。</p><table><thead><tr><th>样本／轮次</th><th>实验臂</th><th>种子</th><th>度量</th></tr></thead><tbody>{metrics.map((value, index) => {
     const row = typeof value === 'object' && value !== null ? value as Record<string, unknown> : null
-    const label = row?.sampleId !== undefined ? `${String(row.sampleId)}${row.optimizerStep !== undefined ? ` · 第${String(row.optimizerStep)}步` : ''}` : row?.epoch !== undefined && row.epoch !== null ? `第 ${String(row.epoch)} 轮` : `指标项 ${index + 1}`
+    const label = row?.sampleId !== undefined ? `${String(row.sampleId)}${typeof row.epoch === 'number' ? ` · 第 ${row.epoch} 轮` : ''}${row.optimizerStep !== undefined ? ` · 第${String(row.optimizerStep)}步` : ''}` : row?.epoch !== undefined && row.epoch !== null ? `第 ${String(row.epoch)} 轮` : `指标项 ${index + 1}`
     return <tr key={index}><td>{label}</td><td>{String(row?.arm ?? '未绑定')}</td><td>{String(row?.seed ?? '未绑定')}</td><td><details><summary>{label}：查看本项实际度量</summary><pre>{readableJson(value)}</pre></details></td></tr>
   })}</tbody></table><details><summary>整表字段预览（有长度上限，完整已返回项请逐项展开）</summary><pre>{readableJson(metrics)}</pre></details></>
+}
+// Only pair a unique original and prediction on this page for the same validation sample and epoch.
+function groupNativeImages(images: Artifact[]) {
+  const groups = new Map<string, Artifact[]>()
+  for (const image of images) {
+    if (image.evidenceKind !== 'native_stage0_fixed_observation' || image.split !== 'validation' ||
+        !image.sampleId || !Number.isSafeInteger(image.epoch) || (image.epoch ?? 0) <= 0) continue
+    const key = JSON.stringify([image.sampleId, image.epoch])
+    const items = groups.get(key) ?? []
+    items.push(image)
+    groups.set(key, items)
+  }
+  const pairs: {original: Artifact; output: Artifact}[] = []
+  const paired = new Set<Artifact>()
+  for (const items of groups.values()) {
+    const original = items.find(item => item.role === 'original')
+    const output = items.find(item => item.role === 'output')
+    if (items.length !== 2 || !original || !output || original.artifactId === output.artifactId) continue
+    pairs.push({ original, output })
+    paired.add(original)
+    paired.add(output)
+  }
+  return { pairs, remaining: images.filter(item => !paired.has(item)) }
 }
 function EvidenceImage({ item }: { item: Artifact }) {
   const [failed, setFailed] = useState(false)
   const diagnostic = item.evidenceKind === 'training_diagnostic_preview'
-  const verdict = !diagnostic && item.role === 'output' && typeof item.passed === 'boolean' ? (item.passed ? '机器审核通过' : '机器审核未通过') : null
-  return <figure><figcaption>{diagnostic ? '未审核训练预览，非Checkpoint／正式输出' : item.role === 'original' ? item.split === 'train' ? '训练原图' : '验证参考原图' : item.role === 'image' ? `材料化报告登记图像${item.sourceLabel ? ` · ${item.sourceLabel}` : '（逐图用途未记录）'}` : item.sourceLabel ? `本地模型实验图 · ${item.sourceLabel}` : '本地AI候选输出'} · {item.sampleId} {item.arm} {item.epoch != null ? `第 ${item.epoch} 轮` : ''} {item.seed !== undefined ? `种子 ${item.seed}` : item.inferenceMode === 'deterministic_condition_to_complete_rgb' ? '确定性推理' : ''}{diagnostic && <><br />训练前向的已保存诊断图，不是故障发生时画面，不证明画质合格或当步权重可恢复。</>}{verdict ? <><br /><strong>{verdict}</strong>{item.issueCodes?.length ? ` · ${item.issueCodes.join('、')}` : ''}</> : null}<br />{item.logicalPath.split('/').pop()}</figcaption>
+  const fixed = item.evidenceKind === 'native_stage0_fixed_observation' && item.split === 'validation'
+  const verdict = !diagnostic && !fixed && item.role === 'output' && typeof item.passed === 'boolean' ? (item.passed ? '机器审核通过' : '机器审核未通过') : null
+  const size = fixed && Array.isArray(item.resolution) && item.resolution.length === 2 &&
+    item.resolution.every(n => Number.isSafeInteger(n) && n > 0) ? ` · ${item.resolution.join(' × ')}` : ''
+  const label = diagnostic ? '未审核训练预览，非Checkpoint／正式输出' : fixed && item.role === 'output' ? '本地模型预测' : item.role === 'original' ? item.split === 'train' ? '训练原图' : '验证参考原图' : item.role === 'image' ? `材料化报告登记图像${item.sourceLabel ? ` · ${item.sourceLabel}` : '（逐图用途未记录）'}` : item.sourceLabel ? `本地模型实验图 · ${item.sourceLabel}` : '本地AI候选输出'
+  return <figure><figcaption>{label}{size} · {item.sampleId} {item.arm} {item.epoch != null ? `第 ${item.epoch} 轮` : ''} {item.seed !== undefined ? `种子 ${item.seed}` : item.inferenceMode === 'deterministic_condition_to_complete_rgb' ? '确定性推理' : ''}{diagnostic && <><br />训练前向的已保存诊断图，不是故障发生时画面，不证明画质合格或当步权重可恢复。</>}{verdict ? <><br /><strong>{verdict}</strong>{item.issueCodes?.length ? ` · ${item.issueCodes.join('、')}` : ''}</> : null}<br />{item.logicalPath.split('/').pop()}</figcaption>
     {failed || !item.url ? <p role="alert">{!item.url ? '受信图片入口未提供。' : '图片读取失败或摘要冲突；不能解释为未保存。'}{item.url && <button onClick={() => setFailed(false)}>重试图片</button>}</p> : <a href={item.url} target="_blank" rel="noreferrer"><img src={item.url} alt={`${item.role} ${item.sampleId ?? ''}`} loading="lazy" onError={() => setFailed(true)} /></a>}
     {diagnostic && <p>D更新后、G更新前捕获 · {formatOptimizerSteps(item.optimizerSteps)}；这些是捕获时计数，不是当前实时进度。</p>}
     <small><ImageExecutionTiming value={item.imageTiming} /><br />绑定SHA：{item.sha256}；图片响应前重新核验字节。</small></figure>
@@ -249,8 +332,11 @@ export function AiConsoleTrainingHistory() {
   useEffect(() => {
     if (!selected || typeof window === 'undefined') return
     const url = new URL(window.location.href)
+    if (url.searchParams.get('run') === selected) return
     url.searchParams.set('run', selected)
-    window.history.replaceState(window.history.state, '', url.toString())
+    // Let the App Router synchronize the URL. Reusing its internal history
+    // state marks this as a framework navigation and skips that synchronization.
+    window.history.replaceState(null, '', url.toString())
   }, [selected])
   useEffect(() => { if (selected) { detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); detailRef.current?.focus({ preventScroll: true }) } }, [selected])
   useEffect(() => {
@@ -294,6 +380,10 @@ export function AiConsoleTrainingHistory() {
   }, [cursor, selected, section, sectionCursor])
   const artifacts = section === 'artifacts' ? (sectionPage?.items ?? []) as Artifact[] : []
   const hasPreview = artifacts.some(item => item.evidenceKind === 'training_diagnostic_preview' && item.role === 'image')
+  const images = artifacts.filter(item => item.evidenceKind !== 'training_diagnostic_preview' && ['original', 'output', 'image'].includes(item.role))
+  const nativeRun = detail?.record.runKind === 'native_stage0_formal_training' && detail.record.identityStatus === 'verified_independent_source' &&
+    detail.record.runId === sectionPage?.record.runId
+  const { pairs, remaining } = nativeRun ? groupNativeImages(images) : { pairs: [], remaining: images }
   const events = section === 'events' ? (sectionPage?.items ?? []) as RegistryEvent[] : []
   return <section className={styles.history} aria-label="真实训练历史">
     <AiConsoleTrainingSummary />
@@ -306,7 +396,7 @@ export function AiConsoleTrainingHistory() {
     <p role="status">{error ?? (listing ? '查询已连接' : '正在连接')} · 最近成功查询：{lastSuccess ?? '尚未取得'} · 登记修订：{listing?.sourceRevision ?? '未知'} · 索引修订：{listing?.indexRevision ?? '未连接'}</p>
     {listing && <details><summary>登记覆盖与限制（不等于磁盘全部历史）</summary><pre>{JSON.stringify(listing.coverage, null, 2)}</pre></details>}
     <nav aria-label="历史分页"><button disabled={!cursor} onClick={() => setCursor(null)}>最新首页</button><button disabled={!listing?.nextCursor} onClick={() => setCursor(listing?.nextCursor ?? null)}>下一页</button><span>总数：{listing?.total ?? '覆盖未完整核验'}</span></nav>
-    <div className={styles.runs}>{listing?.records.map(run => <button key={run.recordId ?? run.runId} aria-pressed={selected === (run.recordId ?? run.runId)} onClick={() => selectRun(run.recordId ?? run.runId)}><strong>{runStatusLabel(run)}</strong><span>{run.runId ?? run.recordId}</span><small>{kindLabel(run)} · 训练终态：{run.terminalStatus}<br /><RunTiming run={run} compact /><br />最近登记时间：{timeLabel(run.registeredAtUtc ?? run.recordedAtUtc)}</small><b>查看图像、详情与登记事件 ↓</b></button>)}</div>
+    <div className={styles.runs}>{listing?.records.map(run => <button key={run.recordId ?? run.runId} aria-pressed={selected === (run.recordId ?? run.runId)} onClick={() => selectRun(run.recordId ?? run.runId)}><strong>{runStatusLabel(run)}</strong><span>{run.runId ?? run.recordId}</span><small>{kindLabel(run)}{run.terminalStatus !== 'sealed_progress_only' && <> · 训练终态：{run.terminalStatus}</>}<br /><RunTiming run={run} compact />{run.runKind !== 'native_stage0_formal_training' && <><br />最近登记时间：{timeLabel(run.registeredAtUtc ?? run.recordedAtUtc)}</>}</small><b>查看图像、详情与登记事件 ↓</b></button>)}</div>
     {selected && <article ref={detailRef} tabIndex={-1} aria-label="选中Run详情" className={styles.detail}><h3>所选实验详情</h3><code>{selected}</code>{detailError && <p role="alert">{detailError}{detail ? ' 详情元数据为上次成功快照，已过期；恢复连接前不代表最新状态。内容页连接状态独立列示。' : ''}</p>}{!detail ? <p role="status">{detailError ? '未取得可显示详情；将在下一轮自动重试，内容页独立查询。' : '正在查询选中Run的精确绑定与登记事件；内容页独立查询…'}</p> : <>
       <p>{runStatusLabel(detail.record)} · {kindLabel(detail.record)}</p><p>{reasonLabel(detail.reasonCode)}</p><RunTiming run={detail.record} stale={Boolean(detailError)} /></>}
       <nav aria-label="详情内容分区">{(Object.keys(sectionLabels) as Section[]).map(kind => <button key={kind} aria-pressed={section === kind} onClick={() => { if (section !== kind) { setSection(kind); setSectionCursor(null); setSectionPage(null); setSectionError(null) } }}>{sectionLabels[kind]}</button>)}</nav>
@@ -319,7 +409,14 @@ export function AiConsoleTrainingHistory() {
         <TrainingArtifactSourceGap coverage={detail?.record.detailCoverage} />
         {hasPreview && <section aria-label="未审核训练预览"><h3>训练诊断预览（未审核）</h3><div className={styles.images}>{artifacts.filter(item => item.evidenceKind === 'training_diagnostic_preview' && item.role === 'image').map(item => <EvidenceImage key={item.artifactId} item={item} />)}</div></section>}
         <h3 className={styles.imageHeading}>原图与已登记图像</h3>
-        <div className={styles.images}>{artifacts.filter(item => item.evidenceKind !== 'training_diagnostic_preview' && ['original', 'output', 'image'].includes(item.role)).map(item => <EvidenceImage key={item.artifactId} item={item} />)}</div>
+        {pairs.length > 0 && <section aria-label="固定验证图对照" className={styles.comparisons}>
+          <p>本页有 {pairs.length} 组固定验证图。每组先展示参考原图，再展示本地模型在标注轮次的预测。点击图片可以查看原尺寸。观察结果仅供对照。</p>
+          {pairs.map(({ original, output }) => <div key={output.artifactId} className={styles.images}>
+            <EvidenceImage key={original.artifactId} item={original} />
+            <EvidenceImage key={output.artifactId} item={output} />
+          </div>)}
+        </section>}
+        {remaining.length > 0 && <div className={styles.images}>{remaining.map(item => <EvidenceImage key={item.artifactId} item={item} />)}</div>}
         {!artifacts.some(item => item.evidenceKind !== 'training_diagnostic_preview' && ['original', 'output', 'image'].includes(item.role)) && sectionPage && <p>本页没有原图／结果图。{hasPreview ? '本页训练诊断预览已单独列示。' : '本页没有可查看的训练诊断预览条目。'}{sectionPage.nextCursor ? '其他内容可继续分页查看。' : '本节没有下一页。'}实际可查范围与缺口见覆盖说明。</p>}
       </>}
       {detail && <><TrainingFailureSummary run={detail.record} />

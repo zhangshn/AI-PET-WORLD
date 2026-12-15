@@ -48,8 +48,9 @@ test('local deployment source closure binds both official loader files and rejec
   localOperatorDeploymentLoader:'node_modules/@next/env/dist/index.js'});
  const programs=Object.fromEntries(Object.entries(LOCAL_DEPLOYMENT_DEPENDENCY_ROLES).map(([role,p])=>[role,fileBinding(root,p)]));
  assert.deepEqual(verifyLocalDeploymentDependencyClosure(root,programs),{dependenciesVerified:2});
- assert.equal(JSON.parse(readBound(root,programs.localOperatorDeploymentManifest)).version,'16.2.4');
- assert.equal(programs.localOperatorDeploymentLoader.sha256,'44e84a28e712bca30781e892e3e64d3aecdc46bef9d23b5b7f39bfa1fcef6baa');
+ const lock=JSON.parse(fs.readFileSync(path.join(root,'package-lock.json'),'utf8')).packages;
+ assert.equal(JSON.parse(readBound(root,programs.localOperatorDeploymentManifest)).version,lock['node_modules/@next/env'].version);
+ assert.equal(programs.localOperatorDeploymentLoader.sha256,'c3100f65b6072118fb1bc458c8cdcb9c5dc9d7c6f07128a91e7baa61423ec2c4');
  const missing=clone(programs);delete missing.localOperatorDeploymentLoader;
  assert.throws(()=>verifyLocalDeploymentDependencyClosure(root,missing),/omitted\/retargeted/u);
  const changed=clone(programs);changed.localOperatorDeploymentLoader.sha256=sha;

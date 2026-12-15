@@ -92,7 +92,59 @@ export function terminalLabel(status: string | null | undefined) {
 }
 
 /** Pure read-only mapping shared by the summary and AP-03; no runtime or resource IO. */
+// The native service seals one segment at a time. Its in-memory D/G counters are
+// not durable optimizer steps, and a live host may be between workers or in review.
 export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveReadState, now = Date.now()) {
+  const base = mapRegistryTraining(current, live, now)
+  const snapshot = current.snapshot
+  const native = snapshot?.nativeTraining
+  if (!base.registryFresh || !native || snapshot?.activeExecution) return { ...base, native: null }
+  const reading = native.kind === "reading"
+  const unavailable = {
+    ...base, native: null, tone: reading ? "neutral" : "warning",
+    status: reading ? "正在核验原生训练服务" : "原生训练状态不可用",
+    reason: "当前登记没有活动任务，原生训练服务另行核验。不能据此判断训练已停止。",
+    metricReasonCode: reading ? "native_status_reading" : "native_status_unavailable",
+    targetEpochs: null, targetOptimizerSteps: null, targetDiscriminatorOptimizerSteps: null, resolution: "未核验",
+  }
+  if (native.kind !== "verified" || native.source !== "local_native_stage0_service"
+    || !text(native.runId) || !fresh(native.sourceTime, now, 45_000)
+    || count(native.segments) === null || native.segments > 48 || native.committed !== native.segments * 24) return unavailable
+  const labels: Record<string, string> = {
+    not_started: "原生训练尚未开始", initialization_incomplete: "原生训练初始化未完成",
+    stopping: "原生训练停止中", stopped: "原生训练已停止", host_not_running: "原生训练宿主未运行",
+    failed_closed: "原生训练已保护停机", training_completed_fixed_review_passed: "原生训练结束 · 固定审核通过",
+    training_completed_fixed_review_failed: "原生训练结束 · 固定审核未通过",
+  }
+  const active = native.status === "active"
+  if (active ? native.hostAlive !== true || !count(native.hostPid) || native.endedAt != null
+    : !Object.hasOwn(labels, native.status)) return unavailable
+  const worker = active && native.segmentBound === true && native.workerOwned === true && !!count(native.workerPid)
+    && native.currentSegment === native.segments + 1 && native.epoch === Math.ceil(native.currentSegment / 2)
+    && count(native.pendingG) !== null && count(native.pendingD) !== null && native.pendingD <= 24
+    && native.pendingD >= native.pendingG && native.pendingD - native.pendingG <= 1
+    && fresh(native.heartbeatAt, now, 15_000) && fresh(native.sourceTime, now, 15_000)
+  const training = worker && native.workerPhase === "training_guard"
+  const status = !active ? labels[native.status] : training ? "原生训练进行中" : "原生训练服务运行中"
+  const reason = active && !training
+    ? "宿主已核验，当前未确认训练计算。仅展示上次核验的封存进度。"
+    : "进度来自原生训练服务，只计算已写盘的更新。公共登记及其历史终态单独展示。"
+  return {
+    ...base, status, reason, training,
+    native: { runId: native.runId, status: native.status, segment: native.currentSegment, startedAt: native.startedAt,
+      endedAt: native.endedAt, pendingG: training ? native.pendingG : null, pendingD: training ? native.pendingD : null },
+    tone: training ? "active" : /failed|host_not_running|incomplete/.test(native.status) ? "warning" : "neutral",
+    activeRunId: active ? native.runId : null, processId: training ? native.workerPid : null,
+    epoch: native.epoch, optimizerStep: native.committed, discriminatorOptimizerSteps: native.committed,
+    targetEpochs: 24, targetOptimizerSteps: 1152, targetDiscriminatorOptimizerSteps: 1152, resolution: "256 × 192",
+    metricSource: native.source, metricPhase: training ? "executing" : native.status,
+    metricReasonCode: active && !training ? "native_worker_training_unconfirmed" : null,
+    lastMetricAt: native.sourceTime, heartbeatAtUtc: training ? native.heartbeatAt : null,
+    errorCode: null, packagePath: null, packageSha256: null,
+  }
+}
+
+function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadState, now: number) {
   const registry = current.snapshot
   const registryFresh = current.connection === "ready" && registry?.ok === true
     && registry.dataStatus === "connected" && registry.integrityStatus === "verified"

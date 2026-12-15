@@ -33,6 +33,39 @@ function fixture(t, {realCompiler = false, source = 'export const answer: number
   return {root, legacy, runs: path.join(root, '.runtime/game-map-module-compilation')}
 }
 
+test('a composite frame run cannot index its private ledger in a different runtime catalog', t => {
+  const privateRun = fixture(t), shared = fixture(t)
+  const command = path.resolve('scripts/write-current-game-map-composite-runtime-frame.mjs')
+  const registered = path.join(shared.root, 'hot', 'runtime')
+  fs.mkdirSync(registered, {recursive: true})
+  const run = (dataRoot, cwd = privateRun.root) => childProcess.spawnSync(process.execPath, [command], {
+    cwd, env: {...process.env, AI_PET_WORLD_DATA_ROOT: dataRoot},
+    encoding: 'utf8', windowsHide: true,
+  })
+  const refused = run(shared.root)
+  assert.equal(refused.error, undefined)
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /game_map_catalog_runtime_mismatch/)
+  assert.equal(fs.existsSync(path.join(shared.root, 'catalog')), false)
+  const ledger = path.join(privateRun.root, '.runtime', 'ai-painter', 'training-process-ledger', 'events.jsonl')
+  assert.equal(fs.existsSync(ledger), false)
+  const privateData = path.join(privateRun.root, 'private-data')
+  const isolated = run(privateData)
+  assert.equal(isolated.error, undefined)
+  const report = JSON.parse(isolated.stdout)
+  assert.equal(report.ok, false)
+  assert.equal(report.ledgerWriteError, undefined)
+  assert(fs.existsSync(ledger))
+  assert(fs.existsSync(path.join(privateData, 'catalog', 'ai-pet-world-catalog.sqlite')))
+  assert.equal(fs.existsSync(path.join(shared.root, 'catalog')), false)
+  const mounted = fs.mkdtempSync(path.join(privateRun.root, 'mounted-'))
+  fs.symlinkSync(registered, path.join(mounted, '.runtime'), process.platform === 'win32' ? 'junction' : 'dir')
+  const valid = run(shared.root, mounted)
+  assert.equal(valid.error, undefined)
+  assert.equal(JSON.parse(valid.stdout).ledgerWriteError, undefined)
+  assert(fs.existsSync(path.join(registered, 'ai-painter', 'training-process-ledger', 'events.jsonl')))
+})
+
 test('real TypeScript compile remains usable until callback resolves, then cleans only its own output', async t => {
   const f = fixture(t, {realCompiler: true}); let directory
   const value = await withCompiledGameMapModules(async output => {

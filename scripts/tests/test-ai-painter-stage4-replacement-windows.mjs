@@ -142,3 +142,21 @@ for (const [name, mutate, pattern] of [
 ]) test(`source context rejects ${name}`, () => {
   const input = contextFixture(); mutate(input); assert.throws(() => auditReplacementNeighborContext(input), pattern);
 });
+
+test('historical index prefers exact live bytes and verifies the specific fallback SHA', async () => {
+  const {readReplacementHistory} = await import('../audit-ai-painter-stage4-replacement-windows.mjs');
+  const path = 'data/world-samples/original-image-library/natural-home-v1/index.json';
+  const sha256 = '8311093aaf353aa3fe4d4eecc8a1a273940fd262c62e4122ca2328ce1681fd0d';
+  const binding = {path, sha256};
+  assert.deepEqual(readReplacementHistory({bound: () => ['live']}, binding), {index:['live'], binding});
+  const reader = {bound: b => {
+    if (b.path === path) throw new Error('SHA mismatch: ' + b.path);
+    assert.ok(b.path.endsWith('/snapshots/originalImageIndex.json'));
+    assert.equal(b.sha256, sha256);
+    return ['historical'];
+  }};
+  assert.deepEqual(readReplacementHistory(reader, binding).index, ['historical']);
+  assert.throws(() => readReplacementHistory(reader, {path, sha256: '0'.repeat(64)}), /SHA mismatch/);
+  assert.throws(() => readReplacementHistory({bound: b => {throw new Error('SHA mismatch: ' + b.path);}}, binding),
+    /SHA mismatch: .*snapshots/);
+});

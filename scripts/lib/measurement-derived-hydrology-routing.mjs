@@ -190,8 +190,9 @@ export function pairMeasuredHydrologyPorts({ candidateId, candidates, graph, rou
   const opposites = { north: "south", south: "north", west: "east", east: "west" };
   const pairs = [], gaps = [];
   for (const port of graph.ports) {
+    // A -1 receiver is a terminal on the analysis grid and has no coordinates.
     assert(Number.isInteger(port.sourceCell) && port.sourceCell >= 0 && port.sourceCell < routing.receiver.length &&
-      routing.receiver[port.sourceCell] === port.receiverCell, "port does not match a source routing edge");
+      port.receiverCell >= 0 && routing.receiver[port.sourceCell] === port.receiverCell, "port does not match a source routing edge");
     const actual = segmentWindowCrossings(center(port.sourceCell), center(port.receiverCell), graph.sourceWindow)
       .filter(p => p.role === port.role && JSON.stringify(p.boundarySides) === JSON.stringify(port.boundarySides) &&
         Math.abs(p.point.x - port.point.x) <= 1e-9 && Math.abs(p.point.y - port.point.y) <= 1e-9);

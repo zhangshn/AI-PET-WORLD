@@ -54,9 +54,62 @@ def _finite_metrics(value):
                  "formal epoch contains invalid or nonfinite metrics")
 
 
+def _apply_native_parent_state(model, state, expected_sha, stage, parent_stage):
+    """Copy the ordered native parameters only. Each size owns its identity buffers."""
+    import torch
+    from . import terrain_ecology_native_recomputed_stage_v1 as native
+    from .native_stage_geometry_v1 import NativeStageGeometry
+    from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+
+    native.validate_model_identity(model)
+    _require(model.native_stage_geometry == NativeStageGeometry(stage)
+             and all(p.device.type == "cpu" and p.grad is None for p in model.parameters()),
+             "expected a fresh CPU destination at the requested native stage")
+    _require(isinstance(state, dict) and tuple(state) == tuple(model.state_dict()),
+             "native parent must supply the complete ordered generator state")
+    # The original renderer checks every incoming tensor and the source geometry
+    # before we touch the destination. Its construction must not consume the seed.
+    with torch.random.fork_rng(devices=[]):
+        source = native.build_fresh_terrain_ecology_native_recomputed_stage(
+            geometry=NativeStageGeometry(parent_stage), condition_channel_order=model.condition_channel_order)
+        source.load_state_dict(state, strict=True)
+    source_sha = native_hash(source)
+    _require(source_sha == expected_sha, "native parent tensor state digest mismatch")
+    before = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    parameters = dict(source.named_parameters())
+    identities = dict(native.IDENTITIES)
+    _require(tuple(parameters) == tuple(dict(model.named_parameters()))
+             and len(parameters) == native.PARAMETER_COUNT
+             and set(before) == set(parameters) | set(identities),
+             "native parameter order or buffer inventory changed")
+    destination_storage = {v.untyped_storage().data_ptr() for v in model.state_dict().values()}
+    _require(not any(v.untyped_storage().data_ptr() in destination_storage for v in state.values()),
+             "native source and destination must not share storage")
+    incoming = {k: parameters[k].detach() if k in parameters else before[k].clone() for k in before}
+    before_sha = native_hash(model)
+    try:
+        model.load_state_dict(incoming, strict=True)
+        for key, value in model.state_dict().items():
+            _require(torch.equal(value.view(torch.uint8), incoming[key].view(torch.uint8)),
+                     "native stage transfer changed tensor bytes: " + key)
+        loaded_sha = native_hash(model)
+    except Exception:
+        model.load_state_dict(before, strict=True)
+        raise
+    return {"schemaVersion": "ai-painter-native-parent-tensor-consumption-v1",
+            "status": "tensor_copy_verified_not_file_lineage_or_execution_qualification",
+            "stageIndex": stage, "parentStageIndex": parent_stage,
+            "destinationStateBeforeSha256": before_sha, "sourceStateSha256": source_sha,
+            "loadedGeneratorStateSha256": loaded_sha, "parameterGroups": len(parameters),
+            "parameterElements": sum(p.numel() for p in parameters.values()),
+            "destinationIdentityBuffers": list(identities),
+            "checkpointFileRead": False, "fileLineageVerified": False,
+            "capabilityQualificationGranted": False}
+
+
 def apply_formal_parent_state(*, model, parent_state, expected_state_sha256,
                               stage_index, parent_stage_index):
-    """Strictly copy an already-decoded predecessor Denoiser state.
+    """Strictly copy an already-decoded predecessor state into its registered family.
 
     This is a tensor-consumption component, NOT a checkpoint-file loader. The
     lifecycle caller must establish qualification, same-chain success and raw
@@ -75,6 +128,9 @@ def apply_formal_parent_state(*, model, parent_state, expected_state_sha256,
     _require(isinstance(expected_state_sha256, str) and len(expected_state_sha256) == 64
              and all(c in "0123456789abcdef" for c in expected_state_sha256),
              "parent tensor state digest missing")
+    if hasattr(model, "native_stage_geometry"):
+        return _apply_native_parent_state(model, parent_state, expected_state_sha256,
+                                          stage_index, parent_stage_index)
     destination = model.denoiser.state_dict()
     _require(isinstance(parent_state, dict) and parent_state and set(parent_state) == set(destination),
              "parent Denoiser state keys must match exactly")

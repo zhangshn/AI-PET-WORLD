@@ -24,6 +24,7 @@ const REG='.runtime/ai-painter/current-execution-registry'
 const SOURCES=['ai-painter-registry-v1','git-operations-v1','backup-runs-v1','codex-records-v1','training-history-index-v1',MVP_SOURCE]
 export const CODEX_REPORTERS=Object.freeze([
   Object.freeze({id:'codex-controller',name:'总控|工程修复、文档与集成验收',threadId:'01a23cf4-a21d-78d1-a69a-c2c7b94c6fa8'}),
+  Object.freeze({id:'codex-controller-2',name:'总控|文档、调度与验收2',threadId:'01a16ccd-a67b-7ae0-b614-a0415398ae0b'}),
   Object.freeze({id:'codex-migration',name:'能力迁移｜本地连续执行',threadId:'01a094ed-39ee-7e60-a949-d726cdda7e09'}),
   Object.freeze({id:'codex-training',name:'训练｜256×192质量改进',threadId:'01a094ed-39ee-7e60-a949-d7183f57a7ce'}),
   Object.freeze({id:'codex-console',name:'控制台｜状态、图像与证据',threadId:'01a07f58-6ad4-77f2-be64-5e470aee4dea'}),

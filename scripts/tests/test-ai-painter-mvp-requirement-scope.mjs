@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyMvpRequirements, SCOPE_SCHEMA } from '../lib/ai-painter-mvp-requirement-scope.mjs';
+import { classifyMvpRequirements, readScopeDiagnosticCandidate, SCOPE_SCHEMA } from '../lib/ai-painter-mvp-requirement-scope.mjs';
 
 const scope = { schemaVersion: SCOPE_SCHEMA, worldCount: 1, regionCount: 1,
   batchGeneration: false, buildings: false, personality: false, claimsFullHistoryNovelty: false };
@@ -63,4 +63,38 @@ test('even all-deferred or empty diagnostics cannot grant execution or release',
 test('malformed blocker lists rejected', () => {
   for (const blockers of [null, {}, [null], [{ scope: 'novelty' }]])
     assert.throws(() => classifyMvpRequirements({ scope, blockers }));
+});
+
+test('a current data audit describes only the dataset actually audited', () => {
+  const dataset = {path:'dataset', sha256:'1'.repeat(64)};
+  const evidence = Object.fromEntries(['baseline','geometry','exposure'].map((key,i) => [key, {path:key, sha256:String(i+2).repeat(64)}]));
+  const exposureSchema = 'ai-painter-stage4-historical-exposure-audit-v3';
+  const report = {schemaVersion:'ai-painter-stage4-split-data-adjudication-v1', status:'blocked_data_qualification',
+    datasetManifest:dataset, datasetReleaseIdentity:'dataset-a', sourceEvidence:evidence,
+    trainingAllowed:false, gpuStarted:false, trainingStarted:false, qualification:{dataQualified:false, trainingAllowed:false},
+    blockers:[novelty], findings:{historicalUseAssessment:{schemaVersion:exposureSchema}}, inputReceipts:[dataset,...Object.values(evidence)]};
+  const artifacts = {dataset:{schemaVersion:'ai-painter-stage4-v2-independent-split-package-v1',datasetReleaseIdentity:'dataset-a'},
+    baseline:{schemaVersion:'ai-painter-stage4-split-risk-audit-v1',datasetManifest:dataset},
+    geometry:{schemaVersion:'ai-painter-stage4-historical-geometry-replay-v1',baseline:evidence.baseline},
+    exposure:{schemaVersion:exposureSchema,datasetManifest:dataset}};
+  const reader = {bound:ref => artifacts[ref.path]};
+  assert.deepEqual(readScopeDiagnosticCandidate(reader, report), {dataset, component:null, historicalProposalId:null});
+  assert.throws(() => readScopeDiagnosticCandidate(reader, {...report, inputReceipts:[dataset]}), /receipt_missing/);
+  assert.throws(() => readScopeDiagnosticCandidate(reader, {...report, trainingStarted:true}));
+  assert.throws(() => readScopeDiagnosticCandidate(reader, {...report, datasetReleaseIdentity:'dataset-b'}));
+  const other = {path:'different-dataset', sha256:'9'.repeat(64)};
+  artifacts.exposure = {...artifacts.exposure, datasetManifest:other};
+  assert.throws(() => readScopeDiagnosticCandidate(reader, report));
+});
+
+test('a historical smoke inspection keeps the bound capability and proposal', () => {
+  const component = {path:'component', sha256:'1'.repeat(64)}, dataset = {path:'dataset', sha256:'2'.repeat(64)};
+  const planCandidate = {dispatchable:false, componentContract:component, datasetManifest:dataset,
+    capabilityVersion:'component-a', planCandidateId:'proposal-a'};
+  const report = {schemaVersion:'ai-painter-split-smoke-foundation-inspection-v1', status:'blocked_data_qualification',
+    gpuAllowed:false, trainingAllowed:false, preflight:{planCandidate}};
+  const reader = {bound:ref => ref === dataset ? {datasetReleaseIdentity:'a'} :
+    {capabilityVersion:'component-a',datasetReleaseIdentity:'a',datasetManifest:dataset}};
+  assert.deepEqual(readScopeDiagnosticCandidate(reader, report), {component, dataset, historicalProposalId:'proposal-a'});
+  assert.throws(() => readScopeDiagnosticCandidate(reader, {...report, preflight:{planCandidate:{...planCandidate, dispatchable:true}}}));
 });

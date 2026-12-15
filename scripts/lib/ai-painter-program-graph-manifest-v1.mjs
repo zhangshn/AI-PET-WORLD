@@ -375,14 +375,16 @@ function stage4V2GraphDefinition({ graphId, programLineage }) {
         siteCount: 5,
       },
       {
+        // The same domain loader verifies weather and roads. Road stages have a second call site.
         role: "weatherDomainQualificationDispatch",
         importerPath: "scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs",
         targetPaths: [
           "scripts/lib/world-weather-v3-qualification.mjs",
           "scripts/lib/world-weather-rolling-qualification.mjs",
           "scripts/lib/world-weather-scheduled-qualification.mjs",
+          "scripts/lib/natural-world-road-release-qualification.mjs",
         ],
-        siteCount: 1,
+        siteCount: 2,
       },
       {
         role: "qualificationContinuationDispatch",

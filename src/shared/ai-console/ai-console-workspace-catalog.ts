@@ -398,9 +398,10 @@ export const aiConsoleWorkspaceDefinitions: readonly AiConsoleWorkspaceDefinitio
     "ai_training_run_projection", "replaceable_projection",
     [
       ["sampledAtUtc", "采样时间"], ["runId", "训练Run", true], ["executionId", "执行身份", true], ["trainingStage", "训练Stage", true],
-      ["registryRevision", "当前登记修订", true], ["currentProjectTaskId", "当前项目任务", true], ["lifecycleStage", "生命周期阶段", true],
-      ["executionState", "登记执行状态", true], ["activeExecution", "存在活动执行", true], ["recordedAtAsiaShanghai", "登记时间（北京时间）", true],
-      ["latestTrainingStatus", "最近训练终态", true], ["evidenceIntegrity", "证据完整性", true],
+      ["trainingStatus", "训练状态", true], ["metricsSourceIdentity", "进度来源", true],
+      ["registryRevision", "公共登记修订", true], ["currentProjectTaskId", "公共登记任务", true], ["lifecycleStage", "公共登记阶段", true],
+      ["executionState", "公共登记执行状态", true], ["activeExecution", "公共登记存在活动执行", true], ["recordedAtAsiaShanghai", "登记时间（北京时间）", true],
+      ["latestTrainingStatus", "公共登记最近训练终态", true], ["evidenceIntegrity", "登记证据完整性", true],
       ["epoch", "Epoch", true], ["batchIndex", "当前Batch", true], ["batchCount", "Batch总数", true], ["optimizationStep", "优化步", true],
       ["loss", "Loss", true], ["learningRate", "学习率", true], ["throughputSamplesPerSecond", "训练吞吐", true], ["estimatedCompletionAtUtc", "预计完成时间", true],
       ["checkpointIdentity", "Checkpoint", true], ["heartbeatAtUtc", "训练心跳", true], ["cpuUtilization", "CPU利用率"], ["memoryUtilization", "内存利用率"],
@@ -498,7 +499,7 @@ export const aiConsoleWorkspaceDefinitions: readonly AiConsoleWorkspaceDefinitio
     "查询全平台实体、字段、枚举、单位、权威来源、写入器、敏感级别和兼容关系。",
     "ai_data_dictionary_entry", "monotonic_revision",
     [["dictionaryEntryId", "字典条目"], ["canonicalName", "机器字段名"], ["displayNameZh", "中文名称"], ["dataType", "数据类型"], ["sourceOfTruth", "权威来源"], ["supersededBy", "后继条目"]],
-    ["实体目录", "字段定义", "枚举与单位", "版本与兼容"],
+    ["实体目录", "世界基础参数", "字段定义", "枚举与单位", "版本与兼容"],
   ),
   listedWorkspace(
     "data", "quality", "数据质量", "DATA QUALITY",
@@ -759,6 +760,11 @@ export const aiConsoleWorkspaceDefinitions: readonly AiConsoleWorkspaceDefinitio
 
 export function getAiConsoleWorkspaces(moduleSlug: string) {
   return aiConsoleWorkspaceDefinitions.filter((workspaceDefinition) => workspaceDefinition.moduleSlug === moduleSlug)
+}
+
+export function usesTrainingHistoryWorkbench(workspace: AiConsoleWorkspaceDefinition) {
+  return (workspace.moduleSlug === 'training' && ['runs', 'checkpoints'].includes(workspace.slug))
+    || (workspace.moduleSlug === 'archive' && workspace.slug === 'training')
 }
 
 export function getAiConsoleWorkspace(moduleSlug: string, workspaceSlug: string) {

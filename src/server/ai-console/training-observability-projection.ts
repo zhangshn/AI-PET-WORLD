@@ -13,7 +13,7 @@ export async function queryAiConsoleTrainingObservabilityProjection(): Promise<A
     { connection: "ready", snapshot: current as CurrentSummarySnapshot, errorCode: current.reasonCode },
     { connection: "connected", snapshot: { ...snapshot, ok: true } },
   )
-  const currentRunId = summary.registryFresh ? summary.activeRunId
+  const currentRunId = summary.registryFresh ? summary.native?.runId ?? summary.activeRunId
     ?? current.latestTrainingTerminal?.runId
     ?? current.currentProjectTask?.runId
     ?? null : null
@@ -38,7 +38,7 @@ export async function queryAiConsoleTrainingObservabilityProjection(): Promise<A
     metricsSourceSha256: summary.metricSourceSha256,
     processId: summary.processId,
     executionId: summary.training ? legacy?.executionId ?? null : null,
-    trainingStage: summary.training ? legacy?.trainingStage ?? current.currentProjectTask?.lifecycleStage ?? null : null,
+    trainingStage: summary.native ? "stage0" : summary.training ? legacy?.trainingStage ?? current.currentProjectTask?.lifecycleStage ?? null : null,
     epoch: summary.epoch,
     batchIndex: summary.batchIndex,
     batchCount: summary.batchCount,
@@ -86,7 +86,7 @@ export async function queryAiConsoleTrainingObservabilityProjection(): Promise<A
       ...(summary.metricSourcePath ? [summary.metricSourcePath] : []),
       ...(legacy ? snapshot.trainingTelemetry.evidenceReferences : []),
     ])],
-    trustStatus: summary.registryFresh ? "verified_registry" : "direct_observation",
+    trustStatus: summary.registryFresh && !summary.native ? "verified_registry" : "direct_observation",
     records: [record],
   })
 }

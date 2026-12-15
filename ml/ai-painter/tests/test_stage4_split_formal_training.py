@@ -227,6 +227,76 @@ class FormalSplitEpochTests(unittest.TestCase):
         self.assertEqual(sorted(r["sampleIds"] for r in first), sorted(r["sampleIds"] for r in second))
 
 
+class NativeFormalParentTensorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        set_class_threads(cls, 1)
+
+    @staticmethod
+    def graph(stage):
+        from ai_painter.complete_world.native_stage_geometry_v1 import NativeStageGeometry
+        from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import (
+            build_fresh_terrain_ecology_native_recomputed_stage,
+        )
+        with torch.random.fork_rng(devices=[]):
+            return build_fresh_terrain_ecology_native_recomputed_stage(geometry=NativeStageGeometry(stage))
+
+    def test_adjacent_native_parameters_move_but_identities_and_qualification_do_not(self):
+        from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+        for stage in (1, 2):
+            with self.subTest(stage=stage):
+                source, target = self.graph(stage-1), self.graph(stage)
+                # Equal fresh seeds would let a no-op pass. Make every group distinguishable.
+                with torch.no_grad():
+                    for i, p in enumerate(source.parameters()):
+                        p.fill_((i+1)/128)
+                before = {k: v.clone() for k, v in target.named_buffers()}
+                saved = native_hash(source)
+                rng = torch.get_rng_state()
+                with patch.object(torch.nn.Module, "_call_impl", side_effect=AssertionError("forward")), \
+                     patch.object(torch.optim.Optimizer, "__init__", side_effect=AssertionError("optimizer")), \
+                     patch.object(torch, "load", side_effect=AssertionError("checkpoint")):
+                    receipt = apply_formal_parent_state(model=target, parent_state=source.state_dict(),
+                        expected_state_sha256=saved, stage_index=stage, parent_stage_index=stage-1)
+                self.assertTrue(torch.equal(rng, torch.get_rng_state()))
+                self.assertEqual(native_hash(source), saved)
+                self.assertEqual(receipt["sourceStateSha256"], saved)
+                self.assertNotEqual(receipt["destinationStateBeforeSha256"], native_hash(target))
+                self.assertEqual(receipt["loadedGeneratorStateSha256"], native_hash(target))
+                self.assertEqual((receipt["parameterGroups"], receipt["parameterElements"]), (109, 2243023))
+                for (key, x), (other, y) in zip(source.named_parameters(), target.named_parameters(), strict=True):
+                    self.assertEqual(key, other)
+                    self.assertTrue(torch.equal(x.detach().view(torch.uint8), y.detach().view(torch.uint8)))
+                    self.assertNotEqual(x.data_ptr(), y.data_ptr())
+                self.assertEqual(list(before), receipt["destinationIdentityBuffers"])
+                for name, value in target.named_buffers():
+                    self.assertTrue(torch.equal(value, before[name]))
+                    self.assertFalse(torch.equal(value, getattr(source, name)))
+                self.assertFalse(target.parent_checkpoint_loaded or target.execution_qualified)
+                for key in ("checkpointFileRead", "fileLineageVerified", "capabilityQualificationGranted"):
+                    self.assertFalse(receipt[key])
+
+    def test_wrong_native_source_or_stage_never_mutates_destination(self):
+        from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+        source, target = self.graph(0), self.graph(1)
+        before = native_hash(target)
+        state, saved = source.state_dict(), native_hash(source)
+        parameter = next(iter(dict(source.named_parameters())))
+        args = dict(model=target, stage_index=1, parent_stage_index=0, parent_state=state,
+                    expected_state_sha256=saved)
+        for fields in ({"stage_index": 2}, {"stage_index": 2, "parent_stage_index": 1},
+                       {"expected_state_sha256": "0"*64}, {"parent_state": dict(reversed(list(state.items())))},
+                       {"parent_state": target.state_dict(), "expected_state_sha256": before},
+                       {"parent_state": {**state, "numeric_identity": target.numeric_identity.clone()}},
+                       {"parent_state": {**state, parameter: torch.full_like(state[parameter], float("nan"))}},
+                       {"parent_state": {**state, parameter: state[parameter].double()}},
+                       {"parent_state": {**state, parameter: target.state_dict()[parameter]}}):
+            with self.subTest(field=list(fields)):
+                with self.assertRaises(ValueError):
+                    apply_formal_parent_state(**{**args, **fields})
+                self.assertEqual(native_hash(target), before)
+
+
 class FormalParentTensorTests(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(100)

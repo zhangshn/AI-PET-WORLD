@@ -1,6 +1,8 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
+import { createReader } from "./lib/ai-painter-stage4-dataset-audit.mjs"
 import path from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import sharp from "sharp"
 import {
   ORIGINAL_IMAGE_COLLECTION_ID,
@@ -12,6 +14,7 @@ import {
   isCurrentPolicyAiAssistedColdStartSource,
   isSafeOriginalImageId,
   validateOriginalImageIntakeRequest,
+  verifyMeasuredWindowPurpose,
 } from "./lib/original-image-library-contract.mjs"
 
 const ROOT = process.cwd()
@@ -85,6 +88,9 @@ assert(visualSnapshot.isFinal === request.worldBinding.snapshotIsFinal, "visual 
 const artistBinding = request.schemaVersion === "original-image-intake-request-v1"
   && request.categoryId === "complete-maps" && Object.hasOwn(request.conditionBinding ?? {}, "split")
   ? request.conditionBinding : null
+let measuredPurpose = null
+let conditionFiles = request.conditionFiles
+let measuredTask = null
 if (artistBinding) {
   assert(["train", "validation", "challenge", "regression"].includes(artistBinding.split), "invalid bound sample split")
   const packRef = artistBinding.conditionPack
@@ -97,15 +103,47 @@ if (artistBinding) {
     if (request.worldBinding[key] != null) assert(request.worldBinding[key] === pack[key], "bound world " + key + " differs")
   }
   assert(request.conditionFiles?.includes(packRef.path), "bound condition pack missing from intake evidence")
+  let task
   if (artistBinding.task) {
     const taskRef = artistBinding.task
     assert(pack.sourceBindings.taskPackagePath === taskRef.path && request.conditionFiles.includes(taskRef.path),
       "bound task missing from condition evidence")
     const taskBytes = fs.readFileSync(resolveProjectPath(taskRef.path))
     assert(sha256(taskBytes) === taskRef.sha256, "bound task digest differs")
-    const task = JSON.parse(taskBytes)
+    task = JSON.parse(taskBytes)
     assert(task.taskId === pack.taskId && task.taskSha256 === pack.taskSha256 && task.worldId === pack.worldId,
       "bound task identity differs")
+  }
+  if (!task && pack.datasetReleaseIdentity?.startsWith("unreleased-evaluation-input-")) {
+    const taskPath = pack.sourceBindings?.taskPackagePath
+    const taskBytes = fs.readFileSync(resolveProjectPath(taskPath))
+    measuredTask = { path: taskPath, sha256: sha256(taskBytes) }
+    task = JSON.parse(taskBytes)
+  }
+  let freeze
+  if (artistBinding.purposeFreeze) {
+    const binding = artistBinding.purposeFreeze
+    assert(request.conditionFiles.includes(binding.path), "purpose freeze missing from condition evidence")
+    const bytes = fs.readFileSync(resolveProjectPath(binding.path))
+    assert(sha256(bytes) === binding.sha256, "purpose freeze digest differs")
+    freeze = JSON.parse(bytes)
+  }
+  measuredPurpose = verifyMeasuredWindowPurpose(task, pack, artistBinding.split, createReader(ROOT).bound, freeze)
+  if (measuredPurpose) {
+    assert(task.taskId === pack.taskId && task.taskSha256 === pack.taskSha256 && task.worldId === pack.worldId
+      && task.regionId === pack.regionId && task.dictionaryVersionId === pack.dictionaryVersionId,
+    "measured condition pack and task identity differ")
+    const canonicalTask = { ...task }
+    delete canonicalTask.taskSha256
+    assert(sha256(Buffer.from(JSON.stringify(canonicalTask))) === pack.taskSha256, "measured task canonical digest differs")
+    conditionFiles = [...new Set([...conditionFiles, ...(measuredTask ? [measuredTask.path] : []),
+      measuredPurpose.sourceGeometry.path, measuredPurpose.measurementPlan.path])]
+    const contract = readJson(resolveProjectPath("data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json"))
+    assert(JSON.stringify(pack.channels.map(c => c.id)) === JSON.stringify(contract.tensorContract.channelOrder),
+      "bound condition channel order differs")
+    for (const channel of pack.channels) {
+      assert(sha256(fs.readFileSync(resolveProjectPath(channel.path))) === channel.sha256, "bound condition channel digest differs")
+    }
   }
 }
 const sourceImagePath = resolveProjectPath(request.imagePath)
@@ -164,6 +202,11 @@ if (duplicate) {
     process.exit(0)
   }
   if (artistBinding || Object.hasOwn(storedRecord.conditionBinding ?? {}, "split")) {
+    assert(duplicate.recordId === storedRecord.recordId && duplicate.recordPath === storedRecord.recordPath
+      && isDeepStrictEqual(duplicate.conditionBinding, storedRecord.conditionBinding)
+      && isDeepStrictEqual(duplicate.measuredWindowPurpose, storedRecord.measuredWindowPurpose)
+      && (!storedRecord.measuredWindowPurpose || isDeepStrictEqual(storedRecord.measuredWindowPurpose, measuredPurpose))
+      && isDeepStrictEqual(duplicate.originalImage, storedRecord.originalImage), "duplicate original index differs from its record")
     assert(artistBinding && storedRecord.conditionBinding?.split === artistBinding.split
       && storedRecord.conditionBinding.taskId === artistBinding.taskId
       && storedRecord.conditionBinding.conditionPack?.sha256 === artistBinding.conditionPack.sha256
@@ -183,7 +226,7 @@ if (duplicate) {
     assert(storedRecord.originalImage.sha256 === imageSha256 && archivedImage.length === storedRecord.originalImage.byteLength
       && sha256(archivedImage) === imageSha256, "duplicate original archived image differs")
     for (const [group, inputs] of Object.entries({
-      layers: request.layerFiles, conditions: request.conditionFiles, rights: request.rightsFiles, reviews: request.reviewFiles,
+      layers: request.layerFiles, conditions: storedRecord.measuredWindowPurpose ? conditionFiles : request.conditionFiles, rights: request.rightsFiles, reviews: request.reviewFiles,
     })) {
       const entries = storedRecord.copiedArtifacts?.[group]
       assert(Array.isArray(entries) && entries.length === (inputs?.length ?? 0), "duplicate original evidence list differs")
@@ -191,6 +234,8 @@ if (duplicate) {
         const bytes = readArchived(resolveProjectPath(item.path))
         assert(item.originalPath === projectPath(resolveProjectPath(inputs[index])) && bytes.length === item.byteLength
           && sha256(bytes) === item.sha256, "duplicate original archived evidence differs")
+        assert(sha256(fs.readFileSync(resolveProjectPath(inputs[index]))) === item.sha256,
+          "duplicate original submitted evidence differs")
       }
     }
     console.log(JSON.stringify({ status: "already_intaked", recordId: storedRecord.recordId,
@@ -212,12 +257,13 @@ activeStagingDirectory = stagingDirectory
 
 const copiedArtifacts = {
   layers: copyEvidenceFiles(request.layerFiles, path.join(stagingDirectory, "layers"), path.join(recordDirectory, "layers")),
-  conditions: copyEvidenceFiles(request.conditionFiles, path.join(stagingDirectory, "conditions"), path.join(recordDirectory, "conditions")),
+  conditions: copyEvidenceFiles(conditionFiles, path.join(stagingDirectory, "conditions"), path.join(recordDirectory, "conditions")),
   rights: copyEvidenceFiles(request.rightsFiles, path.join(stagingDirectory, "rights"), path.join(recordDirectory, "rights")),
   reviews: copyEvidenceFiles(request.reviewFiles, path.join(stagingDirectory, "reviews"), path.join(recordDirectory, "reviews")),
 }
 if (artistBinding) {
-  for (const source of [artistBinding.conditionPack, artistBinding.task].filter(Boolean)) {
+  for (const source of [artistBinding.conditionPack, artistBinding.task ?? measuredTask, artistBinding.purposeFreeze,
+      measuredPurpose?.sourceGeometry, measuredPurpose?.measurementPlan].filter(Boolean)) {
     const copied = copiedArtifacts.conditions.find(item => item.originalPath === projectPath(resolveProjectPath(source.path)))
     assert(copied?.sha256 === source.sha256, "bound evidence changed during original intake")
   }
@@ -256,6 +302,7 @@ const record = {
   source: request.source,
   aiAssistedColdStart: request.aiAssistedColdStart ?? null,
   conditionBinding: request.conditionBinding ?? null,
+  ...(measuredPurpose ? { measuredWindowPurpose: measuredPurpose } : {}),
   rebuild64Sequence: request.rebuild64Sequence ?? null,
   worldBinding: request.worldBinding ?? {},
   classification: request.classification,
@@ -296,6 +343,7 @@ const indexRecord = {
   source: record.source,
   aiAssistedColdStart: record.aiAssistedColdStart,
   conditionBinding: record.conditionBinding,
+  ...(record.measuredWindowPurpose ? { measuredWindowPurpose: record.measuredWindowPurpose } : {}),
   ...(record.sourceCorrection ? { sourceCorrection: record.sourceCorrection } : {}),
   rebuild64Sequence: record.rebuild64Sequence,
   worldBinding: record.worldBinding,

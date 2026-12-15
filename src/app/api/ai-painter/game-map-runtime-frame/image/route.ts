@@ -6,13 +6,14 @@ import { NextResponse } from "next/server"
 import { assertRuntimePath } from "@/world/runtime/runtime-path-security"
 import { readLatestGameMapRuntimeFrameRecord } from "@/world/game-map-frame"
 import { requiresNaturalWorldPlayerGrant } from "@/world/runtime/natural-world-client-access"
-import { readNaturalPlayerFrameResponse } from "@/world/runtime/natural-player-view"
+import { checkRuntimeImageSha, readNaturalPlayerFrameResponse } from "@/world/runtime/natural-player-view"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
-  const worldIds = new URL(request.url).searchParams.getAll("worldId")
+  const params = new URL(request.url).searchParams
+  const worldIds = params.getAll("worldId")
   const [worldId] = worldIds
   if (worldIds.length !== 1 || !worldId) {
     return NextResponse.json({ ok: false, error: "world_id_required_for_runtime_image" }, { status: 400 })
@@ -44,6 +45,13 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: false, error: "game_map_runtime_image_hash_missing" }, { status: 404 })
     }
 
+    const digest = checkRuntimeImageSha(params, imageSha256)
+    if (digest === "duplicate" || digest === "invalid") {
+      return NextResponse.json({ ok: false, error: "runtime_sha_invalid" }, { status: 400 })
+    }
+    if (digest !== "compatible") {
+      return NextResponse.json({ ok: false, error: "game_map_runtime_image_sha_mismatch" }, { status: 404 })
+    }
     const workspaceRoot = path.resolve(process.cwd())
     let resolvedImagePath: string
     try {

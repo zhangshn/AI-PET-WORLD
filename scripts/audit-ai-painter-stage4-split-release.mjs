@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { auditSplitRelease, auditSplitReleaseExposure, replayHistoricalGeometry, sha256 } from "./lib/ai-painter-stage4-dataset-audit.mjs";
+import { auditSplitRelease, replayHistoricalGeometry, sha256 } from "./lib/ai-painter-stage4-dataset-audit.mjs";
 import { indexArtifact, closeStorageCatalog } from "./lib/ai-pet-world-storage-catalog.mjs";
-import { adjudicateStage4SplitData } from "./lib/ai-painter-stage4-split-data-adjudication.mjs";
+import { adjudicateStage4SplitData, auditCurrentSplitReleaseExposure } from "./lib/ai-painter-stage4-split-data-adjudication.mjs";
 
 export function persistAudit(root, report) {
   const data = Buffer.from(`${JSON.stringify(report, null, 2)}\n`);
@@ -98,7 +98,7 @@ async function main() {
   const progress = (phase) => process.stderr.write(`${new Date().toISOString()} ${phase}\n`);
   const report = geometryMode ? replayHistoricalGeometry({ root: process.cwd(),
     baselineBinding: { path: values["geometry-baseline"], sha256: values["baseline-sha256"] }, progress })
-    : values["exposure-only"] ? auditSplitReleaseExposure({ root: process.cwd(),
+    : values["exposure-only"] ? auditCurrentSplitReleaseExposure({ root: process.cwd(),
       manifestBinding: { path: values.manifest, sha256: values.sha256 }, progress })
     : await auditSplitRelease({ root: process.cwd(),
     manifestBinding: { path: values.manifest, sha256: values.sha256 },

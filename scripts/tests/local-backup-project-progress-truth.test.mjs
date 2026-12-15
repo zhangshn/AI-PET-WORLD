@@ -19,6 +19,19 @@ function fixture(){
 test('missing audit has unknown implementation counts, never zero implemented',()=>{const f=fixture();assert.equal(f.read().rows,null);assert.equal(f.read().implementationTotals,null)})
 test('48 reviewed rows remain external with incomplete coverage and preserve source time',()=>{const f=fixture();f.bind();const r=f.read();assert.equal(r.status,'external_audit_as_of');assert.equal(r.rows.length,48);assert.equal(r.coverageComplete,false);assert.equal(r.coverage.productionLive,false);assert.equal(r.rows[0].machineAcceptance,'unknown');assert.equal(r.rows[0].references[0].originalEvidenceTimeField,'createdAtUtc');assert.equal(r.rows[0].originalEventAtUtc,null)})
 test('changed source downgrades only affected row and GET does not repair audit',()=>{const f=fixture();f.bind();const before=fs.readFileSync(path.join(f.root,TRUTH_BINDING));f.put('src/a.mjs','changed');const r=f.read();assert.equal(r.status,'unknown_or_stale');assert.equal(r.rows[0].classification,'insufficient_evidence');assert.equal(r.rows[1].classification,'partial');assert.equal(r.implementationTotals.partial,47);assert.deepEqual(fs.readFileSync(path.join(f.root,TRUTH_BINDING)),before)})
+test('stale authority retains all verified historical identities and suppresses current statuses',()=>{
+ const f=fixture()
+ f.bind()
+ f.put('src/a.mjs','new bytes')
+ const r=readProjectProgressTruth({projectRoot:f.root,runtimeRoot:path.join(f.root,'.runtime'),
+  planSha256:'e'.repeat(64),specificationSha256:f.report.specificationSha256})
+ assert.equal(r.reasonCode,'truth_authority_conflict')
+ assert.equal(r.implementationTotals,null)
+ assert.equal(r.rows.length,48)
+ assert.deepEqual(r.rows.slice(0,2).map(row=>row.currentSourceState),['changed','matched'])
+ assert(r.rows.every(row=>row.authorityCurrent===false&&row.implementationStatus==='insufficient_evidence'
+  &&row.acceptanceStatus==='insufficient_evidence'&&row.reportedImplementationStatus==='partial'))
+})
 test('unregistered path, producer, duplicated checkpoint and invalid time fail closed',()=>{for(const mutate of [f=>{f.report.source.reporterId='other'},f=>{f.report.rows[1].checkpointId=f.report.rows[0].checkpointId},f=>{f.report.rows[0].references[0].originalEvidenceTime='yesterday'}]){const f=fixture();mutate(f);f.bind();assert.equal(f.read().status,'unverifiable')}const f=fixture();f.bind();f.put(TRUTH_BINDING,{schemaVersion:'mvp-truth-audit-binding-v1',path:'src/a.mjs',sha256:hash('a')});assert.equal(f.read().status,'unverifiable')})
 
 test('only explicit legacy checklist conflict preserves independently verified original components; other faults propagate',()=>{

@@ -100,6 +100,51 @@ test('Runtime retains its own data-image, world, tick, review and composed-frame
   assert.equal(gate.productionDisplayAllowed, false)
 })
 
+test('visual integrity distinguishes an empty pipeline from unreadable review evidence', async () => {
+  let runtimeStatus = 'found'
+  const results = { candidate: 'empty', fixPlan: 'empty', approvedFrame: 'empty' }
+  const read = key => async () => ({ status: results[key], record: null, path: key, warnings: [], tags: [] })
+  const modules = {
+    '../../../../../world/runtime-core/source-fact-identity': identity,
+    'next/server': { NextResponse: Response },
+    '@/world/runtime/world-runtime-store-adapter': { readWorldRuntimeSaveRecord: async () => ({ status: runtimeStatus, record: runtimeStatus === 'found' ? { ownerId: 'fixture', worldId: 'fixture', tick: 2 } : null }) },
+    '@/world/world-visual-painter': {
+      buildWorldVisualFactManifest: () => ({ sourceFactIds: ['fact:index'] }),
+      readLatestWorldVisualCandidateRecord: read('candidate'),
+      readLatestWorldVisualFixPlanRecord: read('fixPlan'),
+      readLatestWorldVisualApprovedFrameRecord: read('approvedFrame'),
+    },
+  }
+  const { GET } = loadTs('src/app/api/world/visual/integrity/route.ts', key => modules[key])
+  for (const [state, expectedHttp, expectedStatus] of [['empty', 409, 'runtime_world_missing'], ['invalid', 422, 'runtime_world_invalid'], ['failed', 500, 'runtime_world_read_failed']]) {
+    runtimeStatus = state
+    const response = await GET()
+    const body = await response.json()
+    assert.equal(response.status, expectedHttp)
+    assert.equal(body.status, expectedStatus)
+    assert.equal(body.canShowToPlayer, false)
+  }
+  runtimeStatus = 'found'
+  const empty = await GET()
+  assert.equal(empty.status, 200)
+  const emptyBody = await empty.json()
+  assert.equal(emptyBody.canShowToPlayer, false)
+  assert.equal(emptyBody.tags.includes('approved_for_controlled_mvp'), false)
+  for (const key of Object.keys(results)) {
+    for (const status of ['invalid', 'failed']) {
+      results[key] = status
+      const response = await GET()
+      const body = await response.json()
+      assert.equal(response.status, 422, key + ' ' + status)
+      assert.equal(body.ok, false)
+      assert.equal(body.canShowToPlayer, false)
+      assert.equal(body.highSeverityFailedCount, 1)
+      assert.equal(body.pipelinePresence[key + 'Status'], status)
+    }
+    results[key] = 'empty'
+  }
+})
+
 test('the status API and Runtime consume the shared display and fact comparison policy', () => {
   assert.equal(fs.existsSync('src/app/api/world/visual/approved/route.ts'), false, 'standalone ApprovedFrame must not be served')
   for (const file of ['src/app/api/world/visual/status/route.ts', 'src/world/world-visual-painter/runtime-frame/runtime-frame-gate.ts']) {

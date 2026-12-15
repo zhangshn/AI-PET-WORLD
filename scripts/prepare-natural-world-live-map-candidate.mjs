@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url'
 import sharp from 'sharp'
 import {bind,bound,digest,idOf,json,ROOT,safe,sha} from './lib/world-initialized-evolution.mjs'
 import {prepareNaturalWorldLiveMapInput} from './lib/natural-world-live-map-input.mjs'
+import {candidateHome, candidateRequestDirectory, identifyNaturalCandidate, originalCandidateKey, verifyCandidateDispatch} from './lib/natural-world-candidate-identity.mjs'
+export {naturalCandidateKey} from './lib/natural-world-candidate-identity.mjs'
 import {runOwnedWorker} from './lib/ai-painter-owned-worker-v1.mjs'
 
 const reviews='.runtime/ai-painter/controller-repair-reviews/'
@@ -13,10 +15,9 @@ const audit=reviews+'natural-world-current-map-render-227-20261103'
 const prior=reviews+'world-first-current-rgb-192-20261103/run'
 const nativeSource={path:prior+'/snapshot-manifest.json',sha256:'dd4d77370bdc544b2cfb5aa3440d01141b21819be5a6c29d205a2f2fc3939bc2'}
 const trainingSource={path:prior+'/inference-result.json',sha256:'dcb77f51a63951c2e561bd467cecf543719ae42befc2edf0ec69516dd06f8d2c'}
-const entry='scripts/prepare-natural-world-live-map-candidate.mjs',worker='ml/ai-painter/scripts/render_current_natural_world_candidate.py'
-const live='ml/ai-painter/src/ai_painter/complete_world/live_natural_world_input.py',common=reviews+'native-p86-telemetry-196-20261103/'
+const worker='ml/ai-painter/scripts/render_current_natural_world_candidate.py'
 const storePath='data/world-runtime/mvp-natural-owner-001/mvp-natural-world-001.json',world='mvp-natural-world-001'
-const home='.runtime/ai-painter/natural-world-live-map-candidates/'+world
+const home=candidateHome
 const guardDir='.runtime/ai-painter/owned-worker-guards',MiB=1024**2
 const evidence216={path:reviews+'current-map-scheduled-weather-216-20261103/after/verified.json',sha256:'25e0471dd82c02da0b2e3b986f49aba6e1c14e90bf1d4669abeb3813a0e3baa8'}
 const put=(logical,value)=>fs.writeFileSync(safe(logical),JSON.stringify(value,null,2)+'\n',{flag:'wx',flush:true})
@@ -27,11 +28,6 @@ function bytes(file,max=64*MiB){
   }finally{fs.closeSync(fd)}
 }
 const ref=(file,max)=>{const b=bytes(file,max);return {path:file,sha256:sha(b),bytes:b.length}}
-export function naturalCandidateKey(identity){
-  assert.equal(identity.stage,2);assert.equal(identity.world.worldId,world);assert.equal(identity.store.path,storePath)
-  for(const v of [identity.store,identity.descriptor,identity.model.checkpoint,identity.numericSource,...identity.programs])assert(/^[0-9a-f]{64}$/.test(v.sha256))
-  return digest(identity)
-}
 async function plan(){
   const current=await prepareNaturalWorldLiveMapInput(),old=JSON.parse(bound(trainingSource))
   assert.equal(current.identity.worldId,world);assert.equal(current.head.path,storePath);assert.equal(current.executionQualificationGranted,false)
@@ -43,11 +39,10 @@ async function plan(){
   for(const [local,r] of Object.entries(source.files))assert.equal(bind(prior+'/import-snapshot/'+local).sha256,r.sha256)
   const interpreter={path:'D:\\DevCaches\\codex-runtimes\\codex-primary-runtime\\dependencies\\python\\python.exe',sha256:'dd5f8d19f6755d6491ee7c4bef2fe35ddd521334cc3ca3ed8fc93ebcadf135d0'}
   assert.equal(sha(fs.readFileSync(interpreter.path)),interpreter.sha256)
-  const programs=[entry,worker,live,'scripts/lib/natural-world-live-map-input.mjs','scripts/lib/ai-painter-owned-worker-v1.mjs',
-    'scripts/lib/ai-painter-owned-worker-native-v1.mjs','scripts/windows/ai-painter-owned-worker-owner.cs',common+'safety.py',common+'operands.py',common+'telemetry.py'].map(bind)
-  const identity={stage:2,world:current.identity,store:current.head,descriptor:current.descriptor,model,numericSource:nativeSource,programs,interpreterSha256:interpreter.sha256,
-    numericRule:'077_native_parameter_migration_cpu_float32_deterministic_2_threads_integer_round_to_even_rgb8'}
-  const key=naturalCandidateKey(identity)
+  const {key,payload:identity}=identifyNaturalCandidate({world:current.identity,store:current.head,descriptor:current.descriptor},bytes)
+  const programs=identity.programs
+  assert.deepEqual(model,identity.model);assert.deepEqual(nativeSource,identity.numericSource)
+  assert.equal(interpreter.sha256,identity.interpreterSha256)
   return {key,identity:current.identity,store:current.head,descriptor:current.descriptor,tick:current.tick,stateVersion:current.stateVersion,eventCursor:current.eventCursor,
     nativeSource,model,programs,trainingSource,interpreter,identityPayload:identity}
 }
@@ -76,18 +71,31 @@ function checkHead(p){
     [snapshot.worldFactsPayloadSha256,snapshot.statePayloadSha256,snapshot.recordContentSha256])
   return d
 }
-function grant(p){
-  const file=bind(audit+'/dispatch.json'),g=JSON.parse(bound(file)),now=Date.now()
+function grant(p,now=Date.now()){
+  if(p.key!==originalCandidateKey){
+    const request=candidateRequestDirectory(p.key)
+    const file=bind(request+'/dispatch.json'),receipt=JSON.parse(bound(file))
+    const independentInput=bind(request+'/input-check.json')
+    assert.equal(receipt.independentInputSha256,independentInput.sha256)
+    const input=verifyCandidateDispatch(p,receipt,JSON.parse(bound(independentInput)),now)
+    return {file,input,independentInput}
+  }
+  const file=bind(audit+'/dispatch.json'),g=JSON.parse(bound(file))
   assert.equal(g.mode,'one_current_native_cpu_candidate');assert.equal(g.key,p.key);assert.equal(g.planSha256,digest(p))
   assert.equal(g.storeSha256,p.store.sha256);assert.equal(g.descriptorSha256,p.descriptor.sha256);assert.equal(g.independentInputSha256,evidence216.sha256)
   assert(now<Date.parse(g.startBeforeUtc)&&Date.parse(g.startBeforeUtc)-now<=600000,'invalid external execution window')
   const verified=JSON.parse(bound(evidence216));assert.deepEqual(verified.head,p.store);assert.deepEqual(verified.input,p.descriptor)
   const v=json(reviews+'current-map-scheduled-weather-216-20261103/after/python/inference-result.json')
   assert.equal(v.descriptor.sha256,p.descriptor.sha256);assert.equal(v.tensorSha256,verified.tensor);assert.equal(v.instances,verified.instances)
-  return {file,input:{tensorSha256:verified.tensor,objectTableSha256:v.objectTableSha256,shape:verified.shape,instances:verified.instances,seasonCode:v.seasonCode,ecologyCode:v.ecologyCode}}
+  return {file,independentInput:evidence216,input:{tensorSha256:verified.tensor,objectTableSha256:v.objectTableSha256,shape:verified.shape,instances:verified.instances,seasonCode:v.seasonCode,ecologyCode:v.ecologyCode}}
 }
 async function verifyAt(dir,p){
   const d=checkHead(p),result=json(dir+'/render.json'),owned=json(dir+'/ownership.json'),w=json(dir+'/worker-start.json'),reservation=json(dir+'/reservation.json')
+  if(p.key!==originalCandidateKey){
+    const g=grant(p,Date.parse(reservation.startedAt))
+    assert.deepEqual(g.file,reservation.dispatch);assert.deepEqual(g.independentInput,reservation.independentInput)
+    assert.deepEqual(g.input,reservation.independentExpected)
+  }
   assert.deepEqual(reservation.plan,p);assert.equal(result.key,p.key);assert.equal(w.key,p.key);assert.deepEqual(result.descriptor,p.descriptor)
   assert.deepEqual(result.store,p.store);assert.deepEqual(result.identity,p.identity);assert.deepEqual(result.parent,p.model);assert.equal(result.snapshot,nativeSource.sha256)
   assert.deepEqual([result.provenance.tick,result.provenance.stateVersion,result.provenance.eventCursor],[p.tick,p.stateVersion,p.eventCursor])
@@ -125,7 +133,7 @@ export async function currentNaturalCandidate(action='run'){
     return {cacheHit:true,modelForwardsThisCall:0,candidate:actual}
   }
   if(action==='preflight'||action==='status')return {status:fs.existsSync(safe(tmp))?'reserved_or_failed':'current_candidate_missing',key:p.key,planSha256:digest(p),plan:p,
-    independentInput:evidence216,outputDirectory:final,modelForwardsThisCall:0}
+    independentInput:p.key===originalCandidateKey?evidence216:null,requestDirectory:candidateRequestDirectory(p.key),outputDirectory:final,modelForwardsThisCall:0}
   checkHead(p)
   let modelForwards=0
   if(!fs.existsSync(safe(tmp))){
@@ -134,7 +142,7 @@ export async function currentNaturalCandidate(action='run'){
     fs.mkdirSync(safe(home),{recursive:true});fs.mkdirSync(safe(tmp))
     const start=Date.now(),deadline=start+300000
     put(tmp+'/reservation.json',{plan:p,launcherPid:process.pid,startedAt:new Date(start).toISOString(),deadlineMs:deadline,
-      dispatch:g.file,independentInput:evidence216,independentExpected:g.input})
+      dispatch:g.file,independentInput:g.independentInput,independentExpected:g.input})
     const limits=()=>{
       if(Date.now()>=deadline)return 'wall_deadline'
       if(fs.existsSync(safe(tmp+'/cancel')))return 'cancel'

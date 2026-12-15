@@ -1,146 +1,358 @@
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
-import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
+import { AsyncLocalStorage } from "node:async_hooks"
+import {fileURLToPath} from "node:url"
+import sharp from "sharp"
+import {createReader, sha256, SPLIT_COUNTS} from "./ai-painter-stage4-dataset-audit.mjs"
+import {extractStyleFeatures, auditStyleFeatures} from "./ai-assisted-style-fingerprint.mjs"
+import {auditAiAssistedConditionAlignment} from "./ai-assisted-condition-alignment.mjs"
+import {auditCompleteMapWorldFrameIntegrity} from "./complete-map-world-frame-integrity.mjs"
+import { retainedGuidePath } from "./ai-painter-guide-source-review-parent.mjs"
+import { openStorageCatalog } from "./ai-pet-world-storage-catalog.mjs"
+import { verifyAiPainterProgramEventCommitted } from "./ai-painter-program-event-store.mjs"
 
-const run = promisify(execFile)
 const project = fs.realpathSync(fileURLToPath(new URL("../../", import.meta.url)))
 const packageId = "stage4-src64-4c32aee371b5fcaaa36b316199c7e7560892af7c0a5b908cfd6a6d44b4f0e6f7"
-const published = {
-  path: `data/world-samples/ai-assisted-cold-start-dataset-packages/${packageId}/manifest.json`,
-  sha256: "499daf40061da91ce1e367ee5c4e3493491b5e5c1701806d8c4246502e73cd23",
-}
+const publishedPath = "data/world-samples/ai-assisted-cold-start-dataset-packages/" + packageId + "/manifest.json"
+const publishedSha = "499daf40061da91ce1e367ee5c4e3493491b5e5c1701806d8c4246502e73cd23"
+const archive = ".runtime/ai-painter/source-correction-publications/9840bc46c6e63484e458b6e76e757b107438ffca1e3c521d5965a24c2d883812/"
+const docs = "data/ai-painter/system-governance/document-baselines/"
+const dataPolicy = "docs/game-world-generation/TRAINING_DATA_AND_SOURCE_POLICY.md"
 const entry = "scripts/build-ai-assisted-cold-start-dataset-package.mjs"
-const requestSha = "9840bc46c6e63484e458b6e76e757b107438ffca1e3c521d5965a24c2d883812"
-const requestPath = `.runtime/ai-painter/source-correction-publications/${requestSha}/verification-request.json`
-const archiveRoot = "data/ai-painter/system-governance/document-baselines/"
-const publicationArchive = path.posix.dirname(requestPath) + "/"
-const historicalInputs = [
-  ["docs/game-world-generation/TRAINING_DATA_AND_SOURCE_POLICY.md", archiveRoot + "ai-painter-data-policy-1.10-66c537ce.txt",
-    "66c537ceba18642698173c79d4f1d0aa2440cf6502ef6e5c6972402eb12b9448"],
-  ["docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md", archiveRoot + "review-storage-1.25-48d9b177.txt",
-    "48d9b177df5936bdd3898e6743f703a97a2f5f490ec0ba22d748601aa1493909"],
-  ["data/world-samples/original-image-library/natural-home-v1/index.json",
-    publicationArchive + "original-library-index-a9092022.json",
-    "a90920224d7ed8c79f7530f600d9cc7ebe76f35aec0ce848c6ab73c8059bc7a4"],
-  ["scripts/review-ai-assisted-cold-start-image.mjs", publicationArchive + "review-entry-ea46241f.mjs",
-    "ea46241fc667795faa7685699cc0859a9838b7753e78dd36e42191551e4419dd"],
-  ["scripts/run-ai-assisted-cold-start-review-pipeline.mjs", publicationArchive + "pipeline-entry-3206698a.mjs",
-    "3206698a963fc0ea8318b7a460abe09f0daf1593b359564545da8b5ad563ff83"],
+// Resolve only registered (logical name, digest) pairs to retained bytes.
+const snapshots = [
+  ...[
+    ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "70719b2644e72ecccd744c710a7a9fdeaeb7138a1002f2d9a81fa7b60c9e64d4"],
+    ["scripts/lib/ai-painter-source-correction-publication-v1.mjs", "fa967badeb11962a4938d319a4f818bd5548c6a203b7f944fd7fded8b6411fb6"],
+  ].map(([name, hash]) => [name, hash, archive + "retained-programs/" + hash + ".source"]),
+  [entry, "b627612714dc1e8d5ce4196b21dfe0ed0008f517cf7b01a570dbbb4346e33dec",
+    ".runtime/ai-painter/controller-repair-reviews/historical-source-replay-295-20261104/historical-inputs/" + entry],
+  [dataPolicy, "e1555cd191c87766fc29b55b56616991cfdf8c5fc7f69f1fa5bc22718b763db6", docs + "ai-painter-data-policy-1.7-e1555cd1.txt"],
+  [dataPolicy, "66c537ceba18642698173c79d4f1d0aa2440cf6502ef6e5c6972402eb12b9448", docs + "ai-painter-data-policy-1.10-66c537ce.txt"],
+  ["docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md", "48d9b177df5936bdd3898e6743f703a97a2f5f490ec0ba22d748601aa1493909", docs + "review-storage-1.25-48d9b177.txt"],
+  ["data/world-samples/original-image-library/natural-home-v1/index.json", "a90920224d7ed8c79f7530f600d9cc7ebe76f35aec0ce848c6ab73c8059bc7a4", archive + "original-library-index-a9092022.json"],
+  ["scripts/review-ai-assisted-cold-start-image.mjs", "ea46241fc667795faa7685699cc0859a9838b7753e78dd36e42191551e4419dd", archive + "review-entry-ea46241f.mjs"],
+  ["scripts/run-ai-assisted-cold-start-review-pipeline.mjs", "3206698a963fc0ea8318b7a460abe09f0daf1593b359564545da8b5ad563ff83", archive + "pipeline-entry-3206698a.mjs"],
 ]
-const sha = bytes => createHash("sha256").update(bytes).digest("hex")
-const rawRead = fs.readFileSync.bind(fs)
+const digest = value => sha256(Buffer.from(JSON.stringify(value)))
+const lineage = new AsyncLocalStorage()
+const correctionSchema = "ai-painter-stage4-source-correction-release-v1"
+const replayProgram = "scripts/lib/ai-painter-corrected-parent-replay.mjs"
+const previousReplay = "2e5d0cbeb92231d2a575ff6339595fc10e1d57c1f83ea91dc2352506094a043d"
+const guideArchive = ".runtime/ai-painter/source-correction-publications/25688fdaa2a29dd38d4eb7a139353e05fe8c8e5582f33b6b704e74a5ab21ec67/retained-programs/"
+const guideSnapshots = new Map([
+  [replayProgram, previousReplay],
+  ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "86fdb716fabc209db4b58e8694ae611391174c9d677c7cfdaca39ca9b8cb63a1"],
+])
 
-function boundBytes(logical, expected) {
-  assert(!logical.includes("\\") && !logical.includes(":") && logical.split("/").every(s => s && s !== "." && s !== ".."))
-  const allowed = logical.startsWith(".runtime/") ? fs.realpathSync(path.join(project, ".runtime")) : project
-  const file = fs.realpathSync(path.join(project, logical))
-  const relative = path.relative(allowed, file)
-  assert(relative && !relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
-  const bytes = rawRead(file)
-  assert.equal(sha(bytes), expected, `historical binding differs: ${logical}`)
-  return bytes
+function committedArtifact(reader, id, ref) {
+  const row = openStorageCatalog().prepare("SELECT run_id, artifact_type, sha256, byte_size, physical_uri FROM artifacts WHERE logical_path=?").get(ref.path)
+  assert(row && row.run_id === id && row.artifact_type === "dataset_release", "dataset artifact is not registered to this release")
+  assert.equal(row.sha256, ref.sha256, "registered dataset digest differs")
+  const bytes = reader.bytes(ref.path, ref.sha256)
+  assert.equal(row.byte_size, bytes.length)
+  assert.equal(row.physical_uri, fs.realpathSync(ref.path))
+  if (ref.bytes !== undefined) assert.equal(bytes.length, ref.bytes, "binding size differs")
+  return JSON.parse(bytes)
 }
 
-// Only the original, verification-only Node subprocess sees the historical inputs.
-// Its original command checks absolute paths embedded in the edit receipt.
-const fixedPreload = `--import=${import.meta.url}`
-if (process.env.CORRECTED_PARENT_164_REPLAY === "1") {
-  assert.equal(process.env.NODE_OPTIONS, fixedPreload)
-  assert.equal(fs.realpathSync(process.cwd()), project)
-  assert.deepEqual(process.argv.slice(1), [path.join(project, entry), "--source-correction", path.join(project, requestPath)])
-  const manifest = JSON.parse(boundBytes(published.path, published.sha256))
-  assert.equal(sha(rawRead(process.execPath)), manifest.identityPayload.nodeRuntime.sha256)
-  for (const program of manifest.identityPayload.verifierPrograms) boundBytes(program.path, program.sha256)
-  const request = boundBytes(requestPath, requestSha)
-  assert.equal(JSON.parse(request).operation, "verify")
-  const reads = new Map([[path.resolve(project, requestPath), request]])
-  for (const [logical, archived, hash] of historicalInputs) {
-    reads.set(path.resolve(project, logical), boundBytes(archived, hash))
+function retainedInput(reader, ref) {
+  const archived = guideSnapshots.get(ref.path) === ref.sha256
+  const bytes = reader.bytes(archived ? guideArchive + ref.sha256 + ".source" : retainedGuidePath(ref), ref.sha256)
+  if (ref.bytes !== undefined) assert.equal(bytes.length, ref.bytes)
+}
+
+async function replayGuideRelease(root, binding, id) {
+  const reader = createReader(root)
+  const manifest = committedArtifact(reader, id, binding)
+  const payload = manifest.identityPayload
+  assert.equal(manifest.schemaVersion, correctionSchema)
+  assert.equal(payload.schemaVersion, correctionSchema)
+  assert.equal("stage4-src64-" + digest(payload), id, "published payload identity differs")
+  assert.equal(manifest.packageId, id)
+  assert.equal(manifest.datasetReleaseIdentity, id)
+  assert.equal(manifest.status, "immutable_corrected_data_release_execution_pending")
+  assert.equal(manifest.immutable, true)
+  assert.equal(manifest.sampleCount, 64)
+  assert.deepEqual(payload.splitCounts, SPLIT_COUNTS)
+  verifyAiPainterProgramEventCommitted({id, runId:id, action:"publish_source_correction_dataset_v1",
+    script:entry, kind:"review_completed", status:"info", evidencePath:binding.path})
+  assert.equal(fs.realpathSync(payload.nodeRuntime.path), fs.realpathSync(process.execPath))
+  assert.equal(payload.nodeRuntime.sha256, sha256(fs.readFileSync(process.execPath)))
+  const firstPrograms = reader.json(publishedPath, publishedSha).identityPayload.verifierPrograms.map(ref => ref.path)
+  assert.deepEqual(payload.verifierPrograms.map(ref => ref.path), [...firstPrograms,
+    "scripts/lib/ai-painter-guide-source-dataset.mjs", "scripts/lib/ai-painter-source-correction-intake-v2.mjs",
+    replayProgram, "scripts/lib/ai-painter-guide-source-review.mjs", "scripts/lib/ai-painter-guide-source-review-parent.mjs"])
+  for (const ref of payload.verifierPrograms) retainedInput(reader, ref)
+
+  const request = reader.bound(payload.verificationRequest)
+  assert.deepEqual(request, {schemaVersion:"source-correction-dataset-release-request-v1", operation:"verify",
+    candidateManifest:payload.candidateManifest, sourceReview:payload.sourceReview})
+  const candidate = reader.bound(request.candidateManifest)
+  assert.deepEqual(candidate.parentDataset, payload.parentDatasetRelease)
+  const record = reader.bound(candidate.replacementRecord)
+  const intake = reader.bound(record.sourceCorrection.intakeRequest)
+  assert.equal(intake.sourceCorrection.schemaVersion, "source-correction-intake-evidence-request-v2")
+  assert.deepEqual(intake.sourceCorrection.parentDataset, payload.parentDatasetRelease)
+  // This also verifies the direct parent, original source pixels, registered
+  // review and all six draft artifacts. The active ancestry is shared by the recursion.
+  const {verifyRegisteredCorrectionRelease} = await import("./ai-painter-guide-source-dataset.mjs")
+  const actual = await verifyRegisteredCorrectionRelease({root, request})
+  const expected = structuredClone(payload.verification)
+  for (const ref of expected.inputBindings) retainedInput(reader, ref)
+  const oldReader = expected.inputBindings.find(ref => ref.path === replayProgram && ref.sha256 === previousReplay)
+  if (oldReader) {
+    const bytes = reader.bytes(replayProgram)
+    assert.equal(sha256(bytes), sha256(fs.readFileSync(fileURLToPath(import.meta.url))))
+    oldReader.sha256 = sha256(bytes)
+    oldReader.bytes = bytes.length
   }
-  fs.readFileSync = function readHistoricalDocument(file, options) {
-    const bytes = typeof file === "string" && reads.get(path.resolve(file))
-    if (!bytes) return rawRead(file, options)
-    const encoding = typeof options === "string" ? options : options?.encoding
-    return encoding ? bytes.toString(encoding) : Buffer.from(bytes)
+  // The registered intake and reviewer referenced the then-live readers.
+  // Their bytes remain mandatory in addition to the current readers used now.
+  const priorBindings = expected.inputBindings.filter(ref => retainedGuidePath(ref) !== ref.path)
+  for (const binding of priorBindings) {
+    const logical = binding.path
+    binding.path = retainedGuidePath(binding)
+    const bytes = reader.bytes(logical)
+    expected.inputBindings.push({path:logical, sha256:sha256(bytes), bytes:bytes.length})
+  }
+  if (priorBindings.length) expected.inputBindings.sort((a,b) => a.path.localeCompare(b.path))
+  assert.deepEqual(actual, expected, "retained publication verification did not reproduce")
+  const parent = reader.bound(payload.parentDatasetRelease)
+  for (const field of ["channelOrder", "continuousChannelIds"]) assert.deepEqual(payload[field], parent.identityPayload[field])
+  for (const field of ["requirements", "foundationQualification", "foundationCheckpoint"]) assert.deepEqual(manifest[field], parent[field])
+  assert.deepEqual(manifest.foundationQualificationOrigin, parent.foundationQualificationOrigin ?? payload.parentDatasetRelease)
+  assert.deepEqual(manifest.qualification, {datasetIdentityAndAssetsVerified:true, splitMembershipVerified:true,
+    singleTrainReplacementVerified:true, retainedMvpSourceComponentsRecomputed:true, dataQualifiedForTraining:true,
+    denoiserTrainingAllowed:true, foundationQualified:parent.qualification.foundationQualified, foundationRetrainedOnCorrection:false,
+    oldDenoiserWeightInheritanceAllowed:false, executionQualified:false, gpuQualified:false, trainingAllowed:false})
+
+  const directory = path.posix.dirname(binding.path)
+  function artifact(name, ref) {
+    assert.deepEqual(ref, {path:directory + "/" + name, sha256:payload.artifactHashes[name]})
+    return committedArtifact(reader, id, ref)
+  }
+  const source = artifact("source-index.json", manifest.sourceIndex)
+  const proposed = reader.bound(candidate.sourceIndex).samples
+  const rows = proposed.map(row => row.sampleId === record.recordId
+    ? {...row, sourceReview:request.sourceReview, useQualification:"retained_mvp_source_components_verified"} : row)
+  assert.equal(rows.filter(row => row.sampleId === record.recordId).length, 1)
+  assert.deepEqual(source, {schemaVersion:correctionSchema+":source-index", sampleCount:64, samples:rows, parentSourceIndex:parent.sourceIndex})
+  assert.equal(digest(source.samples), payload.selectionReproductionSha256)
+  assert.deepEqual(manifest.splitCounts, SPLIT_COUNTS)
+  assert.deepEqual(Object.keys(manifest.splits).sort(), Object.keys(SPLIT_COUNTS).sort())
+  for (const [split, count] of Object.entries(SPLIT_COUNTS)) {
+    const ids = rows.filter(row => row.split === split).map(row => row.sampleId)
+    assert.equal(ids.length, count)
+    assert.deepEqual(artifact("splits/"+split+".json", manifest.splits[split]),
+      {schemaVersion:correctionSchema+":membership", split, sampleIds:ids})
+  }
+  reader.verifyStable()
+  return {manifest, source}
+}
+
+function checkMembership(manifest, rows, json) {
+  assert.equal(rows.length, 64)
+  assert.equal(new Set(rows.map(row => row.sampleId)).size, 64)
+  assert.deepEqual(manifest.splitCounts, SPLIT_COUNTS)
+  for (const [split, count] of Object.entries(SPLIT_COUNTS)) {
+    const membership = json(manifest.splits[split])
+    const ids = rows.filter(row => row.split === split).map(row => row.sampleId)
+    assert.equal(ids.length, count)
+    assert.equal(membership.split, split)
+    assert.deepEqual(membership.sampleIds, ids, "split order differs: " + split)
   }
 }
 
-// Run the original load_package, including its parent-chain checks, original
-// Node review, reconstructed manifest, all four memberships and physical assets.
-const loadPackage = `
-import hashlib, json, sys
-from pathlib import Path
-root = Path.cwd()
-sys.path.insert(0, str(root / "ml/ai-painter/src"))
-from ai_painter.complete_world.split_release import load_package, bound_json, project_file
-from ai_painter.complete_world import source_correction_release
-historical = {}
-for logical, archive, expected in json.loads(${JSON.stringify(JSON.stringify(historicalInputs))}):
-    content = project_file(root, archive).read_bytes()
-    if hashlib.sha256(content).hexdigest() != expected:
-        raise ValueError("historical input changed: " + logical)
-    historical[logical] = (expected, content)
-# Original verify_with_node also checks the bytes via read_bound in Python.
-# Keep both readers on exactly the same immutable snapshot for these paths.
-read_bound = source_correction_release.read_bound
-def historical_read(base, binding):
-    snapshot = historical.get(binding["path"])
-    if snapshot is None:
-        return read_bound(base, binding)
-    if binding["sha256"] != snapshot[0]:
-        raise ValueError("different historical input requested")
-    return snapshot[1]
-source_correction_release.read_bound = historical_read
-binding = json.loads(sys.stdin.read())
-manifest, rows = load_package(root, binding)
-source = bound_json(root, manifest["sourceIndex"])
-if source["samples"] != rows:
-    raise ValueError("reproduced source rows differ")
-print(json.dumps({"id": manifest["packageId"], "rows": len(rows)}))
-`
+function checkParentLineage(parent, rows, bytes, json) {
+  const fresh = json(parent.identityPayload.parentDatasetRelease)
+  assert.deepEqual(parent.sourceIndex, fresh.sourceIndex)
+  assert.deepEqual(parent.splits, fresh.splits)
+  assert.deepEqual(parent.qualificationEvidence, fresh.qualificationEvidence)
+  bytes(fresh.qualificationEvidence)
+  for (const ref of Object.values(fresh.identityPayload)) if (ref?.path) bytes(ref)
+  const foundation = json(parent.foundationQualification)
+  assert.deepEqual(foundation.datasetManifest, parent.identityPayload.parentDatasetRelease)
+  assert.deepEqual(foundation.checkpoint, parent.foundationCheckpoint)
+  assert.equal(foundation.foundationStateSha256, parent.identityPayload.foundationStateSha256)
+  assert.equal(foundation.foundationQualified, true)
+  bytes(foundation.terminal)
+  bytes(foundation.checkpoint)
+
+  const regroup = json(fresh.identityPayload.candidateMembershipSource)
+  assert.deepEqual(json(regroup.sourceIndex).samples, rows)
+  checkMembership(regroup, rows, json)
+  const proposal = json(regroup.identityPayload.proposal)
+  assert.deepEqual(regroup.identityPayload.dependencyEvidence, regroup.identityPayload.proposal)
+  assert.deepEqual(proposal.parentManifest, regroup.identityPayload.parentManifest)
+  assert.equal(proposal.fullDataQualificationGranted, false)
+  assert.equal(proposal.splitPlan.witness.length, rows.length)
+  const original = json(regroup.identityPayload.parentManifest)
+  for (const ref of Object.values(original.identityPayload)) if (ref?.path) bytes(ref)
+  const originalRows = json(original.sourceIndex).samples
+  checkMembership(original, originalRows, json)
+  const base = json(original.identityPayload.parentRelease)
+  assert.equal(base.samples.length, rows.length)
+  for (const [i, row] of rows.entries()) {
+    const old = originalRows[i], decision = proposal.splitPlan.witness[i]
+    assert.deepEqual(decision, {sampleId:old.sampleId, split:old.split, proposedSplit:row.split})
+    assert.deepEqual(row, {...old, sourceSplit:old.split, split:decision.proposedSplit, useQualification:"unverified_not_training_eligible"})
+    for (const key of Object.keys(base.samples[i])) assert.deepEqual(originalRows[i][key], base.samples[i][key])
+  }
+}
+
+async function checkCorrectionReview(identity, candidate, bytes, json) {
+  const receipt = identity.verification
+  const request = json(identity.verificationRequest)
+  assert.deepEqual(request, {schemaVersion: "source-correction-dataset-release-request-v1", operation: "verify",
+    candidateManifest: identity.candidateManifest, sourceReview: identity.sourceReview})
+  const review = json(request.sourceReview), record = json(candidate.replacementRecord)
+  const bindings = [...review.evidencePaths, request.candidateManifest, request.sourceReview].map(ref => ({
+    path: ref.path, sha256: ref.sha256, bytes: bytes(ref).length,
+  })).sort((a, b) => a.path.localeCompare(b.path))
+  assert.deepEqual(receipt, {schemaVersion: "source-correction-publication-verification-v1", candidateManifest: request.candidateManifest,
+    sourceReview: request.sourceReview, replacementRecord: candidate.replacementRecord, parentDataset: candidate.parentDataset,
+    parentSampleId: candidate.replacedSample, imageSha256: record.originalImage.sha256, inputBindings: bindings,
+    reviewScope: "retained_mvp_source_components_only", omittedAuditsClaimedPassed: false})
+
+  const intake = json(record.sourceCorrection.intakeRequest).sourceCorrection
+  const evidence = json(record.sourceCorrection.intakeEvidence)
+  assert.equal(review.recordId, record.recordId)
+  assert.deepEqual(review.identityPayload.record, bindings.find(ref => ref.path === candidate.replacementRecord.path))
+  assert.equal(review.reviewerVersion, "source-correction-mvp-components-v2")
+  assert.equal(review.passed, true)
+  assert.deepEqual(review.issues, [])
+  assert.equal(evidence.trainingQualified, false)
+  assert.equal(evidence.split, "train")
+  const prompt = json(intake.promptEvidence)
+  assert.equal(prompt.sourceSampleId, candidate.replacedSample)
+  assert.deepEqual(prompt.spatialReference, intake.guide)
+  assert.deepEqual(prompt.inputRoles, ["same_train_edit_target", "same_train_authoritative_guide"])
+  assert.equal(prompt.validationImagesUsed, false)
+  assert.equal(prompt.validationGeometryUsed, false)
+  assert.deepEqual(evidence.sourceDerivation.editTarget, intake.editTarget)
+  assert.deepEqual(evidence.sourceDerivation.authoritativeGuide, intake.guide)
+  bytes(intake.editTarget)
+  bytes(intake.guide)
+  assert.equal(review.reviewId, "source-correction-review-" + digest(review.identityPayload))
+  assert.deepEqual(review.identityPayload.intakeRequest, record.sourceCorrection.intakeRequest)
+  assert.deepEqual(review.identityPayload.intakeEvidence, record.sourceCorrection.intakeEvidence)
+  assert.deepEqual(intake.parentDataset, candidate.parentDataset)
+  assert.equal(intake.parentSampleId, candidate.replacedSample)
+  assert.deepEqual(evidence.conditionPack, intake.conditionPack)
+  assert.deepEqual(evidence.image, intake.image)
+  assert.equal(evidence.image.sha256, record.originalImage.sha256)
+  assert.equal(review.inputImageSha256, record.originalImage.sha256)
+  const normalization = json(intake.normalization)
+  assert.equal(normalization.raw.sha256, intake.rawSource.sha256)
+  assert.equal(normalization.normalized.sha256, intake.image.sha256)
+  assert.equal(normalization.sourceCrop, null)
+  assert.equal(normalization.resampling.crop, false)
+  assert.equal(normalization.resampling.fit, "fill_exact_four_three_no_crop")
+  assert.equal(normalization.resampling.kernel, "nearest")
+  const expectedPixels = await sharp(bytes(intake.rawSource)).resize(1024, 768, {fit: "fill", kernel: "nearest"}).removeAlpha().raw().toBuffer()
+  assert(expectedPixels.equals(await sharp(bytes(intake.image)).removeAlpha().raw().toBuffer()), "source RGB normalization differs")
+  const imagePath = record.relativeDirectory + "/" + record.originalImage.path
+  const threshold = json(review.identityPayload.thresholdContract)
+  const features = await extractStyleFeatures(imagePath)
+  assert.equal(features.imageSha256, record.originalImage.sha256)
+  const measurements = [auditStyleFeatures(features, json(threshold.styleFingerprint)),
+    await auditAiAssistedConditionAlignment({record, imagePath}), await auditCompleteMapWorldFrameIntegrity({record, imagePath})]
+  assert(measurements.every(check => check.passed && check.issues.length === 0))
+  assert.deepEqual(measurements, [review.styleFingerprintAudit, review.semanticConditionAudit, review.worldFrameIntegrityAudit])
+  assert.equal(review.status, "review_passed")
+  assert.equal(review.formalQualificationGranted, false)
+  return record
+}
 
 export async function verifyPublishedCorrectionParent({root, binding}) {
   assert.equal(fs.realpathSync(root), project, "historical parent must use the original repository")
-  assert.equal(binding?.path, published.path, "unsupported published correction parent path")
-  assert.equal(binding.sha256, published.sha256, "unsupported published correction parent SHA")
-  const raw = boundBytes(published.path, published.sha256)
-  if (binding.bytes !== undefined) assert.equal(binding.bytes, raw.length, "published parent size differs")
-  const manifest = JSON.parse(raw)
-  const identity = manifest.identityPayload
-  function verifyInputs() {
-    assert.equal(fs.realpathSync(process.execPath), fs.realpathSync(identity.nodeRuntime.path))
-    assert.equal(sha(rawRead(process.execPath)), identity.nodeRuntime.sha256)
-    for (const file of identity.verifierPrograms) boundBytes(file.path, file.sha256)
-    for (const file of identity.verification.inputBindings) {
-      const historical = historicalInputs.find(([logical]) => logical === file.path)
-      if (historical) assert.equal(historical[2], file.sha256)
-      boundBytes(historical ? historical[1] : file.path, file.sha256)
+  if (binding?.path !== publishedPath) {
+    const match = /^data\/world-samples\/ai-assisted-cold-start-dataset-packages\/(stage4-src64-[a-f0-9]{64})\/manifest\.json$/.exec(binding?.path)
+    assert(match, "unsupported published correction parent path")
+    assert.match(binding.sha256, /^[a-f0-9]{64}$/, "invalid published parent SHA")
+    const ancestors = lineage.getStore() ?? new Set()
+    assert(!ancestors.has(match[1]), "cyclic published correction lineage")
+    return lineage.run(new Set([...ancestors, match[1]]), () => replayGuideRelease(root, binding, match[1]))
+  }
+  assert.equal(binding.sha256, publishedSha, "unsupported published correction parent SHA")
+  const reader = createReader(project)
+  function bytes(ref) {
+    assert.match(ref.sha256, /^[0-9a-f]{64}$/)
+    const archived = snapshots.find(([name, hash]) => name === ref.path && hash === ref.sha256)
+    const data = reader.bytes(archived ? archived[2] : ref.path, ref.sha256)
+    if (ref.bytes !== undefined) assert.equal(data.length, ref.bytes, "binding size differs: " + ref.path)
+    return data
+  }
+  const json = ref => JSON.parse(bytes(ref))
+  const manifest = json(binding), identity = manifest.identityPayload
+  assert.equal("stage4-src64-" + digest(identity), packageId)
+  assert.equal(manifest.datasetReleaseIdentity, packageId)
+  assert.equal(manifest.packageId, packageId)
+  assert.equal(manifest.immutable, true)
+  assert.equal(manifest.qualification.gpuQualified, false)
+  assert.equal(manifest.qualification.executionQualified, false)
+  assert.equal(manifest.qualification.trainingAllowed, false)
+  for (const ref of identity.verifierPrograms) bytes(ref)
+  assert.equal(fs.realpathSync(process.execPath), fs.realpathSync(identity.nodeRuntime.path))
+  assert.equal(sha256(fs.readFileSync(process.execPath)), identity.nodeRuntime.sha256)
+
+  const candidate = json(identity.candidateManifest), parent = json(identity.parentDatasetRelease)
+  assert.deepEqual(candidate.parentDataset, identity.parentDatasetRelease)
+  assert.equal(candidate.status, "draft_not_released")
+  assert.equal(candidate.datasetReleaseIdentity, null)
+  const parentRows = json(parent.sourceIndex).samples, draft = json(candidate.sourceIndex)
+  checkParentLineage(parent, parentRows, bytes, json)
+  checkMembership(parent, parentRows, json)
+  checkMembership(candidate, draft.samples, json)
+  const record = await checkCorrectionReview(identity, candidate, bytes, json)
+  const source = json(manifest.sourceIndex)
+  assert.deepEqual(source.parentSourceIndex, parent.sourceIndex)
+  assert.equal(digest(source.samples), identity.selectionReproductionSha256)
+  checkMembership(manifest, source.samples, json)
+  for (const [name, ref] of [["source-index.json", manifest.sourceIndex],
+    ...Object.entries(manifest.splits).map(([split, ref]) => ["splits/" + split + ".json", ref])]) {
+    assert.equal(ref.path, path.posix.dirname(publishedPath) + "/" + name)
+    assert.equal(ref.sha256, identity.artifactHashes[name])
+  }
+
+  for (const role of ["image", "conditionPack"]) {
+    for (const key of ["sha256", "path"]) {
+      assert.equal(new Set(source.samples.map(row => row[role][key])).size, 64, "duplicate " + role + " " + key)
     }
-    assert.deepEqual(identity.verificationRequest, {path: requestPath, sha256: requestSha})
-    assert.equal(JSON.parse(boundBytes(requestPath, requestSha)).operation, "verify")
   }
-  verifyInputs()
-  const env = {}
-  for (const key of ["SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA"]) {
-    if (process.env[key]) env[key] = process.env[key]
+  let replacements = 0
+  for (const [index, row] of source.samples.entries()) {
+    const old = parentRows[index], proposed = draft.samples[index]
+    if (old.sampleId === candidate.replacedSample) {
+      assert.equal(old.split, "train")
+      const {contribution, ...preserved} = old
+      // The replacement has its own source record and no inherited source indexes.
+      delete preserved.sourceSampleIndex
+      delete preserved.sourceContributionIndex
+      assert.deepEqual(proposed, {...preserved, sampleId: record.recordId, parentContributionForLineageOnly: contribution,
+        sourceRecord: candidate.replacementRecord, sourceCorrection: record.sourceCorrection.intakeEvidence,
+        parentSampleId: old.sampleId, useQualification: "draft_not_released",
+        image: {path: record.relativeDirectory + "/" + record.originalImage.path, sha256: record.originalImage.sha256}})
+      assert.deepEqual(row, {...proposed, sourceReview: identity.sourceReview, useQualification: "retained_mvp_source_components_verified"})
+      bytes(contribution)
+      bytes(old.image)
+      bytes(old.sourceRecord)
+      replacements++
+    } else {
+      assert.deepEqual(proposed, old)
+      assert.deepEqual(row, old)
+      bytes(row.contribution)
+    }
+    bytes(row.image)
+    bytes(row.sourceRecord)
+    bytes(row.regionSource)
+    const pack = json(row.conditionPack)
+    assert.deepEqual(pack.channels.map(channel => channel.id), identity.channelOrder)
+    for (const channel of pack.channels) bytes(channel)
   }
-  env.PATH = path.dirname(process.execPath) + path.delimiter + (process.env.SystemRoot ? path.join(process.env.SystemRoot, "System32") : "/usr/bin")
-  Object.assign(env, {NODE_OPTIONS: fixedPreload, CORRECTED_PARENT_164_REPLAY: "1", UV_THREADPOOL_SIZE: "2",
-    CUDA_VISIBLE_DEVICES: "", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1"})
-  const python = path.join(project, "ml/ai-painter/.venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
-  const job = run(python, ["-I", "-B", "-X", "utf8", "-c", loadPackage], {
-    cwd: project, env, timeout: 120000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
-  })
-  job.child.stdin.on("error", () => {}) // Process/launch errors are delivered by the awaited job.
-  job.child.stdin.end(JSON.stringify(published))
-  const {stdout} = await job
-  assert.deepEqual(JSON.parse(stdout), {id: packageId, rows: 64})
-  verifyInputs()
-  boundBytes(published.path, published.sha256)
-  const source = JSON.parse(boundBytes(manifest.sourceIndex.path, manifest.sourceIndex.sha256))
+  assert.equal(replacements, 1)
+  reader.verifyStable()
   return {manifest, source}
 }

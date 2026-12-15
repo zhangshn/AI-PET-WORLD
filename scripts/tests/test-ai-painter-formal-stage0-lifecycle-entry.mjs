@@ -39,6 +39,7 @@ function phase(ctx,name){
   const pkg=JSON.parse(fs.readFileSync(path.join(ctx.projectRoot,source.path)));
   fs.appendFileSync(path.join(ctx.projectRoot,'.runtime/trace.jsonl'),name+'\\n');
   if(name==='preflight'&&pkg.testMode==='reject')return {status:'failed',failureKind:'program',failureCode:'fixture_data_not_qualified'};
+  if(name==='execute'&&pkg.testMode==='reject-execute')return {status:'failed',failureKind:'program',failureCode:'fixture_execution_failed'};
   if(name==='finalize'&&pkg.testMode!=='missing-terminal'){
     const write=(p,v)=>{const data=Buffer.from(typeof v==='string'?v:JSON.stringify(v));
       fs.mkdirSync(path.dirname(path.join(ctx.projectRoot,p)),{recursive:true});
@@ -149,4 +150,17 @@ test('Stage0 CLI rejects a batch selector for Stage1 before phase materializatio
   assert.ifError(child.error);assert.notEqual(child.status,0);
   assert.match(child.stderr,/this entry supports Stage0 only/);
   assert.deepEqual(f.trace(),[]);
+});
+
+test('execute rejection preserves the closed-loop failure on repeat',async t=>{
+  const f=fixture(t);
+  f.pkg.testMode='reject-execute';
+  const first=await f.run();
+  assert.equal(first.formalStagePassed,false);
+  assert.equal(first.failureCode,'fixture_execution_failed');
+  assert.deepEqual(f.trace(),['preflight','execute']);
+  const second=await f.run();
+  assert.equal(second.status,'failed_closed');
+  assert.equal(second.failureCode,first.failureCode);
+  assert.deepEqual(f.trace(),['preflight','execute']);
 });
