@@ -9,9 +9,13 @@ import {queryNativeHost} from './ai-painter-owned-worker-recovery-input.mjs'
 
 export const candidate='stage0-native-256-support-structure-v30'
 export const root='.runtime/ai-painter/native-stage0-formal-training/'+candidate+'-qualification-independent'
-export const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
+export const historicalManifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
+export const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
 export const phases=['cpu','gpu-first24','gpu-last24','pair','restore']
 const keyRoot='.runtime/ai-painter/machine-keys/native-stage0-qualification-v1'
+// Keep the original slot, namespace and replay key across program and work-order revisions.
+const anchor=keyRoot+'/independent-issue.json'
+export const orderPath=keyRoot+'/work-order.json'
 const dbName=root+'/attempt.sqlite'
 const scope='WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1'
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -56,12 +60,27 @@ function read(db,id){
   assert.equal(issue.candidate,candidate)
   assert(verify(null,Buffer.from(row.issue),pub,Buffer.from(row.signature,'base64')),'bad qualification signature')
   assert.equal(raw(root+'/issue.json').toString(),row.issue,'issue anchor mismatch')
+  if(issue.pack.orderSha256){
+    assert.equal(raw(anchor).toString(),row.issue,'issue replay anchor mismatch')
+    assert.equal(issue.key,issue.pack.issuerSha256)
+    assert.deepEqual(issue.pack.request,request)
+    assert.equal(issue.lastStart,issue.pack.window.lastStart)
+    assert.equal(issue.deadline,issue.pack.window.deadline)
+  }
   const events=db.prepare('SELECT * FROM events ORDER BY seq').all()
   const event=k=>events.find(e=>e.kind===k)
   assert.equal(Boolean(event('consumed')),Boolean(row.owner))
   assert.equal(Boolean(event('stop')),Boolean(row.stop))
   assert.equal(Boolean(event('terminal')),done.has(row.state))
   if(row.owner){
+    if(issue.pack.orderSha256){
+      const claim=JSON.parse(event('consumed').body)
+      assert.equal(claim.id,issue.id)
+      assert.equal(claim.issue,digest(bytes(issue)))
+      assert.equal(claim.orderSha256,issue.pack.orderSha256)
+      checkTime(issue,Date.parse(claim.at))
+      checkWindow(issue.pack.window,Date.parse(claim.at))
+    }
     assert.deepEqual(JSON.parse(event('consumed').body).owner,JSON.parse(row.owner))
     assert.equal(raw(root+'/claim.json').toString(),event('consumed').body)
   }
@@ -69,8 +88,52 @@ function read(db,id){
   if(row.state==='completed')assert(!row.stop&&row.owner&&row.phase==='restore')
   return {...row,issue,events}
 }
+export const request=Object.freeze({taskId:'WORLD-BASELINE-001',plan:'PLAN-02-005',
+  action:'independent-qualification',candidate,scope})
+
+// Only an existing, machine-signed order is admissible. The service never mints
+// a work window, not even during the first dispatch or after a restart.
+export function resolveWindow(order,key,installed){
+  const {body,signature}=order
+  assert(typeof signature==='string'&&verify(null,bytes(body),key,Buffer.from(signature,'base64')),
+    'untrusted qualification work order')
+  assert.deepEqual(body.request,request)
+  assert.deepEqual(body.package,installed.package)
+  assert.deepEqual(body.base,installed.base)
+  assert.equal(body.version,1)
+  assert.equal(body.maxAttempts,1)
+  assert.equal(body.retries,0)
+  const {start,lastStart,deadline,credentialExpiry,taskDeadline,issued,overheadMs}=body
+  assert([issued,start,lastStart,deadline,credentialExpiry,taskDeadline,overheadMs].every(Number.isSafeInteger))
+  assert(issued>0&&issued<=start&&start<=lastStart&&overheadMs>0,'invalid work-order bounds')
+  const end=Math.min(deadline,credentialExpiry,taskDeadline)
+  const requiredMs=300000+2100000+600000+overheadMs
+  assert(Number.isSafeInteger(requiredMs)&&end-start>=requiredMs,'insufficient qualification budget')
+  return {start,lastStart:Math.min(lastStart,end-requiredMs),deadline:end,requiredMs}
+}
+export function bindOrder(installed){
+  assert(file(orderPath),'verified qualification work order unavailable')
+  const data=raw(orderPath),key=raw(keyRoot+'/public-key.pem')
+  const window=resolveWindow(JSON.parse(data),key,installed)
+  return {...installed,request,orderSha256:digest(data),issuerSha256:digest(key),window}
+}
+export function checkWindow(window,now){
+  assert(Number.isSafeInteger(now)&&now>=window.start&&now<=window.lastStart&&
+    window.deadline-now>=window.requiredMs,'issuance window closed or insufficient dispatch window')
+}
+function recheckOrder(pack){
+  const {base,package:binding}=pack
+  assert.deepEqual(bindOrder({base,package:binding}),pack,'qualification order changed')
+}
 function checkTime(issue,now){
   assert(Number.isSafeInteger(now)&&now>=issue.issued&&now<issue.deadline,'expired qualification or clock reversal')
+}
+export function checkLoadRisk(forecast,available){
+  const {observedDropBytes,minimumBytes}=forecast
+  assert.equal(minimumBytes,13*1024*mib)
+  assert(Number.isSafeInteger(available)&&Number.isSafeInteger(observedDropBytes)&&observedDropBytes>=0)
+  const predicted=Math.min(available,forecast.availableBytes)-observedDropBytes
+  assert(predicted>=minimumBytes,'V30 worker load risk, projected shortfall bytes: '+(minimumBytes-predicted))
 }
 export function checkResources({free,disk,used,now,deadline,drift,entry}){
   assert(Number.isSafeInteger(now)&&now<deadline&&Math.abs(drift)<4000,'clock or deadline')
@@ -79,8 +142,40 @@ export function checkResources({free,disk,used,now,deadline,drift,entry}){
   assert(used>=0&&used+65*mib+65536<=128*mib,'failure reserve unavailable')
 }
 
+export function assertIssuerReady(){
+  // The generic issuer can provision a key on first use. This route may only
+  // open an existing protected key, and cannot repair a partial publication.
+  assert(!file(keyRoot+'.staging'),'unresolved issuer publication')
+  const issuer=JSON.parse(raw(keyRoot+'/issuer.json'))
+  assert.equal(issuer.status,'active_os_machine_protected')
+  for(const [binding,name] of [[issuer.publicKey,'public-key.pem'],[issuer.protectedPrivateKey,'private-key.pkcs8.dpapi']]){
+    assert.equal(binding.path,keyRoot+'/'+name)
+    assert.equal(binding.sha256,digest(raw(binding.path)))
+  }
+}
+function existingIssuer(){
+  assertIssuerReady()
+  return ensureStage4V2MachineTicketIssuer({projectRoot:ROOT,machineKeyRoot:keyRoot})
+}
+export function assertUnoccupied(){
+  for(const relative of ['owned-worker-guards/active.json','owned-worker-guards/reboot-recovery.claim.json',
+    'current-execution-registry/writer.claim.json']){
+    assert(!file('.runtime/ai-painter/'+relative),'qualification resource conflict: '+relative)
+  }
+  const registry='.runtime/ai-painter/current-execution-registry/current.json'
+  if(file(registry))assert.equal(JSON.parse(raw(registry)).activeExecution,null,'shared execution busy')
+  assert(!file(root+'/cancel'),'qualification stop requested')
+}
+
 // Reuse only the OS-protected key facility. Action, key namespace and signatures are Stage0-only.
-export function issue(pack,window,issuer=()=>ensureStage4V2MachineTicketIssuer({projectRoot:ROOT,machineKeyRoot:keyRoot})){
+export function issue(pack,issuer=existingIssuer){
+  recheckOrder(pack)
+  const {window}=pack
+  checkWindow(window,Date.now())
+  assertUnoccupied()
+  const {privateKey}=issuer()
+  recheckOrder(pack)
+  checkWindow(window,Date.now())
   fs.mkdirSync(safe(root),{recursive:true})
   return transaction(true,db=>{
     db.exec(`CREATE TABLE IF NOT EXISTS attempt(
@@ -93,14 +188,20 @@ export function issue(pack,window,issuer=()=>ensureStage4V2MachineTicketIssuer({
       assert.deepEqual(prior.issue.pack,pack)
       return prior.id
     }
-    assert(!file(root+'/issue.json')&&!file(root+'/claim.json')&&!file(root+'/cancel'),'previous issuance unresolved')
-    const {privateKey}=issuer()
+    assert(!file(anchor)&&fs.readdirSync(safe(root)).every(n=>/^attempt\.sqlite(?:-journal)?$/.test(n)),
+      'previous issuance unresolved')
+    assertUnoccupied()
     const issued=Date.now()
-    assert(issued>=window.start&&issued<=window.lastStart&&window.deadline-issued>=3000000,'issuance window closed')
+    recheckOrder(pack)
+    checkWindow(window,issued)
     const id=randomUUID()
     const payload=bytes({scope,id,candidate,pack,phases,issued,lastStart:window.lastStart,
       deadline:window.deadline,key:digest(raw(keyRoot+'/public-key.pem'))})
     const signature=sign(null,payload,privateKey).toString('base64')
+    assert(verify(null,payload,raw(keyRoot+'/public-key.pem'),Buffer.from(signature,'base64')),'issuer changed')
+    checkWindow(window,Date.now())
+    // A missing/renamed execution directory must not reset a previously used slot.
+    fs.writeFileSync(safe(anchor),payload,{flag:'wx',flush:true})
     fs.writeFileSync(safe(root+'/issue.json'),payload,{flag:'wx',flush:true})
     db.prepare("INSERT INTO attempt(slot,id,issue,signature,state) VALUES(1,?,?,?,'issued')").run(id,payload.toString(),signature)
     append(db,'issued',{id,signature})
@@ -114,11 +215,14 @@ export function consume(id,pack,owner){
     const r=read(db,id)
     assert.deepEqual(r.issue.pack,pack)
     if(r.state!=='issued')return false
+    recheckOrder(pack)
     const now=Date.now()
+    checkWindow(pack.window,now)
     checkTime(r.issue,now)
     assert(now<=r.issue.lastStart&&r.issue.deadline-now>=3000000,'insufficient dispatch window')
     assert(!file(root+'/cancel')&&!file(root+'/claim.json'),'already claimed or stopped')
-    const claim={id,owner,issue:digest(bytes(r.issue)),at:timestamp()}
+    assertUnoccupied()
+    const claim={id,owner,orderSha256:pack.orderSha256,issue:digest(bytes(r.issue)),at:new Date(now).toISOString()}
     fs.writeFileSync(safe(root+'/claim.json'),bytes(claim),{flag:'wx',flush:true})
     db.prepare("UPDATE attempt SET state='running',owner=? WHERE slot=1").run(JSON.stringify(owner))
     append(db,'consumed',claim)
@@ -131,7 +235,10 @@ function assertLive(r,owner){
   assert.equal(r.state,'running','qualification no longer running')
   assert.equal(raw(root+'/claim.json').toString(),r.events.find(e=>e.kind==='consumed').body)
   assert(!r.stop&&!file(root+'/cancel'),'qualification stop requested')
-  checkTime(r.issue,Date.now())
+  const now=Date.now()
+  checkTime(r.issue,now)
+  const consumed=JSON.parse(r.events.find(e=>e.kind==='consumed').body)
+  assert(now>=Date.parse(consumed.at),'clock reversal since consumption')
 }
 
 export function dispatch(id,owner,phase,ticket,launch){
@@ -150,6 +257,7 @@ export function dispatch(id,owner,phase,ticket,launch){
     const r=read(db,id)
     assertLive(r,owner)
     assert.equal(r.ticket,ticket.sha256)
+    assertUnoccupied()
     append(db,'launched:'+phase,{id,ticket})
     child=launch()
   })}catch(error){
@@ -349,21 +457,33 @@ export function verifyAccepted(r,validate){
   return accepted.length
 }
 
+export function windowState(window,now){
+  if(!window)return 'unavailable'
+  return now<window.start?'not_open':now>window.lastStart||now>=window.deadline?'expired':'open'
+}
+function pendingWindow(){
+  try{
+    const data=raw(manifest),pack=JSON.parse(data)
+    const installed={base:pack.base,package:{path:manifest,sha256:digest(data),bytes:data.length}}
+    return windowState(bindOrder(installed).window,Date.now())
+  }catch{return 'unavailable'}
+}
+
 export function control(action,args,validate){
   const status=action==='--qualification-status'
   assert.equal(args.length,status?0:1)
   const id=args[0]
   if(!status)assert.match(id,/^[a-f0-9-]{36}$/)
   if(status&&!file(dbName)){
-    if(file(root+'/issue.json')||file(root+'/claim.json'))return {state:'unresolved',trainingGranted:false}
-    return {state:'not_issued',trainingGranted:false}
+    if(file(anchor)||file(root)&&fs.readdirSync(safe(root)).length)return {state:'unresolved',trainingGranted:false}
+    return {state:'not_issued',windowState:pendingWindow(),trainingGranted:false}
   }
   if(action==='--qualification-stop')stop(id)
   else if(action==='--qualification-recover')recover(id)
   else assert(status,'unknown qualification action')
   if(status){
     const ready=transaction(false,db=>db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attempt'").get())
-    if(!ready)return {state:file(root+'/issue.json')||file(root+'/claim.json')?'unresolved':'issuing',trainingGranted:false}
+    if(!ready)return {state:file(anchor)||file(root+'/issue.json')||file(root+'/claim.json')?'unresolved':'issuing',trainingGranted:false}
   }
   const r=snapshot(id)
   if(!r.owner&&r.state==='issued'&&file(root+'/claim.json'))
@@ -381,6 +501,7 @@ export function control(action,args,validate){
   const updated=counts(r)
   const confirmed=r.phase&&r.phase===phases[accepted-1]
   return {id:r.id,state:r.state,phase:r.phase,consumed:Boolean(r.owner),added:updated,
+    windowState:r.state==='issued'?windowState(r.issue.pack.window,Date.now()):undefined,
     restored:accepted===5?{D:1,G:1}:null,checkpointAccepted:accepted>=4,accepted,
     stopRequestedAt:r.stop,exited:confirmed?true:end?.exited??null,cleanup:confirmed?true:end?.cleanup??null,
     firstError:end?.firstError??null,trainingGranted:false}

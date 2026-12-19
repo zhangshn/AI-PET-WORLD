@@ -224,9 +224,13 @@ trainingPresentation
 
 现有 current-execution 的 nativeTraining 与工作台原生进度共享受信报告读取。保留正式运行首错 reason，另列 qualification，包括独立尝试身份、阶段、状态、D/G 已确认次数或未知、停止与清场信息及历史计数矛盾。无新尝试、读取失败和未确认不能显示为通过。缺少资格数据时保留已验证的正式历史。资格不写训练历史，不累计正式进度。观察接口没有执行权限。
 
+未签发与已签发可另列 windowState。unavailable 表示缺少可核验时限，not_open、open、expired 分别表示未开窗、在派发窗内与已过派发窗。时间允许不代表资源或派发已通过。独立成功展示须核实五段、消费、D/G 各一次、恢复累计 1/1、退出与清场，恢复新增 0/0。
+
 控制仍使用本机原受管入口的 --candidate 和候选标识。--qualification-check 只预检，--qualification-issue 签发，--qualification-run、--qualification-stop、--qualification-recover 必须带原尝试标识，--qualification-status 只读。重复提交不得重新执行，恢复只允许封闭中断，无补算或自行清锁。
 
 ### 3.2.2.1 独立只读审核的历史与制品投影
+
+当前为只读审核时，trainingPresentation 不提供当前训练计时。仅在审核绑定的 sourceTerminal 与 latestTrainingTerminal 同 Run、路径、摘要，且受信 observation-v1、包与结果均已核验时，latestTrainingTerminal 可附 workerExecutionTiming。machineReview 的 reviewTiming 与 inferenceTiming 分列，不将审核或推理耗时计入训练。接收时刻 recordedAt 不得替代事件结束时刻 endedAt。缺失与冲突不填零，合法零值保留。
 
 既有当前／历史列表／详情／精确制品GET同时接入已提交的独立只读训练后审核。只从受信当前登记及其事件链读取该审核自身终态；不扫描目录，不以最近训练身份替换审核Run，也不把审核前向次数计入训练步数。支持原两图加八份开发validation的十图协议，以及主体第9.20节独立的48份train加8份开发validation比较审核协议；未知版本拒绝，不靠数组长度猜测协议。
 

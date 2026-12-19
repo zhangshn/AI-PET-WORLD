@@ -50,6 +50,12 @@ export function TrainingSummaryView({ summary }: { summary: ReturnType<typeof ma
       <p>指标时间：{beijingTime(summary.lastKnownMetricAt)}</p>
     </div>}
     <p>本摘要不提供实时训练图预览：{summary.latestFailed && !summary.activeRunId ? "最近失败 Run 的图像生成状态未记录或无法核验，不能据此断言未生成。" : "当前图像生成状态未上报，不能推断已经生成或未生成。"}已保存且核验的图像请到<Link href="/ai-console/training/runs" prefetch={false}>训练历史与图像证据</Link>查看。</p>
+    {summary.reviewTiming && <details className={styles.terminal}>
+      <summary>只读回放审核计时（不计入训练）</summary>
+      <p>审核 Run　<code>{summary.reviewTiming.runId}</code></p>
+      {([["审核全程", summary.reviewTiming.controller], ["其中推理", summary.reviewTiming.inference]] as const).map(([label, clock]) =>
+        <p key={label}>{label}　{clock ? <>开始 {clock.startedAt} · 结束 {clock.endedAt} · 单调耗时 {clock.elapsed}</> : "计时未知"}</p>)}
+    </details>}
     <div className={styles.terminal}><h4>{summary.native ? "公共登记中的最近训练终态" : "最近结束的训练（不是当前执行）"}</h4><p>{summary.latestStatus}</p>
       {summary.latestExperimentTiming ? <LegacyExperimentTiming value={summary.latestExperimentTiming} compact={false} /> : <WorkerTimingFacts timing={summary.latestTiming} />}
       {summary.latestFailed && <p>失败原因：{summary.terminalErrorCode ?? "未记录或无法核验；请查看该 Run 的历史详情与已绑定终态证据。"}</p>}

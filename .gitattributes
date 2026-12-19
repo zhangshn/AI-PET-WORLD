@@ -52,20 +52,20 @@ docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md text eol=crlf
 ml/ai-painter/scripts/painter_stage4_appearance_regime_detail_weight_training_profile.py text eol=crlf
 ml/ai-painter/scripts/painter_stage4_decode1_entry_weight_training_profile_v1.py text eol=crlf
 ml/ai-painter/scripts/painter_stage4_detail_weight_managed_worker.py text eol=crlf
-ml/ai-painter/scripts/painter_stage4_v24_object_head_core_priority_probe.py -text
+ml/ai-painter/scripts/painter_stage4_v24_object_head_core_priority_probe.py -text whitespace=cr-at-eol
 ml/ai-painter/src/ai_painter/blueprint/channels.py text eol=crlf
 ml/ai-painter/src/ai_painter/blueprint/v1_masks.py text eol=crlf
 ml/ai-painter/src/ai_painter/blueprint/v1_schema.py text eol=crlf
 ml/ai-painter/src/ai_painter/blueprint/v1_types.py text eol=crlf
 ml/ai-painter/src/ai_painter/blueprint/v1_validator.py text eol=crlf
 ml/ai-painter/src/ai_painter/complete_world/decode2_inner_weight_reduction_precision_v1.py text eol=crlf
-ml/ai-painter/src/ai_painter/complete_world/native_rgb_aperiodic_detail_renderer.py -text
+ml/ai-painter/src/ai_painter/complete_world/native_rgb_aperiodic_detail_renderer.py -text whitespace=cr-at-eol
 ml/ai-painter/src/ai_painter/complete_world/object_ecology_decode1_entry_weight_precision_v1.py text eol=crlf
 ml/ai-painter/src/ai_painter/complete_world/object_support_terrain_gradient_device_v1.py text eol=crlf
 ml/ai-painter/src/ai_painter/complete_world/stem_inner_weight_reduction_precision_v1.py text eol=crlf
 ml/ai-painter/src/ai_painter/complete_world/stem_weight_reduction_precision_v1.py text eol=crlf
 ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_joint_priority_device_v1.py text eol=crlf
-ml/ai-painter/src/ai_painter/dataset/__init__.py -text
+ml/ai-painter/src/ai_painter/dataset/__init__.py -text whitespace=cr-at-eol
 ml/ai-painter/src/ai_painter/dataset/audit.py text eol=crlf
 ml/ai-painter/src/ai_painter/dataset/importer.py text eol=crlf
 ml/ai-painter/src/ai_painter/dataset/layout.py text eol=crlf
@@ -96,3 +96,6 @@ src/server/ai-console/training-history-safe-bytes.mjs text eol=crlf
 scripts/lib/natural-world-condition-compiler.mjs text eol=crlf
 scripts/lib/natural-world-visual-manifest.mjs text eol=crlf
 scripts/lib/natural-world-visual-task.mjs text eol=crlf
+scripts/lib/world-environment-qualification.mjs text eol=crlf
+ml/ai-painter/src/ai_painter/dataset/indexer.py text eol=crlf
+scripts/lib/world-initialized-evolution.mjs text eol=crlf

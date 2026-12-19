@@ -106,6 +106,10 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
  test('boundary arm reuses56 review evidence with exact new policy and5/195 exposure',()=>{
   const f=createReplayRetentionFixture({arm:'balanced-boundary'}),v=readReplayRetentionWorkEvidence(f)
   assert.equal(v.arm,'balanced-boundary');assert.equal(v.samples.length,56)
+  assert.equal(v.clock.finishedAtUtc,null)
+  assert.equal(v.clock.elapsedSeconds,2)
+  assert.equal(v.workerClock.finishedAtUtc,v.inference.value.endedAtUtc)
+  assert.equal(v.workerClock.elapsedSeconds,1)
   const pkg=f.entries.get(f.sourcePackage.path).value
   validateReplayRetentionFitPackage(pkg,f.read)
   assert.equal(pkg.plannedSampleVisits[TARGET],5)
@@ -142,6 +146,9 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
   const first=await ctx.observeCommittedRegistry({limit:1})
   assert.equal(first.recorded,true,JSON.stringify(first));assert.equal(first.eventIds.length,1)
   const event=ctx.ledger.find(first.eventIds[0])
+  assert.equal(event.originalEventAtUtc,f.terminal.recordedAtUtc)
+  assert.equal(event.originalFinishedAtUtc,null)
+  assert.equal(event.monotonicElapsedMs,2000)
   assert.equal(event.executionResult,'succeeded');assert.equal(event.validationStatus,'unknown');assert.equal(event.acceptanceStatus,'unknown')
   assert.equal((await ctx.observeCommittedRegistry({limit:1})).recorded,true)
   assert.equal(ctx.ledger.events(new URLSearchParams()).records.length,1)
@@ -161,7 +168,7 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
   assert.equal(v.executionResult,'succeeded');assert.equal(v.absoluteOutcome,'failed');assert.equal(v.relativeOutcome,'eligible_for_further_diagnostic_comparison_not_qualified');assert.equal(v.samples.length,56);assert.equal(v.auditRows.length,56);assert.equal(v.failedSamples,56);assert(v.readCoverage.jsonBytes<=8*1024**2);assert.equal(v.readCoverage.oldEvaluationBodiesRead,false)
  })
  test('registered execution failure does not invent an absolute verdict, inference or measured elapsed',()=>{
-  const f=createReplayRetentionFixture({failure:true}),v=readReplayRetentionWorkEvidence(f);assert.equal(v.executionResult,'failed');assert.equal(v.absoluteOutcome,'unknown');assert.equal(v.inference,null);assert.equal(v.clock.elapsedSeconds,null)
+  const f=createReplayRetentionFixture({failure:true}),v=readReplayRetentionWorkEvidence(f);assert.equal(v.executionResult,'failed');assert.equal(v.absoluteOutcome,'unknown');assert.equal(v.inference,null);assert.equal(v.clock.elapsedSeconds,null);assert.equal(v.clock.finishedAtUtc,null)
  })
  test('unknown terminal schemas are not classified as the new review',()=>assert.equal(readReplayRetentionWorkEvidence({terminal:{schemaVersion:'old-review'},read(){throw Error('must not read')}}),null))
  for(const [name,change]of [

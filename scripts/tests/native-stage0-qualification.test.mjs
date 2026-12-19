@@ -2,7 +2,7 @@
 // Launch explicitly with node --test --test-concurrency=1 scripts/tests/native-stage0-qualification.test.mjs
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
-import {createHash,generateKeyPairSync} from 'node:crypto'
+import {createHash,generateKeyPairSync,createPrivateKey,sign} from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,7 +18,7 @@ const read=f=>JSON.parse(fs.readFileSync(f))
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const env={...process.env,CUDA_VISIBLE_DEVICES:'',OMP_NUM_THREADS:'1',MKL_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',NODE_NO_WARNINGS:'1'}
 delete env.NODE_TEST_CONTEXT
-const pack={base:{sha256:sha('cpu fixture')},package:{sha256:sha('isolated')}}
+const installed={base:{sha256:sha('cpu fixture')},package:{sha256:sha('isolated')}}
 const mode=process.argv[2]
 const tmp=mode?process.cwd():fs.mkdtempSync(path.join(os.tmpdir(),'stage0-q-'))
 if(!mode){
@@ -34,14 +34,22 @@ function write(file,value){
   fs.writeFileSync(file,b,{flag:'wx',flush:true})
   return {path:file,bytes:b.length,sha256:sha(b)}
 }
-function issuer(){
-  const root='.runtime/ai-painter/machine-keys/native-stage0-qualification-v1'
-  fs.mkdirSync(root,{recursive:true})
-  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
-  fs.writeFileSync(root+'/public-key.pem',publicKey.export({type:'spki',format:'pem'}),{flag:'wx'})
-  return {privateKey}
+const encode=body=>Buffer.from(JSON.stringify(body))
+function order(body,key){
+  return {body,signature:sign(null,encode(body),key).toString('base64')}
 }
-const issue=()=>q.issue(pack,{start:0,lastStart:Date.now()+60000,deadline:Date.now()+3600000},issuer)
+const keyDir=path.dirname(q.orderPath)
+if(!fs.existsSync(q.orderPath)){
+  fs.mkdirSync(keyDir,{recursive:true})
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  fs.writeFileSync(keyDir+'/public-key.pem',publicKey.export({type:'spki',format:'pem'}),{flag:'wx'})
+  const start=Date.now()-1000,deadline=start+3600000
+  write(q.orderPath,order({request:q.request,version:1,...installed,maxAttempts:1,retries:0,
+    start,issued:start,lastStart:start+300000,deadline,credentialExpiry:deadline,taskDeadline:deadline,overheadMs:1000},privateKey))
+  env.FIXTURE_KEY=privateKey.export({type:'pkcs8',format:'pem'})
+}
+const pack=q.bindOrder(installed)
+const issue=()=>q.issue(pack,()=>({privateKey:createPrivateKey(env.FIXTURE_KEY)}))
 function command(args){
   const v=spawnSync(process.execPath,args,{cwd:process.cwd(),env,encoding:'utf8',windowsHide:true,timeout:30000})
   assert.equal(v.status,0,v.stderr)
@@ -70,7 +78,8 @@ function stage(id,phase){
   fs.mkdirSync(dir)
   const prior=q.phases[q.phases.indexOf(phase)-1]
   const previousPhase=prior?ref(folder(prior)+'/terminal.json'):null
-  return write(dir+'/ticket.json',{phase,attempt:id,runId:q.candidate,deadlineUtc:new Date(Date.now()+60000).toISOString(),
+  return write(dir+'/ticket.json',{phase,attempt:id,runId:q.candidate,
+    orderSha256:pack.orderSha256,issuedAtUtc:new Date().toISOString(),deadlineUtc:new Date(Date.now()+60000).toISOString(),
     policy:pack.base,package:pack.package,previousPhase})
 }
 function publish(id,phase,ticket,validate=()=>{}){
@@ -166,6 +175,26 @@ else if(mode==='owner-exit'){
   const id=issue()
   assert(q.consume(id,pack,q.ownerIdentity()))
   console.log(JSON.stringify({id,pid:process.pid}))
+}else if(mode==='window-boundary'){
+  const id=issue()
+  const issued=q.snapshot(id).issue.issued
+  Date.now=()=>issued-1
+  assert.throws(()=>q.consume(id,pack,owner),/clock reversal|issuance window/)
+  assert.equal(q.snapshot(id).owner,null)
+  command([self,'expired',id])
+  assert.equal(view().state,'stopped')
+  fs.renameSync(q.root,q.root+'-retained')
+  assert.equal(view().state,'unresolved')
+  assert.throws(issue,/previous issuance unresolved/)
+  assert.equal(read(keyDir+'/independent-issue.json').id,id)
+}else if(mode==='expired'){
+  const id=process.argv[3]
+  Date.now=()=>pack.window.deadline+86400000
+  assert.equal(view().windowState,'expired')
+  assert.throws(()=>q.consume(id,pack,owner),/issuance window/)
+  assert.equal(q.control('--qualification-stop',[id],()=>{}).state,'stopped')
+  assert.equal(view().consumed,false)
+  console.log(JSON.stringify(view()))
 }else if(mode==='crash-boundary'){
   const id=issue()
   write(q.root+'/claim.json',{id})
@@ -190,7 +219,17 @@ else if(mode==='owner-exit'){
   assert(!q.consume(id,pack,owner))
   console.log(JSON.stringify({pid,id,recovery}))
 }else if(mode==='reject'){
-  assert.throws(()=>q.issue(pack,{start:0,lastStart:1,deadline:2},()=>({})),/issuance window/)
+  assert.throws(()=>q.issue({...pack,window:{start:0,lastStart:1,deadline:2}}),/order changed/)
+  assert.throws(()=>q.issue(pack),/issuer.json|ENOENT/)
+  assert(!fs.existsSync(q.root))
+  for(const p of ['current-execution-registry/writer.claim.json','owned-worker-guards/reboot-recovery.claim.json']){
+    const marker='.runtime/ai-painter/'+p
+    fs.mkdirSync(path.dirname(marker),{recursive:true})
+    write(marker,{unresolved:true})
+    assert.throws(issue,/resource conflict/)
+    assert(!fs.existsSync(q.root))
+    fs.renameSync(marker,marker+'.retained')
+  }
   const id=start(),ticket=stage(id,'cpu')
   q.dispatch(id,owner,'cpu',ticket,()=>{})
   const output=folder('cpu')+'/result.json'
@@ -254,6 +293,27 @@ else if(mode==='owner-exit'){
     assert(!q.consume(a,pack,owner))
     assert.throws(()=>q.dispatch(a,owner,'cpu',{sha256:'bad'},()=>{}))
   })
+  test('authenticated task, effective expiry, overhead, rollback and latest instant',()=>{
+    const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+    const start=Date.UTC(2026,11,19,23,35),end=start+3600000
+    const body={...read(q.orderPath).body,issued:start,start,lastStart:end,taskDeadline:end+1,
+      credentialExpiry:end,deadline:end+2,overheadMs:5000}
+    const resolve=b=>q.resolveWindow(order(b,privateKey),publicKey,installed)
+    const w=resolve(body)
+    assert.equal(w.deadline,end)
+    assert.equal(w.lastStart,end-3005000)
+    q.checkWindow(w,w.lastStart)
+    for(const tick of [start-1,w.lastStart+1,end,end+86400000])assert.throws(()=>q.checkWindow(w,tick))
+    for(const change of [{credentialExpiry:start+3000000},{issued:start+1},{retries:1},{overheadMs:0},
+      {request:{...q.request,taskId:'other'}},{package:{}},{base:{}}])assert.throws(()=>resolve({...body,...change}))
+    const forged=order(body,privateKey)
+    forged.body.deadline++
+    assert.throws(()=>q.resolveWindow(forged,publicKey,installed),/untrusted/)
+    const forecast={observedDropBytes:42,minimumBytes:13*2**30,availableBytes:14*2**30}
+    q.checkLoadRisk(forecast,forecast.minimumBytes+42)
+    assert.throws(()=>q.checkLoadRisk(forecast,forecast.minimumBytes+41))
+    assert.throws(()=>q.checkLoadRisk({...forecast,availableBytes:forecast.minimumBytes},15*2**30))
+  })
   test('resource boundaries, reserve and wall clock',()=>{
     const inputs={now:1,deadline:2,free:13*2**30,disk:2*2**30,drift:0,entry:true,used:0}
     q.checkResources(inputs)
@@ -271,7 +331,7 @@ else if(mode==='owner-exit'){
     fs.writeFileSync(path.join(base,'fixture-only'),'cpu-qualification')
     commandIn(base,['reject'])
   })
-  for(const label of ['recover','issue-boundary','crash-boundary'])test('no replay after '+label,{skip:process.platform!=='win32'},()=>{
+  for(const label of ['recover','issue-boundary','crash-boundary','window-boundary'])test('no replay after '+label,{skip:process.platform!=='win32'},()=>{
     const dir=path.join(tmp,label)
     fs.mkdirSync(dir)
     fs.mkdirSync(path.join(dir,'.runtime'))

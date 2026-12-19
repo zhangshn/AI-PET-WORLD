@@ -19,9 +19,38 @@ const prerequisiteFields = {
   foundation_autoencoder_lineage: "foundationAssetBinding",
 };
 
+const predecessor = {
+  path: "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v2.json",
+  sha256: "c019d94bf2da165c4c30e0ca88ec15444713734c76fb1c6d61255435a6e4ce90",
+};
+
+// The CLI pins the entire new registration. Also constrain the revision itself:
+// only the two reviewed readers and this evaluator have new program identities.
+function verifyRevision(reader, registration) {
+  const previous = reader.bound(predecessor);
+  const revised = new Set([
+    "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py",
+    "scripts/lib/ai-painter-capability-scope-admission.mjs",
+    "scripts/lib/ai-painter-stage4-current-cpu.mjs",
+  ]);
+  for (const binding of previous.programBindings) {
+    if (revised.delete(binding.path)) {
+      const current = createHash("sha256").update(reader.bytes(binding.path)).digest("hex");
+      assert.notEqual(current, binding.sha256, "CPU revision missing: " + binding.path);
+      binding.sha256 = current;
+    }
+  }
+  assert.equal(revised.size, 0);
+  assert.deepEqual(registration, {
+    ...previous,
+    schemaVersion: "stage4-v2-current-cpu-acceptance-v3",
+    predecessor,
+  }, "CPU revision must preserve frozen inputs and match reviewed program bytes");
+}
+
 export function verifyCurrentCpu(root, registration, registrationSha256) {
   const reader = createReader(root);
-  assert.equal(registration.schemaVersion, "stage4-v2-current-cpu-acceptance-v2");
+  verifyRevision(reader, registration);
   assert.equal(registration.status, "cpu_supported_inactive");
   assert.deepEqual(registration.activation, { training: false, gpu: false, release: false });
   const programs = new Map(registration.programBindings.map(b => [b.path, b.sha256]));

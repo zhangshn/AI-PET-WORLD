@@ -138,7 +138,7 @@ export function readReplayRetentionWorkEvidence({terminal,read,prepareShard}) {
  if(terminal.executionState==='failed_closed') {
   check(terminal.status==='replay_retention_review_execution_failed'&&terminal.visualOutcome==='unknown'&&terminal.relativeOutcome==='unknown','failed_outcome')
   return {...common,report:null,inference:null,auditRows:[],executionResult:'failed',absoluteOutcome:'unknown',relativeOutcome:'unknown',classification:null,
-   clock:{startedAtUtc:terminal.startedAtUtc??null,finishedAtUtc:terminal.recordedAtUtc??null,elapsedSeconds:null},actualCalls:null,readCoverage:reader.coverage()}
+   clock:{startedAtUtc:terminal.startedAtUtc??null,finishedAtUtc:terminal.endedAtUtc??null,elapsedSeconds:null},actualCalls:null,readCoverage:reader.coverage()}
  }
  check(terminal.optimizerUpdates===0&&terminal.gpuInitialized===false,'review_updates_or_gpu')
  const steps=readCompletedReview({terminal,common,get,reader})
@@ -177,7 +177,9 @@ function verifyRelative(saved,before,after,d) {
 }
 function clock(value,scope,ceiling) {
  check(value.timingScope===scope&&finite(value.elapsedSeconds)&&value.elapsedSeconds>=0&&value.elapsedSeconds<=ceiling,'clock_scope_or_elapsed')
- return {scope,startedAtUtc:value.startedAtUtc??null,finishedAtUtc:value.endedAtUtc??value.recordedAtUtc??null,elapsedSeconds:value.elapsedSeconds}
+ // recordedAtUtc describes publication. It is retained as the original
+ // event time by the producer, never as a measured end of execution.
+ return {scope,startedAtUtc:value.startedAtUtc??null,finishedAtUtc:value.endedAtUtc??null,elapsedSeconds:value.elapsedSeconds}
 }
 function* readCompletedReview({terminal,common,get,reader}) {
  const {pkg,sourceResult,policy}=common,p=pkg.value,pol=policy.value,root=p.outputRoot

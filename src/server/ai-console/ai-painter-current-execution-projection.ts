@@ -15,6 +15,8 @@ import {
   type AiConsoleProjectionResult,
 } from "./projection-contract"
 
+import type { WorkerExecutionTiming } from "@/shared/ai-console/ai-console-training-time"
+
 type JsonRecord = Record<string, unknown>
 type ReadonlyReviewRow = { sampleId: string; split: string; passed: boolean | null; issueCodes: string[];
   prediction: { path: string; sha256: string }; projection: { path: string; sha256: string } }
@@ -92,6 +94,7 @@ export type AiPainterCurrentExecutionSnapshot = {
   } | null
   activeExecution: JsonRecord | null
   latestTrainingTerminal: {
+    workerExecutionTiming?: WorkerExecutionTiming
     runId: string | null
     status: string | null
     path: string | null
@@ -129,7 +132,7 @@ export async function readAiPainterCurrentExecutionSnapshot(
     const completion = presentation.availability === "available"
       ? await readCompletionTrainingObservation(projectRoot, read.currentTaskTerminal, { ...read, presentation }) : null
     const trainingPresentation = completion ? { ...presentation, ...completion } : presentation
-    const machineReview = await readBoundMachineReview(
+    const { sourceWorkerTiming, ...machineReview } = await readBoundMachineReview(
       projectRoot,
       latestBinding,
       isRecord(read.currentTaskTerminal) ? read.currentTaskTerminal : null,
@@ -147,6 +150,7 @@ export async function readAiPainterCurrentExecutionSnapshot(
       CURRENT_EXECUTION_REGISTRY_PATH,
       terminalBinding.path,
       ...(latestBinding ? [latestBinding.path] : []),
+      ...(sourceWorkerTiming?.sourcePath ? [sourceWorkerTiming.sourcePath] : []),
       ...(machineReview.sourcePath ? [machineReview.sourcePath] : []),
       ...(trainingPresentation?.packagePath ? [trainingPresentation.packagePath] : []),
       ...("currentMetrics" in trainingPresentation && trainingPresentation.currentMetrics?.sourcePath
@@ -184,6 +188,7 @@ export async function readAiPainterCurrentExecutionSnapshot(
       },
       activeExecution: isRecord(registry.activeExecution) ? registry.activeExecution : null,
       latestTrainingTerminal: latestBinding ? {
+        ...(sourceWorkerTiming ? { workerExecutionTiming: sourceWorkerTiming } : {}),
         runId: stringOrNull(latestBinding.source.runId),
         status: stringOrNull(latestBinding.source.status),
         path: latestBinding.path,
@@ -401,10 +406,12 @@ async function readBoundMachineReview(
   currentTaskTerminal: JsonRecord | null,
   currentRunId: string,
   currentTerminalBinding: { path: string; sha256: string },
-): Promise<AiPainterMachineReviewSummary> {
+): Promise<AiPainterMachineReviewSummary & { sourceWorkerTiming?: WorkerExecutionTiming | null }> {
   if (isReadonlyPostReviewTerminal(currentTaskTerminal)) {
     if (!currentTaskTerminal || currentTaskTerminal.runId !== currentRunId) throw new Error("post_review_current_run_conflict")
     const review = await readReadonlyPostReviewEvidence({ terminal: currentTaskTerminal, runId: currentRunId, terminalBinding: currentTerminalBinding,
+      latestTraining: latestBinding ? { runId: stringOrNull(latestBinding.source.runId),
+        status: stringOrNull(latestBinding.source.status), path: latestBinding.path, sha256: latestBinding.sha256 } : null,
       readJson: async (binding: { path: string; sha256: string }, maximum: number) => {
         const r = await readHistoryBytes(projectRoot, binding.path, maximum, binding.sha256)
         return JSON.parse(r.value.toString("utf8"))
@@ -424,6 +431,7 @@ async function readBoundMachineReview(
       absoluteOutcome: review.absoluteOutcome, relativeOutcome: review.relativeOutcome,
       reviewTiming: { ...review.reviewTiming, sourcePath: currentTerminalBinding.path, sourceSha256: currentTerminalBinding.sha256 },
       inferenceTiming: review.inferenceTiming,
+      sourceWorkerTiming: "sourceWorkerTiming" in review ? review.sourceWorkerTiming : null,
       completedReviewCount: review.executionResult === "succeeded" ? rows.length : null,
       targetReviewCount: review.pkg.trainSampleIds.length + review.pkg.validationSampleIds.length,
       previewPassCount: review.executionResult === "succeeded" && rows.every(row => row.passed !== null) ? rows.filter(row => row.passed === true).length : null,

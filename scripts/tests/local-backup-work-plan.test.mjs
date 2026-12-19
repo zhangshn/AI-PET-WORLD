@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {uiHarness} from './helpers/local-backup-ui.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -25,4 +26,20 @@ test('wrong producer, plan revision and duplicate states fail closed',()=>{for(c
 
 test('only literal governance root AGENTS.md is registered; similarly named root documents stay refused',()=>{for(const name of ['AGENTS.md','AGENTS-copy.md']){const f=fixture();f.put(name,'governance');f.report.evidenceCatalog.find(e=>e.id==='source0').path=name;f.report.evidenceCatalog.find(e=>e.id==='source0').sha256=hash('governance');f.save();const r=f.read();assert.equal(r.modules[0].items[0].status,name==='AGENTS.md'?'completed':'unverified')}})
 
+test('authority fallback identifies the mismatched revision and does not draw a percentage',()=>{
+ const f=fixture()
+ f.report.specificationSha256='d'.repeat(64)
+ f.save()
+ const plan=readProjectWorkPlan({projectRoot:f.root,runtimeRoot:path.join(f.root,'.runtime'),
+   planSha256:f.report.planSha256,specificationSha256:'b'.repeat(64),
+   modules:f.plan.items.map(i=>({id:i.moduleId,title:'模块'+i.moduleId}))})
+ const ui=uiHarness('src/app/local-backup/progress/work-plan-progress.tsx','WorkPlanProgress',{props:{plan}})
+ try {
+   assert.equal(plan.reasonCode,'work_plan_authority_conflict')
+   const text=ui.text()
+   assert(text.includes('旧报告与现行工作台账规格的版本差异'))
+   for(const sha of [...Object.values(plan.authorityBinding),plan.reportSha256])assert(text.includes(sha))
+   assert(!ui.nodes().some(n=>n.type==='progress'))
+ }finally{ui.unmount()}
+})
 test('authority mismatch exposes every row and changed evidence without promoting historical completion',()=>{const f=fixture();f.report.planSha256='f'.repeat(64);f.save();f.put('src/item0.mjs','changed');const before=fs.readFileSync(path.join(f.root,WORK_PLAN_STATUS));const r=readProjectWorkPlan({projectRoot:f.root,runtimeRoot:path.join(f.root,'.runtime'),planSha256:hash(f.markdown()),specificationSha256:f.report.specificationSha256,modules:f.plan.items.map(i=>({id:i.moduleId,title:'模块'+i.moduleId}))});assert.equal(r.reasonCode,'work_plan_authority_conflict');assert.equal(r.totals,null);assert.equal(r.modules.length,9);assert(r.modules.every(m=>m.percentage===null&&m.items.every(i=>i.status==='unverified'&&i.completedParts.length===0)));const item=r.modules[0].items[0];assert.equal(item.historicalReport.status,'completed');assert.deepEqual(item.historicalReport.completedParts,['具体交付已完成']);assert(item.evidence.some(e=>e.state==='changed'));assert.deepEqual(fs.readFileSync(path.join(f.root,WORK_PLAN_STATUS)),before)})

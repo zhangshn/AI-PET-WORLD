@@ -917,11 +917,14 @@ function verifyPrecisionReceipt(id,receipt){
   if(id===outputTrainingId||id===correctedTrainingId||id===ownedSamplingId||usesCoreObjective(id))assert.deepEqual(receipt,{profile:outputRule,terrainCalls:5,outputCalls:5})
 }
 const qualificationPhases=['gpu-first24','gpu-last24','pair','restore']
-const qualificationPin='1e2c3cccbc28f2c60164218ff53b8babc4d1f2d4e2bdf9dd083d7bfc02ff1af7'
+const qualificationPin='59722345e4c96dcb974fcf515c90facad7342f1399d7a1623f52162fd9d9edd8'
 
 function installedQualification(policy,binding){
   const pack=json(q.manifest)
   assert.equal(policy.runId,q.candidate)
+  assert.equal(pack.schemaVersion,'ai-painter-native-stage0-qualification-v2')
+  assert.deepEqual(pack.request,q.request)
+  assert.equal(pack.orderPath,q.orderPath)
   assert.deepEqual(pack.base,binding)
   assert.equal(pack.candidate,policy.runId)
   // The service verifies itself separately to keep this digest acyclic.
@@ -951,7 +954,7 @@ function installedQualification(policy,binding){
   assert.deepEqual([...prepared.gateOrder].sort(),[...ids].sort())
   for(const x of prepared.inputs)verified(x.image)
   assert.equal(createHash('sha256').update(fs.readFileSync(pack.interpreter.path)).digest('hex'),pack.interpreter.sha256)
-  return {base:binding,package:ref(q.manifest),window:pack.window}
+  return {base:binding,package:ref(q.manifest)}
 }
 
 function qualificationResources(entry,deadline,clock){
@@ -961,8 +964,21 @@ function qualificationResources(entry,deadline,clock){
 }
 
 function acceptedPhase(policy,binding,phase,t){
-  assert(same(t.package,ref(q.manifest)))
+  const historical=t.package.path===q.historicalManifest
+  const registered=ref(historical?q.historicalManifest:q.manifest)
+  if(historical)assert.equal(registered.sha256,'5619beb26c4d1242544d9348c74d6b3329f2f08646c54365a5b4cbf85a4f523e')
+  assert.deepEqual(t.package,registered)
   readSuccessorPhase(policy,binding,phase,{id:t.attempt,pack:{package:t.package}},t)
+}
+
+// This forecast is specific to the registered V30 worker and its observed starts.
+// It can defer a dispatch, never substitute for either live 13 GiB check.
+async function qualificationEntry(policy,clock){
+  const reviewer=await numericalReviewer()
+  const card=gpu(null,true)
+  const forecast=reviewer.workerEntryForecast(policy.workerEntry,{json,verified},os.freemem())
+  qualificationResources(true,Number.MAX_SAFE_INTEGER,clock)
+  return {card,forecast}
 }
 
 async function independentQualification(policy,binding,action,args){
@@ -974,20 +990,38 @@ async function independentQualification(policy,binding,action,args){
   const run=action==='--qualification-run'
   assert(run||action==='--qualification-issue'||action==='--qualification-check','invalid qualification action')
   assert.equal(args.length,run?1:0)
-  const pack=installedQualification(policy,binding)
+  const installed=installedQualification(policy,binding)
   const prior=status()
   if(run)assert.equal(prior.id,args[0],'wrong qualification id')
   if(action!=='--qualification-check'&&prior.id&&(!run||prior.consumed||prior.state!=='issued'))return prior
   const clock={wall:cardWallTime(),mono:performance.now()}
-  assert(clock.wall>=pack.window.start&&clock.wall<=pack.window.lastStart,'dispatch window closed')
+  const terminal=policy.service.realRunRoot+'/terminal.json'
+  const event=json(policy.service.realRunRoot+'/events/terminal.json')
+  verified(event.source,terminal)
+  assert.equal(event.runId,policy.runId)
+  assert.equal(event.status,'failed_closed')
+  assert.equal(json(terminal).status,event.status)
+  assert.equal(prior.state,run?'issued':'not_issued','unresolved or already reserved qualification')
+  const owner=run?q.ownerIdentity():null
+  const resources=await qualificationEntry(policy,clock)
+  q.checkLoadRisk(resources.forecast,os.freemem())
+  let pack
+  try{
+    pack=q.bindOrder(installed)
+    q.assertIssuerReady()
+    q.checkWindow(pack.window,cardWallTime())
+  }catch(error){
+    if(action==='--qualification-check')throw Error(error.message+'; package and entry resources only: '+JSON.stringify({installed,resources}))
+    throw error
+  }
+  q.assertUnoccupied()
   qualificationResources(true,pack.window.lastStart+1,clock)
-  assert(!exists(q.root+'/cancel')&&!exists(globalGuard+'/active.json'),'cancel or occupied')
-  if(action==='--qualification-check')return {...prior,pack,preflight:'package_and_host_only'}
+  if(action==='--qualification-check')return {...prior,pack,resources,preflight:'package_and_host_only'}
   if(!run){
-    q.issue(pack,pack.window)
+    q.issue(pack)
     return status()
   }
-  const owner=q.ownerIdentity(),id=args[0],attempt={id,owner,pack,clock}
+  const id=args[0],attempt={id,owner,pack,clock}
   if(!q.consume(id,pack,owner))return status()
   try{
     await qualifyOnDevice(policy,binding,q.phases,attempt)
@@ -1005,6 +1039,7 @@ function checkAttemptPhase(policy,binding,phase,attempt,t,result,owned,ticket,ar
   assert.equal(ticket.attempt,attempt.id)
   const state=q.snapshot(attempt.id)
   assert.deepEqual(state.issue.pack.package,t.package)
+  if(state.issue.pack.orderSha256)assert.equal(ticket.orderSha256,state.issue.pack.orderSha256)
   assert.equal(JSON.parse(state.owner).pid,ticket.ownerRunnerPid)
   const start=Date.parse(ticket.issuedAtUtc),end=Date.parse(ticket.deadlineUtc)
   assert(start>=state.issue.issued&&end>start&&end<=state.issue.deadline-600000)
@@ -1118,7 +1153,7 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
   const root=attempt?q.root:policy.service.realRunRoot+'-qualification'
   const validate=(p,t)=>acceptedPhase(policy,binding,p,t)
   function verifyChain(){
-    assert.deepEqual(installedQualification(policy,binding),attempt.pack)
+    assert.deepEqual(q.bindOrder(installedQualification(policy,binding)),attempt.pack)
     return q.verifyAccepted(q.snapshot(attempt.id),validate)
   }
   for(const phase of phases){
@@ -1145,6 +1180,8 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
       attempt?attempt.pack.window.deadline-600000:Infinity)
     if(attempt){
       assert(!exists(root+'/cancel'))
+      const {forecast}=await qualificationEntry(policy,attempt.clock)
+      q.checkLoadRisk(forecast,os.freemem())
       qualificationResources(true,deadline,attempt.clock)
       attempt.exit={cleanup:null}
     }
@@ -1154,7 +1191,7 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
     const previousPhaseName=phase==='gpu163'||earlier===0?'cpu':qualificationPhases[earlier-1]
     const previousPhase=cpu?null:ref(qualificationFolder(policy,binding,previousPhaseName,attempt)+'/terminal.json')
     const ticket=save(dir+'/ticket.json',{runId:policy.runId,phase,
-      ...(attempt?{attempt:attempt.id,package:attempt.pack.package}:{}),ownerRunnerPid:process.pid,policy:binding,previousPhaseName,previousPhase,
+      ...(attempt?{attempt:attempt.id,package:attempt.pack.package,orderSha256:attempt.pack.orderSha256}:{}),ownerRunnerPid:process.pid,policy:binding,previousPhaseName,previousPhase,
       issuedAtUtc:iso(),deadlineUtc:new Date(deadline).toISOString()})
     let owned,commandHash
     try{

@@ -40,6 +40,8 @@ const QUALIFICATION_FAILURE_ADJUDICATOR_PATH =
   "scripts/adjudicate-ai-painter-stage4-v2-readonly-gpu-qualification-failure.mjs";
 const SMOKE_ADAPTER_PATH =
   "scripts/lib/ai-painter-stage4-v2-controlled-smoke-adapters-v1.mjs";
+const NATIVE_SERVICE_PATH = "scripts/lib/native-stage0-formal-service.mjs";
+const NATIVE_REVIEW_PATH = "scripts/lib/native-stage0-formal-review.mjs";
 
 const SAFE_ROLE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const JS_EXTENSIONS = new Set([".mjs", ".js", ".cjs", ".json"]);
@@ -335,6 +337,16 @@ function stage4V2GraphDefinition({ graphId, programLineage }) {
     dynamicSuccessors: [
       { role: "ownedWorkerRebootRecovery", path: "scripts/lib/ai-painter-owned-worker-reboot-recovery-v1.mjs" },
       { role: "ownedWorkerRecoveryInput", path: "scripts/lib/ai-painter-owned-worker-recovery-input.mjs" },
+      // Recovery reads native evidence through the service and the registry. Some
+      // targets also have static callers, which do not authorize dynamic imports.
+      { role: "nativeInterruptionAudit", path: "scripts/lib/native-stage0-interruption.mjs" },
+      { role: "nativeReviewHistory", path: "src/server/local-backup/native-stage0-history.mjs" },
+      { role: "currentExecutionRegistry", path: "src/server/ai-painter-current-execution-registry.mjs" },
+      { role: "capabilityScopeAdmission", path: "scripts/lib/ai-painter-capability-scope-admission.mjs" },
+      { role: "autonomousPackageValidation", path: "scripts/lib/ai-painter-autonomous-package-validation-v1.mjs" },
+      { role: "projectStorage", path: "scripts/lib/ai-pet-world-storage.mjs" },
+      { role: "correctedParentReplay", path: "scripts/lib/ai-painter-corrected-parent-replay.mjs" },
+      { role: "correctionSourceDataset", path: "scripts/lib/ai-painter-guide-source-dataset.mjs" },
       { role: "worldEnvironmentQualification", path: "scripts/lib/world-environment-qualification.mjs" },
       { role: "weatherQualificationDecision", path: "scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs" },
       { role: "weatherCommittedInput", path: "scripts/lib/world-weather-committed-input.mjs" },
@@ -353,6 +365,13 @@ function stage4V2GraphDefinition({ graphId, programLineage }) {
       { role: "qualificationFailureAdjudicator", path: QUALIFICATION_FAILURE_ADJUDICATOR_PATH },
     ],
     nonLiteralDynamicDispatches: [
+      {
+        // Both history readback and the registered review loader use paths.reviewer.
+        role: "nativeReviewDispatch",
+        importerPath: NATIVE_SERVICE_PATH,
+        targetPaths: [NATIVE_REVIEW_PATH],
+        siteCount: 2,
+      },
       {
         role: "initializedWorldRuntimeDispatch",
         importerPath: "scripts/lib/world-initialized-evolution.mjs",
@@ -456,6 +475,30 @@ function normalizeDispatches(root, values) {
   }).sort((left, right) => left.role.localeCompare(right.role));
 }
 
+// A site count alone cannot detect a retargeted paths.reviewer in a freshly
+// built graph. Check its single fixed initializer and both URL expressions
+// without loading or executing the service.
+function assertNativeReviewerTarget(tree) {
+  const paths = tree.body.filter(node => node.type === "VariableDeclaration" && node.kind === "const")
+    .flatMap(node => node.declarations).find(node => node.id.name === "paths")?.init;
+  assert.ok(paths?.type === "ObjectExpression" && paths.properties.every(
+    item => item.type === "Property" && !item.computed && item.kind === "init"),
+  "native reviewer target table must be a static object");
+  const reviewers = paths.properties.filter(item => (item.key.name ?? item.key.value) === "reviewer");
+  assert.ok(reviewers.length === 1 && reviewers[0].value.value === NATIVE_REVIEW_PATH,
+    "native reviewer target differs from the declared program path");
+}
+
+function isNativeReviewerUrl(node) {
+  const member = (value, name) => value?.type === "MemberExpression" && !value.computed
+    && value.property.name === name;
+  const argument = (call, name) => call?.type === "CallExpression"
+    && call.callee.name === name && call.arguments.length === 1 ? call.arguments[0] : null;
+  if (!member(node, "href")) return false;
+  const target = argument(argument(node.object, "pathToFileURL"), "safe");
+  return member(target, "reviewer") && target.object.name === "paths";
+}
+
 function parseJavascriptImports(source, logicalPath) {
   const values = [];
   let tree;
@@ -468,6 +511,7 @@ function parseJavascriptImports(source, logicalPath) {
   } catch (error) {
     throw new Error(`program graph JavaScript AST parse failed: ${logicalPath}: ${error.message}`);
   }
+  if (logicalPath === NATIVE_SERVICE_PATH) assertNativeReviewerTarget(tree);
   // Acorn remains the syntax gate; the shared lexical classifier distinguishes
   // Node loaders from local assertions without executing the inspected source.
   const bindingTree = ts.createSourceFile(path.resolve(logicalPath), source,
@@ -487,6 +531,9 @@ function parseJavascriptImports(source, logicalPath) {
     }
     if (node.type === "ImportExpression") {
       const literal = javascriptStaticString(node.source);
+      if (logicalPath === NATIVE_SERVICE_PATH && literal === null) {
+        assert.ok(isNativeReviewerUrl(node.source), "native reviewer target expression changed");
+      }
       values.push(literal === null
         ? { kind: "nonliteral_dynamic", specifier: `nonliteral:${logicalPath}` }
         : { kind: "dynamic_literal", specifier: literal });

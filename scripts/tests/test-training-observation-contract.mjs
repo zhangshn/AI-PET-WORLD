@@ -2,6 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
+import { initializeStore, createStore } from '../../src/server/local-backup/store.mjs'
+import { createWorkProducersForIsolatedTests } from '../../src/server/local-backup/work-producers.mjs'
+import { createWorkObserver } from '../../src/server/local-backup/work-observer.mjs'
 import { createHash } from 'node:crypto'
 import { observationFixture } from './helpers/training-observation-fixture.mjs'
 import { validateObservationRecord } from '../../src/server/ai-console/training-observation-contract.mjs'
@@ -10,6 +14,58 @@ import { readTrainingRun, listTrainingHistory, readTrainingRunSection, readTrain
 import { readTrainingWorkObservation } from '../../src/server/local-backup/training-work-observation.mjs'
 import { trainingTime } from './helpers/training-time-cpu.mjs'
 import {publicMeasurements} from '../../src/server/ai-console/training-observation-public-fields.mjs'
+
+test('startup observer and read-only history agree on the same private training terminal, including restart', async t => {
+  const f = observationFixture(t)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-backup-work-'))
+  t.after(() => {
+    const owned = fs.realpathSync(root)
+    assert.equal(path.dirname(owned), fs.realpathSync(os.tmpdir()))
+    assert.match(path.basename(owned), /^local-backup-work-[a-zA-Z0-9]+$/u)
+    fs.rmSync(owned, { recursive: true })
+  })
+  fs.cpSync(f.root, root, { recursive: true })
+  fs.writeFileSync(path.join(root, '.local-work-private-fixture'), 'local-work-test-only')
+  fs.mkdirSync(path.join(root, 'docs/game-world-generation'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md'), '| 2 | 训练 |\n')
+  const reg = path.join(root, '.runtime/ai-painter/current-execution-registry')
+  const events = path.join(reg, 'events.jsonl')
+  const event = JSON.parse(fs.readFileSync(events, 'utf8'))
+  event.schemaVersion = 'ai-painter-current-execution-registry-event-v1'
+  fs.writeFileSync(events, JSON.stringify(event) + '\n')
+  const moduleRoot = path.join(root, '.runtime/local-backup')
+  initializeStore(moduleRoot, { schemaVersion: 'local_backup_inventory_v1' })
+  const store = createStore(moduleRoot)
+  const source = path.join(root, f.terminalBinding.path)
+  const before = fs.readFileSync(source)
+  let savedId
+  for (const pass of ['first', 'restart']) {
+    const ctx = createWorkProducersForIsolatedTests({ projectRoot: root, store,
+      readRegistry: async () => ({ ok: true, status: 'verified', registry: f.registry }) })
+    const observer = createWorkObserver(ctx)
+    try {
+      await observer.ready
+      const { records } = ctx.ledger.events(new URLSearchParams())
+      assert.equal(records.length, 1, JSON.stringify(ctx.getState('ai-painter-registry-v1')))
+      const fact = records[0]
+      if (pass === 'restart') assert.equal(fact.eventId, savedId)
+      savedId = fact.eventId
+      assert.equal(fact.runId, f.runId)
+      assert.equal(fact.originalEventAtUtc, f.terminal.recordedAtUtc)
+      assert.ok(fact.receivedAtUtc)
+      const watermark = ctx.getState('ai-painter-registry-v1')
+      const detail = await readTrainingRun(f.runId, { root })
+      const clock = detail.record.workerExecutionTiming
+      assert.equal(clock.availability, 'available')
+      assert.equal(fact.originalStartedAtUtc, clock.startedAtUtc)
+      assert.equal(fact.originalFinishedAtUtc, clock.endedAtUtc)
+      assert.equal(fact.monotonicElapsedMs, clock.elapsedSeconds * 1000)
+      assert.equal(fact.acceptanceStatus, 'unknown')
+      assert.deepEqual(ctx.getState('ai-painter-registry-v1'), watermark)
+      assert.deepEqual(fs.readFileSync(source), before)
+    } finally { observer.dispose() }
+  }
+})
 
 const validate=f=>validateObservationRecord({pkg:f.pkg,packageBinding:f.packageBinding,runId:f.runId,terminal:f.terminal,value:f.value})
 for(const route of ['cpu-route-alpha','entirely-different-cpu-beta']) test('same public protocol across route '+route,async t=>{

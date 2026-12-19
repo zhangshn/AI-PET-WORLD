@@ -610,6 +610,104 @@ test('started worker clock in summary never invents current elapsed or an end fr
   assert.equal(s.training, true); assert.match(html, /最终耗时未知（仅有开始记录）/)
   assert.doesNotMatch(html, /0\.000秒|worker结束时间<\/dt><dd>2026/)
 })
+function replayFixture() {
+  const f = fixture()
+  const { snapshot } = f.current
+  snapshot.activeExecution = null
+  const root = '.runtime/ai-painter/learning-capacity-experiments/'
+  const terminalPath = root + 'review/terminal.json', terminalSha256 = 'd'.repeat(64)
+  snapshot.currentProjectTask = { taskKind: 'readonly_post_training_visual_review', runId: 'review', terminalPath, terminalSha256 }
+  snapshot.trainingPresentation = { availability: 'unavailable', runId: 'review', reasonCode: 'training_package_schema_unsupported' }
+  snapshot.latestTrainingTerminal = { runId: 'previous', status: 'experiment_completed_not_formal_qualified',
+    workerExecutionTiming: { ...workerClock, scope: trainingTime.OBSERVATION_TIMING_SCOPE, sourcePath: root + 'previous/training-observation.json' } }
+  snapshot.machineReview = { availability: 'available', integrityStatus: 'verified', runId: 'review', sourceRunId: 'previous',
+    schemaVersion: 'ai-painter-replay-retention-review-terminal-v1',
+    reviewTiming: { scope: 'review_controller_package_worker_and_absolute_audits_before_terminal_commit',
+      sourcePath: terminalPath, sourceSha256: terminalSha256, startedAtUtc: '2026-10-19T23:59:59.999+08:00',
+      recordedAtUtc: '2026-10-20T00:01:11.111+08:00', elapsedSeconds: 0 },
+    inferenceTiming: { scope: 'worker_after_imports_and_package_read_through_observation_and_input_chunks_before_inference_manifest_write',
+      sourcePath: root + 'review/inference.json', sourceSha256: 'e'.repeat(64),
+      startedAtUtc: '2026-10-19T15:59:59.999Z', endedAtUtc: '2026-10-19T16:00:01.031Z', elapsedSeconds: 1.032 } }
+  return f
+}
+
+test('same qualification view reaches both consoles without rewriting the recorded formal failure or sealed steps', async () => {
+  const { qualificationView } = await import('../../src/server/local-backup/native-stage0-training-progress.mjs')
+  const { uiHarness } = await import('./helpers/local-backup-ui.mjs')
+  const attempt = { id: '4c98d500-e174-4337-bca6-765d6663840d', consumed: true, phase: 'pair', windowState: 'open',
+    added: { D: 1, G: null }, accepted: 3, cleanup: false, exited: false, trainingGranted: false }
+  const complete = { ...attempt, state: 'completed', accepted: 5, added: { D: 1, G: 1 },
+    restored: { D: 1, G: 1 }, phase: 'restore', cleanup: true, exited: true }
+  for (const [snapshot, expected] of [
+    [{ state: 'not_issued', windowState: 'unavailable' }, /未签发.*缺少可核验的任务窗口/u],
+    [{ state: 'not_issued', windowState: 'open' }, /未签发.*派发窗口内/u],
+    [{ state: 'not_issued', windowState: 'not_open' }, /未签发.*尚未开放/u],
+    [{ state: 'not_issued', windowState: 'expired' }, /过期|到期/u],
+    [{ ...attempt, state: 'running' }, /D 1 \/ G 未知/u],
+    [{ ...attempt, state: 'stopping', stopRequestedAt: time }, /停止中/u],
+    [{ ...attempt, state: 'unresolved' }, /未确认/u],
+    [{ ...attempt, state: 'failed_closed' }, /保护停机/u],
+    [complete, /恢复新增 0\/0/u],
+    [{ ...complete, cleanup: false }, /无法核验/u],
+    [{ ...complete, id: null }, /无法核验/u],
+    [{ ...complete, exited: false }, /无法核验/u],
+    [{ ...complete, consumed: null }, /无法核验/u],
+    [{ ...complete, trainingGranted: true }, /无法核验/u],
+    [{ ...complete, restored: null }, /无法核验/u],
+    [{ ...complete, accepted: 4 }, /无法核验/u],
+    [{ ...complete, added: { D: 1, G: null } }, /无法核验/u],
+  ]) {
+    const qualification = qualificationView({ trainingGranted: false, ...snapshot })
+    assert.equal(qualification.trainingGranted, false)
+    assert.match(qualification.summary, expected)
+    const f = nativeFixture()
+    const data = Object.assign(f.current.snapshot.nativeTraining, {
+      status: 'failed_closed', qualification, reason: 'formal-history-first-error', reviews: [], links: [],
+      elapsedSeconds: null, percentage: 29.2, heartbeatAt: null, pendingG: null, pendingD: null,
+    })
+    const summary = map(f)
+    assert.equal(summary.training, false)
+    assert.equal(summary.optimizerStep, 336)
+    const html = renderToStaticMarkup(React.createElement(view.TrainingSummaryView, { summary }))
+    const ui = uiHarness('src/app/local-backup/progress/current-native-training.tsx', 'CurrentNativeTraining', { props: { data } })
+    try {
+      for (const text of [html, ui.text()]) {
+        assert.ok(text.includes(data.reason))
+        assert.ok(text.includes(qualification.summary))
+        assert.ok(text.includes('336'))
+      }
+    } finally { ui.unmount() }
+  }
+})
+
+test('readonly replay displays distinct trained, reviewed and inferred times without filling a missing end', () => {
+  const f = replayFixture(), s = map(f)
+  assert.equal(s.latestTiming.available, true)
+  assert.equal(s.activeTiming.available, false)
+  assert.equal(s.training, false)
+  const { controller, inference } = s.reviewTiming
+  assert.equal(controller.startedAt, inference.startedAt)
+  assert.match(controller.endedAt, /未知/u)
+  assert.match(controller.elapsed, /0.000秒/u)
+  assert.match(inference.endedAt, /2026-10-20 00:00:01.031/u)
+  const html = renderToStaticMarkup(React.createElement(view.TrainingSummaryView, { summary: s }))
+  for (const field of [controller.elapsed, inference.elapsed, s.latestTiming.elapsed]) assert.ok(html.includes(field))
+  assert.doesNotMatch(html, /00:01:11.111/u)
+  f.current.snapshot.machineReview.reviewTiming.sourceSha256 = '0'.repeat(64)
+  assert.equal(map(f).reviewTiming.controller, null)
+  delete f.current.snapshot.machineReview.inferenceTiming.elapsedSeconds
+  assert.match(map(f).reviewTiming.inference.elapsed, /未知/u)
+})
+
+test('readonly replay cannot supply a worker clock for unknown protocols, different runs, missing or stale sources', () => {
+  for (const change of [s => { s.machineReview.sourceRunId = 'other' }, s => { s.machineReview.runId = 'other' },
+    s => { s.machineReview.schemaVersion = 'unknown' }, s => { s.machineReview.integrityStatus = 'unavailable' },
+    s => { s.latestTrainingTerminal.workerExecutionTiming = null }, s => { s.machineReview = null },
+    s => { s.observedAtUtc = new Date(now - 11000).toISOString() }]) {
+    const f = replayFixture(); change(f.current.snapshot)
+    assert.equal(map(f).latestTiming.available, false)
+  }
+})
 test('real current GET clock matches immutable file bytes and renders on the recent execution summary', {
   skip: !process.env.AI_CONSOLE_TIME_HTTP_TEST_ORIGIN,
 }, async t => {
@@ -617,19 +715,47 @@ test('real current GET clock matches immutable file bytes and renders on the rec
   assert.equal(origin.hostname, '127.0.0.1'); assert.equal(origin.protocol, 'http:')
   const response = await fetch(new URL('/api/ai-console/observability/current-execution', origin), { signal: AbortSignal.timeout(20000) })
   assert.equal(response.status, 200); assert.match(response.headers.get('cache-control'), /no-store/)
-  const snapshot = await response.json(), clock = snapshot.trainingPresentation.workerExecutionTiming
-  assert.equal(snapshot.ok, true); assert.equal(snapshot.activeExecution, null); assert.equal(clock.availability, 'available')
-  assert.equal(snapshot.trainingPresentation.runId, snapshot.latestTrainingTerminal.runId)
+  const snapshot = await response.json()
+  assert.equal(snapshot.ok, true); assert.equal(snapshot.activeExecution, null)
+  const review = snapshot.currentProjectTask.taskKind === 'readonly_post_training_visual_review'
+  const clock = review ? snapshot.latestTrainingTerminal.workerExecutionTiming : snapshot.trainingPresentation.workerExecutionTiming
+  if (review) {
+    assert.equal(snapshot.machineReview.integrityStatus, 'verified')
+    assert.equal(snapshot.machineReview.runId, snapshot.currentProjectTask.runId)
+    assert.notEqual(snapshot.machineReview.runId, snapshot.latestTrainingTerminal.runId)
+    assert.equal(snapshot.machineReview.sourceRunId, snapshot.latestTrainingTerminal.runId)
+    assert.equal(snapshot.trainingPresentation.availability, 'unavailable')
+    assert.equal(snapshot.trainingPresentation.workerExecutionTiming ?? null, null)
+    for (const timing of [snapshot.machineReview.reviewTiming, snapshot.machineReview.inferenceTiming]) {
+      assert.match(timing.sourcePath, /^\.runtime\/ai-painter\/[a-zA-Z0-9/_.-]+$/u)
+      assert.ok(!timing.sourcePath.split('/').includes('..'))
+      const source = readFileSync(new URL(`../../${timing.sourcePath}`, import.meta.url))
+      assert.equal(createHash('sha256').update(source).digest('hex'), timing.sourceSha256)
+      const event = JSON.parse(source)
+      assert.equal(event.runId ?? event.reviewId, snapshot.machineReview.runId)
+      for (const key of ['startedAtUtc','endedAtUtc','elapsedSeconds']) assert.equal(timing[key], event[key] ?? null)
+    }
+  } else assert.equal(snapshot.trainingPresentation.runId, snapshot.latestTrainingTerminal.runId)
+  assert.equal(clock?.availability, 'available')
   assert.match(clock.sourcePath, /^\.runtime\/ai-painter\/[a-zA-Z0-9/_.-]+$/u)
   assert.ok(!clock.sourcePath.split('/').includes('..'))
   const bytes = readFileSync(new URL(`../../${clock.sourcePath}`, import.meta.url))
   assert.equal(createHash('sha256').update(bytes).digest('hex'), clock.sourceSha256)
   const original = JSON.parse(bytes)
-  for (const key of ['scope', 'startedAtUtc', 'endedAtUtc', 'elapsedSeconds', 'status', 'stopReason']) assert.deepEqual(clock[key], original[key])
+  if (review) {
+    assert.equal(original.schemaVersion, 'ai-painter-training-observation-v1')
+    assert.equal(original.runId, snapshot.latestTrainingTerminal.runId)
+    assert.equal(original.executionState, 'completed')
+    assert.equal(clock.stopReason, null)
+    for (const key of ['scope','startedAtUtc','endedAtUtc','elapsedSeconds','status']) assert.deepEqual(clock[key], original.workerTiming[key])
+  } else {
+    for (const key of ['scope', 'startedAtUtc', 'endedAtUtc', 'elapsedSeconds', 'status', 'stopReason']) assert.deepEqual(clock[key], original[key])
+  }
   const summary = model.mapTrainingSummary({ connection: 'ready', errorCode: null, snapshot }, { connection: 'failed', snapshot: null }, Date.now())
   assert.equal(summary.training, false); assert.equal(summary.latestTiming.available, true)
   const html = renderToStaticMarkup(React.createElement(view.TrainingSummaryView, { summary }))
   assert.ok(html.includes(summary.latestTiming.startedAt)); assert.ok(html.includes(summary.latestTiming.endedAt)); assert.ok(html.includes(summary.latestTiming.elapsed))
+  if (review) for (const timing of [summary.reviewTiming.controller, summary.reviewTiming.inference]) assert.ok(html.includes(timing.elapsed))
   t.diagnostic(JSON.stringify({ runId: snapshot.latestTrainingTerminal.runId, httpStatus: response.status, clock,
     renderedElapsed: summary.latestTiming.elapsed, acceptance: 'real_http_file_sha_and_component_ssr_not_browser_or_production_chain_acceptance' }))
 })

@@ -1547,7 +1547,7 @@ export function collectAndVerifyParentEvidence(projectRoot, current) {
   });
 }
 
-function collectProgramLineage(projectRoot, contract) {
+export function collectProgramLineage(projectRoot, contract) {
   const files = {
     materializer: "scripts/plan-ai-painter-stage4-v2-readonly-gpu-qualification.mjs",
     backgroundLauncher: "scripts/launch-ai-painter-stage4-v2-readonly-gpu-qualification-background.mjs",

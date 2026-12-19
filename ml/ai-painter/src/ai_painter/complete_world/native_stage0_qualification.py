@@ -15,20 +15,46 @@ def check_live(root, ticket):
     db = sqlite3.connect((root / "attempt.sqlite").resolve(strict=True).as_uri() + "?mode=ro",
                          uri=True, timeout=2)
     try:
-        row = db.execute("SELECT id, state, phase, ticket FROM attempt WHERE slot=1").fetchone()
+        row = db.execute("SELECT id, state, phase, ticket, issue FROM attempt WHERE slot=1").fetchone()
         dispatch = db.execute("SELECT body FROM events WHERE kind=?", ("launched:" + ticket["phase"],)).fetchone()
         c.need(dispatch and json.loads(dispatch[0])["ticket"]["sha256"] == ticket["ticketDigest"], "dispatch uncommitted")
-        c.need(row == (ticket["attempt"], "running", ticket["phase"], ticket["ticketDigest"]),
+        c.need(row and row[:4] == (ticket["attempt"], "running", ticket["phase"], ticket["ticketDigest"]),
                "qualification dispatch no longer live")
+        issue = json.loads(row[4])
+        claim = db.execute("SELECT body FROM events WHERE kind='consumed'").fetchone()
+        verify_window(ticket, issue, json.loads(claim[0]) if claim else None)
     finally:
         db.close()
+
+
+def verify_window(ticket, issue, claim):
+    pack = issue["pack"]
+    window = pack["window"]
+    issued = int(c.timestamp(ticket["issuedAtUtc"]) * 1000 + 0.5)
+    deadline = int(c.timestamp(ticket["deadlineUtc"]) * 1000 + 0.5)
+    claimed = int(c.timestamp(claim["at"]) * 1000 + 0.5) if claim else None
+    now = time.time() * 1000
+    c.need(claim and issue["id"] == claim["id"] == ticket["attempt"]
+           and pack["orderSha256"] == ticket["orderSha256"] == claim["orderSha256"]
+           and pack["base"] == ticket["policy"] and pack["package"] == ticket["package"]
+           and window["start"] <= issue["issued"] <= claimed <= window["lastStart"] == issue["lastStart"]
+           and issue["deadline"] - claimed >= window["requiredMs"] >= 3000000
+           and issue["deadline"] == window["deadline"]
+           and claimed <= issued <= now < deadline
+           and ticket["phase"] in ("cpu", "gpu-first24", "gpu-last24", "pair", "restore")
+           and issued < deadline <= issue["deadline"] - 600000
+           and deadline - issued <= (300000 if ticket["phase"] == "cpu" else 840000),
+           "qualification work-order or deadline mismatch")
 
 
 def verify_package(policy, binding, root, folder, ticket, token, check_ref):
     c.need(ticket["attempt"] == token[0] and c.binding(folder / "ticket.json")["sha256"] == token[1],
            "qualification command binding")
-    manifest = c.ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json"
+    manifest = c.ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json"
     pack = c.read(c.bound(ticket["package"], manifest))
+    c.need(pack["schemaVersion"] == "ai-painter-native-stage0-qualification-v2"
+           and pack["request"]["candidate"] == c.RUN_ID and pack["request"]["plan"] == "PLAN-02-005"
+           and pack["request"]["action"] == "independent-qualification", "qualification request")
     c.need(pack["base"] == binding and pack["candidate"] == c.RUN_ID and
            pack["interpreter"] == policy["service"]["interpreter"] and
            pack["interpreter"]["sha256"] == c.binding_external_python(), "qualification provenance")

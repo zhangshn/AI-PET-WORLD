@@ -4,6 +4,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { readTwoMapPostReviewWorkEvidence } from '../local-backup/two-map-post-review-work-evidence.mjs'
 import { requireFact } from './training-history-safe-bytes.mjs'
+import { readObservationRecord } from './training-observation-history.mjs'
+import { OBSERVATION_CONTRACT, sameBinding } from './training-observation-contract.mjs'
 import { publicMeasurements } from './training-observation-public-fields.mjs'
 
 const OLD = 'ai-painter-two-map-post-review-terminal-v1'
@@ -58,14 +60,43 @@ class NeededRead extends Error {
   constructor(value) { super('history_post_review_cache_miss'); this.binding = value }
 }
 
+// The review and its training source are separate runs. Only report the
+// worker clock when the registry also names this exact source as latest.
+/** @returns {Promise<import('../../shared/ai-console/ai-console-training-time').WorkerExecutionTiming | null>} */
+async function latestWorkerTiming(latest, terminal, validated, load) {
+  const source = validated.source.value, pkg = validated.sourcePackage.value
+  if (!latest || latest.runId !== terminal.sourceRunId || latest.status !== source.status
+    || !sameBinding(latest, terminal.sourceTerminal)
+    || pkg.interfaceContract?.schemaVersion !== OBSERVATION_CONTRACT) return null
+  try {
+    const { value } = await readObservationRecord({
+      pkg, packageBinding: source.executionPackage, runId: source.runId, terminal: source,
+      readJson: async (ref, maximum) => {
+        const row = await load(ref, maximum)
+        requireFact(row.byteLength <= maximum, 'history_observation_aggregate_byte_limit')
+        return row.value
+      },
+    })
+    const { scope, startedAtUtc, endedAtUtc, elapsedSeconds, status } = value.workerTiming
+    return { availability: 'available', reasonCode: null, sourcePath: source.trainingObservation.path,
+      sourceSha256: source.trainingObservation.sha256, scope, startedAtUtc, endedAtUtc, elapsedSeconds, status, stopReason: null }
+  } catch {
+    // Never replace an absent or invalid worker clock with the review clock.
+    return { availability: 'unavailable', reasonCode: 'training_observation_evidence_unavailable',
+      sourcePath: null, sourceSha256: null, scope: null, startedAtUtc: null, endedAtUtc: null, elapsedSeconds: null,
+      status: null, stopReason: null }
+  }
+}
+
 export async function readReadonlyPostReviewEvidence({ terminal, runId,
+  latestTraining = /** @type {{runId: string | null, status: string | null, path: string, sha256: string} | null} */ (null),
   terminalBinding = /** @type {{path: string, sha256: string} | null} */ (null), readEvidenceJson, readJson }) {
   if (!isReadonlyPostReviewTerminal(terminal)) return null
   const cache = new Map(), identities = new Map()
   const storage = terminal.schemaVersion === NEW ? await import('../local-backup/replay-retention-work-evidence.mjs') : null
   const validatedLargeFits = new Set()
   let consumed = 0
-  const load = async b => {
+  const load = async (b, limit = TOTAL) => {
     b = binding(b)
     requireFact(!identities.has(b.path) || identities.get(b.path) === b.sha256,
       'history_post_review_read_identity_conflict')
@@ -79,7 +110,7 @@ export async function readReadonlyPostReviewEvidence({ terminal, runId,
         && v.sourcePackage?.path === b.path && v.sourcePackage.sha256 === b.sha256
       || ['ai-painter-replay-retention-review-policy-v1','replay-retention-fit-policy-v1'].includes(v.schemaVersion)
         && v.parentExperiment?.package?.path === b.path && v.parentExperiment.package.sha256 === b.sha256)
-    const max = Math.min(largePackage ? 4 * ITEM : ITEM, TOTAL - consumed)
+    const max = Math.min(largePackage ? 4 * ITEM : ITEM, TOTAL - consumed, limit)
     const r = readEvidenceJson ? await readEvidenceJson(b, max) : { value: await readJson(b, max) }
     const length = r.byteLength ?? Buffer.byteLength(JSON.stringify(r.value))
     requireFact(Number.isSafeInteger(length) && length >= 0 && length <= max,
@@ -123,7 +154,10 @@ export async function readReadonlyPostReviewEvidence({ terminal, runId,
       throw new Error('history_post_review_evidence_conflict', { cause: error })
     }
   }
-  if (terminal.schemaVersion === NEW) return normalizeReplayReview({ terminal, terminalBinding, pkg, validated, consumed, cache })
+  if (terminal.schemaVersion === NEW) {
+    const sourceWorkerTiming = await latestWorkerTiming(latestTraining, terminal, validated, load)
+    return { ...normalizeReplayReview({ terminal, terminalBinding, pkg, validated, consumed, cache }), sourceWorkerTiming }
+  }
   const source = validated.source.value
   requireFact(source.runId === terminal.sourceRunId && same(source.executionPackage, pkg.sourcePackage),
     'history_post_review_source_identity_conflict')

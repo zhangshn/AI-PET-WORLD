@@ -273,8 +273,8 @@ function projectStatus(s,runId,policy,approvedPolicy,links,root){
 const cacheKey=Symbol.for('ai-pet-world.local-backup.native-stage0-status.236')
 const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
 const legacyCache=globalThis[cacheKey]??=emptyCache()
-const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
-const observerDigest='5619beb26c4d1242544d9348c74d6b3329f2f08646c54365a5b4cbf85a4f523e'
+const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
+const observerDigest='c904e279a558f527a02cf20b65854c08aefa200541afe66b493f7a7334113a20'
 function verifyObserver(root,spec){
   const raw=installedBytes(root,observerContract,32*1024)
   if(hash(raw)!==observerDigest)fail('资格报告程序登记已变化')
@@ -289,13 +289,18 @@ function verifyObserver(root,spec){
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }
 }
-function qualificationView(q){
+export function qualificationView(q){
   if(!q)return undefined
   const labels={not_issued:'未签发',issuing:'签发中',unresolved:'事务未确认，禁止重放',issued:'已签发，未消费',running:'执行中',stopping:'停止中',
     stopped:'已停止',failed_closed:'保护停机',interrupted:'宿主中断',completed:'仅隔离资格通过',unavailable:'无法核验'}
   const invalid={state:'unavailable',summary:'独立资格无法核验。',trainingGranted:false}
   if(!Object.hasOwn(labels,q.state)||q.trainingGranted!==false)return invalid
+  if(q.state==='completed'&&(!q.id||q.accepted!==5||q.consumed!==true||q.cleanup!==true||q.exited!==true||
+    q.added?.D!==1||q.added?.G!==1||q.restored?.D!==1||q.restored?.G!==1))return invalid
   let summary='独立资格'+labels[q.state]
+  const windowLabels={expired:'派发窗口已过期',not_open:'派发窗口尚未开放',unavailable:'缺少可核验的任务窗口',open:'派发窗口内'}
+  if(['issued','not_issued'].includes(q.state)&&Object.hasOwn(windowLabels,q.windowState))
+    summary+=' · '+windowLabels[q.windowState]
   if(q.id&&q.state!=='unresolved'){
     if(!/^[a-f0-9-]{36}$/.test(q.id)||![q.added?.D,q.added?.G].every(x=>[0,1,null].includes(x)))return invalid
     summary+=' · '+(q.phase??'尚未派发')+' · 本次累计 D '+(q.added.D??'未知')+' / G '+(q.added.G??'未知')
@@ -306,7 +311,7 @@ function qualificationView(q){
   }
   if(q.historicalMismatch===true)summary+='。历史资格结果 D/G 为 1/1，末次心跳与结果不一致'
   if(q.historicalMismatch===null)summary+='。历史资格心跳无法核验'
-  return {state:q.state,id:q.id,phase:q.phase,added:q.added,restored:q.restored,checkpointAccepted:q.checkpointAccepted,
+  return {state:q.state,windowState:q.windowState,id:q.id,phase:q.phase,added:q.added,restored:q.restored,checkpointAccepted:q.checkpointAccepted,
     stopRequestedAt:q.stopRequestedAt,cleanup:q.cleanup,exited:q.exited,historicalMismatch:q.historicalMismatch,
     trainingGranted:false,summary:summary+'。不计入正式训练。'}
 }

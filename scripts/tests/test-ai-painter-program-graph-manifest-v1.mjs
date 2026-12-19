@@ -5,12 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import * as acorn from "acorn";
 import { worldEvolutionProfiles } from "../lib/ai-painter-capability-scope-admission.mjs";
+import { collectProgramLineage } from "../plan-ai-painter-stage4-v2-readonly-gpu-qualification.mjs";
+import { deriveSmokeProgramPathsFromQualification } from "../plan-ai-painter-stage4-v2-controlled-smoke.mjs";
 
 import {
   buildAiPainterProgramGraphManifest,
   buildStage4V2QualificationProgramGraph,
   buildStage4V2SmokeProgramGraph,
   validateAiPainterProgramGraphManifest,
+  validateStage4V2QualificationProgramGraph,
+  validateStage4V2SmokeProgramGraph,
 } from "../lib/ai-painter-program-graph-manifest-v1.mjs";
 import {
   bindProjectFile,
@@ -60,6 +64,86 @@ await test("qualification and Smoke profiles include declared reboot recovery an
     const recovery = graph.files.find(({ path: value }) => value === recoveryPath);
     assert.equal(recovery.sha256, bindProjectFile(root, recoveryPath).sha256);
     assert.ok(graph.files.some(({ path: value }) => value === registryPath));
+  }
+});
+
+await test("production lineages bind native recovery, reviewer and correction dependencies on strict readback", () => {
+  const root = process.cwd();
+  const contract = JSON.parse(fs.readFileSync(path.join(root,
+    "data/ai-painter/system-governance/stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json"), "utf8"));
+  const qualification = collectProgramLineage(root, contract);
+  const smokePaths = deriveSmokeProgramPathsFromQualification({ programLineage: qualification });
+  const smoke = Object.fromEntries(Object.entries(smokePaths).map(
+    ([role, file]) => [role, bindProjectFile(root, file)],
+  ));
+  const service = "scripts/lib/native-stage0-formal-service.mjs";
+  const reviewer = "scripts/lib/native-stage0-formal-review.mjs";
+  const interruption = "scripts/lib/native-stage0-interruption.mjs";
+  const history = "src/server/local-backup/native-stage0-history.mjs";
+  const registry = "src/server/ai-painter-current-execution-registry.mjs";
+  const correction = "scripts/lib/ai-painter-corrected-parent-replay.mjs";
+  const expectedEdges = [
+    ["scripts/lib/ai-painter-owned-worker-reboot-recovery-v1.mjs", interruption, "dynamic_literal"],
+    [interruption, service, "static"],
+    [service, registry, "dynamic_literal"],
+    [service, history, "dynamic_literal"],
+    [service, correction, "dynamic_literal"],
+    [correction, "scripts/lib/ai-painter-guide-source-dataset.mjs", "dynamic_literal"],
+    [registry, history, "dynamic_literal"],
+    [registry, "scripts/lib/ai-painter-capability-scope-admission.mjs", "dynamic_literal"],
+    [registry, "scripts/lib/ai-painter-autonomous-package-validation-v1.mjs", "dynamic_literal"],
+    [registry, "scripts/lib/ai-pet-world-storage.mjs", "dynamic_literal"],
+    [reviewer, history, "dynamic_literal"],
+    [reviewer, "scripts/lib/ai-assisted-condition-alignment.mjs", "static"],
+  ];
+  for (const [programLineage, buildGraph, validateGraph, otherProfile] of [
+    [qualification, buildStage4V2QualificationProgramGraph, validateStage4V2QualificationProgramGraph,
+      validateStage4V2SmokeProgramGraph],
+    [smoke, buildStage4V2SmokeProgramGraph, validateStage4V2SmokeProgramGraph,
+      validateStage4V2QualificationProgramGraph],
+  ]) {
+    const graph = buildGraph({ projectRoot: root, programLineage });
+    for (const [from, to, kind] of expectedEdges) {
+      assert.ok(graph.imports.some(edge => edge.from === from && edge.to === to && edge.kind === kind),
+        `missing ${kind} dependency: ${from} -> ${to}`);
+    }
+    const review = graph.nonLiteralDynamicDispatches.find(item => item.importer.path === service);
+    assert.equal(review.siteCount, 2);
+    assert.deepEqual(review.targets, [bindProjectFile(root, reviewer)]);
+    assert.ok(graph.files.some(f => f.language === "typescript" && f.importedBy.length));
+    assert.ok(graph.files.some(f => f.language === "python" && f.importedBy.length));
+
+    // Exercise the production validators on a private copy. Never edit the installed graph.
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), "stage4-graph-readback-"));
+    try {
+      for (const file of graph.files) write(copy, file.path, fs.readFileSync(path.join(root, file.path)));
+      const manifestBinding = persistFixtureJson({ root: copy }, graph);
+      const input = { projectRoot: copy, programLineage, manifestBinding };
+      assert.deepEqual(validateGraph(input).manifest, graph);
+      assert.throws(() => otherProfile(input), /program graph manifest identity mismatch/u);
+      const servicePath = path.join(copy, service);
+      const original = fs.readFileSync(servicePath, "utf8");
+      fs.appendFileSync(servicePath, "\nimport('./unregistered.mjs');\n");
+      write(copy, "scripts/lib/unregistered.mjs", "export const unregistered = true;\n");
+      assert.throws(() => buildGraph(input), /literal dynamic import is not declared.*unregistered/u);
+      fs.writeFileSync(servicePath, original + "\nimport(pathToFileURL(safe(paths.reviewer)).href);\n");
+      assert.throws(() => buildGraph(input), /non-literal dynamic import site count changed/u);
+      for (const changed of [
+        original.replace(reviewer, "scripts/lib/unregistered.mjs"),
+        original.replace("safe(paths.reviewer)", "safe(paths.worker)"),
+      ]) {
+        assert.notEqual(changed, original);
+        fs.writeFileSync(servicePath, changed);
+        assert.throws(() => buildGraph(input), /native reviewer target/u);
+      }
+      fs.writeFileSync(servicePath, original);
+      fs.appendFileSync(path.join(copy, reviewer), "\n// changed reviewer bytes\n");
+      assert.throws(() => validateGraph(input), /program graph manifest differs/u);
+      fs.unlinkSync(path.join(copy, reviewer));
+      assert.throws(() => buildGraph(input), /path is missing.*native-stage0-formal-review/u);
+    } finally {
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
   }
 });
 

@@ -1,6 +1,6 @@
 import type { AiPainterCurrentExecutionSnapshot } from "@/server/ai-console/ai-painter-current-execution-projection"
 import type { AiConsoleLiveSnapshot } from "./observation-types"
-import { mapWorkerTiming, type WorkerExecutionTiming } from "./ai-console-training-time"
+import { formatTrainingElapsed, formatTrainingTime, mapWorkerTiming, type WorkerExecutionTiming } from "./ai-console-training-time"
 import type { ExperimentTiming } from "./observation-types"
 
 export type CurrentTrainingMetrics = {
@@ -144,6 +144,15 @@ export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveR
   }
 }
 
+function reviewClock(value: unknown, scope: string, terminal?: CurrentSummarySnapshot["currentProjectTask"]) {
+  if (!value || typeof value !== "object") return null
+  const clock = value as Record<string, unknown>
+  if (clock.scope !== scope || !text(clock.sourcePath) || !/^[a-f0-9]{64}$/.test(text(clock.sourceSha256) ?? "")
+    || terminal && (clock.sourcePath !== terminal.terminalPath || clock.sourceSha256 !== terminal.terminalSha256)) return null
+  return { startedAt: formatTrainingTime(clock.startedAtUtc), endedAt: formatTrainingTime(clock.endedAtUtc),
+    elapsed: formatTrainingElapsed(clock.elapsedSeconds) }
+}
+
 function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadState, now: number) {
   const registry = current.snapshot
   const registryFresh = current.connection === "ready" && registry?.ok === true
@@ -165,6 +174,15 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     && registry.trainingPresentation.runId === (activeRunId ?? registry.latestTrainingTerminal?.runId)
     ? registry.trainingPresentation : null
   const latest = registryFresh ? registry?.latestTrainingTerminal : null
+  const review = registryFresh && !active && task?.taskKind === "readonly_post_training_visual_review"
+    && text(task.runId) && registry?.machineReview?.availability === "available"
+    && registry.machineReview.integrityStatus === "verified" && registry.machineReview.runId === task.runId
+    && registry.machineReview.schemaVersion === "ai-painter-replay-retention-review-terminal-v1"
+    ? registry.machineReview : null
+  const reviewTiming = review ? { runId: review.runId,
+    controller: reviewClock(review.reviewTiming, "review_controller_package_worker_and_absolute_audits_before_terminal_commit", task),
+    inference: reviewClock(review.inferenceTiming, "worker_after_imports_and_package_read_through_observation_and_input_chunks_before_inference_manifest_write"),
+  } : null
   const latestFailed = !!text(latest?.runId) && !!latest?.status && /fail|error|interrupt|blocked/i.test(latest.status)
   // A current Run's error must not be attributed to a different, previous Run.
   const terminalErrorCode = !active && latestFailed && presentation?.runId === latest?.runId
@@ -323,7 +341,9 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     latestStatus: registryFresh ? latestFailed ? "最近训练失败或受阻（不是正在运行） · 证据保留" : terminalLabel(latest?.status) : "不可用（当前登记未核验）",
     latestFailed, terminalErrorCode,
     activeTiming: mapWorkerTiming(activeRunId && presentation?.runId === activeRunId ? presentation.workerExecutionTiming : null),
-    latestTiming: mapWorkerTiming(latest?.runId && presentation?.runId === latest.runId ? presentation.workerExecutionTiming : null),
+    reviewTiming,
+    latestTiming: mapWorkerTiming(latest?.runId && presentation?.runId === latest.runId ? presentation.workerExecutionTiming
+      : latest?.runId && review?.sourceRunId === latest.runId && review.runId !== latest.runId ? latest.workerExecutionTiming : null),
     latestExperimentTiming: latest?.runId && presentation?.runId === latest.runId ? presentation.experimentTiming ?? null : null,
     terminalEpochs: !active && presentation ? count(presentation.completedEpochs) : null,
     terminalGeneratorSteps: !active && presentation ? count(presentation.actualOptimizerSteps?.generator) : null,

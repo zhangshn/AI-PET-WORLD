@@ -3,6 +3,30 @@ import os
 from pathlib import Path
 import sys
 import time
+import unittest
+from unittest.mock import patch
+
+
+class QualificationWindowTests(unittest.TestCase):
+    def test_order_and_phase_limits(self):
+        from ai_painter.complete_world import native_stage0_qualification as q
+        ticket = dict(attempt="a", orderSha256="order", policy="p", package="q", phase="cpu",
+                      issuedAtUtc="2026-12-19T23:59:59Z", deadlineUtc="2026-12-20T00:04:59Z")
+        start = int(q.c.timestamp(ticket["issuedAtUtc"]) * 1000)
+        window = dict(start=start-1, lastStart=start, deadline=start+3001000, requiredMs=3001000)
+        issue = dict(id="a", pack=dict(window=window, orderSha256="order", base="p", package="q"),
+                     issued=start-1, lastStart=start, deadline=window["deadline"])
+        claim = dict(id="a", orderSha256="order", at=ticket["issuedAtUtc"])
+        with patch.object(q.time, "time", return_value=start/1000+1):
+            q.verify_window(ticket, issue, claim)
+            for changed in [None, dict(claim, orderSha256="other"), dict(claim, at="2026-12-20T00:00:00Z")]:
+                with self.assertRaises(ValueError):
+                    q.verify_window(ticket, issue, changed)
+            with self.assertRaises(ValueError):
+                q.verify_window(dict(ticket, deadlineUtc="2026-12-20T00:05:00Z"), issue, claim)
+        for tick in [start/1000-1, start/1000+300]:
+            with patch.object(q.time, "time", return_value=tick), self.assertRaises(ValueError):
+                q.verify_window(ticket, issue, claim)
 
 
 def fixture(folder, mode):
