@@ -1,14 +1,14 @@
 # 项目文档权威索引
 
-更新时间：2026-12-05 02:28:30 +08:00
+更新时间：2026-12-16 09:49:40 +08:00
 
 状态：active-document-governance-index
 
-文档版本：`DOCUMENT-AUTHORITY-1.11`
+文档版本：`DOCUMENT-AUTHORITY-1.12`
 
-生效日期：`2026-12-05`
+生效日期：`2026-12-16`
 
-替代版本：`DOCUMENT-AUTHORITY-1.10`
+替代版本：`DOCUMENT-AUTHORITY-1.11`
 
 文档状态：`active_normative_target`
 
@@ -41,6 +41,8 @@ Codex等外部执行智能体不得超出当前用户任务范围；本地程序
 | 文档治理 | 本文件、`docs/DOCUMENTATION_POLICY.md` | 文档分类、必备元数据、链接和唯一性规则 |
 
 ## 2. 唯一Owner规则与权威顺序
+
+原生分段训练的跨内核占用处置遵守审核与存储规格 §11.11。对独立原生服务已有到期失败终态、缺少末段回执且统一登记从未接管该运行的特定情形，适用[主体规格 §9.27.3](game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md)对 §11.11.5 的补充。已有统一执行包的训练仍走原登记恢复流程。任何恢复记录都不能授予训练或发布资格。
 
 ### GOV-OWNER-001：Owner不进入本地AI正常运行状态机
 

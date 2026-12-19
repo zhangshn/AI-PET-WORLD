@@ -15,6 +15,7 @@ import numpy as np
 import psutil
 from PIL import Image
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 from . import native_stage0_formal_contract as c
 from .native_stage0_training import deserialize_checkpoint, optimizer_check, position
@@ -35,11 +36,25 @@ CORRECTED_RUN = "stage0-native-256-support-structure-v9"
 OWNED_SAMPLING = "stage0-native-256-support-structure-v10"
 CORE_BALANCE = "stage0-native-256-support-structure-v11"
 SOURCE_TRAINING = "stage0-native-256-support-structure-v12"
+SHARED_HEARTBEAT = "stage0-native-256-support-structure-v16"
 CORE_RUNS = (CORE_BALANCE, SOURCE_TRAINING, "stage0-native-256-support-structure-v13",
-             "stage0-native-256-support-structure-v14")
+             "stage0-native-256-support-structure-v14", "stage0-native-256-support-structure-v15", SHARED_HEARTBEAT,
+             *c.CONTRAST_RUNS)
 CORRECTED_RUNS = (CORRECTED_RUN, OWNED_SAMPLING, *CORE_RUNS)
 OUTPUT_RUNS = (OUTPUT_RUN, *CORRECTED_RUNS)
 OUTPUT_PROFILE = "stage0_p40_p90_full_mask_native_fp64_weight_reductions_v1"
+STEM_PROFILE = "stage0_p1_bias_p40_p90_fp64_reductions_v1"
+NORM_PROFILE = "stage0_stem_norm_dx_p1_p40_p90_fp64_reductions_v1"
+TERRAIN_INPUT_PROFILE = "stage0_terrain_dx_p1_p40_p90_fp64_reductions_v1"
+TERRAIN_BIAS_PROFILE = "stage0_terrain_dx_db_p40_p90_fp64_reductions_v1"
+TERRAIN_WEIGHT_PROFILE = "stage0_terrain_dx_db_dw_p40_p90_fp64_reductions_v1"
+ORDERED_PROFILE = "stage0_ordered_bilinear_decoder_silu_fp64_v1"
+DECODER_WEIGHT_PROFILE = "stage0_decoder_first_filter_fp64_v1"
+PAIRED_NORM_PROFILE = "stage0_paired_silu_norm_fp64_v1"
+PAIRED_CONV_PROFILE = "stage0_paired_terrain_conv_fp64_v1"
+TERRAIN_PLAIN_WEIGHTS = tuple(range(8, 40, 4))
+FIRST_NORM = "core.core.terrain.base_stem.layers.1"
+STEM_BIAS = "core.core.terrain.base_stem.layers.0.bias"
 SUPPORT_RUNS = ("stage0-native-256-support-structure-v2", "stage0-native-256-support-structure-v3", "stage0-native-256-support-structure-v4", "stage0-native-256-support-structure-v5", "stage0-native-256-support-structure-v6", PRECISION_RUN, *OUTPUT_RUNS)
 
 
@@ -47,13 +62,385 @@ def corrected_policy():
     return c.read(c.POLICY, 8*c.MIB) if c.RUN_ID in CORRECTED_RUNS else None
 
 
+def _stem_bias_sum(upstream):
+    c.need(upstream.shape == (1, 48, 192, 256) and upstream.dtype == torch.float32
+           and upstream.layout == torch.strided and not upstream.requires_grad,
+           "invalid Stage0 stem adjoint")
+    return _terrain_bias_sum(upstream)
+
+
+def _terrain_bias_sum(upstream):
+    # Spatial reduction of the same FP32 adjoint. Never sum the four loss
+    # gradients to manufacture a replacement for the independent total.
+    c.need(upstream.ndim == 4 and upstream.dtype == torch.float32 and upstream.layout == torch.strided
+           and not upstream.requires_grad, "invalid Stage0 terrain adjoint")
+    bias = upstream.sum(dim=(0, 2, 3), dtype=torch.float64).to(torch.float32)
+    c.need(bool(torch.isfinite(bias).all()), "nonfinite Stage0 stem bias gradient")
+    return bias
+
+
+class _ActivationAdjoint:
+    """Carry one activation derivative across an adjacent backward operation."""
+    def __init__(self, *, convolution=False):
+        self.pending = None
+        self.calls = 0
+        self.convolution = convolution
+
+    def rounded(self, value):
+        if self.convolution:
+            c.need(self.pending is None, "unconsumed terrain convolution derivative")
+        rounded = value.float()
+        # Non-terrain activations have no consumer here and are discarded on replacement.
+        self.pending = (rounded, rounded._version, value)
+        return rounded
+
+    def take(self, dy):
+        c.need(self.pending is not None and self.calls < (75 if self.convolution else 80),
+               "missing paired terrain activation")
+        rounded, version, value = self.pending
+        self.pending = None
+        c.need(rounded.device == dy.device == value.device and value.dtype == torch.float64
+               and rounded.shape == dy.shape == value.shape and rounded.stride() == dy.stride()
+               and rounded.data_ptr() == dy.data_ptr() and rounded._version == version,
+               "terrain activation derivative changed")
+        self.calls += 1
+        return value
+
+
+def _stem_norm_input_gradient(p, shape=(1, 48, 192, 256), pair=None, conv_pair=None):
+    """Use the original forward statistics. Only the input VJP is replaced."""
+    tensors = tuple(p[k] for k in ("grad_out", "input", "mean", "rstd", "weight"))
+    dy, x, mean, rstd, weight = tensors
+    _, channels, height, width = shape
+    c.need((p["N"], p["C"], p["HxW"], p["group"]) == (1, channels, height * width, 8)
+           and tuple(p["output_mask"]) == (True, True, True)
+           and dy.shape == x.shape == shape
+           and mean.shape == rstd.shape == (1, 8) and weight.shape == (channels,)
+           and all(t.dtype == torch.float32 and t.device == weight.device
+                   and t.layout == torch.strided for t in tensors)
+           and not torch.is_grad_enabled(), "unexpected stem normalization backward")
+    upstream = pair.take(dy) if pair is not None else dy.double()
+    dx, _, _ = torch.ops.aten.native_group_norm_backward.default(
+        upstream, *(t.double() for t in tensors[1:]), 1, channels, height * width, 8, (True, True, True))
+    dx = conv_pair.rounded(dx) if conv_pair is not None else dx.float()
+    c.need(dx.shape == x.shape and bool(torch.isfinite(dx).all()), "invalid stem normalization derivative")
+    return dx
+
+
+class _StemBiasPrecision(TorchDispatchMode):
+    """Preserve native output masks and all derivatives outside the registered correction."""
+    def __init__(self, model, guard, pair=None):
+        self.pair = pair
+        from .terrain_ecology_projection_v1 import NativeStageTerrainEcologyStem
+        from .terrain_ecology_native_recomputed_stage_v1 import validate_model_identity
+        super().__init__()
+        c.need(c.RUN_ID in c.STEM_REDUCTION_RUNS, "unregistered stem bias profile")
+        validate_model_identity(model, capability=c.CONTRAST_MODEL)
+        name, bias = tuple(model.named_parameters())[1]
+        layer = model.get_submodule(STEM_BIAS.rsplit(".", 1)[0])
+        c.need(name == STEM_BIAS and model.native_stage_geometry.stage == 0
+               and type(layer) is NativeStageTerrainEcologyStem and layer.bias is bias
+               and bias.is_cuda and bias.shape == (48,), "wrong Stage0 bias identity")
+        self.weight, self.guard, self.calls = layer.weight, guard, 0
+        self.norm_weight, self.norm_calls = None, 0
+        if c.RUN_ID in c.STEM_NORM_RUNS:
+            norm = model.get_submodule(FIRST_NORM)
+            key, scale = tuple(model.named_parameters())[2]
+            c.need(type(norm) is torch.nn.GroupNorm and norm.num_groups == 8 and norm.num_channels == 48
+                   and key == FIRST_NORM + ".weight" and norm.weight is scale and scale.device == bias.device,
+                   "wrong stem normalization identity")
+            self.norm_weight = scale
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        if self.norm_weight is not None and func is torch.ops.aten.native_group_norm_backward.default:
+            p = {**dict(zip((arg.name for arg in func._schema.arguments), args)), **kwargs}
+            scale = p["weight"]
+            if scale is not None and scale.untyped_storage()._cdata == self.norm_weight.untyped_storage()._cdata:
+                c.need(self.norm_calls < 5 and scale.data_ptr() == self.norm_weight.data_ptr()
+                       and scale.is_contiguous(), "unexpected stem normalization call")
+                self.guard()
+                dx, dw, db = func(*args, **kwargs)
+                c.need(dx is not None and bool(torch.isfinite(dx).all()), "invalid native normalization derivative")
+                corrected = _stem_norm_input_gradient(p, pair=self.pair)
+                self.norm_calls += 1
+                self.guard()
+                return corrected, dw, db
+        if func is not torch.ops.aten.convolution_backward.default:
+            return func(*args, **kwargs)
+        p = {**dict(zip((arg.name for arg in func._schema.arguments), args)), **kwargs}
+        w = p["weight"]
+        if w.untyped_storage()._cdata != self.weight.untyped_storage()._cdata:
+            return func(*args, **kwargs)
+        x, dy = p["input"], p["grad_output"]
+        c.need(w.shape == (48, 31, 3, 3) and w.storage_offset() == 0 and w.is_contiguous()
+               and x.shape == (1, 31, 192, 256) and dy.shape == (1, 48, 192, 256)
+               and all(t.dtype == torch.float32 and t.device == self.weight.device for t in (w, x, dy))
+               and tuple(p["bias_sizes"]) == (48,) and tuple(p["output_mask"]) == (False, True, True)
+               and all(tuple(p[k]) == (1, 1) for k in ("stride", "padding", "dilation"))
+               and tuple(p["output_padding"]) == (0, 0) and p["groups"] == 1 and not p["transposed"]
+               and torch.backends.cudnn.conv.fp32_precision == torch.backends.cuda.matmul.fp32_precision == "ieee"
+               and not torch.is_grad_enabled() and self.calls < 5, "unexpected stem backward")
+        self.guard()
+        dx, dw, db = func(*args, **kwargs)
+        c.need(db is not None and db.shape == (48,) and db.dtype == torch.float32
+               and db.device == dy.device and bool(torch.isfinite(db).all()), "invalid native bias")
+        result = _stem_bias_sum(dy)
+        self.calls += 1
+        self.guard()
+        return dx, dw, result
+
+
+def _terrain_conv_dx(p, shape, mask, conv_pair=None):
+    dy, x, w = p["grad_output"], p["input"], p["weight"]
+    c.need(x.shape == shape and w.shape == (dy.shape[1], shape[1], 3, 3)
+           and dy.shape == (1, w.shape[0], *shape[2:]) and tuple(p["output_mask"]) == mask
+           and all(t.dtype == torch.float32 and t.device == w.device and t.layout == torch.strided
+                   for t in (dy, x, w)) and not torch.is_grad_enabled()
+           and tuple(p["bias_sizes"]) == (w.shape[0],)
+           and all(tuple(p[k]) == (1, 1) for k in ("stride", "padding", "dilation"))
+           and tuple(p["output_padding"]) == (0, 0) and p["groups"] == 1 and not p["transposed"],
+           "unexpected terrain input gradient")
+    upstream = conv_pair.take(dy) if conv_pair is not None else dy.double()
+    dx, _, _ = torch.ops.aten.convolution_backward.default(
+        upstream, x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
+        p["dilation"], False, p["output_padding"], 1, (True, False, False))
+    dx = dx.float()
+    c.need(dx.shape == shape and bool(torch.isfinite(dx).all()), "nonfinite terrain input gradient")
+    return dx
+
+
+def _terrain_plain_weight(p, native):
+    """After _terrain_conv_dx has verified operands, retain the original input and bias derivatives."""
+    dy, x, w = p["grad_output"], p["input"], p["weight"]
+    c.need(tuple(p["output_mask"]) == (True, True, True) and native is not None
+           and native.shape == w.shape and native.dtype == w.dtype and native.device == w.device
+           and bool(torch.isfinite(native).all()), "invalid native terrain weight")
+    _, dw, _ = torch.ops.aten.convolution_backward.default(
+        dy.double(), x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
+        p["dilation"], False, p["output_padding"], 1, (False, True, False))
+    dw = dw.float()
+    c.need(dw.shape == w.shape and bool(torch.isfinite(dw).all()), "invalid terrain weight reduction")
+    return dw
+
+
+class _TerrainInputPrecision(TorchDispatchMode):
+    """Version-bound terrain derivatives, leaving existing specialized weight operators alone."""
+    def __init__(self, model, pair=None):
+        super().__init__()
+        self.pair = pair
+        self.conv_pair = _ActivationAdjoint(convolution=True) if c.RUN_ID in c.PAIRED_CONV_RUNS else None
+        from .terrain_ecology_native_recomputed_stage_v1 import TERRAIN_BLOCKS
+        c.need(c.RUN_ID in c.TERRAIN_INPUT_RUNS and model.native_stage_geometry.stage == 0,
+               "unregistered terrain precision")
+        self.targets, self.calls = {}, {}
+        for block, divisor in zip(TERRAIN_BLOCKS, (1, 2, 4, 8, 4, 2, 1, 1), strict=True):
+            for i in (0, 1, 3, 4):
+                # The stem's input is fixed. Its first normalization is already handled below.
+                if block == "base_stem" and i in (0, 1):
+                    continue
+                name = f"core.core.terrain.{block}.layers.{i}"
+                layer = model.get_submodule(name)
+                w = layer.weight
+                norm = i in (1, 4)
+                c.need(w.is_cuda and w.is_contiguous() and w.storage_offset() == 0
+                       and (type(layer) is torch.nn.GroupNorm and layer.num_groups == 8
+                            if norm else w.ndim == 4 and w.shape[2:] == (3, 3)),
+                       "terrain precision identity")
+                shape = (1, w.shape[0 if norm else 1], 192 // divisor, 256 // divisor)
+                mask = (True, not (block == "decode_1" and i == 0), True)
+                self.targets[w.untyped_storage()._cdata] = (name, w, norm, shape, mask)
+                self.calls[name] = 0
+        c.need(len(self.targets) == len(self.calls) == 30, "terrain precision target collision")
+        if c.RUN_ID in c.TERRAIN_BIAS_RUNS:
+            self.bias_calls = {name: 0 for name, _, norm, _, _ in self.targets.values() if not norm}
+        if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS:
+            self.weight_calls = {}
+            parameters = tuple(model.named_parameters())
+            for i, block in enumerate(("down_1", "down_2", "bottleneck", "decode_3")):
+                for j, layer_index in enumerate((0, 3)):
+                    name = f"core.core.terrain.{block}.layers.{layer_index}"
+                    key, weight = parameters[TERRAIN_PLAIN_WEIGHTS[2*i+j]]
+                    layer = model.get_submodule(name)
+                    c.need(key == name + ".weight" and type(layer) is torch.nn.Conv2d
+                           and weight is layer.weight and name in self.bias_calls, "wrong terrain weight identity")
+                    self.weight_calls[name] = 0
+
+    def verify(self):
+        if c.RUN_ID in c.PAIRED_CONV_RUNS:
+            c.need(self.conv_pair is not None and self.conv_pair.calls == 75 and self.conv_pair.pending is None,
+                   "incomplete paired terrain convolution gradients")
+        c.need(len(self.calls) == 30 and all(n == 5 for n in self.calls.values()),
+               "incomplete terrain input gradients")
+        if c.RUN_ID in c.TERRAIN_BIAS_RUNS:
+            c.need(len(self.bias_calls) == 15 and all(n == 5 for n in self.bias_calls.values()),
+                   "incomplete terrain bias gradients")
+        if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS:
+            c.need(len(self.weight_calls) == 8 and all(n == 5 for n in self.weight_calls.values()),
+                   "incomplete terrain weight gradients")
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        if func not in (torch.ops.aten.native_group_norm_backward.default, torch.ops.aten.convolution_backward.default):
+            return func(*args, **kwargs)
+        p = {**dict(zip((arg.name for arg in func._schema.arguments), args)), **kwargs}
+        w = p["weight"]
+        target = self.targets.get(w.untyped_storage()._cdata) if w is not None else None
+        if target is None:
+            return func(*args, **kwargs)
+        name, weight, norm, shape, mask = target
+        c.need(self.calls[name] < 5 and w.data_ptr() == weight.data_ptr() and w.shape == weight.shape
+               and w.is_contiguous() and norm == (func is torch.ops.aten.native_group_norm_backward.default),
+               "foreign terrain input gradient")
+        dx, dw, db = func(*args, **kwargs)
+        c.need(dx is not None and dx.shape == shape and bool(torch.isfinite(dx).all()),
+               "invalid native terrain input gradient")
+        corrected = (_stem_norm_input_gradient(p, shape, self.pair, self.conv_pair) if norm
+                     else _terrain_conv_dx(p, shape, mask, self.conv_pair))
+        if not norm and c.RUN_ID in c.TERRAIN_BIAS_RUNS:
+            c.need(db is not None and db.shape == (w.shape[0],) and db.dtype == w.dtype
+                   and db.device == w.device and bool(torch.isfinite(db).all()), "invalid native terrain bias")
+            db = _terrain_bias_sum(p["grad_output"])
+            self.bias_calls[name] += 1
+            if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS and name in self.weight_calls:
+                dw = _terrain_plain_weight(p, dw)
+                self.weight_calls[name] += 1
+        self.calls[name] += 1
+        return corrected, dw, db
+
+
+def _bilinear_adjoint(dy):
+    """Transpose of 2x bilinear interpolation with clamped, unaligned corners."""
+    def along(t):
+        lo, hi = t[..., ::2], t[..., 1::2]
+        y = (lo + hi) * 0.75
+        y[..., 1:] += hi[..., :-1] * 0.25
+        y[..., :-1] += lo[..., 1:] * 0.25
+        y[..., :1] += lo[..., :1] * 0.25
+        y[..., -1:] += hi[..., -1:] * 0.25
+        return y
+
+    return along(along(dy.double()).transpose(-1, -2)).transpose(-1, -2).contiguous().float()
+
+
+@contextmanager
+def _fixed_convolutions():
+    previous = torch.backends.cudnn.deterministic
+    c.need(not torch.backends.cudnn.benchmark, "unexpected cuDNN benchmarking")
+    try:
+        torch.backends.cudnn.deterministic = True
+        yield
+    finally:
+        torch.backends.cudnn.deterministic = previous
+
+
+class _OrderedAdjoints(TorchDispatchMode):
+    """Order decoder input VJPs with version-bound filter and activation precision."""
+    sizes = ((1, 96, 96, 128), (1, 96, 48, 64), (1, 192, 24, 32))
+    filters = {86: (48, 111, 3, 3), 88: (48, 48, 3, 3), 90: (3, 48, 1, 1)}
+
+    def __init__(self, model, pair=None):
+        super().__init__()
+        self.pair = pair
+        self.decoder = {}
+        self.device = next(model.parameters()).device
+        params = tuple(model.named_parameters())
+        for index, shape in self.filters.items():
+            name, weight = params[index]
+            c.need(name == f"core.core.final_rgb_decoder.base.layers.{index - 86}.weight"
+                   and weight.is_cuda and weight.device == self.device and weight.shape == shape
+                   and weight.is_contiguous() and weight.storage_offset() == 0, "decoder weight identity")
+            self.decoder[weight.untyped_storage()._cdata] = index
+        c.need(len(self.decoder) == 3, "shared decoder storage")
+        self.upsamples = self.activations = self.inputs = self.filter_calls = 0
+
+    def verify(self):
+        c.need((self.upsamples, self.activations, self.inputs) == (15, 135, 15), "incomplete ordered gradients")
+        c.need(self.filter_calls == (5 if c.RUN_ID in c.DECODER_WEIGHT_RUNS else 0),
+               "unexpected decoder filter count")
+        if c.RUN_ID in c.PAIRED_NORM_RUNS:
+            c.need(self.pair is not None and self.pair.calls == 80 and self.pair.pending is None,
+                   "incomplete paired terrain activation gradients")
+
+    def _check(self, *values):
+        c.need(not torch.is_grad_enabled() and torch.backends.cudnn.deterministic
+               and all(t.device == self.device and t.dtype == torch.float32 and t.ndim == 4 for t in values),
+               "unexpected adjoint execution")
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        kw = kwargs or {}
+        if func is torch.ops.aten.silu_backward.default:
+            dy, x = args
+            self._check(dy, x)
+            c.need(not kw and dy.shape == x.shape and self.activations < 135, "SiLU input")
+            self.activations += 1
+            value = func(dy.double(), x.double())
+            return self.pair.rounded(value) if self.pair is not None else value.float()
+        if func not in (torch.ops.aten.upsample_bilinear2d_backward.default,
+                        torch.ops.aten.convolution_backward.default):
+            return func(*args, **kw)
+        p = {**dict(zip((a.name for a in func._schema.arguments), args)), **kw}
+        dy = p["grad_output"]
+        if func is torch.ops.aten.upsample_bilinear2d_backward.default:
+            self._check(dy)
+            shape = self.sizes[self.upsamples % 3]
+            c.need(self.upsamples < 15 and tuple(p["input_size"]) == shape
+                   and tuple(p["output_size"]) == dy.shape[-2:]
+                   and dy.shape == (*shape[:2], shape[2]*2, shape[3]*2)
+                   and not p["align_corners"] and p.get("scales_h") is None and p.get("scales_w") is None,
+                   "unexpected bilinear gradient")
+            self.upsamples += 1
+            return _bilinear_adjoint(dy)
+        w, x = p["weight"], p["input"]
+        index = self.decoder.get(w.untyped_storage()._cdata)
+        if index is None:
+            return func(*args, **kw)
+        self._check(dy, w, x)
+        c.need(self.inputs < 15 and index == (90, 88, 86)[self.inputs % 3]
+               and w.shape == self.filters[index] and w.is_contiguous() and w.storage_offset() == 0
+               and x.shape == (1, w.shape[1], 192, 256) and dy.shape == (1, w.shape[0], 192, 256)
+               and tuple(p["output_mask"]) == (True, True, True) and p["groups"] == 1 and not p["transposed"]
+               and tuple(p["stride"]) == tuple(p["dilation"]) == (1, 1)
+               and tuple(p["padding"]) == (w.shape[-1] // 2,) * 2
+               and tuple(p["output_padding"]) == (0, 0), "decoder input gradient")
+        _, dw, db = func(*args, **kw)
+        joint = index == 86 and c.RUN_ID in c.DECODER_WEIGHT_RUNS
+        dx, filter_grad, _ = func(dy.double(), x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
+                                  p["dilation"], p["transposed"], p["output_padding"], p["groups"], (True, joint, False))
+        if joint:
+            c.need(filter_grad.shape == w.shape and filter_grad.dtype == torch.float64
+                   and filter_grad.device == self.device, "decoder filter gradient")
+            dw = filter_grad.float()
+            self.filter_calls += 1
+        self.inputs += 1
+        return dx.float(), dw, db
+
+
+@contextmanager
+def _ordered_precision(model, pair=None):
+    with _fixed_convolutions(), _OrderedAdjoints(model, pair) as ordered:
+        yield ordered
+        ordered.verify()
+
+
 @contextmanager
 def output_training_precision(model, guard):
     from .native_stage0_p40_precision import stage0_weight_precision
     from .native_stage0_output_precision import OutputWeightPrecision
     c.need(__debug__, "registered precision checks require assertions")
-    with stage0_weight_precision(model, guard) as terrain, OutputWeightPrecision(model, guard) as output:
-        yield terrain, output
+    pair = _ActivationAdjoint() if c.RUN_ID in c.PAIRED_NORM_RUNS else None
+    scope = _StemBiasPrecision(model, guard, pair) if c.RUN_ID in c.STEM_REDUCTION_RUNS else nullcontext()
+    extra = _TerrainInputPrecision(model, pair) if c.RUN_ID in c.TERRAIN_INPUT_RUNS else nullcontext()
+    ordered = _ordered_precision(model, pair) if c.RUN_ID in c.ORDERED_ADJOINT_RUNS else nullcontext()
+    with (ordered as adjoints, extra as inputs, scope as bias, stage0_weight_precision(model, guard) as terrain,
+          OutputWeightPrecision(model, guard) as output):
+        yield tuple(x for x in (terrain, output, bias, inputs, adjoints) if x is not None)
+    if inputs is not None:
+        inputs.verify()
+    if bias is not None:
+        c.need(bias.calls == 5, "incomplete stem bias gradients")
+        c.need(bias.norm_calls == (5 if c.RUN_ID in c.STEM_NORM_RUNS else 0),
+               "incomplete stem normalization gradients")
     c.need(output.calls == 5, "incomplete output-weight gradients")
 
 
@@ -68,8 +455,38 @@ def training_precision(model, guard):
 
 def precision_receipt(mode):
     if c.RUN_ID in OUTPUT_RUNS:
-        terrain, output = mode
+        terrain, output = mode[:2]
         c.need(terrain.calls == output.calls == 5, "incomplete terrain or RGB weight gradients")
+        if c.RUN_ID in c.STEM_REDUCTION_RUNS:
+            expanded = c.RUN_ID in c.TERRAIN_INPUT_RUNS
+            ordered = c.RUN_ID in c.ORDERED_ADJOINT_RUNS
+            c.need(len(mode) == 3 + int(expanded) + int(ordered) and mode[2].calls == 5, "incomplete stem bias gradients")
+            if expanded:
+                c.need(mode[2].norm_calls == 5, "incomplete stem normalization gradients")
+                mode[3].verify()
+                receipt = {"profile": TERRAIN_INPUT_PROFILE, "normInputCalls": 80, "convInputCalls": 75,
+                           "biasCalls": 5, "terrainCalls": 5, "outputCalls": 5}
+                if c.RUN_ID in c.TERRAIN_BIAS_RUNS:
+                    receipt.update(profile=TERRAIN_BIAS_PROFILE, terrainConvBiasCalls=sum(mode[3].bias_calls.values()))
+                if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS:
+                    receipt.update(profile=TERRAIN_WEIGHT_PROFILE, terrainWeightCalls=sum(mode[3].weight_calls.values()))
+                if ordered:
+                    mode[4].verify()
+                    receipt.update(profile=ORDERED_PROFILE, decoderInputCalls=mode[4].inputs,
+                                   orderedBilinearCalls=mode[4].upsamples, siluCalls=mode[4].activations)
+                    if c.RUN_ID in c.DECODER_WEIGHT_RUNS:
+                        receipt.update(profile=DECODER_WEIGHT_PROFILE, decoderFilterCalls=mode[4].filter_calls)
+                    if c.RUN_ID in c.PAIRED_NORM_RUNS:
+                        receipt.update(profile=PAIRED_NORM_PROFILE, pairedNormCalls=mode[4].pair.calls)
+                    if c.RUN_ID in c.PAIRED_CONV_RUNS:
+                        receipt.update(profile=PAIRED_CONV_PROFILE, pairedConvCalls=mode[3].conv_pair.calls)
+                return receipt
+            if c.RUN_ID == c.STEM_NORM_RUN:
+                c.need(mode[2].norm_calls == 5, "incomplete stem normalization gradients")
+                return {"profile": NORM_PROFILE, "normInputCalls": 5, "biasCalls": 5,
+                        "terrainCalls": 5, "outputCalls": 5}
+            return {"profile": STEM_PROFILE, "biasCalls": 5, "terrainCalls": 5, "outputCalls": 5}
+        c.need(len(mode) == 2, "unexpected precision component")
         return {"profile": OUTPUT_PROFILE, "terrainCalls": terrain.calls, "outputCalls": output.calls}
     from .native_stage0_p40_precision import PROFILE
     c.need(mode.calls == 5, "incomplete P40 gradients")
@@ -78,7 +495,15 @@ def precision_receipt(mode):
 
 def bind_training_precision(trial):
     if c.RUN_ID in OUTPUT_RUNS:
-        trial.lineage["trainingNumericProfile"] = OUTPUT_PROFILE
+        trial.lineage["trainingNumericProfile"] = {
+            **dict.fromkeys(c.TERRAIN_WEIGHT_RUNS, TERRAIN_WEIGHT_PROFILE),
+            c.ORDERED_ADJOINT_RUN: ORDERED_PROFILE,
+            **dict.fromkeys(c.DECODER_WEIGHT_RUNS, DECODER_WEIGHT_PROFILE),
+            c.PAIRED_NORM_RUN: PAIRED_NORM_PROFILE,
+            **dict.fromkeys(c.PAIRED_CONV_RUNS, PAIRED_CONV_PROFILE),
+            c.TERRAIN_BIAS_RUN: TERRAIN_BIAS_PROFILE, c.TERRAIN_INPUT_RUN: TERRAIN_INPUT_PROFILE,
+            c.STEM_NORM_RUN: NORM_PROFILE,
+            c.STEM_BIAS_RUN: STEM_PROFILE}.get(c.RUN_ID, OUTPUT_PROFILE)
     elif c.RUN_ID == PRECISION_RUN:
         from .native_stage0_p40_precision import PROFILE
         trial.lineage["trainingNumericProfile"] = PROFILE
@@ -148,9 +573,33 @@ def support_pair(trial, guard):
 
 
 def check_policy(policy,trial):
-    expected={"runId":c.RUN_ID,"model":"terrain_ecology_native_recomputed_stage_v1","stage":0,
+    expected={"runId":c.RUN_ID,"model":c.registered_model(c.RUN_ID),"stage":0,
               "geometry":[256,192],"seed":20260929,"origin":"fresh_stage0_no_parent"}
     c.need(all(policy[k]==v for k,v in expected.items()) and policy["initialState"]==trial.lineage["initialState"],"wrong registered origin")
+    if c.RUN_ID in c.STEM_REDUCTION_RUNS:
+        profile = {"profile": STEM_PROFILE, "parameters": [1, 40, 90],
+                   "bias": STEM_BIAS, "callsPerParameter": 5}
+        if c.RUN_ID in c.STEM_NORM_RUNS:
+            profile.update(profile=NORM_PROFILE, normInput=FIRST_NORM)
+        if c.RUN_ID in c.TERRAIN_INPUT_RUNS:
+            profile.update(profile=TERRAIN_INPUT_PROFILE, terrainNormInputs=16, terrainConvInputs=15)
+        if c.RUN_ID in c.TERRAIN_BIAS_RUNS:
+            profile.update(profile=TERRAIN_BIAS_PROFILE, terrainConvBiases=15)
+        if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS:
+            profile.update(profile=TERRAIN_WEIGHT_PROFILE, terrainWeights=list(TERRAIN_PLAIN_WEIGHTS))
+        if c.RUN_ID in c.ORDERED_ADJOINT_RUNS:
+            profile.update(profile=ORDERED_PROFILE, decoderWeights=[86, 88, 90],
+                           orderedBilinear=3, silu=27, cudnnDeterministic=True)
+        if c.RUN_ID in c.DECODER_WEIGHT_RUNS:
+            profile.update(profile=DECODER_WEIGHT_PROFILE, decoderFilter=86)
+        if c.RUN_ID in c.PAIRED_NORM_RUNS:
+            profile.update(profile=PAIRED_NORM_PROFILE, pairedTerrainNorms=16)
+        if c.RUN_ID in c.PAIRED_CONV_RUNS:
+            profile.update(profile=PAIRED_CONV_PROFILE, pairedTerrainConvs=15)
+        c.need(policy["trainingNumerics"] == profile, "unregistered stem reduction")
+    if c.RUN_ID in c.CONTRAST_RUNS:
+        c.need(trial.lineage["model"] == trial.g.capability_version == expected["model"]
+               and trial.lineage["numericRule"] == trial.g.numeric_rule, "wrong terrain contrast lineage")
     for field,source in (("sourceRelease","dataset"),("trainMembership","trainMembership"),("validationMembership","validationMembership")):
         c.need(all(policy[field][k]==trial.lineage[source][k] for k in ("path","sha256")),"wrong data release")
         check_ref(policy[field])
@@ -199,6 +648,10 @@ class Guard:
         self.charge=False
         self.peaks={"cardUsedMiB":0,"minimumCardFreeMiB":None,"temperatureC":0,"allocatedBytes":0,"reservedBytes":0,"jobBytes":0,"retainedBytes":0}
         self.latest={};self.last_heartbeat=0.;self.completed={"D":ticket["startPair"],"G":ticket["startPair"]}
+        self.heartbeat = None
+        if c.RUN_ID in (SHARED_HEARTBEAT, *c.CONTRAST_RUNS) and ticket["phase"] != "verify_final":
+            deadline = min(c.timestamp(ticket[k]) for k in ("segmentDeadlineUtc", "runDeadlineUtc"))
+            self.heartbeat = c.TrainingHeartbeat(root, folder, deadline)
 
     def check(self,phase="training_guard"):
         if c.RUN_ID in (*SUPPORT_RUNS,"stage0-native-256-support-structure-device-diag-v1"):
@@ -210,6 +663,8 @@ class Guard:
         c.need(now<min(c.timestamp(t["segmentDeadlineUtc"]),c.timestamp(t["runDeadlineUtc"])) and
                not (self.root/"cancel").exists() and not (self.folder/"cancel").exists(),"wall/cancel")
         guard=c.read(c.ACTIVE);c.need(guard["runnerPid"]==t["ownerRunnerPid"],"lost owned resource")
+        if self.heartbeat:
+            self.heartbeat.check_time()
         c.need(psutil.virtual_memory().available>=10*2**30 and shutil.disk_usage(self.root).free>=2048*c.MIB,"host/disk headroom")
         used=c.room(self.root,reserve=(64*c.MIB+1*c.MIB+65536 if self.charge else 65536))
         if c.RUN_ID in (OWNED_SAMPLING, *CORE_RUNS):
@@ -235,9 +690,13 @@ class Guard:
         self.latest={"phase":phase,"utc":c.now(),"card":card,"job":job,"completedInMemory":dict(self.completed)}
         if now-self.last_heartbeat>=2 or phase in ("entry","segment_complete"):
             hb="readback-heartbeat.json" if t["phase"]=="verify_final" else "heartbeat.json"
-            c.publish(self.folder/hb,c.encoded({"workerPid":os.getpid(),"runId":c.RUN_ID,"segment":t["segment"],**self.latest,"peaks":dict(peak)}),
-                      self.root,replace=True,reserve=64*c.MIB+1*c.MIB+65536 if self.charge else 65536,
-                      deadline=c.timestamp(t["segmentDeadlineUtc"]))
+            raw=c.encoded({"workerPid":os.getpid(),"runId":c.RUN_ID,"segment":t["segment"],**self.latest,"peaks":dict(peak)})
+            reserve=64*c.MIB+1*c.MIB+65536 if self.charge else 65536
+            if self.heartbeat:
+                self.heartbeat.update(raw, reserve, final=phase=="segment_complete")
+            else:
+                c.publish(self.folder/hb,raw,self.root,replace=True,reserve=reserve,
+                          deadline=c.timestamp(t["segmentDeadlineUtc"]))
             self.last_heartbeat=now
 
 

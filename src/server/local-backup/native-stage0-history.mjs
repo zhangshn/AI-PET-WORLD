@@ -2,30 +2,33 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
+import registered from './native-stage0-batches.json' with {type:'json'}
 
 const runId='stage0-native-256-formal-229',run='.runtime/ai-painter/native-stage0-formal-training/'+runId
 const openingSha='dd63aa4efbe7e54116a8f443943e9794a71fa4952757c9b7bbc72af19b17de27'
 const terminalSha='3cb0712c1da6921fe6c5d370445679f8895328d51f096ecaa49de19ce3888fa1'
 const policyPath='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json'
 const policySha='3f00ea5bb99997ddbdd4f051b424bd9177b1305591504874394370be461887e1'
+function validateBatches(data){
+  assert(Array.isArray(data.batches)&&data.batches.length<=128,'native training batch list')
+  const runs=Object.create(null)
+  for(const {batch,label,runId,policy,policyHash} of data.batches){
+    assert(typeof batch==='string'&&/^v[1-9]\d{1,5}$/.test(batch)&&!runs[batch],'native training batch identity')
+    assert.equal(runId,'stage0-native-256-support-structure-'+batch)
+    assert.equal(policy,'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-'+batch+'.json')
+    assert(typeof label==='string'&&label.length>0&&label.length<=100)
+    assert(typeof policyHash==='string'&&/^[0-9a-f]{64}$/.test(policyHash))
+    runs[batch]=Object.freeze({label,runId,policy,policyHash})
+  }
+  assert(typeof data.current==='string'&&runs[data.current],'native training current batch')
+  return runs
+}
+
+export const currentNativeBatch=registered.current
 // The workbench serves fixed reviews only for these registered runs.
 export const nativeReviewRuns=Object.freeze({
   historical:Object.freeze({runId,policy:policyPath,policyHash:policySha}),
-  v14:Object.freeze({label:'V14 对象原图纠正批次',runId:'stage0-native-256-support-structure-v14',
-    policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json',
-    policyHash:'abd94fbfe1baf763a695b32eb2609c129f5c21b152ac32c6f0fba98b07c8f314'}),
-  v13:Object.freeze({label:'V13 采样时钟批次',runId:'stage0-native-256-support-structure-v13',
-    policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v13.json',
-    policyHash:'100392f83d62abaaf5d803f5e9b2b8cb9cb072e11bdf149f7139b4233a32a589'}),
-  v12:Object.freeze({label:'V12 原图纠正批次',runId:'stage0-native-256-support-structure-v12',
-    policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v12.json',
-    policyHash:'980b82105b38776ca1a1c0a5aaa4ded990f8233ae2dd3f213c446e83a7812e51'}),
-  v11:Object.freeze({label:'V11 对象结构批次',runId:'stage0-native-256-support-structure-v11',
-    policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v11.json',
-    policyHash:'1004f65114ee0fae868872a14b8f368fce7a572430d358dcfa8846ca5d79e552'}),
-  v10:Object.freeze({label:'V10 受管采样批次',runId:'stage0-native-256-support-structure-v10',
-    policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v10.json',
-    policyHash:'d77340c0c0e04fef600d1f638c5be1f4e0ebfbf18edd43f54b2ae9097a12e359'}),
+  ...validateBatches(registered),
   v9:Object.freeze({label:'V9 修正数据批次',runId:'stage0-native-256-support-structure-v9',
     policy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v9.json',
     policyHash:'aae63fc1f8196bf0b804633a733e7213236239b486be9601fa1f86c0b1e29a50',
@@ -40,6 +43,16 @@ export const nativeReviewRuns=Object.freeze({
 // One set of explicit batch selectors for the console, workbench and image API.
 // The original 229 records are only available through the legacy, omitted selector.
 export const nativeReviewBatches=Object.freeze(Object.keys(nativeReviewRuns).filter(key=>key!=='historical'))
+// The long-lived observer must not depend on Node's import cache. Always
+// read the installed registry, never a file under a caller-supplied history root.
+export function readNativeScanBatches(){
+  const bytes=createEvolutionInputReader().read('src/server/local-backup/native-stage0-batches.json',64*1024)
+  const runs=validateBatches(JSON.parse(bytes))
+  for(const key of nativeReviewBatches){
+    if(key!=='v9')assert.equal(runs[key]?.policyHash,nativeReviewRuns[key].policyHash,'installed batch binding changed')
+  }
+  return {...runs,v9:nativeReviewRuns.v9}
+}
 // Only registered service runs can supply a native receipt or a review path.
 export const nativeHistorySources=Object.freeze({
   directory:'.runtime/ai-painter/native-stage0-formal-training',
@@ -50,13 +63,19 @@ const registeredNativeRoots=new Map(nativeReviewBatches.map(key=>{
   return [runId,nativeHistorySources.directory+'/'+runId]
 }))
 export function nativeHistoryRoot(id){
-  const root=registeredNativeRoots.get(id)
-  assert(root,'unregistered native training run')
-  return root
+  if(registeredNativeRoots.has(id))return registeredNativeRoots.get(id)
+  assert(Object.values(readNativeScanBatches()).some(item=>item.runId===id),'unregistered native training run')
+  return nativeHistorySources.directory+'/'+id
+}
+export function nativeBatchBinding(key) {
+  if(nativeReviewBatches.includes(key))return nativeReviewRuns[key]
+  if(typeof key!=='string'||!/^v[1-9]\d{1,5}$/.test(key))return null
+  return readNativeScanBatches()[key]??null
 }
 export function nativeReviewBatchInfo(key) {
-  if(!nativeReviewBatches.includes(key))return null
-  const {runId,label}=nativeReviewRuns[key]
+  const binding=nativeBatchBinding(key)
+  if(!binding)return null
+  const {runId,label}=binding
   return {key,runId,label:label??key.toUpperCase()}
 }
 const hash=b=>createHash('sha256').update(b).digest('hex')

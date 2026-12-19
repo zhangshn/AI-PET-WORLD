@@ -23,9 +23,9 @@ _OBSERVER = original_device._OBSERVER
 def _validate_identity(model):
     if type(model) is identity.NativeBoundedStageTerrainEcologyRenderer:
         return identity.validate_model_identity(model)
-    if getattr(model, 'capability_version', None) == 'terrain_ecology_native_recomputed_stage_v1':
-        from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as recomputed
-        return recomputed.validate_model_identity(model)
+    from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as recomputed
+    if type(model) is recomputed.NativeRecomputedStageTerrainEcologyRenderer:
+        return recomputed.validate_model_identity(model, capability=model.capability_version)
     return identity.validate_model_identity(model)
 
 

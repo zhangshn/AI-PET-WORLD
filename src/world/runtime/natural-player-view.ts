@@ -23,6 +23,19 @@ function object(value: NaturalWorldJson | undefined): NaturalWorldJsonObject | u
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined
 }
 
+type ReadTransition = NonNullable<WorldRuntimeStoreAdapter["readNaturalTransition"]>
+
+async function confirmedHeadEvent(record: NaturalWorldRuntimeSaveRecord, fileSha256: string, read: ReadTransition) {
+  const evolution = object(object(record.worldState.payload.environment)?.evolution)
+  const businessKey = object(evolution?.commit)?.businessKey
+  if (typeof businessKey !== "string") return null
+  const {ownerId, playerId, worldId, worldSeed, worldProfileId, regionId} = record
+  const event = await read({identity:{ownerId,playerId,worldId,worldSeed,worldProfileId,regionId},businessKey})
+  if (event.status !== "found" || !event.receipt || !event.event || event.receipt.fileSha256 !== fileSha256 ||
+    event.event.cursor !== record.eventCursor) return null
+  return event.event.eventKind
+}
+
 export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = false, historyCursor?: string | string[]) {
   if (grant.permission !== "world.read" || grant.worldId !== "mvp-natural-world-001") return null
   const root = resolveRuntimePath("data/world-runtime")
@@ -37,7 +50,12 @@ export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = f
       readNaturalTransition, includeHistory, historyCursor)
     // Frame, service and history reads can span a commit. Rebuild once from the new head.
     const latest = await readNatural(query)
-    if (latest.status === "found" && latest.fileSha256 === result.fileSha256) return view
+    if (latest.status === "found" && latest.fileSha256 === result.fileSha256) {
+      // The final frame lookup can outlive the receipt checked during projection.
+      // An unchanged Store hash alone cannot confirm a separate transaction file.
+      if (view?.lastEvent && await confirmedHeadEvent(result.record,result.fileSha256,readNaturalTransition) !== view.lastEvent) return null
+      return view
+    }
     result = latest
   }
   return null
@@ -45,7 +63,7 @@ export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = f
 
 async function projectNaturalPlayerView(
   grant: ReadGrant, root: string, recordPath: string, fileSha256: string, record: NaturalWorldRuntimeSaveRecord,
-  readTransition: NonNullable<WorldRuntimeStoreAdapter["readNaturalTransition"]>, includeHistory: boolean, historyCursor?: string | string[],
+  readTransition: ReadTransition, includeHistory: boolean, historyCursor?: string | string[],
 ) {
   const evolution = object(object(record.worldState.payload.environment)?.evolution)
   const weather = readNaturalPlayerWeather(evolution, object(record.worldState.payload.environment)?.climate)
@@ -81,11 +99,8 @@ async function projectNaturalPlayerView(
       history = await recentNaturalPlayerHistory(root, recordPath, record, fileSha256,
         readTransition, historyCursor)
     }
-    const { ownerId, playerId, worldId, worldSeed, worldProfileId, regionId } = record
-    const event = await readTransition({identity:{ownerId,playerId,worldId,worldSeed,worldProfileId,regionId},businessKey:key})
-    if (event.status !== "found" || !event.receipt || !event.event || event.receipt.fileSha256 !== fileSha256 ||
-      event.event.cursor !== record.eventCursor) return null
-    lastEvent = event.event.eventKind
+    lastEvent = await confirmedHeadEvent(record,fileSha256,readTransition)
+    if (!lastEvent) return null
   }
   // The legacy visual frame record does not certify a native, semantically approved
   // frame for the current natural snapshot. Keep candidates behind that release gate.

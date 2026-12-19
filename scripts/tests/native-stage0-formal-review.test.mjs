@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {nativeReviewBatches} from '../../src/server/local-backup/native-stage0-history.mjs'
 import {rankNativeDevelopment,compareNativeDevelopment,readNativeStage0ReviewReferences,inspectNativeStage0ReviewComponent,readNativeStage0FormalReview} from '../lib/native-stage0-formal-review.mjs'
 
 const base='.runtime/ai-painter/controller-repair-reviews/native-stage0-formal-training-229-20261103'
@@ -47,7 +48,12 @@ test('rehearsal files cannot be reinterpreted as a sealed formal run, and non-re
  for(const value of [0,1,36,'24'])await assert.rejects(()=>readNativeStage0FormalReview(value),/only immutable/)
 })
 
-for(const batch of ['v10','v11','v12','v13','v14'])test(batch+' reference bindings resolve to the registered seal without prior batch fallback',async()=>{
+test('unregistered versions cannot fall back to the V2 review policy',async()=>{
+  await assert.rejects(readNativeStage0FormalReview(12,{runId:'stage0-native-256-support-structure-v9999999'}),
+    /differs from registered/)
+})
+
+for(const batch of nativeReviewBatches)test(batch+' reference bindings resolve to the registered seal without prior batch fallback',async()=>{
   const runId='stage0-native-256-support-structure-'+batch
   for (const epoch of [12,24]){
     const seal=path.resolve('.runtime/ai-painter/native-stage0-formal-training',runId,'segments',String(2*epoch),'seal.json')

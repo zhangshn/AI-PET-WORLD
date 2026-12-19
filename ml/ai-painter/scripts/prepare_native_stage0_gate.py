@@ -25,6 +25,7 @@ FIRST = "ai-cold-start-v7-v7-capacity-slot-157-grassland-forest-transition-v2"
 ANCHOR = "ai-cold-start-v7-v7-capacity-slot-149-tropical-forest-glade-v3"
 TECH = REVIEWS+"native-p86-telemetry-196-20261103"
 sys.path[:0] = [str(ROOT/"ml/ai-painter/scripts"),str(ROOT/"ml/ai-painter/src"),str(ROOT/"ml/ai-painter/.venv/Lib/site-packages")]
+from ai_painter.complete_world import native_stage0_formal_contract as formal
 
 
 def require(ok, reason):
@@ -56,7 +57,9 @@ CORRECTED_RUN = "stage0-native-256-support-structure-v9"
 SOURCE_RUN = "stage0-native-256-support-structure-v12"
 GUIDE_RUN = "stage0-native-256-support-structure-v14"
 GUIDE_MANIFEST_SHA = "b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347"
-SOURCE_RUNS = (SOURCE_RUN, "stage0-native-256-support-structure-v13", GUIDE_RUN)
+GUIDE_RUNS = (GUIDE_RUN, "stage0-native-256-support-structure-v15", "stage0-native-256-support-structure-v16",
+              *formal.CONTRAST_RUNS)
+SOURCE_RUNS = (SOURCE_RUN, "stage0-native-256-support-structure-v13", *GUIDE_RUNS)
 SOURCE_MANIFEST_SHA = "50caa71db3ed9d5a914b54a45f4c5110376c36b606c6b82e2c37beefe9c12642"
 CORRECTED_MANIFEST_SHA = "db31cac1ac7a88b916ce32fa68ffb0036ea61fd17d8524d4f67bba34ac0ae0a0"
 
@@ -66,7 +69,7 @@ def corrected_source(reader, policy, baseline, expected, order, plan):
     binding = policy["sourceRelease"]
     uses_updated_sources = policy["runId"] in SOURCE_RUNS
     required_sha = SOURCE_MANIFEST_SHA if uses_updated_sources else CORRECTED_MANIFEST_SHA
-    if policy["runId"] == GUIDE_RUN:
+    if policy["runId"] in GUIDE_RUNS:
         required_sha = GUIDE_MANIFEST_SHA
     require(binding["sha256"] == required_sha, "unregistered_corrected_release")
     manifest = reader.json(binding)
@@ -94,7 +97,7 @@ def corrected_source(reader, policy, baseline, expected, order, plan):
                 "mvp64-slot149-guide-20261211", "mvp64-slot163-guide-20261208"}
     if uses_updated_sources:
         approved.update({"mvp64-slot148-red-earth-20261214", "mvp64-slot188-dry-transition-20261214"})
-    if policy["runId"] == GUIDE_RUN:
+    if policy["runId"] in GUIDE_RUNS:
         paired = {
             "ai-cold-start-v7-v7-capacity-slot-183-bamboo-grove-v2": "mvp64-slot183-monsoon-bamboo-20261215",
             "ai-cold-start-v7-v7-capacity-slot-184-seasonal-evergreen-semi-evergreen-forest-v3": "mvp64-slot184-seasonal-forest-20261215",
@@ -160,15 +163,18 @@ def sample_facts(sample):
             "instanceTableSha256":raw_sha(json.dumps(sample["objectInstanceTable"],sort_keys=True).encode())}
 
 
-def fresh_networks(channels,previous):
+def fresh_networks(channels,previous, *, policy=None):
     from ai_painter.complete_world.native_stage_geometry_v1 import NativeStageGeometry
     from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as family
     import painter_stage4_rock_background_training_profile_v1 as normal
     require(previous["nativeCapability"]==MODEL and previous["stage"]==0 and previous["seed"]==20260929 and
             previous["checkpointLoads"]==previous["optimizerSteps"]==0, "wrong_model_or_origin")
-    model,critic=normal.fresh_networks(channels,model_capability=MODEL,geometry=NativeStageGeometry(0))
+    capability = formal.registered_model(policy["runId"]) if policy is not None else MODEL
+    if policy is not None:
+        require(policy["model"] == capability, "wrong_stage0_model_binding")
+    model,critic=normal.fresh_networks(channels,model_capability=capability,geometry=NativeStageGeometry(0))
     model.train();critic.eval().requires_grad_(False)
-    family.validate_model_identity(model)
+    family.validate_model_identity(model, capability=capability)
     delivery=read(check_ref(R205))
     current=read(check_ref(next(v for v in delivery["evidence"] if v["path"].endswith("/stage2/result.json"))))
     require(current["numericRule"]==family.NUMERIC_RULE and current["nativeCapability"]==MODEL and
@@ -188,7 +194,14 @@ def fresh_networks(channels,previous):
             key=row["name"]
             if key in special:
                 kind=special[key];require(other[key]["sha256"]==identity_hash(kind,2),"205_geometry_identity")
-                row["sha256"]=identity_hash(kind,0)
+                if capability == formal.CONTRAST_MODEL:
+                    # Only the three non-trainable buffers differ from the pinned
+                    # initialization. The old genealogy grants no admission.
+                    marker = family.identity_bytes(kind, NativeStageGeometry(0), capability=capability)
+                    row["sha256"] = raw_sha(marker.numpy().tobytes())
+                    require(row["sha256"] != identity_hash(kind,0), "contrast_identity_collision")
+                else:
+                    row["sha256"]=identity_hash(kind,0)
             else:require(other[key]["sha256"]==row["sha256"],"113_205_parameter_mismatch")
         require(signed==reference,"fresh_"+role+"_identity")
         require(history["modes"]==[{"name":n,"training":m.training} for n,m in net.named_modules()] and

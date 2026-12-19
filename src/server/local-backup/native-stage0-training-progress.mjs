@@ -7,13 +7,13 @@ import {isDeepStrictEqual} from 'node:util'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 import path from 'node:path'
 import {readDevelopmentReview} from './native-stage0-development-review.mjs'
-import {nativeHistoryRoot,nativeReviewBatches as correctedBatches,nativeReviewBatchInfo,nativeReviewRuns,readNativeStage0HistoricalStop,verifyNativeQueryTimeout} from './native-stage0-history.mjs'
+import {currentNativeBatch,nativeHistoryRoot,nativeReviewBatches as correctedBatches,nativeReviewBatchInfo,nativeReviewRuns,readNativeStage0HistoricalStop,verifyNativeQueryTimeout} from './native-stage0-history.mjs'
 
 export {nativeReviewRuns}
 const {runId,policy,policyHash:approvedPolicy}=nativeReviewRuns.historical
 const {runId:correctedRun}=nativeReviewRuns.v9
 // Registering another history source cannot select it as the current service.
-const currentRun=nativeReviewRuns.v14
+const currentRun=nativeReviewRuns[currentNativeBatch]
 const correctedBatch=id=>correctedBatches.find(key=>nativeReviewRuns[key].runId===id)
 const entry='scripts/run-native-stage0-formal-training.mjs',host='scripts/lib/native-stage0-formal-service.mjs'
 const admissionSteps=['cpu','gpu-first24','gpu-last24','pair','restore']

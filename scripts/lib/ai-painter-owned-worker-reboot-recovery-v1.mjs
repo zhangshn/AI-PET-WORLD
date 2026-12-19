@@ -8,6 +8,10 @@ import {GUARD, MAX_FILE, REGISTRY, evaluateRecovery, historicalProjectPath, isKe
 export {sha256, historicalProjectPath, loadRecoveryProfile, verifyHistoricalFailure, normalizePreBootObservation, verifyHistoricalInputs, evaluateRecovery, queryNativeHost, readInterruptionBinding, isKernelInterruptionProfile, kernelInterruptionTerminalIdentity, verifyQualificationKernelInputs, verifyTrainingKernelInputs, verifyKernelInterruptionHost, verifyLiveInterruptionGuard} from './ai-painter-owned-worker-recovery-input.mjs'
 
 export async function auditBoundRecovery(root, bound) {
+  if (bound.profile.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v5') {
+    const { auditNativeStage0Interruption } = await import('./native-stage0-interruption.mjs')
+    return auditNativeStage0Interruption(root, bound)
+  }
   const historical = verifyHistoricalInputs(root, bound.profile)
   const host = queryNativeHost()
   const registry = await readCurrentExecutionRegistry(root)
@@ -222,7 +226,7 @@ export async function quarantineRecovery(root, bound, verify, checkpoint = () =>
     }
     readFile(target, bound.profile.guard.sha256)
     requireValue(!fs.existsSync(source), 'new_guard_conflict')
-    const result = { schema: 'ai-painter-owned-worker-reboot-recovery-result-v1', caseId: intent.caseId, transactionId: intent.transactionId, recordedAtUtc: new Date().toISOString(), status: 'quarantined_not_cleanup_certified', profileSha256: bound.profileSha256, guardSha256: bound.profile.guard.sha256, archivePath: historicalProjectPath(root, target), intentSha256: sha256(readFile(intentFile)), recoveredSameTransaction, nativeObservationMissing: bound.profile.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v2' || isKernelInterruptionProfile(bound.profile), failure: bound.profile.failure ?? null, receipt: bound.profile.receipt ?? null, historicalCleanupCertified: false, oldExecutionMayReplay: false, trainingQualificationGranted: false }
+    const result = { schema: 'ai-painter-owned-worker-reboot-recovery-result-v1', caseId: intent.caseId, transactionId: intent.transactionId, recordedAtUtc: new Date().toISOString(), status: 'quarantined_not_cleanup_certified', profileSha256: bound.profileSha256, guardSha256: bound.profile.guard.sha256, archivePath: historicalProjectPath(root, target), intentSha256: sha256(readFile(intentFile)), recoveredSameTransaction, nativeObservationMissing: ['ai-painter-owned-worker-reboot-recovery-profile-v2', 'ai-painter-owned-worker-reboot-recovery-profile-v5'].includes(bound.profile.schema) || isKernelInterruptionProfile(bound.profile), failure: bound.profile.failure ?? null, receipt: bound.profile.receipt ?? null, historicalCleanupCertified: false, oldExecutionMayReplay: false, trainingQualificationGranted: false }
     writeExclusive(resultFile, result)
     return result
   } finally {

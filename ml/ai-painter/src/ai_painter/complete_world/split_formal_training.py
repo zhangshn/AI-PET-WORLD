@@ -61,7 +61,10 @@ def _apply_native_parent_state(model, state, expected_sha, stage, parent_stage):
     from .native_stage_geometry_v1 import NativeStageGeometry
     from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
 
-    native.validate_model_identity(model)
+    # The destination fixes the renderer family. Validate its graph and identity
+    # buffers before checking the preceding size against that same family.
+    capability = getattr(model, "capability_version", None)
+    native.validate_model_identity(model, capability=capability)
     _require(model.native_stage_geometry == NativeStageGeometry(stage)
              and all(p.device.type == "cpu" and p.grad is None for p in model.parameters()),
              "expected a fresh CPU destination at the requested native stage")
@@ -71,7 +74,8 @@ def _apply_native_parent_state(model, state, expected_sha, stage, parent_stage):
     # before we touch the destination. Its construction must not consume the seed.
     with torch.random.fork_rng(devices=[]):
         source = native.build_fresh_terrain_ecology_native_recomputed_stage(
-            geometry=NativeStageGeometry(parent_stage), condition_channel_order=model.condition_channel_order)
+            geometry=NativeStageGeometry(parent_stage), condition_channel_order=model.condition_channel_order,
+            capability=capability)
         source.load_state_dict(state, strict=True)
     source_sha = native_hash(source)
     _require(source_sha == expected_sha, "native parent tensor state digest mismatch")
@@ -165,6 +169,104 @@ def apply_formal_parent_state(*, model, parent_state, expected_state_sha256,
             "capabilityQualificationGranted": False}
 
 
+def _verify_native_archive(raw, spec, proof, evidence, seal):
+    """Recompute the sealed CPU tensor identities without restoring the training RNG."""
+    import torch
+    from . import terrain_ecology_native_recomputed_stage_v1 as native
+    from .detail_weight_checkpoint_codec import deserialize_checkpoint
+    from .native_stage0_formal_contract import primitive_modes
+    from .native_stage0_training import GPU_SCHEMA
+    from .native_stage_geometry_v1 import NativeStageGeometry
+    from .native_training_step_v6 import state_fingerprints
+    from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+
+    data = deserialize_checkpoint(raw)
+    steps = spec["budget"]["maxG"]
+    _require(data["schema"] == GPU_SCHEMA and len(data["models"]) == len(data["optimizers"]) == 2
+             and data["counts"] == {"generator": steps, "discriminator": steps}
+             and data["historySha256"] == evidence["verifiedOrderSha256"],
+             "native final checkpoint cursor or training order differs")
+    fields = {"networks": data["models"], "adamw": data["optimizers"], "rng": data["rng"],
+              "cudaRng": data["accelerator"]["rng"], "modes": primitive_modes(data["modes"]),
+              "counts": data["counts"], "history": data["historySha256"]}
+    calculated = {key: digest(canonical_bytes(state_fingerprints(value))) for key, value in fields.items()}
+    _require(calculated == seal["stateDigest"], "native final checkpoint state digest mismatch")
+
+    with torch.random.fork_rng(devices=[]):
+        network = native.build_fresh_terrain_ecology_native_recomputed_stage(
+            geometry=NativeStageGeometry(0), condition_channel_order=proof.source.order, capability=spec["model"])
+        network.load_state_dict(data["models"][0], strict=True)
+    lineage = data["lineage"]
+    expected = dict(scope="native_stage0_formal_training_v2", runId=proof.run, pair=proof.run,
+                    stage=0, canvas=spec["geometry"], model=spec["model"], numericRule=network.numeric_rule,
+                    policySha256=proof.policy["sha256"], trainingNumericProfile=spec["trainingNumerics"]["profile"],
+                    seed=spec["seed"], initialState=spec["initialState"], dataset=spec["sourceRelease"],
+                    trainMembership=spec["trainMembership"], validationMembership=spec["validationMembership"],
+                    origin="fresh_stage0_no_parent", executionDevice="cuda:0",
+                    objectSupportStructureWeight=spec["objective"]["objectSupportStructureWeight"],
+                    splitOrder="historical_train_index_python_seed_plus_epoch_v1")
+    programs = {row["path"]: row["sha256"] for row in spec["programs"]}
+    # Match the entire source set recorded by prepare_native_stage0_training.dataset.
+    source_names = ("ml/ai-painter/src/ai_painter/complete_world/native_stage0_training.py",
+                    "ml/ai-painter/scripts/prepare_native_stage0_training.py",
+                    "ml/ai-painter/scripts/prepare_native_stage0_gate.py",
+                    "ml/ai-painter/scripts/painter_stage4_rock_background_training_profile_v1.py",
+                    "ml/ai-painter/scripts/painter_stage4_decode1_entry_weight_training_profile_v1.py")
+    expected["sources"] = {name: programs[name] for name in source_names}
+    _require(canonical_bytes(lineage) == canonical_bytes(expected),
+             "native final checkpoint source or model differs")
+    generator_sha = native_hash(network)
+    _require(generator_sha == evidence["recordedGeneratorStateSha256"]
+             and state_fingerprints(network.state_dict()) == state_fingerprints(data["models"][0]),
+             "native final generator differs from independent reload")
+    return generator_sha
+
+
+def audit_native_parent_checkpoint(*, root, source_run_id, parent_terminal_binding, max_checkpoint_bytes):
+    """Audit only a completed Stage0 file. A rejected review remains rejected.
+
+    No tensors, transfer grant or destination model cross this diagnostic boundary.
+    The caller must bound CPU resources independently of the file byte limit.
+    """
+    from .detail_weight_checkpoint_codec import MAX_BYTES
+    from .native_stage1_train_source import NativeStageTrainSource, _NativeParent
+    from .split_release import bound_json
+
+    _integer(max_checkpoint_bytes, 1, 512 * 1024 * 1024, "parent checkpoint byte limit")
+    source = NativeStageTrainSource(root, stage=1, stage0_run=source_run_id)
+    _require(source_run_id is not None and isinstance(parent_terminal_binding, dict),
+             "explicit native source and terminal required")
+    proof = _NativeParent(source, deepcopy(parent_terminal_binding))
+    evidence = proof.observation()
+    _require(evidence["reason"] in ("transfer_contract_required", "stage0_quality_rejected")
+             and evidence.get("predictionEvidence") == "verified" and evidence.get("verifiedPredictions") == 8
+             and evidence.get("finalReload") == "verified_records", "native final observations unavailable")
+    spec = bound_json(source.root, proof.policy)
+    terminal = proof.read("terminal.json", evidence["terminal"])
+    number = evidence["sealedSegments"]
+    seal = proof.read(f"segments/{number:02d}/seal.json", terminal["lastSealed"])
+    binding = terminal["mostRecentSealedCheckpoint"]
+    size = binding["bytes"]
+    _integer(size, 1, min(MAX_BYTES, max_checkpoint_bytes), "native final checkpoint size")
+    name = f"segments/{number:02d}/recovery.pt"
+
+    def read_exact():
+        with proof.path(name).open("rb") as stream:
+            raw = stream.read(size + 1)
+        _require(len(raw) == size and digest(raw) == binding["sha256"],
+                 "native final checkpoint file changed")
+        return raw
+
+    generator_sha = _verify_native_archive(read_exact(), spec, proof, evidence, seal)
+    proof.verify_stable(evidence)
+    _require(evidence["predictionEvidence"] == "verified", "native validation changed during checkpoint audit")
+    read_exact()
+    return {"runId": source_run_id, "terminal": evidence["terminal"], "checkpoint": binding,
+            "reviewStatus": evidence["reviewStatus"], "reviewSha256": evidence["reviewSha256"],
+            "verifiedGeneratorStateSha256": generator_sha, "verifiedFields": sorted(seal["stateDigest"]),
+            "stageAdvanceAllowed": False, "optimizerUpdates": 0, "modelForwards": 0}
+
+
 def load_formal_parent_checkpoint(*, model, root, parent_terminal_binding,
                                  batch_run_id, package_id, source_run_id,
                                  stage_index, max_checkpoint_bytes):
@@ -180,16 +282,47 @@ def load_formal_parent_checkpoint(*, model, root, parent_terminal_binding,
     must enforce process memory/time limits, including during deserialization.
     No current/latest lookup, directory search, unsafe fallback or AE loading.
     """
-    import torch
-    from ai_painter_stage4_semantic_transport_v2_trainer_support import state_dict_sha256
-
     parent_terminal_binding = deepcopy(parent_terminal_binding)
     _integer(stage_index, 1, 2, "parent checkpoint destination stage")
     _integer(max_checkpoint_bytes, 1, 512 * 1024 * 1024, "parent checkpoint byte limit")
-    for value in (batch_run_id, package_id, source_run_id):
+    def check_identity(value):
         _require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", value),
                  "formal parent execution identity invalid")
+
+    check_identity(source_run_id)
     root = Path(root).resolve(strict=True)
+    # The V2 loader below has a different stage schedule, state layout and
+    # provenance model. Never route a native checkpoint or target through it.
+    from .native_stage1_train_source import NativeStageTrainSource, SOURCE_POLICIES
+    native_terminal = (isinstance(parent_terminal_binding, dict)
+                       and str(parent_terminal_binding.get("path", "")).startswith(
+                           ".runtime/ai-painter/native-stage0-formal-training/"))
+    if hasattr(model, "native_stage_geometry") or native_terminal or source_run_id in SOURCE_POLICIES:
+        _require(source_run_id in SOURCE_POLICIES, "unregistered native parent")
+        source = NativeStageTrainSource(root, stage=stage_index, stage0_run=source_run_id)
+        if hasattr(model, "native_stage_geometry"):
+            _require(model.native_stage_geometry == source.geometry, "native target geometry mismatch")
+        evidence = source.parent_evidence(review_terminal=parent_terminal_binding)
+        if "terminal" in evidence:
+            expected = evidence["terminal"]
+            _require(isinstance(parent_terminal_binding, dict)
+                     and parent_terminal_binding in (expected, {k: expected[k] for k in ("path", "sha256")}),
+                     "native predecessor terminal differs from the supplied binding")
+        if evidence["reason"] == "transfer_contract_required":
+            evidence["checkpointAudit"] = audit_native_parent_checkpoint(
+                root=root, source_run_id=source_run_id, parent_terminal_binding=parent_terminal_binding,
+                max_checkpoint_bytes=max_checkpoint_bytes)
+        # The original native terminal and fixed verdict explicitly withhold
+        # advancement. Preserve the provenance of that refusal for callers.
+        error = ValueError("native parent not loadable: " + evidence["reason"])
+        error.parent_evidence = evidence
+        raise error
+
+    check_identity(batch_run_id)
+    check_identity(package_id)
+    import torch
+    from ai_painter_stage4_semantic_transport_v2_trainer_support import state_dict_sha256
+
     capability = "stage4_full_resolution_typed_semantic_transport_rgb_responsibility_v2"
     directory = f".runtime/ai-painter/stage4-v2-formal-executions/{batch_run_id}/stages/{source_run_id}"
     source_stage = {"stage": stage_index - 1, "width": 256 * 2 ** (stage_index - 1),

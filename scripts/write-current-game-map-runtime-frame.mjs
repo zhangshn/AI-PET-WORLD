@@ -98,6 +98,13 @@ async function writeCurrentNaturalFrame() {
     writeReport(decision)
     if (!decision.ok) process.exitCode = 1
   } catch (error) {
+    // Registry integrity errors stop before a receipt can be sealed. Keep the
+    // domain refusal instead of flattening it into an unrelated image error.
+    if (error.assessment?.requiredCapabilityScope === "ai_painter" && error.productionAdmitted === false) {
+      writeReport({ok:false, worldId:naturalWorld, status:error.code, recordPath:null})
+      process.exitCode = 1
+      return
+    }
     writeReport({ok:false, worldId:naturalWorld, status:error.code === "current_natural_map_candidate_missing" ||
       error.code === "stale_natural_map_snapshot" ? error.code : "natural_frame_evidence_unavailable",
       message:error instanceof Error ? error.message : String(error), recordPath:null})

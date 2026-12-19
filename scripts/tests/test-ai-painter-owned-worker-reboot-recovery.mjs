@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { verifyBootInterval } from '../lib/native-stage0-interruption.mjs'
 import { sha256, evaluateRecovery, quarantineRecovery, loadRecoveryProfile, verifyHistoricalInputs } from '../lib/ai-painter-owned-worker-reboot-recovery-v1.mjs'
 
 const results = []
@@ -60,6 +61,21 @@ await test('new unrelated process reusing old PID does not imply old process sur
 })
 
 const testParent = path.resolve(process.env.AI_PAINTER_REBOOT_TEST_OUTPUT ?? '.runtime/ai-painter/controller-repair-reviews/reboot-recovery-tests')
+await test('native deadline requires two distinct boots around the entire run', () => {
+  const f = fixture()
+  const event = (record,utc) => ({provider:'Microsoft-Windows-Kernel-General',id:12,record,utc})
+  const events = [event(101,newBoot),event(100,oldBoot)]
+  const check = (rows, last='2026-10-01T01:05:00.000Z') => verifyBootInterval(f.host, rows, oldStart, last)
+  check(events)
+  assert.throws(()=>check(events.slice(0,1)))
+  assert.throws(()=>check([...events].reverse()))
+  assert.throws(()=>check([events[0],event(101,oldBoot)]))
+  assert.throws(()=>check([events[0],event(100,oldStart)]))
+  assert.throws(()=>check(events,newBoot))
+  assert.throws(()=>check([event(101,oldBoot),events[1]]))
+  assert.throws(()=>check([{...events[0],provider:'wrong'},events[1]]))
+  assert.throws(()=>check([events[0],{...events[1],id:6005}]))
+})
 fs.mkdirSync(testParent, { recursive: true })
 function transactionFixture() {
   const root = fs.mkdtempSync(path.join(testParent, 'isolated-'))

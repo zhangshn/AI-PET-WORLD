@@ -81,14 +81,14 @@ const implementationBearingDocuments = [
 ]
 
 const exactDocumentVersions = new Map([
-  ["docs/DOCUMENT_AUTHORITY_INDEX.md", "DOCUMENT-AUTHORITY-1.11"],
+  ["docs/DOCUMENT_AUTHORITY_INDEX.md", "DOCUMENT-AUTHORITY-1.12"],
   ["docs/DOCUMENTATION_POLICY.md", "DOCUMENTATION-POLICY-1.6"],
   ["docs/BUSINESS_SPEC.md", "AI-PET-WORLD-BUSINESS-1.9"],
   ["docs/ARCHITECTURE.md", "AI-PET-WORLD-ARCHITECTURE-1.33"],
   ["docs/LOCAL_SELF_DEVELOPED_AI_CAPABILITY_AND_CODEX_MIGRATION_ARCHITECTURE.md", "LOCAL-AI-CAPABILITY-MIGRATION-1.12"],
   ["docs/DIRECTORY_STRUCTURE.md", "AI-PET-WORLD-DIRECTORY-1.31"],
   ["docs/LOCAL_BACKUP_AND_WORK_LEDGER_SPEC.md", "LOCAL-BACKUP-WORK-LEDGER-1.21"],
-  ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "AI-PAINTER-SPEC-1.168"],
+  ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "AI-PAINTER-SPEC-1.169"],
   ["docs/game-world-generation/TRAINING_DATA_AND_SOURCE_POLICY.md", "AI-PAINTER-DATA-PROVENANCE-1.14"],
   ["docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md", "AI-PAINTER-REVIEW-STORAGE-1.32"],
   ["docs/world-visual-data-dictionary/README.md", "WORLD-VISUAL-DICTIONARY-REFERENCE-1.0"],
@@ -153,7 +153,8 @@ for (const [relativePath, expected] of [
   ["docs/ARCHITECTURE.md", "blocked_policy_boundary"],
   ["docs/LOCAL_SELF_DEVELOPED_AI_CAPABILITY_AND_CODEX_MIGRATION_ARCHITECTURE.md", "Owner可以主动改变业务目标、观察、暂停或紧急停止，但不进入本地AI正常运行状态机"],
   ["docs/DIRECTORY_STRUCTURE.md", "内部票据只承担幂等、防重、状态转换和证据追溯"],
-  ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "替代版本：`AI-PAINTER-SPEC-1.167`"],
+  ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "替代版本：`AI-PAINTER-SPEC-1.168`"],
+  ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "ai-painter-owned-worker-reboot-recovery-profile-v5"],
   ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "#### 9.27.2 原生模型的 256×192 正式训练与恢复"],
   ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "9.27.1"],
   ["docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md", "### 9.27 原生训练的显式内存计划候选"],

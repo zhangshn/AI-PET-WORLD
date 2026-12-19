@@ -4,7 +4,7 @@ import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evo
 
 import {rankNativeDevelopment,compareNativeDevelopment} from '../../../scripts/lib/native-stage0-formal-review.mjs'
 import {decideMvp256DryReview} from '../../../scripts/lib/ai-painter-mvp256-dry-review-decision-v1.mjs'
-import {nativeReviewBatches,nativeReviewRuns} from './native-stage0-history.mjs'
+import {nativeBatchBinding,nativeReviewRuns} from './native-stage0-history.mjs'
 
 const hash=b=>createHash('sha256').update(b).digest('hex')
 const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
@@ -14,7 +14,7 @@ export function parseDevelopmentQuery(url){
   const p=new URL(url).searchParams,keys=[...p.keys()],epoch=p.get('epoch')
   if(!['12','24'].includes(epoch)||new Set(keys).size!==keys.length)throw error('invalid_epoch_request',400)
   const batch=p.get('batch')
-  if(batch!==null&&!nativeReviewBatches.includes(batch))throw error('invalid_review_batch',400)
+  if(batch!==null&&!nativeBatchBinding(batch))throw error('invalid_review_batch',400)
   const base=batch===null?{epoch:Number(epoch)}:{epoch:Number(epoch),batch}
   const count=keys.length-(batch===null?0:1)
   if(count===1)return base
@@ -111,8 +111,9 @@ function verifyDevelopmentVerdict(doc,validation,spec,retention,baseline,bound){
 export function readDevelopmentReview(query,{root=process.cwd(),includeImageBindings=false}={}){
   const reader=createEvolutionInputReader(root),{epoch}=query
   assert([12,24].includes(epoch))
-  if(query.batch!==undefined&&!nativeReviewBatches.includes(query.batch))throw error('invalid_review_batch',400)
-  const {runId,policy,policyHash}=nativeReviewRuns[query.batch??'historical']
+  const batch=query.batch===undefined?nativeReviewRuns.historical:nativeBatchBinding(query.batch)
+  if(!batch)throw error('invalid_review_batch',400)
+  const {runId,policy,policyHash}=batch
   const run='.runtime/ai-painter/native-stage0-formal-training/'+runId
   const dir=run+'/segments/'+epoch*2,review=run+'/review/epoch-'+epoch+'.json',receiptPath=run+'/review/receipt-'+epoch+'.json'
   let receiptBytes

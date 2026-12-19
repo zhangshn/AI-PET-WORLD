@@ -55,10 +55,33 @@ function reasonLabel(reason: string | null) {
   if (reason === 'history_independent_run_conflict') return '独立来源的同一Run绑定冲突；冲突项未并入可信记录。'
   if (reason === 'history_package_schema_unsupported' || reason === 'history_mvp_stage0_review_schema_unsupported') return '绑定证据可查，部分历史格式尚未适配；不把未支持内容解释为未保存。'
   if (reason === 'history_logs_not_indexed') return '历史程序日志尚未索引，不能用登记事件代替日志。'
+  if (reason === 'history_native_logs_unreadable') return '暂时无法读取本次训练的事件库或原始日志。'
+  if (reason === 'history_native_log_conflict' || reason === 'history_sha_mismatch') return '记录身份或文件摘要不一致，已停止展示本页。'
+  if (reason === 'history_native_logs_limit') return '本次训练的日志超出单次读取限制。'
   if (reason === 'history_training_preview_observation_only') return '可查看同Run受信进度显式绑定的未审核训练预览；不从历史记录推断训练活动，其他内容覆盖另列。'
   return reason ? labels[reason] ?? '部分证据暂不可用；请查看诊断代码与原始证据。' : '已核验详情；不代表训练资格或能力发布。'
 }
 function timeLabel(value: string | null | undefined) { return formatTrainingTime(value) }
+function programEventLabel(id: string, status: string) {
+  if (id === 'accepted') return '程序已接收本次训练'
+  if (id === 'terminal') return '训练结束 · ' + statusLabel(status)
+  if (id === 'independent-final-readback') return '独立复读训练结果'
+  const match = /^(host|start|committed|review)-(\d+)$/.exec(id)
+  if (!match) return id
+  const number = Number(match[2])
+  if (match[1] === 'host') return `训练进程启动记录 ${number}`
+  if (match[1] === 'review') return `第 ${number} 轮固定验证记录`
+  return `第 ${number} 段${match[1] === 'start' ? '开始' : '已封存'}`
+}
+function ProgramLog({ item }: { item: unknown }) {
+  if (item && typeof item === 'object' && 'source' in item && item.source === 'native_stage0_program_event' &&
+      'atUtc' in item && typeof item.atUtc === 'string' && 'eventId' in item && typeof item.eventId === 'string' &&
+      'status' in item && typeof item.status === 'string') {
+    return <details><summary>{timeLabel(item.atUtc)} · {programEventLabel(item.eventId, item.status)}</summary>
+      <pre>{readableJson(item)}</pre></details>
+  }
+  return <pre>{readableJson(item)}</pre>
+}
 function RunTiming({ run, compact = false, stale = false }: { run: Run; compact?: boolean; stale?: boolean }) {
   const experiment = (run as Run & { experimentTiming?: ExperimentTiming | null }).experimentTiming
   if (experiment) return <LegacyExperimentTiming value={experiment} compact={compact} />
@@ -399,6 +422,7 @@ export function AiConsoleTrainingHistory() {
     <div className={styles.runs}>{listing?.records.map(run => <button key={run.recordId ?? run.runId} aria-pressed={selected === (run.recordId ?? run.runId)} onClick={() => selectRun(run.recordId ?? run.runId)}><strong>{runStatusLabel(run)}</strong><span>{run.runId ?? run.recordId}</span><small>{kindLabel(run)}{run.terminalStatus !== 'sealed_progress_only' && <> · 训练终态：{run.terminalStatus}</>}<br /><RunTiming run={run} compact />{run.runKind !== 'native_stage0_formal_training' && <><br />最近登记时间：{timeLabel(run.registeredAtUtc ?? run.recordedAtUtc)}</>}</small><b>查看图像、详情与登记事件 ↓</b></button>)}</div>
     {selected && <article ref={detailRef} tabIndex={-1} aria-label="选中Run详情" className={styles.detail}><h3>所选实验详情</h3><code>{selected}</code>{detailError && <p role="alert">{detailError}{detail ? ' 详情元数据为上次成功快照，已过期；恢复连接前不代表最新状态。内容页连接状态独立列示。' : ''}</p>}{!detail ? <p role="status">{detailError ? '未取得可显示详情；将在下一轮自动重试，内容页独立查询。' : '正在查询选中Run的精确绑定与登记事件；内容页独立查询…'}</p> : <>
       <p>{runStatusLabel(detail.record)} · {kindLabel(detail.record)}</p><p>{reasonLabel(detail.reasonCode)}</p><RunTiming run={detail.record} stale={Boolean(detailError)} /></>}
+      {detail?.record.runKind === 'native_stage0_formal_training' && <p>查看本次训练的启动、分段封存和结束记录，请选“历史程序日志”。“登记事件”只显示已核验的执行登记。</p>}
       <nav aria-label="详情内容分区">{(Object.keys(sectionLabels) as Section[]).map(kind => <button key={kind} aria-pressed={section === kind} onClick={() => { if (section !== kind) { setSection(kind); setSectionCursor(null); setSectionPage(null); setSectionError(null) } }}>{sectionLabels[kind]}</button>)}</nav>
       <nav aria-label="详情内容分页"><button disabled={!sectionCursor} onClick={() => { setSectionCursor(null); setSectionPage(null) }}>本节首页</button><button disabled={!sectionPage?.nextCursor} onClick={() => { setSectionCursor(sectionPage?.nextCursor ?? null); setSectionPage(null) }}>本节下一页</button><span>本页 {sectionPage?.items.length ?? '未取得'} 项 · 已知 {sectionPage?.knownItemCount ?? '未知'} 项 · 完整总数：{sectionPage?.total ?? '覆盖未完整核验'}</span></nav>
       {sectionError && <p role="alert">{sectionError}</p>}
@@ -438,7 +462,9 @@ export function AiConsoleTrainingHistory() {
       <h3>请求、条件与终态证据</h3><ul>{artifacts.filter(item => !['original', 'output', 'image', 'checkpoint'].includes(item.role) && !failureEvidenceLabel(item)).map(item => <EvidenceEntry key={item.artifactId} item={item} />)}</ul>
       </>}
       {section === 'metrics' && <><h3>指标与观测</h3>{sectionPage?.items.length ? <MetricSummary metrics={sectionPage.items} /> : sectionPage && <p>本页没有可展开指标，已记录范围见本节覆盖说明。</p>}</>}
-      {section === 'logs' && <><h3>历史程序日志</h3>{sectionPage?.items.length ? sectionPage.items.map((item, index) => <pre key={index}>{readableJson(item)}</pre>) : sectionPage && <p>{reasonLabel(sectionPage.reasonCode)} · {sectionPage.reasonCode}</p>}</>}
+      {section === 'logs' && <><h3>历史程序日志</h3>
+        {nativeRun && Boolean(sectionPage?.items.length) && <p>本地程序自动记录，最新事件在前。每页核对事件库和原文件，展开可查看事件时间、来源和摘要。这里只列出已收录的过程事件，逐步损失和模型审核结果另计。</p>}
+        {sectionPage?.items.length ? sectionPage.items.map((item, index) => <ProgramLog key={index} item={item} />) : sectionPage && <p>{reasonLabel(sectionPage.reasonCode)} · {sectionPage.reasonCode}</p>}</>}
     </article>}
   </section>
 }

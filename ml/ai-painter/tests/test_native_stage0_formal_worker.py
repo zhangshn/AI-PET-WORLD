@@ -11,6 +11,575 @@ from unittest.mock import patch
 from ai_painter.complete_world import native_stage0_formal_contract as c
 
 
+@unittest.skipUnless(os.name == "nt", "Windows sharing semantics")
+class TerrainContrastBindingTests(unittest.TestCase):
+    def test_entry_forecast_keeps_original_precision_and_entry_evaluation(self):
+        self.assertIn(c.WORKER_ENTRY_RUN, c.PAIRED_CONV_RUNS)
+        self.assertIn(c.WORKER_ENTRY_RUN, c.HOST_ADMISSION_RUNS)
+        self.assertIn(c.WORKER_ENTRY_RUN, c.PAIRED_NORM_RUNS)
+
+    def test_convolution_pair_refuses_overwrite_and_overrun(self):
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _ActivationAdjoint
+        pair = _ActivationAdjoint(convolution=True)
+        source = torch.tensor([1 + 2**-35], dtype=torch.float64)
+        first = pair.rounded(source)
+        with self.assertRaisesRegex(ValueError, "unconsumed"):
+            pair.rounded(source)
+        self.assertIs(pair.take(first), source)
+        for _ in range(74):
+            self.assertIs(pair.take(pair.rounded(source)), source)
+        with self.assertRaisesRegex(ValueError, "missing paired"):
+            pair.take(pair.rounded(source))
+
+    def test_convolution_pair_checks_every_adjoining_gradient(self):
+        from types import SimpleNamespace
+        from ai_painter.complete_world.native_stage0_formal_device import _TerrainInputPrecision, _ActivationAdjoint
+        pair = _ActivationAdjoint(convolution=True)
+        state = SimpleNamespace(conv_pair=pair, calls=dict.fromkeys(range(30), 5),
+                                weight_calls=dict.fromkeys(range(8), 5), bias_calls=dict.fromkeys(range(15), 5))
+        with patch.object(c, "RUN_ID", c.PAIRED_CONV_RUN):
+            for pair.calls, pair.pending in ((74, None), (75, object()), (76, None)):
+                with self.assertRaisesRegex(ValueError, "incomplete paired terrain convolution"):
+                    _TerrainInputPrecision.verify(state)
+            pair.calls, pair.pending = 75, None
+            _TerrainInputPrecision.verify(state)
+
+    def test_paired_activation_preserves_unrounded_value_only_for_matching_tensor_once(self):
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _ActivationAdjoint
+        pair = _ActivationAdjoint()
+        value = torch.tensor([1.0 + 2**-30], dtype=torch.float64)
+        rounded = pair.rounded(value)
+        self.assertFalse(torch.equal(rounded.double(), value))
+        self.assertIs(pair.take(rounded), value)
+        with self.assertRaisesRegex(ValueError, "missing paired"):
+            pair.take(rounded)
+        for mutate in (lambda t: t.clone(), lambda t: t.add_(0), lambda t: t.view(1, 1)):
+            with self.assertRaisesRegex(ValueError, "derivative changed"):
+                pair.take(mutate(pair.rounded(value)))
+        self.assertEqual(pair.calls, 1)
+
+    def test_paired_terrain_gradients_are_complete_and_consumed(self):
+        from types import SimpleNamespace
+        from ai_painter.complete_world.native_stage0_formal_device import _OrderedAdjoints, _ActivationAdjoint
+        pair = _ActivationAdjoint()
+        counts = SimpleNamespace(pair=pair, upsamples=15, activations=135, inputs=15, filter_calls=5)
+        with patch.object(c, "RUN_ID", c.PAIRED_NORM_RUN):
+            for pair.calls, pair.pending in ((79, None), (80, object()), (81, None)):
+                with self.assertRaisesRegex(ValueError, "incomplete paired"):
+                    _OrderedAdjoints.verify(counts)
+            pair.calls, pair.pending = 80, None
+            _OrderedAdjoints.verify(counts)
+
+    def test_v25_ordered_bilinear_matches_independent_double_vjp(self):
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _bilinear_adjoint
+        for h, w in ((1, 1), (1, 7), (5, 1), (7, 9), (96, 128), (48, 64), (24, 32)):
+            x = torch.zeros((1, 2, h, w), dtype=torch.float64, requires_grad=True)
+            y = torch.nn.functional.interpolate(x, scale_factor=2, mode="bilinear", align_corners=False)
+            corners = torch.zeros_like(y, dtype=torch.float32)
+            corners[..., 0, 0], corners[..., -1, -1] = 1, -2
+            mixed = torch.arange(y.numel()).reshape_as(y).float().sin()
+            for dy in (mixed, corners, torch.ones_like(corners)):
+                expected = torch.autograd.grad(y, x, dy.double(), retain_graph=True)[0]
+                self.assertTrue(torch.equal(_bilinear_adjoint(dy), expected.float()), (h, w))
+
+    def test_v25_convolution_mode_is_restored_on_failure(self):
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _fixed_convolutions
+        previous = torch.backends.cudnn.deterministic
+        with self.assertRaisesRegex(RuntimeError, "test failure"):
+            with _fixed_convolutions():
+                self.assertTrue(torch.backends.cudnn.deterministic)
+                raise RuntimeError("test failure")
+        self.assertEqual(torch.backends.cudnn.deterministic, previous)
+
+    def test_v25_requires_full_adjoint_receipts_for_generator_update(self):
+        from types import SimpleNamespace
+        from ai_painter.complete_world import native_stage0_formal_device as driver
+        ordered = object.__new__(driver._OrderedAdjoints)
+        ordered.inputs, ordered.upsamples, ordered.activations = 15, 15, 135
+        ordered.filter_calls = 0
+        prior = SimpleNamespace(calls=5, norm_calls=5, verify=lambda: None, bias_calls={"total": 75},
+                                weight_calls={"total": 40})
+        with patch.object(c, "RUN_ID", c.ORDERED_ADJOINT_RUN):
+            mode = (prior, prior, prior, prior, ordered)
+            self.assertEqual(driver.precision_receipt(mode)["profile"], driver.ORDERED_PROFILE)
+            for key in ("inputs", "upsamples", "activations"):
+                with patch.object(ordered, key, getattr(ordered, key) - 1), self.assertRaises(ValueError):
+                    driver.precision_receipt(mode)
+            with self.assertRaises(ValueError):
+                driver.precision_receipt(mode[:-1])
+        with patch.object(c, "RUN_ID", c.DECODER_WEIGHT_RUN):
+            for count in (0, 4, 6):
+                ordered.filter_calls = count
+                with self.assertRaisesRegex(ValueError, "decoder filter count"):
+                    driver.precision_receipt(mode)
+            ordered.filter_calls = 5
+            receipt = driver.precision_receipt(mode)
+            self.assertEqual(receipt["profile"], driver.DECODER_WEIGHT_PROFILE)
+            self.assertEqual(receipt["decoderFilterCalls"], 5)
+            with patch.object(c, "RUN_ID", c.CLOCK_CHECK_RUN):
+                self.assertEqual(driver.precision_receipt(mode), receipt)
+        with patch.object(c, "RUN_ID", c.ORDERED_ADJOINT_RUN), self.assertRaises(ValueError):
+            driver.precision_receipt(mode)
+
+    def test_host_admission_shares_the_ticket_clock_and_never_waits_below_hard_floors(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+        sample = {"hostFreeBytes": 13791027200, "hostMinimumBytes": 13 * 2**30,
+                  "diskFreeBytes": 388913254400, "diskMinimumBytes": 2 * 2**30}
+        stamp = lambda sec: datetime.fromtimestamp(sec, timezone.utc).isoformat()
+        ticket = {"issuedAtUtc": stamp(0), "segmentDeadlineUtc": stamp(840), "runDeadlineUtc": stamp(32400)}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for first, seconds, polls in ((sample, 2.5, 58), (sample, 60, 0),
+                                          ({**sample, "hostFreeBytes": 13 * 2**30}, 1, 0),
+                                          ({**sample, "hostFreeBytes": 10 * 2**30 - 1}, 1, 0),
+                                          ({**sample, "diskFreeBytes": 2 * 2**30 - 1}, 1, 0)):
+                clock = SimpleNamespace(time=lambda: seconds, monotonic=lambda: seconds)
+                def advance(duration):
+                    nonlocal seconds
+                    seconds += duration
+                clock.sleep = advance
+                info = {}
+                with patch.object(worker, "time", clock), patch.object(worker, "_entry_headroom", return_value=first):
+                    last = worker._wait_for_entry_memory(root, ticket, first, info)
+                self.assertEqual(info["polls"], polls)
+                self.assertLessEqual(seconds, 60)
+                self.assertEqual(last, first)
+                if first["hostFreeBytes"] < sample["hostMinimumBytes"]:
+                    with self.assertRaisesRegex(ValueError, "entry headroom"):
+                        worker._verify_headroom(last)
+            (root / "stop.json").write_bytes(b"{}")
+            with patch.object(worker, "time", SimpleNamespace(time=lambda: 1, monotonic=lambda: 1)):
+                with self.assertRaisesRegex(ValueError, "registered stop"):
+                    worker._wait_for_entry_memory(root, ticket, sample, {})
+
+    def test_v24_host_recovery_revalidates_before_exactly_one_segment(self):
+        import torch
+        import native_stage0_formal_worker as worker
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        from datetime import datetime, timezone
+        now = time.time()
+        stamp = lambda sec: datetime.fromtimestamp(now + sec, timezone.utc).isoformat()
+        low = {"hostFreeBytes": 13791027200, "hostMinimumBytes": 13 * 2**30,
+               "diskFreeBytes": 388913254400, "diskMinimumBytes": 2 * 2**30}
+        ready = {**low, "hostFreeBytes": 13 * 2**30}
+        ticket = {"runId": c.HOST_ADMISSION_RUN, "phase": "train", "segment": 8, "startPair": 168,
+                  "endPair": 192, "issuedAtUtc": stamp(-1), "segmentDeadlineUtc": stamp(830),
+                  "runDeadlineUtc": stamp(32000)}
+        for change in ("ticket", "dipped", "recovered"):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                folder = root / "segments" / "08"
+                folder.mkdir(parents=True)
+                policy = root / "policy.json"
+                policy.write_bytes(b"{}")
+                (folder / "ticket.json").write_bytes(c.encoded(ticket))
+                second = {**ticket, "endPair": 193} if change == "ticket" else ticket
+                readings = [low, ready, low if change == "dipped" else ready]
+                with patch.multiple(c, ROOT=root, RUN=root, RUN_ID=ticket["runId"], POLICY=policy), \
+                     patch.object(worker.sys, "argv", ["worker", "--segment", "8"]), \
+                     patch.object(worker, "constrain_stage0_job"), patch.object(worker.time, "sleep"), \
+                     patch.object(worker, "_entry_headroom", side_effect=readings), \
+                     patch.object(c, "verify_ticket", side_effect=[ticket, second]) as verify, \
+                     patch.object(torch, "set_num_threads"), patch.object(torch, "set_num_interop_threads"), \
+                     patch.object(device, "device_segment", return_value={}) as segment:
+                    if change == "recovered":
+                        worker.main()
+                        segment.assert_called_once()
+                        result = c.read(folder / "result.json")
+                        self.assertEqual(result["entryAdmission"]["first"], low)
+                        self.assertEqual(result["entryAdmission"]["last"], ready)
+                        self.assertEqual(result["entryAdmission"]["polls"], 1)
+                        self.assertFalse((folder / "worker-failure.json").exists())
+                    else:
+                        reason = "ticket changed" if change == "ticket" else "entry headroom"
+                        with self.assertRaisesRegex(ValueError, reason):
+                            worker.main()
+                        segment.assert_not_called()
+                        self.assertFalse((folder / "result.json").exists())
+                        self.assertIn(reason, c.read(folder / "worker-failure.json")["detail"])
+                    self.assertEqual(verify.call_count, 2)
+
+    def test_entry_readings_at_exact_limits_and_shortfalls(self):
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+        for cpu in (True, False):
+            host, disk = (10 if cpu else 13) * 2**30, 2 * 2**30
+            with patch("psutil.virtual_memory", return_value=SimpleNamespace(available=host)), \
+                 patch("shutil.disk_usage", return_value=SimpleNamespace(free=disk)):
+                sample = worker._entry_headroom(Path.cwd(), cpu)
+            self.assertEqual(sample, {"hostFreeBytes": host, "hostMinimumBytes": host,
+                                      "diskFreeBytes": disk, "diskMinimumBytes": disk})
+            worker._verify_headroom(sample)
+            for resource in ("host", "disk", "host+disk"):
+                low = dict(sample)
+                for key in resource.split("+"):
+                    low[key+"FreeBytes"] -= 1
+                with self.assertRaises(ValueError) as caught:
+                    worker._verify_headroom(low)
+                self.assertEqual(str(caught.exception), "native_stage0_formal/entry headroom " + resource
+                                 + " " + c.encoded(low).decode("ascii"))
+
+    def test_entry_failure_written_after_ticket_validation_only(self):
+        import native_stage0_formal_worker as worker
+        sample = {"hostFreeBytes": 13 * 2**30 - 1, "diskFreeBytes": 3 * 2**30,
+                  "hostMinimumBytes": 13 * 2**30, "diskMinimumBytes": 2 * 2**30}
+        for final in (False, True):
+            with tempfile.TemporaryDirectory() as temp:
+                root, segment = Path(temp), 48 if final else 13
+                folder = root / "segments" / str(segment)
+                folder.mkdir(parents=True)
+                policy = root / "policy.json"
+                policy.write_bytes(b"{}")
+                ticket = folder / ("final-readback-ticket.json" if final else "ticket.json")
+                data = {"runId": c.RESOURCE_EVIDENCE_RUN, "segment": segment}
+                ticket.write_bytes(c.encoded(data))
+                failure = folder / ("final-readback-failure.json" if final else "worker-failure.json")
+                args = ["worker", "--verify-final" if final else "--segment", str(segment)]
+                with patch.multiple(c, ROOT=root, RUN=root, RUN_ID=data["runId"], POLICY=policy), \
+                     patch.object(worker.sys, "argv", args), patch.object(worker, "constrain_stage0_job"), \
+                     patch.object(worker, "_entry_headroom", return_value=sample) as probe, \
+                     patch.object(c, "final_ticket" if final else "verify_ticket", return_value=data) as verify:
+                    verify.side_effect = ValueError("invalid ticket")
+                    with self.assertRaisesRegex(ValueError, "invalid ticket"):
+                        worker.main()
+                    self.assertFalse(failure.exists())
+                    probe.assert_not_called()
+                    verify.side_effect = None
+                    with self.assertRaisesRegex(ValueError, "entry headroom host") as caught:
+                        worker.main()
+                    record = c.read(failure)
+                    self.assertEqual(record["ticket"], c.binding(ticket))
+                    self.assertEqual(record["policySha256"], c.binding(policy)["sha256"])
+                    self.assertEqual(record["entryResources"], sample)
+                    self.assertEqual(record["runId"], data["runId"])
+                    self.assertEqual(record["segment"], segment)
+                    self.assertEqual(record["detail"], str(caught.exception))
+                    self.assertEqual(record["pid"], os.getpid())
+                    self.assertEqual(record["errorType"], "ValueError")
+
+    def test_plain_weight_receipts_do_not_accept_compensating_call_counts(self):
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        run = c.TERRAIN_WEIGHT_RUN
+        self.assertEqual(worker.CANDIDATE_POLICIES[run].name, "ai-painter-native-stage0-formal-training-v22.json")
+        modes = [SimpleNamespace(calls=5, norm_calls=5) for _ in range(3)]
+        extra = SimpleNamespace(calls=dict.fromkeys(range(30), 5), bias_calls=dict.fromkeys(range(15), 5),
+                                weight_calls=dict.fromkeys(device.TERRAIN_PLAIN_WEIGHTS, 5))
+        extra.verify = lambda: device._TerrainInputPrecision.verify(extra)
+        modes.append(extra)
+        with patch.object(c, "RUN_ID", run):
+            receipt = device.precision_receipt(modes)
+            self.assertEqual(receipt["terrainWeightCalls"], 40)
+            self.assertEqual(receipt["profile"], device.TERRAIN_WEIGHT_PROFILE)
+            extra.weight_calls.update({8: 4, 12: 6})
+            with self.assertRaisesRegex(ValueError, "incomplete terrain weight"):
+                device.precision_receipt(modes)
+
+    def test_registered_terrain_bias_reduction_and_per_layer_receipts(self):
+        from types import SimpleNamespace
+        import torch
+        import native_stage0_formal_worker as worker
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        run = c.TERRAIN_BIAS_RUN
+        self.assertEqual(worker.CANDIDATE_POLICIES[run].name, "ai-painter-native-stage0-formal-training-v21.json")
+        for width in (48, 96, 192):
+            dy = torch.tensor([1e8, 1., -1e8, 2.]).repeat(1, width, 2, 1)
+            torch.testing.assert_close(device._terrain_bias_sum(dy), torch.full((width,), 6.), rtol=0, atol=0)
+        with self.assertRaisesRegex(ValueError, "invalid Stage0 terrain adjoint"):
+            device._terrain_bias_sum(dy.double())
+        modes = [SimpleNamespace(calls=5, norm_calls=5) for _ in range(3)]
+        extra = SimpleNamespace(calls=dict.fromkeys(range(30), 5), bias_calls=dict.fromkeys(range(15), 5))
+        extra.verify = lambda: device._TerrainInputPrecision.verify(extra)
+        modes.append(extra)
+        with patch.object(c, "RUN_ID", run):
+            self.assertEqual(device.precision_receipt(modes), dict(profile=device.TERRAIN_BIAS_PROFILE,
+                             normInputCalls=80, convInputCalls=75, terrainConvBiasCalls=75,
+                             terrainCalls=5, outputCalls=5, biasCalls=5))
+            extra.bias_calls.update({2: 4, 3: 6})
+            with self.assertRaisesRegex(ValueError, "incomplete terrain bias"):
+                device.precision_receipt(modes)
+
+    def test_terrain_input_coverage_requires_each_registered_layer_five_times(self):
+        from types import SimpleNamespace
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        import native_stage0_formal_worker as worker
+        run = c.TERRAIN_INPUT_RUN
+        self.assertEqual(worker.CANDIDATE_POLICIES[run].name, "ai-painter-native-stage0-formal-training-v20.json")
+        self.assertEqual(c.registered_model(run), c.registered_model(c.CONTRAST_RUN))
+        modes = [SimpleNamespace(calls=5, norm_calls=5) for _ in range(3)]
+        extra = SimpleNamespace(calls=dict.fromkeys(range(30), 5))
+        extra.verify = lambda: device._TerrainInputPrecision.verify(extra)
+        modes.append(extra)
+        with patch.object(c, "RUN_ID", run):
+            self.assertEqual(device.precision_receipt(modes), dict(profile=device.TERRAIN_INPUT_PROFILE,
+                             normInputCalls=80, convInputCalls=75, terrainCalls=5, outputCalls=5, biasCalls=5))
+            extra.calls.update({1: 4, 2: 6})
+            with self.assertRaisesRegex(ValueError, "incomplete terrain input"):
+                device.precision_receipt(modes)
+        with patch.object(c, "RUN_ID", c.STEM_NORM_RUN):
+            with self.assertRaisesRegex(ValueError, "incomplete stem bias"):
+                device.precision_receipt(modes)
+
+    def test_convolution_input_gradient_matches_explicit_double_transpose(self):
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _terrain_conv_dx, _terrain_plain_weight
+        gen = torch.Generator().manual_seed(20260929)
+        x = torch.randn(1, 4, 24, 32, generator=gen)
+        dy = torch.randn(1, 3, 24, 32, generator=gen)
+        w = torch.randn(3, 4, 3, 3, generator=gen)
+        ref = torch.nn.functional.conv_transpose2d(dy.double(), w.double(), padding=1).float()
+        with torch.no_grad():
+            for mask in ((True, True, True), (True, False, True)):
+                p = dict(input=x, grad_output=dy, weight=w, stride=(1, 1), dilation=(1, 1), padding=(1, 1),
+                         groups=1, transposed=False, output_padding=(0, 0), bias_sizes=(3,), output_mask=mask)
+                torch.testing.assert_close(_terrain_conv_dx(p, x.shape, mask), ref, rtol=0, atol=0)
+                if mask[1]:
+                    patches = torch.nn.functional.unfold(x.double(), 3, padding=1)
+                    dw = (dy.double().flatten(2) @ patches.transpose(1, 2)).reshape_as(w).float()
+                    torch.testing.assert_close(_terrain_plain_weight(p, w), dw, rtol=0, atol=0)
+                else:
+                    with self.assertRaisesRegex(ValueError, "invalid native terrain weight"):
+                        _terrain_plain_weight(p, w)
+                for change in (dict(output_mask=(False, True, True)), dict(groups=2), dict(grad_output=dy.double())):
+                    with self.assertRaisesRegex(ValueError, "unexpected terrain input"):
+                        _terrain_conv_dx(dict(p, **change), x.shape, mask)
+
+    def test_stem_norm_requires_exact_profile_and_call_count(self):
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        run = c.STEM_NORM_RUN
+        self.assertIn(run, device.CORE_RUNS)
+        self.assertIn(run, worker.GUIDE_SOURCES)
+        self.assertEqual(c.registered_model(run), c.registered_model(c.CONTRAST_RUN))
+        self.assertEqual(worker.CANDIDATE_POLICIES[run].name, "ai-painter-native-stage0-formal-training-v19.json")
+        modes = [SimpleNamespace(calls=5, norm_calls=5) for _ in range(3)]
+        with patch.object(c, "RUN_ID", run):
+            self.assertEqual(device.precision_receipt(modes), dict(profile=device.NORM_PROFILE,
+                             biasCalls=5, normInputCalls=5, terrainCalls=5, outputCalls=5))
+            for count in (0, 4, 6):
+                modes[2].norm_calls = count
+                with self.assertRaisesRegex(ValueError, "incomplete stem normalization"):
+                    device.precision_receipt(modes)
+
+    def test_norm_vjp_matches_independent_formula_on_five_frozen_gradients(self):
+        import io
+        import torch
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        import native_stage0_formal_worker as worker
+        root = Path(__file__).resolve().parents[3]
+        policy = json.loads((root / worker.CANDIDATE_POLICIES[c.STEM_NORM_RUN]).read_bytes())
+        src = policy["normCorrection"]["failure"]["inputs"]
+        data = (root / src["path"]).read_bytes()
+        self.assertEqual(len(data), src["bytes"])
+        self.assertEqual(hashlib.sha256(data).hexdigest(), src["sha256"])
+        blob = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+        inputs = dict(blob["shared"], N=1, C=48, HxW=49152, group=8, output_mask=(True, True, True))
+        self.assertEqual(blob["grads"].shape, (5, 48, 192, 256))
+        with torch.no_grad():
+            x = inputs["input"].double().reshape(1, 8, -1) - inputs["mean"].double().unsqueeze(-1)
+            scale = inputs["rstd"].double().unsqueeze(-1)
+            for dy in blob["grads"].split(1):
+                inputs["grad_out"] = dy
+                u = (dy.double() * inputs["weight"].double().view(1, 48, 1, 1)).reshape(1, 8, -1)
+                reference = (u - u.mean(-1, keepdim=True)
+                             - x * (x * u).mean(-1, keepdim=True) * scale.square()) * scale
+                actual = device._stem_norm_input_gradient(inputs)
+                torch.testing.assert_close(actual, reference.reshape_as(dy).float(), rtol=0, atol=1e-12)
+            for override in (dict(group=4), dict(grad_out=dy.double()), dict(output_mask=(True, False, True))):
+                with self.assertRaisesRegex(ValueError, "unexpected stem normalization"):
+                    device._stem_norm_input_gradient(dict(inputs, **override))
+
+    def test_bias_candidate_requires_all_five_vjps_without_changing_the_old_profile(self):
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+        import prepare_native_stage0_gate as gate
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        run = c.STEM_BIAS_RUN
+        self.assertEqual(c.registered_model(run), c.registered_model(c.CONTRAST_RUN))
+        self.assertIn(run, device.CORE_RUNS)
+        self.assertIn(run, worker.GUIDE_SOURCES)
+        self.assertIn(run, gate.GUIDE_RUNS)
+        self.assertEqual(worker.CANDIDATE_POLICIES[run].name, "ai-painter-native-stage0-formal-training-v18.json")
+        modes = [SimpleNamespace(calls=5) for _ in range(3)]
+        with patch.object(c, "RUN_ID", run):
+            self.assertEqual(device.precision_receipt(modes), dict(profile=device.STEM_PROFILE,
+                             terrainCalls=5, outputCalls=5, biasCalls=5))
+            for count in (4, 6):
+                modes[-1].calls = count
+                with self.assertRaisesRegex(ValueError, "incomplete stem bias"):
+                    device.precision_receipt(modes)
+            with self.assertRaisesRegex(ValueError, "incomplete stem bias"):
+                device.precision_receipt(modes[:2])
+        with patch.object(c, "RUN_ID", c.CONTRAST_RUN):
+            self.assertEqual(device.precision_receipt(modes[:2])["profile"], device.OUTPUT_PROFILE)
+            with self.assertRaisesRegex(ValueError, "unexpected precision"):
+                device.precision_receipt(modes)
+
+    def test_bias_reduction_cancels_before_rounding_and_rejects_invalid_adjoints(self):
+        import math
+        import torch
+        from ai_painter.complete_world.native_stage0_formal_device import _stem_bias_sum
+        upstream = torch.zeros((1, 48, 192, 256), dtype=torch.float32)
+        for channel in range(48):
+            upstream[0, channel, 0, :3] = torch.tensor([2**26, channel + 1, -(2**26)])
+        expected = torch.tensor([math.fsum(x.tolist()) for x in upstream[0, :, 0, :3]], dtype=torch.float32)
+        torch.testing.assert_close(_stem_bias_sum(upstream), expected, atol=0, rtol=0)
+        for invalid in (upstream[:, :47], upstream.double(), upstream.detach().requires_grad_()):
+            with self.assertRaisesRegex(ValueError, "invalid Stage0 stem adjoint"):
+                _stem_bias_sum(invalid)
+        upstream[0, 29, 0, 0] = float("nan")
+        with self.assertRaisesRegex(ValueError, "nonfinite Stage0 stem bias"):
+            _stem_bias_sum(upstream)
+
+    def test_only_contrast_run_may_open_new_identity(self):
+        import native_stage0_formal_worker as worker
+        import prepare_native_stage0_gate as gate
+        from ai_painter.complete_world import native_stage0_formal_device as device
+        from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as family
+        self.assertEqual(c.registered_model(c.CONTRAST_RUN), family.CONTRAST_CAPABILITY)
+        self.assertIn(c.CONTRAST_RUN, device.CORE_RUNS)
+        self.assertIn(c.CONTRAST_RUN, gate.GUIDE_RUNS)
+        self.assertIn(c.CONTRAST_RUN, worker.GUIDE_SOURCES)
+        self.assertEqual(worker.CANDIDATE_POLICIES[c.CONTRAST_RUN].name,
+                         "ai-painter-native-stage0-formal-training-v17.json")
+        old = worker.HEARTBEAT_SOURCE
+        self.assertEqual(c.registered_model(old), family.CAPABILITY)
+        prior = dict(nativeCapability=family.CAPABILITY, stage=0, seed=20260929,
+                     checkpointLoads=0, optimizerSteps=0)
+        for run, capability in [(c.CONTRAST_RUN, family.CAPABILITY), (old, family.CONTRAST_CAPABILITY)]:
+            with self.assertRaisesRegex(ValueError, 'wrong_stage0_model_binding'):
+                gate.fresh_networks([], prior, policy=dict(runId=run, model=capability))
+
+
+class HeartbeatSharingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.hb = c.TrainingHeartbeat(self.root, self.root, time.time()+10)
+        self.dst = self.root / "heartbeat.json"
+
+    def defer(self):
+        self.hb.update(b"original", 0)
+        with self.dst.open("rb") as reader:
+            self.hb.update(b"staged", 0)
+            self.assertEqual(reader.read(), b"original")
+        self.assertIsNotNone(self.hb.pending)
+        return self.hb.pending[0]
+
+    def test_actual_windows_lock_defers_one_snapshot_without_regenerating(self):
+        temp = self.defer()
+        identity = temp.stat().st_ino
+        stamp = self.hb.pending[2]
+        with self.dst.open("rb"):
+            self.hb.update(b"ignored", 0)
+            self.assertEqual([temp], list(self.root.glob("*.pending")))
+            self.assertEqual(temp.read_bytes(), b"staged")
+        self.hb.update(b"new", 0)
+        self.assertIsNone(self.hb.pending)
+        self.assertEqual(self.dst.stat().st_ino, identity)
+        self.assertEqual(self.dst.read_bytes(), b"staged")
+        self.assertEqual(self.hb.expiry, stamp + 120)
+        self.hb.update(b"finished", 0, final=True)
+        self.assertEqual(self.dst.read_bytes(), b"finished")
+
+    def test_original_deadline_and_freshness_cannot_be_extended(self):
+        temp = self.defer()
+        with patch.object(time, "monotonic", return_value=self.hb.expiry):
+            with self.assertRaisesRegex(ValueError, "freshness"):
+                self.hb.update(b"new", 0)
+        self.hb.deadline = time.time()-1
+        with self.assertRaisesRegex(ValueError, "deadline"):
+            self.hb.update(b"new", 0)
+        self.assertEqual(temp.read_bytes(), b"staged")
+        self.assertEqual(self.dst.read_bytes(), b"original")
+
+    def test_changed_staging_or_destination_cannot_be_replaced(self):
+        temp = self.defer()
+        temp.write_bytes(b"forged")
+        with self.assertRaisesRegex(ValueError, "staged heartbeat changed"):
+            self.hb.update(b"new", 0)
+        self.dst.write_bytes(b"foreign")
+        with self.assertRaisesRegex(ValueError, "published heartbeat changed"):
+            self.hb.update(b"new", 0)
+        self.assertEqual(self.dst.read_bytes(), b"foreign")
+
+    def test_first_publication_must_succeed(self):
+        with patch.object(os, "rename", side_effect=PermissionError("first")), self.assertRaises(PermissionError):
+            self.hb.update(b"initial", 0)
+        self.assertIsNone(self.hb.pending)
+        self.assertFalse(self.dst.exists())
+
+    def test_generic_access_denial_without_confirmed_sharing_is_fatal(self):
+        self.hb.update(b"initial", 0)
+        denied = PermissionError(13, "access denied", str(self.dst), 5)
+        with patch.object(os, "replace", side_effect=denied) as replace, self.assertRaises(PermissionError):
+            self.hb.update(b"new", 0)
+        self.assertLessEqual(replace.call_count, 5)
+        self.assertIsNone(self.hb.pending)
+
+    def test_final_callback_does_not_skip_an_unresolved_write(self):
+        temp = self.defer()
+        with self.dst.open("rb"), self.assertRaises(PermissionError):
+            self.hb.update(b"end", 0, final=True)
+        self.assertEqual(temp.read_bytes(), b"staged")
+        self.assertEqual(self.dst.read_bytes(), b"original")
+
+    def test_final_callback_flushes_original_bytes_before_final_snapshot(self):
+        self.defer()
+        real = os.replace
+        writes = []
+        def observe(src, dst):
+            writes.append(src.read_bytes())
+            real(src, dst)
+        with patch.object(os, "replace", observe):
+            self.hb.update(b"end", 0, final=True)
+        self.assertEqual(writes, [b"staged", b"end"])
+
+    def test_native_guard_keeps_sampling_during_sharing_and_flushes_before_seal(self):
+        from types import SimpleNamespace
+        from datetime import datetime, timezone
+        from ai_painter.complete_world import native_stage0_formal_device as driver
+        import torch
+        self.assertFalse(torch.cuda.is_initialized())
+        end = datetime.fromtimestamp(time.time()+30, timezone.utc).isoformat()
+        ticket = dict(segmentDeadlineUtc=end, runDeadlineUtc=end, ownerRunnerPid=os.getpid(),
+                      phase="train", segment=17, startPair=384)
+        active = self.root / "fixture-owner.json"
+        active.write_bytes(c.encoded({"runnerPid": os.getpid()}))
+        checks = []
+        def sample(*args):
+            checks.append(args)
+            return dict(usedMiB=2500, freeMiB=5500, totalMiB=8000, temperatureC=50)
+        with patch.object(c, "RUN_ID", driver.SHARED_HEARTBEAT), patch.object(c, "ACTIVE", active), \
+                patch.object(c, "owned_card_stream", SimpleNamespace(check=sample), create=True), \
+                patch.object(driver.psutil, "virtual_memory", return_value=SimpleNamespace(available=16*2**30)), \
+                patch.object(driver.shutil, "disk_usage", return_value=SimpleNamespace(free=4*2**30)):
+            guard = driver.Guard(self.root, self.root, ticket, lambda: dict(peakJobBytes=100))
+            guard.check("entry")
+            with self.dst.open("rb"):
+                guard.completed["D"] += 1
+                guard.last_heartbeat = 0
+                guard.check("D_applied")
+                self.assertIsNotNone(guard.heartbeat.pending)
+                self.assertEqual(c.read(self.dst)["completedInMemory"]["D"], 384)
+                guard.check()
+            guard.completed["G"] += 1
+            guard.check("segment_complete")
+            self.assertEqual(len(checks), 4)
+            self.assertIsNone(guard.heartbeat.pending)
+            self.assertEqual(c.read(self.dst)["completedInMemory"], {"D": 385, "G": 385})
+            self.assertFalse(torch.cuda.is_initialized())
+
+
 class LocalFormalStageTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()

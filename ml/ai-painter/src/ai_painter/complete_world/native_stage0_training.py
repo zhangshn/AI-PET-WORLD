@@ -9,6 +9,7 @@ import torch
 
 from .detail_weight_checkpoint_codec import serialize_checkpoint, deserialize_checkpoint
 from .native_training_step_v6 import adamw_pair, require, state_fingerprints, _cpu_state, OPT
+from .native_stage0_formal_contract import CONTRAST_RUNS, ORIGINAL_MODEL
 
 SCHEMA="native-stage0-local-resume-v1"
 GPU_SCHEMA="native-stage0-device-resume-v1"
@@ -54,7 +55,7 @@ class Stage0Training:
     def __init__(self,nets,channels,train_ids,lineage,decode,reader_check):
         from .terrain_ecology_native_recomputed_stage_v1 import validate_model_identity
         self.g,self.d=nets
-        validate_model_identity(self.g)
+        validate_model_identity(self.g, capability=lineage.get("model", ORIGINAL_MODEL))
         require(self.g.native_stage_geometry.stage==0 and all(next(n.parameters()).device.type=="cpu" for n in nets),"Stage0 requires authenticated CPU construction")
         require(len(channels)==23 and len(train_ids)==48 and len(set(train_ids))==48,"invalid dataset")
         self.channels,self.ids,self.lineage=tuple(channels),tuple(train_ids),deepcopy(lineage)
@@ -107,7 +108,10 @@ class Stage0Training:
         if self.lineage.get("runId") in ("stage0-native-256-support-structure-v11",
                                          "stage0-native-256-support-structure-v12",
                                          "stage0-native-256-support-structure-v13",
-                                         "stage0-native-256-support-structure-v14"):
+                                         "stage0-native-256-support-structure-v14",
+                                         "stage0-native-256-support-structure-v15",
+                                         "stage0-native-256-support-structure-v16",
+                                         *CONTRAST_RUNS):
             facts = result["fiveGradientFacts"]
             require(facts["trainingObjective"] == original.CAPABILITY and "objectSupportStructureWeight" not in facts
                     and facts["autogradGradCalls"] == 5 and facts["scalarValues"]["actualTotal"] == row["generatorLoss"],

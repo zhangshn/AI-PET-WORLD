@@ -29,6 +29,10 @@ from ai_painter.complete_world.native_rgb_structured_object_v18_cpu import coord
 from ai_painter.complete_world.native_rgb_complete_support_partition_v23_cpu import ROLES
 
 CAPABILITY = 'terrain_ecology_native_recomputed_stage_v1'
+CONTRAST_CAPABILITY = 'terrain_ecology_native_terrain_contrast_v1'
+CONTRAST_INPUTS = ('terrain_natural_boundary', 'terrain_mud_patch',
+                   'terrain_tall_grass', 'signed_distance_boundary')
+CONTRAST_RADII = (1, 2, 4, 8, 16)
 ARCHITECTURE = parent.ARCHITECTURE + '_registered_segment_recomputation_five_bounded_targets_v1'
 EXECUTION_RULE = 'nonreentrant_preserve_rng_default_determinism_no_early_stop_segments_v1'
 TARGETS = (
@@ -57,7 +61,16 @@ _LEDGER = ContextVar('native_recomputed_execution_ledger_v1', default=None)
 _SEGMENT_RUNNING = ContextVar('native_recomputed_segment_running_v1', default=False)
 _BOUND_METADATA = (*graph_api._CONFIG, 'bound_target', '_bound_target', 'native_stage_geometry',
                    'order', 'base_indices', 'coordinate_indices', 'scales', 'numeric_rule',
-                   'execution_qualified')
+                   'execution_qualified', 'detail_capability', 'detail_geometry')
+
+
+def _rules(capability):
+    require(type(capability) is str and capability in (CAPABILITY, CONTRAST_CAPABILITY),
+            'unknown recomputed terrain capability')
+    if capability == CAPABILITY:
+        return ARCHITECTURE, NUMERIC_RULE
+    detail = 'local_terrain_contrast_v1|channels=' + repr(CONTRAST_INPUTS) + '|radii=' + repr(CONTRAST_RADII)
+    return ARCHITECTURE + '_terrain_contrast_v1', NUMERIC_RULE + '|' + detail
 
 
 def _new_counts():
@@ -181,9 +194,39 @@ def _segment(name, module, body, *args):
                           context_fn=lambda: (_BoundContexts(values), _BoundContexts(values)))
 
 
+def terrain_contrast_basis(conditions, order, geometry):
+    """Local terrain contrast at five scales on the full registered canvas.
+
+    Use only the ground channels available to the shared terrain stem. A change
+    to a masked object must not create a second path into background features.
+    Truncating windows at map edges avoids introducing a synthetic border.
+    """
+    validate_geometry(geometry)
+    require(tuple(order) == tuple(parent.FORMAL_CONDITION_CHANNEL_ORDER),
+            'terrain contrast requires canonical channel order')
+    require(type(conditions) is torch.Tensor and conditions.dtype == torch.float32
+            and conditions.shape == (1, 23, *geometry.spatial_shape),
+            'terrain contrast requires registered FP32 canvas')
+    values = conditions[:, [order.index(name) for name in CONTRAST_INPUTS]]
+    require(bool(torch.isfinite(values).all()) and bool(((values >= 0) & (values <= 1)).all()),
+            'terrain contrast input out of range')
+    features = []
+    for radius in CONTRAST_RADII:
+        r = radius * geometry.scale
+        span = 2 * r + 1
+        horizontal = F.avg_pool2d(values, (1, span), stride=1, padding=(0, r),
+                                  count_include_pad=False)
+        local = F.avg_pool2d(horizontal, (span, 1), stride=1, padding=(r, 0),
+                             count_include_pad=False)
+        features.append(values - local)
+    return torch.cat(features, dim=1)
+
+
 class RecomputedTerrainFeatureBackbone(nn.Module):
-    def __init__(self, source, order):
+    def __init__(self, source, order, *, capability, geometry):
         super().__init__()
+        self.detail_capability = capability
+        self.detail_geometry = geometry
         self.base_indices = tuple(source.base_indices)
         self.coordinate_indices = tuple(source.coordinate_indices)
         self.scales = tuple(source.scales)
@@ -202,7 +245,11 @@ class RecomputedTerrainFeatureBackbone(nn.Module):
             F.interpolate(x, size=s.shape[-2:], mode='bilinear', align_corners=False), s), dim=1)), value, skip)
 
     def forward(self, conditions):
-        detail = aperiodic_detail_basis(conditions, self.coordinate_indices, self.scales)
+        if self.detail_capability == CONTRAST_CAPABILITY:
+            detail = terrain_contrast_basis(conditions, self.order, self.detail_geometry)
+        else:
+            require(self.detail_capability == CAPABILITY, 'unknown terrain detail source')
+            detail = aperiodic_detail_basis(conditions, self.coordinate_indices, self.scales)
         indices, block = self.base_indices, self.base_stem
         level_1 = _segment('base_stem', block,
                            lambda x, d: block(torch.cat((x[:, indices], d), dim=1)), conditions, detail)
@@ -257,10 +304,11 @@ class RecomputedTerrainOnlyDecoder(nn.Module):
                         object_roles, responsibility_conditions)
 
 
-def identity_bytes(kind, geometry):
+def identity_bytes(kind, geometry, *, capability=CAPABILITY):
     validate_geometry(geometry)
     require(kind in ('regime', 'numeric', 'ecology'), 'unknown recomputed identity kind')
-    payload = '|'.join((kind, CAPABILITY, ARCHITECTURE, NUMERIC_RULE,
+    architecture, numeric = _rules(capability)
+    payload = '|'.join((kind, capability, architecture, numeric,
                         repr(geometry.identity()), *parent.SEASONS, *parent.ECOLOGIES))
     return torch.tensor(list(hashlib.sha256(payload.encode()).digest()), dtype=torch.uint8, device='cpu')
 
@@ -283,8 +331,10 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
     execution_qualified = False
     parent_checkpoint_loaded = False
 
-    def __init__(self, fresh, geometry):
+    def __init__(self, fresh, geometry, *, capability=CAPABILITY):
         super().__init__()
+        self.architecture_id, self.numeric_rule = _rules(capability)
+        self.capability_version = capability
         parent.validate_model_identity(fresh)
         require(next(fresh.parameters()).device.type == 'cpu', 'recomputed construction requires CPU')
         self.native_stage_geometry = validate_geometry(geometry)
@@ -303,13 +353,14 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
             owner = self.get_submodule(container)
             owner._modules[key] = bounded.build_native_training_bounded_weight_conv(owner._modules[key], target=path)
         core = self.core.core
-        core.terrain = RecomputedTerrainFeatureBackbone(core.terrain, self.condition_channel_order)
+        core.terrain = RecomputedTerrainFeatureBackbone(
+            core.terrain, self.condition_channel_order, capability=capability, geometry=geometry)
         core.appearance = RecomputedPositionRegularizedAppearance(core.appearance, self.condition_channel_order)
         core.final_rgb_decoder = RecomputedTerrainOnlyDecoder(core.final_rgb_decoder)
         for name in GEOMETRY_CONSUMERS:
             self.get_submodule(name).native_stage_geometry = geometry
         for name, kind in IDENTITIES:
-            self.register_buffer(name, identity_bytes(kind, geometry))
+            self.register_buffer(name, identity_bytes(kind, geometry, capability=capability))
         self.training = fresh.training
         before, after = tuple(fresh.named_parameters()), tuple(self.named_parameters())
         require(len(before) == len(after) == PARAMETER_COUNT and all(
@@ -318,7 +369,7 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
             for (n, p), (m, q) in zip(before, after)), 'recomputed construction changed parameter graph/bytes/flags')
 
     def forward(self, conditions, instance_table, *, appearance_regime, ecology_regime, return_evidence=False):
-        validate_model_identity(self)
+        validate_model_identity(self, capability=self.capability_version)
         geometry = self.native_stage_geometry
         require(type(conditions) is torch.Tensor
                 and conditions.shape == (1, 23, geometry.height, geometry.width)
@@ -339,7 +390,8 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
             return result
 
     def load_state_dict(self, state_dict, strict=True, assign=False):
-        validate_model_identity(self)
+        capability = self.capability_version
+        validate_model_identity(self, capability=capability)
         expected = self.state_dict()
         require(next(self.parameters()).device.type == 'cpu' and strict is True and assign is False
                 and isinstance(state_dict, Mapping) and tuple(state_dict) == tuple(expected),
@@ -350,7 +402,7 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
                     and value.shape == expected[key].shape and value.dtype == expected[key].dtype
                     and bool(torch.isfinite(value).all()), 'recomputed state differs: ' + key)
         for name, kind in IDENTITIES:
-            require(torch.equal(state_dict[name], identity_bytes(kind, self.native_stage_geometry)),
+            require(torch.equal(state_dict[name], identity_bytes(kind, self.native_stage_geometry, capability=capability)),
                     'foreign/legacy recomputed state rejected')
         verified = {k: v.detach().clone() for k, v in state_dict.items()}
         saved = {k: v.detach().clone() for k, v in expected.items()}
@@ -361,7 +413,7 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
         data = [(v, v.detach(), graph_api._storage_identity(v)) for v in (*parameters, *buffers)]
         try:
             result = nn.Module.load_state_dict(self, verified, strict=True, assign=False)
-            validate_model_identity(self)
+            validate_model_identity(self, capability=capability)
             require(tuple(self.modules()) == tuple(m for m, _, _ in slots)
                     and all(m.training == attrs['training'] for m, attrs, _ in slots),
                     'recomputed install changed modules/modes')
@@ -394,10 +446,11 @@ class NativeRecomputedStageTerrainEcologyRenderer(nn.Module):
             raise
 
 
-def validate_model_identity(model):
+def validate_model_identity(model, *, capability=CAPABILITY):
+    architecture, numeric = _rules(capability)
     require(type(model) is NativeRecomputedStageTerrainEcologyRenderer
-            and model.capability_version == CAPABILITY and model.architecture_id == ARCHITECTURE
-            and model.numeric_rule == NUMERIC_RULE and model.execution_rule == EXECUTION_RULE
+            and model.capability_version == capability and model.architecture_id == architecture
+            and model.numeric_rule == numeric and model.execution_rule == EXECUTION_RULE
             and model.execution_qualified is False and model.parent_checkpoint_loaded is False,
             'exact unqualified recomputed identity required')
     require(torch.get_num_threads() <= 2, 'recomputed CPU thread budget exceeded')
@@ -427,6 +480,8 @@ def validate_model_identity(model):
     # Canonical immutable metadata comes from the original graph's cached prototype.
     original_terrain = graph_api._fresh_prototype(tuple(model.condition_channel_order)).core.core.terrain
     require(terrain.base_indices == tuple(original_terrain.base_indices)
+            and terrain.detail_capability == capability
+            and validate_geometry(terrain.detail_geometry) == geometry
             and terrain.coordinate_indices == tuple(original_terrain.coordinate_indices)
             and terrain.scales == tuple(original_terrain.scales)
             and terrain.order == appearance.order == tuple(model.condition_channel_order),
@@ -442,15 +497,17 @@ def validate_model_identity(model):
         value = getattr(model, name)
         require(type(value) is torch.Tensor and value.device == parameters[0].device
                 and value.dtype == torch.uint8 and value.shape == (32,)
-                and torch.equal(value.detach().cpu(), identity_bytes(kind, geometry)),
+                and torch.equal(value.detach().cpu(), identity_bytes(kind, geometry, capability=capability)),
                 'recomputed identity buffer differs')
     return model
 
 
-def build_fresh_terrain_ecology_native_recomputed_stage(*, geometry,
+def build_fresh_terrain_ecology_native_recomputed_stage(*, geometry, capability=CAPABILITY,
         condition_channel_order=parent.FORMAL_CONDITION_CHANNEL_ORDER):
     validate_geometry(geometry)
+    _rules(capability)
     require(torch.get_num_threads() <= 2, 'recomputed CPU construction thread budget exceeded')
     fresh = parent.build_fresh_terrain_ecology_native_bounded_stage(
         geometry=geometry, condition_channel_order=condition_channel_order)
-    return validate_model_identity(NativeRecomputedStageTerrainEcologyRenderer(fresh, geometry))
+    model = NativeRecomputedStageTerrainEcologyRenderer(fresh, geometry, capability=capability)
+    return validate_model_identity(model, capability=capability)

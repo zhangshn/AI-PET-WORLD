@@ -37,13 +37,13 @@ def dataset(policy=None):
     inputs={r["id"]:r for r in prepared["inputs"]}
     gate.require(len(inputs)==48 and set(inputs)==set(rows) and plan["datasetManifest"]==cfg["sourceRelease"] and
                  plan["trainSplit"]==cfg["trainMembership"] and plan["validationSplit"]==manifest["splits"]["validation"] and plan["configuration"]["seed"]==20260929,"source_release")
-    nets=gate.fresh_networks(channels,reader.json(gate.R113))
+    nets=gate.fresh_networks(channels,reader.json(gate.R113),policy=policy)
     gate.require(nets[2]==cfg["initialState"]==prepared["state"],"initial_weights")
     def decode(sid):
         sample,identity=gate.decode(reader,rows[sid],expected[sid],channels,continuous)
         gate.require(gate.sample_facts(sample)==inputs[sid]["input"],"actual_loaded_input")
         return sample,identity
-    lineage={"scope":"cpu_native_stage0_restart_224","stage":0,"canvas":[256,192],"model":gate.MODEL,"numericRule":nets[0].numeric_rule,
+    lineage={"scope":"cpu_native_stage0_restart_224","stage":0,"canvas":[256,192],"model":nets[0].capability_version,"numericRule":nets[0].numeric_rule,
              "seed":20260929,"origin":"fresh_stage0_no_parent","initialState":nets[2],"dataset":plan["datasetManifest"],
              "trainMembership":plan["trainSplit"],"validationMembership":plan["validationSplit"],"splitOrder":"historical_train_index_python_seed_plus_epoch_v1",
              "pair":"rock_background_original_d_then_g_support_weight_0.1","sources":{n:sha(ROOT/n) for n in

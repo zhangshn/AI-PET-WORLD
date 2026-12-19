@@ -109,12 +109,12 @@ function readArchivedWorkerUsage(boundJson, handoff) {
 // This inspection is separate from service admission. Never invoke runReserved,
 // the historical scorer, or a model here. Only fixed aggregate evidence is read.
 const repairDirectory = '.runtime/ai-painter/controller-repair-reviews/world-baseline-001-module7-20261206/'
-const decline = {
+export const DECLINED_WEATHER_DELIVERY = Object.freeze({
   path:repairDirectory + 'WORLD-BASELINE-001-weather-stable-anomaly-20261214/delivery.json',
   sha256:'b9168343c18394d004c9606124738ed4c34fbb000af54a723332dd788f447e9e',
-}
+})
 const developmentVerdict = {
-  path:path.posix.join(path.posix.dirname(decline.path),'check-development/verdict.json'),
+  path:path.posix.join(path.posix.dirname(DECLINED_WEATHER_DELIVERY.path),'check-development/verdict.json'),
   sha256:'f30a8bf5192a0358ffb4a8fb9de3c103c419af0de1fd3427b3637902f9deddfc',
 }
 const diagnostic = {
@@ -214,7 +214,7 @@ export function inspectWeatherFitUsage({limits, authoritySha, allocation, entrie
 }
 
 function inspectDeclinedWeather(read,verify) {
-  const summary = read(decline)
+  const summary = read(DECLINED_WEATHER_DELIVERY)
   const qualification = read(summary.verdict)
   const design = read(summary.design)
   const program = read(summary.prog)
@@ -442,11 +442,72 @@ function weatherTaskRows(file,task) {
   const database = new DatabaseSync(file,{readOnly:true})
   try {
     return database.prepare(
-      'SELECT r.registry_revision,r.current_sha256,r.transaction_id,r.task_id,r.run_id,t.status,t.current_sha256 AS transaction_sha '+
+      'SELECT r.registry_revision,r.event_sequence,r.recorded_at_utc,r.current_sha256,r.transaction_id,r.task_id,r.run_id,t.status,t.current_sha256 AS transaction_sha '+
       'FROM registry_revisions r LEFT JOIN registry_transactions t ON r.transaction_id=t.transaction_id '+
       'WHERE r.task_id=? OR r.run_id=? LIMIT 2'
     ).all(task.taskId,task.runId)
   } finally { database.close() }
+}
+
+// The registry checks publication of its current head. A different head
+// says nothing about an old weather key, in particular after loss of the
+// index and local receipts. An event by itself can only veto a new write.
+function checkWeatherPublication(root,task,row,previousSha) {
+  try {
+    const bytes = createEvolutionInputReader(root).read(CURRENT_EXECUTION_REGISTRY_ROOT+'/events.jsonl')
+    let found = false
+    for (const line of bytes.toString('utf8').split('\n')) {
+      if (!line.trim()) continue
+      const event = JSON.parse(line.replace(/^\uFEFF/u,''))
+      if (event.taskId !== task.taskId && event.runId !== task.runId &&
+          !(row && (event.transactionId === row.transaction_id || event.eventSequence === row.event_sequence ||
+            event.registryRevision === row.registry_revision))) continue
+      assert(row && !found && event.schemaVersion === 'ai-painter-current-execution-registry-event-v1')
+      assert.deepEqual([event.transactionId,event.eventSequence,event.registryRevision,event.recordedAtUtc,
+        event.taskId,event.runId,event.action,event.currentSha256,event.previousCurrentSha256],
+        [row.transaction_id,row.event_sequence,row.registry_revision,row.recorded_at_utc,
+          task.taskId,task.runId,'advance_current_capability_lifecycle',row.current_sha256,previousSha])
+      found = true
+    }
+    // The real writer publishes the event after prepare and before commit.
+    if (row?.status === 'committed') assert(found)
+  } catch (cause) {
+    throw new Error('weather_boundary_registry_unverified',{cause})
+  }
+}
+
+// Once another task owns the head, a matching SQLite key is only a hint.
+// Re-bind the archived transaction before calling it a recorded refusal.
+// This branch can only stop a replay, never recover or publish a revision.
+function earlierWeatherBoundary(root,task,registry,row) {
+  try {
+    assert(row && row.task_id === task.taskId && row.run_id === task.runId)
+    assert(row.status === 'committed' && row.current_sha256 === row.transaction_sha)
+    assert(Number.isSafeInteger(row.registry_revision) && row.registry_revision > 1 &&
+      row.registry_revision < registry.registryRevision)
+    assert.match(row.transaction_id,/^current-execution-registry-advance-[a-z0-9-]+$/)
+    const dir = CURRENT_EXECUTION_REGISTRY_ROOT+'/transactions/'+row.transaction_id+'/'
+    const {read} = createEvolutionInputReader(root)
+    const journal = JSON.parse(read(dir+'transaction.json',65536))
+    const staged = read(dir+'current.staged.json',65536)
+    assert.deepEqual(journal.currentStaged,{path:dir+'current.staged.json',sha256:row.current_sha256})
+    assert.equal(baselineSha256(staged),row.current_sha256)
+    const entry = JSON.parse(staged)
+    assert.deepEqual([journal.status,journal.currentSha256,journal.previousCurrentSha256,journal.previousRegistryRevision],
+      ['committed',row.current_sha256,entry.supersedes.currentSha256,row.registry_revision-1])
+    for (const record of [journal,entry]) {
+      assert.deepEqual([record.transactionId,record.registryRevision,record.eventSequence,record.recordedAtUtc],
+        [row.transaction_id,row.registry_revision,row.event_sequence,row.recorded_at_utc])
+    }
+    assert.equal(entry.supersedes.registryRevision,row.registry_revision-1)
+    assert.equal(entry.registryIdentity,registry.registryIdentity)
+    assert.equal(entry.schemaVersion,registry.schemaVersion)
+    assert.equal(journal.schemaVersion,'ai-painter-current-execution-registry-transaction-v1')
+    assert.equal(entry.writerIdentity,registry.writerIdentity)
+    return entry
+  } catch (cause) {
+    throw new Error('weather_boundary_registry_unverified',{cause})
+  }
 }
 
 // A failed assessment can be recorded against the original model without
@@ -564,7 +625,8 @@ async function observeWeatherBoundary(intent,closed) {
   const replay = registry.taskId === task.taskId
   // A newer, unrelated head cannot reopen a task already in the original
   // immutable transaction history. A repeated task ID is not a fresh grant.
-  const rows = weatherTaskRows(path.join(projectRoot,CURRENT_EXECUTION_REGISTRY_ROOT,'registry.sqlite'),task)
+  const databaseFile = path.join(projectRoot,CURRENT_EXECUTION_REGISTRY_ROOT,'registry.sqlite')
+  const rows = weatherTaskRows(databaseFile,task)
   // A writer may have committed its preparation but not the registry head.
   // Resume only the writer's bound transaction, never a new revision.
   const row = rows.length === 1 ? rows[0] : null
@@ -581,6 +643,7 @@ async function observeWeatherBoundary(intent,closed) {
     [task.terminalEvidencePath,task.taskCapsulePath].every(name=>fs.existsSync(path.join(projectRoot,name)))
   const pending = Boolean(indexed || beforeIndex)
   assert(current.ok || (indexed && !replay),'weather_boundary_registry_unverified')
+  let earlier
   if (pending) {
     if (replay) {
       assert.equal(row.status,'committed')
@@ -600,14 +663,16 @@ async function observeWeatherBoundary(intent,closed) {
     assert.equal(rows[0].status,'committed')
     assert.deepEqual([row.registry_revision,row.current_sha256,row.transaction_id,row.task_id,row.run_id],
       [registry.registryRevision,current.registrySha256,registry.transactionId,task.taskId,task.runId])
+  } else if (rows.length) {
+    earlier = earlierWeatherBoundary(projectRoot,task,registry,row)
   } else {
-    assert.equal(rows.length,0,'weather_boundary_already_recorded')
     assert(!claimId,'weather_boundary_registry_busy')
     assert(!registry.activeExecution && ['completed','failed_closed','blocked_policy_boundary'].includes(registry.executionState),
       'weather_boundary_registry_busy')
   }
-  const revision = replay ? registry.supersedes.registryRevision : registry.registryRevision
-  const parentSha = replay ? registry.supersedes.currentSha256 : current.registrySha256
+  const previous = replay ? registry.supersedes : earlier?.supersedes
+  const revision = replay || earlier ? previous.registryRevision : registry.registryRevision
+  const parentSha = replay || earlier ? previous.currentSha256 : current.registrySha256
   assert(Number.isSafeInteger(revision) && revision > 0 && /^[a-f0-9]{64}$/.test(parentSha))
   const terminalRef = jsonBinding(task.terminalEvidencePath,terminal)
   const capsule = {
@@ -643,6 +708,7 @@ async function observeWeatherBoundary(intent,closed) {
   const final = await observeHead()
   assert(final.ok === current.ok && final.errorCode === current.errorCode && final.registrySha256 === current.registrySha256,'weather_boundary_registry_changed')
   checkWeatherCaseHead(projectRoot,repair.failure)
+  checkWeatherPublication(projectRoot,task,row,parentSha)
   const common = {taskId:task.taskId,registryRevision:capsule.registryRevision,businessKey:intent.businessKey,
     terminalRef,capsuleRef,caseOutcome:terminal.caseOutcome,failureCode:terminal.failureCode,registeredSuccessor:null,mayRun:false}
   const artifacts = [terminalRef,capsuleRef]
@@ -658,6 +724,17 @@ async function observeWeatherBoundary(intent,closed) {
       }
     }
     return missing
+  }
+  if (earlier) {
+    try {
+      verifyTask(earlier)
+      assert.equal(earlier.packageSha256,terminalRef.sha256)
+      checkOutput(false)
+      assert.deepEqual(weatherTaskRows(databaseFile,task),rows)
+    } catch (cause) {
+      throw new Error('weather_boundary_registry_unverified',{cause})
+    }
+    throw new Error('weather_boundary_already_recorded')
   }
   const missing = checkOutput(!replay && !pending)
   if (replay && !pending) return {...common,status:'already_recorded',transactionId:registry.transactionId}
@@ -945,6 +1022,9 @@ async function inspectBoundaryReport(repair) {
     if (missing) {
       if (head.taskId === task.taskId || head.runId === task.runId)
         return {...stopped,status:'blocked',reason:'weather_boundary_output_missing'}
+      // The same veto applies when inspecting a restored idle registry.
+      // No SQLite open or side file creation is needed for this check.
+      if (!head.activeExecution && head.queueStatus !== 'running') checkWeatherPublication(root,task,null)
       return {...stopped,status:'unavailable',reason:'weather_boundary_candidate_absent'}
     }
     // Don't open the contents of an unrelated live execution for diagnostics.
@@ -1002,9 +1082,15 @@ export async function inspectScheduledServiceHandoff(...args) {
     return JSON.parse(bytes)
   }
   const end = boundJson(completed), exit = boundJson(terminal)
-  const report = async serviceReturn => ({...handoff, serviceReturn, archivedExecution:readArchivedExecution(boundJson, handoff, end),
-    archivedWorkerUsage:readArchivedWorkerUsage(boundJson, handoff), nextWeatherInput:await inspectSavedInput(),
-    weatherRepair:await inspectRepairReport(handoff)})
+  const report = async serviceReturn => {
+    const archivedExecution = readArchivedExecution(boundJson,handoff,end)
+    const archivedWorkerUsage = readArchivedWorkerUsage(boundJson,handoff)
+    const weatherRepair = await inspectRepairReport(handoff)
+    // The registry read can yield while the live head or memory changes.
+    // Leave the existing bounded input recheck as the final read.
+    const nextWeatherInput = await inspectSavedInput()
+    return {...handoff, serviceReturn, archivedExecution, archivedWorkerUsage, nextWeatherInput, weatherRepair}
+  }
   const stdoutPath = path.posix.join(path.posix.dirname(terminal.path), 'stdout.log')
   let stdout
   try {

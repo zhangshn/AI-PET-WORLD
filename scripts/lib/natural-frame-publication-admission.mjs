@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
+import {pathToFileURL} from 'node:url'
+import {isDeepStrictEqual} from 'node:util'
+import {sameFileRevision} from './streamed-file-sha256.mjs'
 import sharp from 'sharp'
 import {currentSpatialChannels} from './natural-world-current-model-input.mjs'
 import {assembleNaturalCurrentFrame} from '../../src/world/game-map-frame/natural-current-frame.mjs'
 import {writeImmutableBytes} from './geospatial-source-bytes.mjs'
 import {resolveWritableProjectPath} from './ai-painter-autonomous-package-validation-v1.mjs'
-import {inspectCapabilityScopeAdmission} from './ai-painter-capability-scope-admission.mjs'
+import {indexArtifactFile, inferRunId, openStorageCatalog} from './ai-pet-world-storage-catalog.mjs'
+import {catalogPath, isInside, logicalProjectPath, physicalRuntimeRoot, projectRoot} from './ai-pet-world-storage.mjs'
+import {adjudicateBoundedDecision, loadAndValidateReleasedCapabilityBinding, sha256Of} from './ai-painter-autonomous-package-decision-core-v3.mjs'
+import {inspectCapabilityScopeAdmission, loadTrustedReleaseRegistry, TRUSTED_RELEASE_REGISTRY_PATH} from './ai-painter-capability-scope-admission.mjs'
 import {readCurrentNaturalFrameCandidate} from './natural-current-frame-source.mjs'
 import {readNaturalFrameAudit} from './natural-current-frame-review.mjs'
 import {assertNaturalObjectCrops} from './natural-object-foreground-readback.mjs'
@@ -241,6 +249,7 @@ function assertPublicationTransitions(frame) {
   assert.equal(prior.eventSha256, event.previousEventSha256)
   // A concurrent head replacement must not be hidden by the first reader's cache.
   readBound(createEvolutionInputReader(process.cwd()), head)
+  return d
 }
 
 // Source hashes authenticate the files, not a caller's materialized game layers.
@@ -279,6 +288,83 @@ function bindWorldLayers(reader, view) {
   return check
 }
 
+// The diagnostic renderer names a checkpoint, not a Painter release. The
+// descriptor's capabilityRelease belongs to world evolution. Look for exact
+// model AND condition originals solely to explain a refusal, never to assign
+// a publish identity to this image. No latest/first-record fallback.
+function inspectFramePainter(root, model, condition) {
+  const options = {projectRoot:root, requiredCapabilityScope:'ai_painter',
+    trustedReleaseRegistryPath:TRUSTED_RELEASE_REGISTRY_PATH}
+  const verify = row => loadAndValidateReleasedCapabilityBinding({...options, capabilityReleasePath:row.releasePath})
+  let scope
+  try {
+    scope = inspectCapabilityScopeAdmission(options)
+  } catch (cause) {
+    // A withdrawn or out-of-revision record fails inventory before the
+    // normal domain read. Only ask the dedicated reader for its refusal on
+    // that entry. Do not open another release to diagnose a structural error.
+    const {value} = loadTrustedReleaseRegistry(root, TRUSTED_RELEASE_REGISTRY_PATH)
+    const invalid = value.releaseRecords.find(row => row?.capabilityScope === 'ai_painter'
+      && typeof row.releasePath === 'string' && (row.status !== 'released_trusted'
+        || !Number.isSafeInteger(row.registryRevision) || row.registryRevision < 1
+        || row.registryRevision > value.registryRevision))
+    if (invalid) verify(invalid)
+    throw cause
+  }
+  const reader = createEvolutionInputReader(root)
+  const registry = JSON.parse(readBound(reader, scope.registry))
+  const records = registry.releaseRecords.filter(row => row.capabilityScope === scope.requiredCapabilityScope)
+  const capability = {requiredCapabilityScope:scope.requiredCapabilityScope, scopeStatus:scope.status,
+    registeredInScope:records.length, registryRevision:scope.registry.revision}
+  // Preserve the exact legacy refusal when no Painter is registered.
+  if (!records.length) return {registry:scope.registry, capability, reason:'painter_release_not_registered'}
+
+  const same = (role, original) => role?.path === original.path && role.sha256 === original.sha256
+  const matches = []
+  for (const row of records) {
+    // Only registry-pinned bytes may nominate a match. An unreadable original
+    // cannot be silently skipped in favour of another version.
+    const expected = registry.releaseRoot + '/' + row.capabilityReleaseIdentity + '/release.json'
+    let release
+    try {
+      assert.equal(row.releasePath, expected, 'unexpected Painter release path')
+      release = JSON.parse(readBound(reader, {path:row.releasePath, sha256:row.releaseSha256}))
+    } catch (cause) {
+      // Report the trusted reader's missing/corrupt-artifact code. A second
+      // successful read cannot repair this inconsistent snapshot.
+      verify(row)
+      throw cause
+    }
+    if (same(release.bindings?.modelArtifact, model) && same(release.bindings?.conditionContract, condition)) {
+      matches.push(row)
+    }
+  }
+  if (matches.length !== 1) return {registry:scope.registry, capability,
+    reason:matches.length ? 'painter_frame_release_ambiguous' : 'painter_frame_binding_mismatch'}
+
+  const [row] = matches
+  const evidence = {capabilityReleaseIdentity:row.capabilityReleaseIdentity, path:row.releasePath, sha256:row.releaseSha256}
+  let reason
+  try {
+    const verified = verify(row)
+    assert.equal(verified.trustedReleaseRegistrySha256, scope.registry.sha256)
+    assert.equal(verified.capabilityReleasePath, row.releasePath)
+    assert.equal(verified.capabilityReleaseSha256, row.releaseSha256)
+    assert.equal(verified.release.capabilityScope, 'ai_painter')
+    assert.equal(verified.release.capabilityReleaseIdentity, row.capabilityReleaseIdentity)
+    assert(same(verified.verifiedBindings.modelArtifact, model) && same(verified.verifiedBindings.conditionContract, condition))
+    // Even a genuine capability cannot retroactively issue a diagnostic render.
+    reason = 'painter_release_not_bound_to_diagnostic_render'
+  } catch (error) {
+    if (error.assessment?.requiredCapabilityScope !== 'ai_painter' || error.productionAdmitted !== false) throw error
+    if (error.assessment.registryRevision !== undefined) assert.equal(error.assessment.registryRevision, scope.registry.revision)
+    reason = error.code
+    if (error.assessment.unverified) evidence.unverified = error.assessment.unverified
+  }
+  capability.releaseCheck = {...evidence, status:reason}
+  return {registry:scope.registry, capability, reason}
+}
+
 // Recompute the bound decision without creating any publication or receipt.
 async function resolveRefusal(frame) {
   const root = process.cwd()
@@ -306,12 +392,9 @@ async function resolveRefusal(frame) {
   const modelBytes = readBound(reader, candidate.model)
   const model = {...candidate.model, bytes:modelBytes.length}
 
-  const scope = inspectCapabilityScopeAdmission({projectRoot:root, requiredCapabilityScope:'ai_painter'})
-  const registry = JSON.parse(readBound(reader, scope.registry))
-  const painterRecords = registry.releaseRecords.filter(entry => entry.capabilityScope === scope.requiredCapabilityScope)
-  const blockedReasons = ['diagnostic_candidate_unpublished']
-  if (!painterRecords.length) blockedReasons.push('painter_release_not_registered')
-  if (!scope.productionAdmitted) blockedReasons.push('painter_scope_not_verified')
+  const {contract} = JSON.parse(readBound(reader, sources.descriptor, 256 * 1024))
+  const painter = inspectFramePainter(root, model, contract)
+  const blockedReasons = ['diagnostic_candidate_unpublished', painter.reason, 'painter_scope_not_verified']
 
   let review = null
   if (sealed) {
@@ -329,9 +412,8 @@ async function resolveRefusal(frame) {
     ok:false, status:'blocked_natural_frame_publication', worldId:snapshot.identity.worldId,
     tick:snapshot.tick, stateVersion:snapshot.stateVersion, eventCursor:snapshot.eventCursor, token:frame.token,
     sources:{store:sources.store, descriptor:sources.descriptor, candidate:sources.candidate,
-      image:sources.image, render:sources.render, model, registry:scope.registry},
-    capability:{requiredCapabilityScope:scope.requiredCapabilityScope, scopeStatus:scope.status,
-      registeredInScope:painterRecords.length, registryRevision:scope.registry.revision},
+      image:sources.image, render:sources.render, model, registry:painter.registry},
+    capability:painter.capability,
     review, blockedReasons, recordPath:null,
   }
   if (!sealed) return {decision, checkLayers, report:null, receipt:null}
@@ -346,8 +428,6 @@ async function resolveRefusal(frame) {
 // The model checkpoint and release registry are not part of frame.assertCurrent().
 async function assertDecisionBindings(frame, decision, checkLayers) {
   const current = createEvolutionInputReader(process.cwd())
-  readBound(current, decision.sources.model)
-  readBound(current, decision.sources.registry)
   try {
     const audit = readPublicationAudit(frame)
     assert.deepEqual(audit?.binding ?? null, decision.review?.report ?? null)
@@ -359,10 +439,163 @@ async function assertDecisionBindings(frame, decision, checkLayers) {
     throw Object.assign(new Error('natural frame review evidence unavailable', {cause}), {code:'natural_frame_review_unavailable'})
   }
   await frame.assertCurrent()
+  if (decision.capability.registeredInScope) {
+    const {contract} = JSON.parse(readBound(current, decision.sources.descriptor, 256 * 1024))
+    const fresh = inspectFramePainter(process.cwd(), decision.sources.model, contract)
+    assert.deepEqual(fresh.registry, decision.sources.registry, 'Painter registry changed during publication lookup')
+    assert.deepEqual(fresh.capability, decision.capability, 'Painter evidence changed during publication lookup')
+    assert(decision.blockedReasons.includes(fresh.reason), 'Painter refusal changed during publication lookup')
+  }
+  readBound(current, decision.sources.model)
+  readBound(current, decision.sources.registry)
   try {
     checkLayers()
   } catch (cause) {
     throw Object.assign(new Error('natural frame review evidence unavailable', {cause}), {code:'natural_frame_review_unavailable'})
+  }
+}
+
+// A sealed diagnostic is evidence about one render, never a failed_closed
+// training terminal. Registry changes can change a refusal but not this finding.
+function diagnosticProblem(frame, report, decision, descriptor) {
+  const {worldId, tick, stateVersion, eventCursor, token, sources} = decision
+  const {descriptor:input, image, candidate, render, model} = sources
+  const {currentSnapshot, event, receipt} = descriptor
+  const parentReview = decision.review.report
+  const failed = report.gates.filter(g => g.status === 'failed')
+  const notQualified = report.gates.filter(g => g.status === 'not_qualified').map(g => g.id)
+  const classification = adjudicateBoundedDecision({
+    decisionSetId:'natural-frame-review', ruleVersion:report.schema,
+    optionIds:['failed', 'not_qualified'],
+    matchedOptionIds:failed.length ? ['failed'] : notQualified.length ? ['not_qualified'] : [],
+    evidenceComplete:report.releaseEligible === false,
+    evidenceReferences:[parentReview, report.calibration, currentSnapshot, event, receipt,
+      input, candidate, render, frame.sources.ownership, image, model].map(({path,sha256}) => ({path,sha256})),
+  })
+  assert.equal(classification.status, 'uniquely_adjudicated')
+  assert.equal(classification.matchedOption, report.status)
+  if (classification.matchedOption !== 'failed') return null
+
+  const execution = JSON.parse(readBound(createEvolutionInputReader(), render, 65536))
+  const {key, scope, forwardStartedUtc, forwardFinishedUtc, outputPixelSha256} = execution
+  assert.equal(scope, 'diagnostic_unpublished')
+  assert.equal(execution.published, false)
+  const problems = failed.map(({id, issues, measurements}) => ({
+    problemId:sha256Of({snapshot:currentSnapshot.sha256, render:render.sha256, gate:id}),
+    gate:id,
+    // Retain verified observations only. Suggested training targets and
+    // distance attribution are neither measured causes nor registered policy.
+    observations:issues.map(issue => typeof issue === 'string' ? issue :
+      {code:issue.code, affectedRegion:issue.affectedRegion}),
+    metrics:id === 'style_fingerprint' ? measurements.metrics : measurements,
+  }))
+  const evidence = {
+    token, parentReview, classification, problems, notQualified,
+    world:{worldId, tick, stateVersion, eventCursor, currentSnapshot, event, receipt, input},
+    production:{key, scope, render, ownership:frame.sources.ownership, candidate, model, image,
+      forwardStartedUtc, forwardFinishedUtc, outputPixelSha256},
+    hypotheses:[], sourceTerminal:null, caseId:null, successor:null, mayExecute:false,
+    conclusion:'inconclusive', reasons:['diagnostic_render_has_no_failure_terminal','no_verified_repair_strategy'],
+  }
+  const bytes = Buffer.from(JSON.stringify(evidence, null, 2)+'\n')
+  const logical = path.posix.join(path.posix.dirname(parentReview.path), 'diagnostic-problem.json')
+  return {bytes, ref:{path:logical, sha256:sha(bytes), bytes:bytes.length}}
+}
+
+function presentDiagnosticProblem(ref) {
+  try {
+    readBound(createEvolutionInputReader(), ref, ref.bytes)
+    return true
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return false
+  }
+}
+
+function assertCatalogLocation() {
+  // Never route a detached project copy into the installation's catalog.
+  assert.equal(process.cwd(), projectRoot)
+  if (isInside(catalogPath, projectRoot)) {
+    resolveWritableProjectPath(projectRoot, logicalProjectPath(catalogPath))
+  } else {
+    assert.equal(fs.realpathSync('.runtime'), fs.realpathSync(physicalRuntimeRoot))
+  }
+}
+
+// The receipt and artifact have separate lifetimes. Validate the file even
+// without a catalog row, and never let existing bytes hide a conflicting row.
+function checkDiagnosticRegistration(db, ref) {
+  const indexed = db.prepare(`SELECT physical_uri, run_id, byte_size, sha256, artifact_type, storage_layer
+    FROM artifacts WHERE logical_path=?`).get(ref.path)
+  const runId = inferRunId(ref.path)
+  if (indexed) {
+    const physical = path.join(fs.realpathSync(path.dirname(ref.path)),path.basename(ref.path))
+    assert(isDeepStrictEqual({...indexed}, {physical_uri:physical, run_id:runId,
+      byte_size:ref.bytes, sha256:ref.sha256, artifact_type:'record', storage_layer:'hot'}),
+    'conflicting diagnostic evidence index')
+  }
+  const present = presentDiagnosticProblem(ref)
+  assert(!indexed || present, 'registered diagnostic evidence missing')
+  return {indexed, present, runId}
+}
+
+// Never initialize storage during GET. Historical refusals may predate
+// diagnostics, and the first index transaction may have been interrupted.
+function verifyDiagnosticStorage(ref) {
+  assertCatalogLocation()
+  const stat = suffix => fs.lstatSync(catalogPath+suffix,{bigint:true,throwIfNoEntry:false})
+  const main = stat(''), wal = stat('-wal'), shm = stat('-shm')
+  assert(!stat('-journal'), 'diagnostic catalog transaction unresolved')
+  if (!main && !wal && !shm) {
+    presentDiagnosticProblem(ref)
+    return
+  }
+  assert(main?.isFile() && main.size > 0n && main.nlink === 1n, 'diagnostic catalog unavailable')
+  // SQLite can create WAL sidecars even in read-only mode. A closed catalog
+  // needs an immutable URI. A live catalog needs its actual, complete WAL pair.
+  const live = Boolean(wal || shm)
+  if (live) assert(wal?.isFile() && shm?.isFile() && wal.nlink === 1n && shm.nlink === 1n && shm.size > 0n,
+    'diagnostic catalog sidecars incomplete')
+  const uri = pathToFileURL(catalogPath)
+  uri.search = live ? '?mode=ro' : '?mode=ro&immutable=1'
+  const db = new DatabaseSync(uri.href,{readOnly:true})
+  try {
+    checkDiagnosticRegistration(db,ref)
+  } finally {
+    db.close()
+  }
+  const unchanged = (before,suffix) => {
+    const after = stat(suffix)
+    return before ? after && sameFileRevision(before,after) : !after
+  }
+  assert(unchanged(main,'') && unchanged(wal,'-wal') && Boolean(stat('-shm')) === live &&
+    !stat('-journal'), 'diagnostic catalog changed during lookup')
+}
+
+function persistDiagnosticProblem(problem, receipt, head) {
+  const {ref, bytes} = problem
+  const file = resolveWritableProjectPath(process.cwd(), ref.path)
+  assertCatalogLocation()
+  const db = openStorageCatalog()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    // Serialize the first write with the check for a prior registration.
+    // A row is evidence of prior publication, never permission to recreate it.
+    const {indexed, present, runId} = checkDiagnosticRegistration(db,ref)
+    readBound(createEvolutionInputReader(), head, head.bytes)
+    writeImmutableBytes(resolveWritableProjectPath(process.cwd(), receipt.ref.path), receipt.bytes)
+    if (!indexed) {
+      if (!present) writeImmutableBytes(file, bytes)
+      indexArtifactFile(file, runId, 'hot', ref.sha256)
+    }
+    const current = createEvolutionInputReader()
+    readBound(current, ref, bytes.length)
+    readBound(current, receipt.ref, receipt.ref.bytes)
+    readBound(current, head, head.bytes)
+    db.exec('COMMIT')
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
   }
 }
 
@@ -380,7 +613,9 @@ export async function readNaturalFrameRefusal(frame, displayedReport) {
     }
     if (saved) {
       assert(saved.equals(receipt.bytes), 'stored refusal differs from current evidence')
-      assertPublicationTransitions(frame)
+      const descriptor = assertPublicationTransitions(frame)
+      const problem = diagnosticProblem(frame, report, decision, descriptor)
+      if (problem) verifyDiagnosticStorage(problem.ref)
     }
   }
   await assertDecisionBindings(frame, decision, checkLayers)
@@ -395,10 +630,12 @@ export async function readNaturalFrameRefusal(frame, displayedReport) {
 /** Resolve the diagnostic candidate from the registered Store head, never from a caller's draft. */
 export async function assessCurrentNaturalFrameForPublication({expectedToken} = {}) {
   const frame = await readCurrentNaturalFrameCandidate({expectedToken})
-  const {decision, checkLayers, receipt} = await resolveRefusal(frame)
+  const {decision, checkLayers, report, receipt} = await resolveRefusal(frame)
   await assertDecisionBindings(frame, decision, checkLayers)
   if (!receipt) return {...decision, refusal:null}
-  assertPublicationTransitions(frame)
-  writeImmutableBytes(resolveWritableProjectPath(process.cwd(), receipt.ref.path), receipt.bytes)
+  const descriptor = assertPublicationTransitions(frame)
+  const problem = diagnosticProblem(frame, report, decision, descriptor)
+  if (problem) persistDiagnosticProblem(problem, receipt, decision.sources.store)
+  else writeImmutableBytes(resolveWritableProjectPath(process.cwd(), receipt.ref.path), receipt.bytes)
   return {...decision, refusal:receipt.ref}
 }

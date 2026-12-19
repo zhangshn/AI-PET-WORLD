@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { nativeHistoryRoot, nativeHistorySources, nativeReviewBatches, nativeReviewRuns } from '../local-backup/native-stage0-history.mjs'
+import { nativeHistorySources, nativeReviewBatches, nativeReviewRuns, readNativeScanBatches } from '../local-backup/native-stage0-history.mjs'
 import { bytes, requireFact } from './training-history-safe-bytes.mjs'
 import { DRY_RECOVERY_CANDIDATE_SCHEMA, readDryRecoveryCandidate } from './training-history-detail-adapters.mjs'
 
@@ -41,18 +41,23 @@ function openIndex(root, readOnly) {
 function validBinding(value) { return value && typeof value.path === 'string' && SHA.test(value.sha256) }
 // Reuse the workbench's pinned policy bindings. Do not infer identity from a folder name.
 export const nativeHistoryRunId = nativeReviewRuns.v9.runId
-const nativeRuns = new Map(nativeReviewBatches.map(batch => {
-  const policy = nativeReviewRuns[batch]
-  return [policy.runId, { ...policy, batch, root: nativeHistoryRoot(policy.runId) }]
-}))
-requireFact(nativeRuns.size === nativeReviewBatches.length, 'history_native_duplicate_run')
-export const nativeHistoryRunIds = Object.freeze([...nativeRuns.keys()])
-const nativeEvents = new Map()
-for (const run of nativeRuns.values()) {
-  nativeEvents.set(run.root + '/events/terminal.json', { runId: run.runId, kind: 'native_stage0_terminal' })
-  // Until there is a terminal, the first committed receipt establishes the indexed Run.
-  if (!run.terminalEventSha256) nativeEvents.set(run.root + '/events/committed-01.json',
-    { runId: run.runId, kind: 'native_stage0_progress' })
+function nativeCatalog(registry, batches = Object.keys(registry)) {
+  const runs = new Map(), events = new Map()
+  for (const batch of batches) {
+    const policy = registry[batch], runId = policy.runId
+    requireFact(!runs.has(runId), 'history_native_duplicate_run')
+    const root = nativeHistorySources.directory + '/' + runId
+    runs.set(runId, { ...policy, batch, root })
+    events.set(root + '/events/terminal.json', { runId, kind: 'native_stage0_terminal' })
+    if (!policy.terminalEventSha256) events.set(root + '/events/committed-01.json',
+      { runId, kind: 'native_stage0_progress' })
+  }
+  return {runs, events}
+}
+const installed = nativeCatalog(nativeReviewRuns,nativeReviewBatches)
+export const nativeHistoryRunIds = Object.freeze([...installed.runs.keys()])
+export function currentNativeHistoryIds() {
+  return [...nativeCatalog(readNativeScanBatches()).runs.keys()]
 }
 
 // Only follow exact event bindings for an already indexed producer. A start,
@@ -78,8 +83,13 @@ async function latestNativeEvent(root, run) {
 }
 
 export async function readNativeHistoryRecord(root, source, followLedger = true) {
-  const nativePolicy = nativeRuns.get(source.runId)
-  const expected = nativeEvents.get(source.logicalPath)
+  const catalog = installed.runs.has(source.runId) ? installed : nativeCatalog(readNativeScanBatches())
+  return readNativeRecord(root,source,followLedger,catalog)
+}
+
+async function readNativeRecord(root,source,followLedger,catalog) {
+  const nativePolicy = catalog.runs.get(source.runId)
+  const expected = catalog.events.get(source.logicalPath)
   requireFact(nativePolicy && expected && expected.runId === source.runId && expected.kind === source.kind
     && SHA.test(source.sha256) && (!nativePolicy.terminalEventSha256 || source.sha256 === nativePolicy.terminalEventSha256),
     'history_native_source_conflict')
@@ -108,6 +118,31 @@ export async function readNativeHistoryRecord(root, source, followLedger = true)
   const spec = await bound({path:nativePolicy.policy,sha256:nativePolicy.policyHash},nativePolicy.policy,128*1024)
   requireFact(spec.runId === event.runId && spec.service.realRunRoot === nativeRoot, 'history_native_policy_conflict')
   const segment = terminal ? terminal.sealedSegments : event.segment
+  // A real failure can precede the first seal. Bind it to the accepted
+  // opening instead of inventing a checkpoint or inferring in-memory updates.
+  if (terminal?.status === 'failed_closed' && segment === 0) {
+    const acceptedPath = nativeRoot + '/events/accepted.json'
+    const accepted = JSON.parse((await bytes(root,acceptedPath,16384)).value)
+    const opening = await bound(accepted.opening,nativeRoot+'/opening.json',16384)
+    const started = Date.parse(opening.startedAtUtc)
+    requireFact(terminal.sealedPairs === 0 && terminal.lastSealed === null && terminal.mostRecentSealedCheckpoint === null
+      && terminal.worldEntryAllowed === false && terminal.stageAdvanceAllowed === false
+      && (terminal.reservedSegments === 0 || terminal.reservedSegments === 1)
+      && terminal.unconfirmedSegment === (terminal.reservedSegments === 1 ? 1 : null)
+      && typeof terminal.reason === 'string' && terminal.reason.length > 0 && terminal.reason.length <= 4096
+      && accepted.eventId === 'accepted' && [opening,accepted].every(item=>item.runId === event.runId
+        && item.phase === 'train' && item.policy?.path === nativePolicy.policy && item.policy.sha256 === nativePolicy.policyHash)
+      && started <= Date.parse(accepted.atUtc) && Date.parse(accepted.atUtc) <= Date.parse(terminal.atUtc)
+      && started + spec.budget.maxRunSeconds * 1000 === Date.parse(opening.runDeadlineUtc),'history_native_start_conflict')
+    return {runId:event.runId,recordId:event.runId,taskId:null,identityStatus:'verified_independent_source',
+      runKind:'native_stage0_formal_training',terminalStatus:terminal.status,sourceRevision:null,
+      startedAtUtc:opening.startedAtUtc,finishedAtUtc:terminal.atUtc,recordedAtUtc:event.atUtc,registeredAtUtc:null,
+      terminalBinding:{path:event.source.path,sha256:event.source.sha256,runId:event.runId,status:terminal.status},
+      batch:nativePolicy.batch,evidenceReferences:[source.logicalPath,event.source.path,nativePolicy.policy,acceptedPath,accepted.opening.path],
+      completedEpochs:0,targetEpochs:spec.budget.epochs,stage:spec.stage,resolution:{width:spec.geometry[0],height:spec.geometry[1]},
+      sealedSegments:0,sealedPairs:0,optimizerSteps:null,unconfirmedSegment:terminal.unconfirmedSegment,
+      failureSummary:{message:terminal.reason},unavailableFields:['registryEvents','samples','metrics','checkpoints','optimizerSteps']}
+  }
   const segmentNumber = String(segment).padStart(2,'0')
   requireFact(Number.isSafeInteger(segment) && segment > 0 && segment <= spec.budget.segments
     && (terminal || event.eventId === 'committed-' + segmentNumber), 'history_native_segment_conflict')
@@ -187,12 +222,12 @@ function candidateKind(value) {
   return null
 }
 
-async function validateSource(root, logical, sourceBytes, digest) {
-  const native = nativeEvents.get(logical)
+async function validateSource(root, logical, sourceBytes, digest, catalog) {
+  const native = catalog.events.get(logical)
   if (native) {
     const {kind,runId} = native
     try {
-      const record = await readNativeHistoryRecord(root,{logicalPath:logical,sha256:digest,kind,runId},false)
+      const record = await readNativeRecord(root,{logicalPath:logical,sha256:digest,kind,runId},false,catalog)
       const ref = record.terminalBinding ?? record.progressBinding
       return {logical,contentSha:digest,kind,runId,terminalPath:record.terminalBinding?.path??null,
         terminalSha:record.terminalBinding?.sha256??null,parentPath:ref.path,parentSha:ref.sha256,status:'verified',reasonCode:null}
@@ -265,11 +300,12 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
     // WAL readers keep seeing the previous committed snapshot until COMMIT.
     db.exec('BEGIN IMMEDIATE')
     let examined = migrationExamined, changed = 0
+    const catalog = nativeCatalog(readNativeScanBatches())
     async function scanFile(logical) {
       let source
       try {
         const data = await bytes(root, logical, 8 * 1024 * 1024)
-        source = await validateSource(root, logical, data.value, data.sha256)
+        source = await validateSource(root, logical, data.value, data.sha256, catalog)
       } catch { /* A changed, over-limit or inaccessible source remains untrusted. */ }
       if (source) {
         const old = db.prepare('SELECT content_sha,status,reason_code FROM sources WHERE logical_path=?').get(logical)
@@ -286,11 +322,11 @@ export async function scanHistoryEvidence({ root = process.cwd(), maxEntries = 2
     // budget and transaction. Revalidation on GET still checks the original bytes.
     if (existsSync(path.join(root, nativeHistorySources.directory))) {
       const indexed = db.prepare('SELECT status FROM sources WHERE logical_path=?')
-      for (const run of nativeRuns.values()) {
+      for (const run of catalog.runs.values()) {
         if (examined >= maxEntries || now() - began >= maxMs) break
         const terminal = run.root + '/events/terminal.json'
         const logical = existsSync(path.join(root, terminal)) ? terminal : run.root + '/events/committed-01.json'
-        if (!nativeEvents.has(logical) || indexed.get(logical)?.status === 'verified' || !existsSync(path.join(root,logical))) continue
+        if (!catalog.events.has(logical) || indexed.get(logical)?.status === 'verified' || !existsSync(path.join(root,logical))) continue
         examined++
         await scanFile(logical)
       }

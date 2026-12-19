@@ -47,7 +47,7 @@ if (scopedReconcile.has(args[0])) {
   try {
     publish(args);
   } catch (error) {
-    if (error.code !== "weather_release_not_admitted") throw error;
+    if (error.code !== "weather_release_not_admitted" && error.assessment?.requiredCapabilityScope !== "ai_painter") throw error;
     process.stderr.write(JSON.stringify({status:error.code,assessment:error.assessment})+"\n");
     process.exitCode=1;
   }
@@ -78,7 +78,7 @@ function publish(argv) {
         {root:process.cwd(), expectedRegistryRevision:Number(options.get("--expected-registry-revision")), requiredCapabilityScope:scope});
     }
   }
-  assertSupportedCapabilityScope(scope);
+  if (scope !== "ai_painter") assertSupportedCapabilityScope(scope);
   const draftPath = options.get("--draft");
   const revisionText = options.get("--expected-registry-revision");
   if (!draftPath || !revisionText) throw new Error("draft and expected registry revision are required");
@@ -86,9 +86,11 @@ function publish(argv) {
   if (path.isAbsolute(draftPath) || /^[A-Za-z]:[\\/]/.test(draftPath) || draftPath.includes("..")) throw new Error("draft path must be project-relative");
   const absolute = path.resolve(process.cwd(), draftPath);
   if (!absolute.startsWith(`${path.resolve(process.cwd())}${path.sep}`) || !fs.existsSync(absolute)) throw new Error("draft path is invalid or missing");
+  if (scope === "ai_painter" && !fs.realpathSync(absolute).startsWith(fs.realpathSync(process.cwd()) + path.sep))
+    throw new Error("draft escapes project root");
   const draft = JSON.parse(fs.readFileSync(absolute, "utf8"));
   for (const key of ["capabilityScope","requiredCapabilityScope"]) {
-    if (Object.hasOwn(draft,key)) assertSupportedCapabilityScope(draft[key]);
+    if (scope !== "ai_painter" && Object.hasOwn(draft,key)) assertSupportedCapabilityScope(draft[key]);
   }
   const result = publishMachineAdjudicatedCapability(draft, { root: process.cwd(), expectedRegistryRevision: Number(revisionText), requiredCapabilityScope: scope });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

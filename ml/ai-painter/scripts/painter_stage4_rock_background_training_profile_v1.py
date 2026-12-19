@@ -74,7 +74,7 @@ def boundary_rgb_loss(prediction, sample):
 def native_support_successor(model):
     """Select the Stage0 successor objective for this exact model and call only."""
     from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import validate_model_identity
-    validate_model_identity(model)
+    validate_model_identity(model, capability=getattr(model, 'capability_version', None))
     parent.require(model.native_stage_geometry.stage == 0 and _SUPPORT_SUCCESSOR.get() is None,
                    'single native Stage0 successor scope required')
     token = _SUPPORT_SUCCESSOR.set(model)

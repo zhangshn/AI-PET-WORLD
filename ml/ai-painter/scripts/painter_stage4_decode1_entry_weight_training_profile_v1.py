@@ -36,14 +36,17 @@ _update_discriminator = inherited.core.v21.update_network
 
 
 RECOMPUTED_MODEL_CAPABILITY = 'terrain_ecology_native_recomputed_stage_v1'
+TERRAIN_CONTRAST_CAPABILITY = 'terrain_ecology_native_terrain_contrast_v1'
+RECOMPUTED_FAMILIES = (RECOMPUTED_MODEL_CAPABILITY, TERRAIN_CONTRAST_CAPABILITY)
 
 
 def _recomputed_identity(model):
     # Keep the old route independent of the new component until explicitly chosen.
-    if getattr(model, 'capability_version', None) != RECOMPUTED_MODEL_CAPABILITY:
+    capability = getattr(model, 'capability_version', None)
+    if capability not in RECOMPUTED_FAMILIES:
         return None
     from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as native
-    native.validate_model_identity(model)
+    native.validate_model_identity(model, capability=capability)
     return native
 
 
@@ -119,7 +122,7 @@ def fresh_networks(order, *, model_capability=MODEL_CAPABILITY, geometry=None):
     require(torch.get_num_threads() <= 2 and inherited.core.TRAINING["initializationSeed"] == 20260929,
         "fixed CPU threads/seed required")
     recomputed = None
-    if model_capability == RECOMPUTED_MODEL_CAPABILITY:
+    if model_capability in RECOMPUTED_FAMILIES:
         from ai_painter.complete_world import terrain_ecology_native_recomputed_stage_v1 as recomputed
     if model_capability == native.CAPABILITY or recomputed is not None:
         validate_geometry(geometry)
@@ -127,7 +130,7 @@ def fresh_networks(order, *, model_capability=MODEL_CAPABILITY, geometry=None):
         require(geometry is None, 'legacy factory does not accept native geometry')
     with torch.device("cpu"), torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(20260929)
-        require(model_capability in (RECOMPUTED_MODEL_CAPABILITY, native.CAPABILITY, identity.CAPABILITY, identity.DECODE2_CAPABILITY, identity.RGB_OUTPUT_CAPABILITY, identity.STEM_CAPABILITY, identity.STEM_PAIR_CAPABILITY, identity.STEM_DECODER_CAPABILITY, terrain.CAPABILITY), "unknown numeric model identity")
+        require(model_capability in (*RECOMPUTED_FAMILIES, native.CAPABILITY, identity.CAPABILITY, identity.DECODE2_CAPABILITY, identity.RGB_OUTPUT_CAPABILITY, identity.STEM_CAPABILITY, identity.STEM_PAIR_CAPABILITY, identity.STEM_DECODER_CAPABILITY, terrain.CAPABILITY), "unknown numeric model identity")
         factory = (recomputed.build_fresh_terrain_ecology_native_recomputed_stage if recomputed is not None
             else native.build_fresh_terrain_ecology_native_bounded_stage if model_capability == native.CAPABILITY
             else terrain.build_fresh_terrain_ecology_conditioned if model_capability == terrain.CAPABILITY
@@ -137,7 +140,10 @@ def fresh_networks(order, *, model_capability=MODEL_CAPABILITY, geometry=None):
                    else identity.build_fresh_object_ecology_decode2_output_weight_precision
                    if model_capability == identity.RGB_OUTPUT_CAPABILITY else identity.build_fresh_object_ecology_decode2_entry_weight_precision
                    if model_capability == identity.DECODE2_CAPABILITY else identity.build_fresh_object_ecology_decode1_entry_weight_precision)
-        model = factory(condition_channel_order=order, **({'geometry': geometry} if model_capability == native.CAPABILITY or recomputed is not None else {}))
+        options = {'geometry': geometry} if model_capability == native.CAPABILITY or recomputed is not None else {}
+        if recomputed is not None:
+            options['capability'] = model_capability
+        model = factory(condition_channel_order=order, **options)
         critic = build_conditional_texture_discriminator()
     bind_parameters(model)
     return model, critic

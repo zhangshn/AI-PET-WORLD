@@ -1,4 +1,4 @@
-"""CPU-only synthetic data: full membership, actual Trainer and negative gates."""
+"""CPU-only split training regressions and read-only checks on a completed native run."""
 from copy import deepcopy
 import io
 import json
@@ -21,7 +21,7 @@ from ai_painter.complete_world.model import build_complete_world_system
 from ai_painter.complete_world.split_release import COUNTS, canonical_bytes, digest
 from ai_painter.complete_world.split_training import state_hash
 from ai_painter.complete_world.split_formal_training import (
-    run_formal_split_epoch, apply_formal_parent_state, load_formal_parent_checkpoint,
+    run_formal_split_epoch, apply_formal_parent_state, audit_native_parent_checkpoint, load_formal_parent_checkpoint,
 )
 from ai_painter_stage4_semantic_transport_v2_trainer_support import state_dict_sha256
 import train_ai_assisted_conditional_denoiser as trainer
@@ -227,25 +227,119 @@ class FormalSplitEpochTests(unittest.TestCase):
         self.assertEqual(sorted(r["sampleIds"] for r in first), sorted(r["sampleIds"] for r in second))
 
 
+class NativeFinalFileAuditTests(unittest.TestCase):
+    """Use a completed, deliberately ineligible original for read-only file verification."""
+
+    @classmethod
+    def setUpClass(cls):
+        from ai_painter.complete_world.native_stage1_train_source import V16_RUN
+        cls.root = TESTS.parents[2]
+        cls.run_id = V16_RUN
+        directory = cls.root / ".runtime/ai-painter/native-stage0-formal-training" / cls.run_id
+        event = directory / "events/terminal.json"
+        if not event.is_file():
+            raise unittest.SkipTest("local completed Stage0 evidence unavailable")
+        cls.binding = json.loads(event.read_bytes())["source"]
+        cls.file = json.loads((cls.root / cls.binding["path"]).read_bytes())["mostRecentSealedCheckpoint"]
+        set_class_threads(cls, 1)
+
+    def audit(self, binding=None, size=None):
+        return audit_native_parent_checkpoint(
+            root=self.root, source_run_id=self.run_id, parent_terminal_binding=binding or self.binding,
+            max_checkpoint_bytes=self.file["bytes"] if size is None else size)
+
+    def test_verified_file_never_promotes_rejected_parent(self):
+        state = torch.get_rng_state()
+        result = self.audit()
+        self.assertTrue(torch.equal(state, torch.get_rng_state()))
+        self.assertEqual(result["checkpoint"], self.file)
+        self.assertEqual(result["reviewStatus"], "stage0_quality_rejected")
+        self.assertEqual(result["verifiedGeneratorStateSha256"],
+                         "c154e0ed114bce495e495ac8f1912364d4a3d51ac59854ae9e9f46effa07c5b6")
+        self.assertEqual(result["verifiedFields"], ["adamw", "counts", "cudaRng", "history", "modes", "networks", "rng"])
+        self.assertIs(result["stageAdvanceAllowed"], False)
+        self.assertEqual((result["modelForwards"], result["optimizerUpdates"]), (0, 0))
+        with patch("ai_painter.complete_world.split_formal_training.apply_formal_parent_state") as load:
+            with self.assertRaisesRegex(ValueError, "stage0_quality_rejected"):
+                load_formal_parent_checkpoint(root=self.root, model=None, source_run_id=self.run_id,
+                    parent_terminal_binding=self.binding, stage_index=1, batch_run_id=None, package_id=None,
+                    max_checkpoint_bytes=self.file["bytes"])
+            load.assert_not_called()
+
+    def test_wrong_terminal_and_file_limits_reject_before_decode(self):
+        with patch("ai_painter.complete_world.detail_weight_checkpoint_codec.deserialize_checkpoint") as decode:
+            with self.assertRaisesRegex(ValueError, "observations unavailable"):
+                self.audit({**self.binding, "path": self.binding["path"].replace("-v16/", "-v25/")})
+            with self.assertRaisesRegex(ValueError, "checkpoint size"):
+                self.audit(size=self.file["bytes"] - 1)
+            decode.assert_not_called()
+
+    def test_corrupt_and_swapped_final_bytes_are_not_accepted(self):
+        from ai_painter.complete_world.native_stage1_train_source import _NativeParent
+        original = _NativeParent.path
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "recovery.pt"
+            changed.write_bytes(b"invalid")
+            for change_on in (1, 2):
+                calls = []
+
+                def swap(proof, name):
+                    if name.endswith("/recovery.pt"):
+                        calls.append(name)
+                        if len(calls) == change_on:
+                            return changed
+                    return original(proof, name)
+
+                with self.subTest(read=change_on), patch.object(_NativeParent, "path", swap):
+                    with self.assertRaisesRegex(ValueError, "checkpoint file changed"):
+                        self.audit()
+                    self.assertEqual(len(calls), change_on)
+
+    def test_recompute_tensor_and_run_identity_after_decode(self):
+        from ai_painter.complete_world import detail_weight_checkpoint_codec as codec
+        deserialize = codec.deserialize_checkpoint
+
+        def substitute(raw):
+            data = deserialize(raw)
+            if field == "lineage":
+                data["lineage"]["runId"] = "other"
+            elif field == "sources":
+                data["lineage"]["sources"].popitem()
+            else:
+                data["accelerator"]["rng"][0] ^= 1
+            return data
+
+        for field, reason in (("lineage", "source or model"), ("sources", "source or model"), ("rng", "state digest")):
+            with self.subTest(field=field), patch.object(codec, "deserialize_checkpoint", substitute):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.audit()
+
+
 class NativeFormalParentTensorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         set_class_threads(cls, 1)
 
     @staticmethod
-    def graph(stage):
+    def graph(stage, **options):
         from ai_painter.complete_world.native_stage_geometry_v1 import NativeStageGeometry
         from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import (
             build_fresh_terrain_ecology_native_recomputed_stage,
         )
         with torch.random.fork_rng(devices=[]):
-            return build_fresh_terrain_ecology_native_recomputed_stage(geometry=NativeStageGeometry(stage))
+            return build_fresh_terrain_ecology_native_recomputed_stage(
+                geometry=NativeStageGeometry(stage), **options)
 
     def test_adjacent_native_parameters_move_but_identities_and_qualification_do_not(self):
+        from itertools import product
+        from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import (
+            CAPABILITY, CONTRAST_CAPABILITY,
+        )
         from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
-        for stage in (1, 2):
-            with self.subTest(stage=stage):
-                source, target = self.graph(stage-1), self.graph(stage)
+        for stage, family in product((1, 2), (CAPABILITY, CONTRAST_CAPABILITY)):
+            with self.subTest(stage=stage, family=family):
+                source = self.graph(stage-1, capability=family)
+                target = self.graph(stage, capability=family)
                 # Equal fresh seeds would let a no-op pass. Make every group distinguishable.
                 with torch.no_grad():
                     for i, p in enumerate(source.parameters()):
@@ -275,6 +369,21 @@ class NativeFormalParentTensorTests(unittest.TestCase):
                 self.assertFalse(target.parent_checkpoint_loaded or target.execution_qualified)
                 for key in ("checkpointFileRead", "fileLineageVerified", "capabilityQualificationGranted"):
                     self.assertFalse(receipt[key])
+
+    def test_adjacent_native_transfer_rejects_other_family_even_with_correct_digest(self):
+        from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import (
+            CAPABILITY, CONTRAST_CAPABILITY,
+        )
+        from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+        for first, second in ((CAPABILITY, CONTRAST_CAPABILITY), (CONTRAST_CAPABILITY, CAPABILITY)):
+            with self.subTest(source=first, destination=second):
+                source = self.graph(0, capability=first)
+                target = self.graph(1, capability=second)
+                before = native_hash(target)
+                with self.assertRaises(ValueError):
+                    apply_formal_parent_state(model=target, parent_state=source.state_dict(),
+                        expected_state_sha256=native_hash(source), stage_index=1, parent_stage_index=0)
+                self.assertEqual(native_hash(target), before)
 
     def test_wrong_native_source_or_stage_never_mutates_destination(self):
         from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash

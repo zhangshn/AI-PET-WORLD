@@ -74,7 +74,8 @@ export function loadRecoveryProfile(root, relative, expectedSha) {
   const file = scopedFile(root, relative)
   const bytes = readFile(file, expectedSha)
   const profile = JSON.parse(bytes)
-  requireValue(['ai-painter-owned-worker-reboot-recovery-profile-v1', 'ai-painter-owned-worker-reboot-recovery-profile-v2', 'ai-painter-owned-worker-reboot-recovery-profile-v3', 'ai-painter-owned-worker-reboot-recovery-profile-v4'].includes(profile.schema), 'profile_schema_invalid')
+  requireValue(['ai-painter-owned-worker-reboot-recovery-profile-v1', 'ai-painter-owned-worker-reboot-recovery-profile-v2', 'ai-painter-owned-worker-reboot-recovery-profile-v3', 'ai-painter-owned-worker-reboot-recovery-profile-v4', 'ai-painter-owned-worker-reboot-recovery-profile-v5'].includes(profile.schema), 'profile_schema_invalid')
+  if (profile.schema.endsWith('-v5')) requireValue(profile.failureCase === 'native_stage0_expired_interruption_v1', 'native_case_invalid')
   if (profile.schema.endsWith('-v2')) requireValue(profile.failureCase === 'cpu_timeout_missing_native_observation_v1' && profile.observation === null, 'missing_observation_case_invalid')
   requireValue(/^[a-z0-9-]{1,64}$/.test(profile.caseId), 'case_id_invalid')
   requireValue(profile.guard.path === GUARD && profile.registry.path === REGISTRY, 'profile_target_invalid')
@@ -229,6 +230,7 @@ function verifyQualificationTimeoutFailure(root, profile, guard, started, build,
 }
 
 export function verifyHistoricalInputs(root, profile) {
+  requireValue(profile.schema !== 'ai-painter-owned-worker-reboot-recovery-profile-v5', 'native_recovery_requires_live_catalog_and_host')
   if (profile.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v4') return verifyQualificationKernelInputs(root, profile)
   if (profile.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v3') return verifyTrainingKernelInputs(root, profile)
   if (profile.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v2') return verifyCpuTimeoutInputs(root, profile, true)
@@ -393,7 +395,7 @@ function verifyCpuTimeoutInputs(root, profile, missing) {
   return { guard, guardBytes: loaded.guardSnapshot.bytes, started, observation, preBoot: { host: pre.host }, inputs: profile, nativeObservationMissing: missing }
 }
 
-export function evaluateRecovery({ historical, registry, host, currentGuardSha256, now = Date.now(), auditPid = process.pid }) {
+export function evaluateRecovery({ historical, registry, host, currentGuardSha256, now = Date.now(), auditPid = process.pid, priorNativeBoot = null }) {
   const errors = []
   const check = (condition, code) => { if (!condition) errors.push(code) }
   try {
@@ -402,7 +404,10 @@ export function evaluateRecovery({ historical, registry, host, currentGuardSha25
     const event = time(host.BootEventUtc)
     const observed = time(host.ObservedUtc)
     check(digest(host.MachineIdentitySha256) && host.MachineIdentitySha256 === pre.host.MachineIdentitySha256, 'REC-BOOT-001:host_identity_mismatch')
-    check(host.BootProvider === 'Microsoft-Windows-Kernel-General' && host.BootEventId === 12 && Number.isSafeInteger(host.BootEventRecordId) && host.BootEventRecordId > pre.host.BootEventRecordId, 'REC-BOOT-001:boot_event_not_new')
+    // V5 checks adjacent live event IDs. Older archives can span an event log rotation.
+    const native = inputs.schema === 'ai-painter-owned-worker-reboot-recovery-profile-v5'
+    const priorRecord = native ? priorNativeBoot?.record : pre.host.BootEventRecordId
+    check(host.BootProvider === 'Microsoft-Windows-Kernel-General' && host.BootEventId === 12 && Number.isSafeInteger(host.BootEventRecordId) && host.BootEventRecordId > priorRecord, 'REC-BOOT-001:boot_event_not_new')
     check(Math.abs(boot - event) <= 1000 && boot > time(pre.host.ObservedUtc) && boot > time(guard.recordedAtUtc) && boot > time(pre.host.OsBootUtc), 'REC-BOOT-001:new_kernel_boot_not_proven')
     check(observed >= boot && Math.abs(now - observed) <= 30000, 'REC-BOOT-001:host_query_not_fresh')
     check(registry.ok === true && registry.registrySha256 === inputs.registry.sha256 && registry.registry?.registryRevision === inputs.registry.revision && registry.registry?.activeExecution === null, 'REC-BOOT-003:registry_conflict_or_unverified')
@@ -658,6 +663,85 @@ export function verifyKernelInterruptionHost(historical, host, auditPid = proces
 
 export function verifyLiveInterruptionGuard(root, profile) {
   readFile(scopedFile(root, GUARD), profile.guard.sha256)
+}
+
+// Identify the interrupted native job without interpreting its missing receipt
+// as a successful cleanup. No registry, lock or training permission is changed.
+export function inspectNativeReservation(root, policy, proof, guardFile = GUARD) {
+  const runId = policy.runId
+  const segment = proof.unconfirmedSegment
+  requireValue(/^stage0-native-256-support-structure-v[1-9]\d*$/.test(runId) && proof.runId === runId &&
+    proof.terminalStatus === 'failed_closed' && proof.missingOrInvalid === 'ownership' &&
+    Number.isSafeInteger(segment) && segment === proof.sealedSegments + 1 && segment <= policy.budget.segments &&
+    proof.sealedPairs === proof.sealedSegments * policy.budget.pairsPerSegment &&
+    digest(proof.ticketSha256) && digest(proof.policySha256), 'reservation_identity')
+  const folder = '.runtime/ai-painter/native-stage0-formal-training/' + runId + '/segments/' + String(segment).padStart(2, '0')
+  const inputs = new Map()
+  function record(file, expected) {
+    const bytes = readFile(scopedFile(root, file), expected)
+    inputs.set(file, sha256(bytes))
+    return JSON.parse(bytes)
+  }
+  const ticket = record(folder + '/ticket.json', proof.ticketSha256)
+  const guard = record(guardFile)
+  const { identity } = guard
+  requireValue(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(identity) &&
+    ticket.runId === runId && ticket.segment === segment && ticket.phase === 'train' &&
+    ticket.policySha256 === proof.policySha256 && ticket.startPair === proof.sealedPairs &&
+    ticket.endPair === proof.sealedPairs + policy.budget.pairsPerSegment &&
+    ticket.ownerRunnerPid === guard.runnerPid && Number.isSafeInteger(guard.runnerPid) && guard.runnerPid > 0,
+  'reservation_guard')
+  const base = path.posix.dirname(GUARD) + '/' + identity
+  const started = record(base + '-started.json')
+  const { ownerIdentity: owner, ...original } = started
+  requireValue(isDeepStrictEqual(original, guard) && guard.startedEvidence === path.join(root, base + '-started.json') &&
+    owner.identitySource === 'retained_child_handle' && Number.isSafeInteger(owner.pid) && owner.pid > 0,
+  'reservation_owner')
+  const build = record(base + '-native/build.json')
+  const binary = base + '-native/owner.exe'
+  const snapshot = base + '-native/owner.cs'
+  const observation = base + '-native/cleanup-observation.json'
+  requireValue(owner.executable === path.join(root, binary) && build.binary === owner.executable &&
+    build.snapshot === path.join(root, snapshot) && isDeepStrictEqual(build.source, guard.nativeOwnerSource) &&
+    digest(build.source.sha256) && digest(build.binarySha256), 'reservation_build')
+  const helper = 'scripts/lib/ai-painter-owned-worker-v1.mjs'
+  const program = policy.programs.find(x => x.path === helper)
+  requireValue(program && program.sha256 === guard.helperSha256 && digest(program.sha256) &&
+    guard.executable === policy.service.interpreter.path && guard.executableSha256 === policy.service.interpreter.sha256,
+  'reservation_program')
+  const worker = path.join(root, 'ml/ai-painter/scripts/native_stage0_formal_worker.py')
+  const args = ['-I', '-B', worker, '--candidate', runId, '--segment', String(segment)]
+  const binding = Buffer.from(JSON.stringify({guard, guardSha256: inputs.get(guardFile), scope: root, nativeBuild: build})).toString('base64')
+  const deadline = time(ticket.segmentDeadlineUtc)
+  const command = [guard.executable, root, String(deadline - 1000), '1000', path.join(root, observation), binding, ...args]
+  requireValue(sha256(JSON.stringify(args)) === guard.commandSha256 &&
+    sha256(JSON.stringify(command)) === owner.commandSha256, 'reservation_command')
+  const heartbeat = record(folder + '/heartbeat.json')
+  const { D, G } = heartbeat.completedInMemory ?? {}
+  requireValue(heartbeat.runId === runId && heartbeat.segment === segment &&
+    Number.isSafeInteger(heartbeat.workerPid) && heartbeat.workerPid > 0 &&
+    Number.isSafeInteger(D) && Number.isSafeInteger(G) && G >= ticket.startPair && D <= ticket.endPair &&
+    (D === G || D === G + 1) && time(ticket.issuedAtUtc) <= time(guard.recordedAtUtc) &&
+    time(guard.recordedAtUtc) <= time(owner.spawnedAtUtc) && time(owner.spawnedAtUtc) <= time(heartbeat.utc) &&
+    time(heartbeat.utc) <= deadline, 'reservation_heartbeat')
+  if (segment > 1) {
+    const restore = record(folder + '/restore-proof.json')
+    requireValue(restore.workerPid === heartbeat.workerPid && restore.runId === runId && restore.segment === segment &&
+      isDeepStrictEqual(restore.receipt, ticket.previous.receipt) && isDeepStrictEqual(restore.checkpoint, ticket.previous.checkpoint) &&
+      digest(proof.lastSealSha256) && proof.lastSealSha256 === proof.restoredFromSealSha256 &&
+      proof.lastSealSha256 === restore.receipt.sha256, 'reservation_restore')
+  }
+  readFile(scopedFile(root, binary), build.binarySha256)
+  readFile(scopedFile(root, snapshot), build.source.sha256)
+  readFile(scopedFile(root, helper), program.sha256)
+  for (const [file, hash] of inputs) readFile(scopedFile(root, file), hash)
+  for (const file of [observation, base + '-terminal.json', ...['ownership','result','seal'].map(n => folder + '/' + n + '.json')]) {
+    requireAbsent(root, file)
+  }
+  return { runId, segment, sealedPairs: proof.sealedPairs, guardIdentity: identity, guardSha256: inputs.get(guardFile),
+    runnerPid: guard.runnerPid, ownerPid: owner.pid, workerPid: heartbeat.workerPid,
+    lastHeartbeatUtc: heartbeat.utc, inMemoryOnly: { D, G }, historicalCleanupCertified: false,
+    oldExecutionMayReplay: false, trainingQualificationGranted: false }
 }
 
 

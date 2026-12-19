@@ -24,6 +24,298 @@ const interfaceRef=fixed(governance+'stage4-mvp-structured-object-v17-review-pac
 const roles=['object_footprints','object_tree','object_rock','object_vegetation']
 const hash=b=>createHash('sha256').update(b).digest('hex'),isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h)
 const json=b=>JSON.parse(b.toString('utf8').replace(/^\uFEFF/,'')),MiB=1024**2
+export function verifyTerrainInputStudy(refs,failure,{json,verified}){
+  const study=json(verified(refs.comparison).path)
+  const baseline=json(verified(refs.baseline).path)
+  assert.deepEqual(study.baseline,refs.baseline)
+  assert.deepEqual(refs.probes.map(p=>p.role),['control','norm','conv','combined'])
+  for(const [i,p] of refs.probes.entries()){
+    const row=i<2?baseline.trials[i]:study.diagnostics[i-2]
+    assert.equal(row.role,p.role)
+    const sources=row.files??row.refs
+    assert.deepEqual([p.scope,p.code,p.report,p.owner,p.tensors],[sources[0],sources[1],sources[3],sources[4],sources[5]])
+    for(const v of [p.scope,p.code,p.tensors])verified(v)
+    const job=json(verified(p.owner).path),obs=json(verified(p.report).path)
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.deepEqual(obs.position,failure.position)
+    assert.deepEqual(obs.sourceGradient,refs.gradient)
+    assert.deepEqual(obs.prePairState,refs.archive)
+    assert(obs.formalUpdates===0&&obs.privateD===1&&obs.privateG===0&&obs.unchangedGenerator)
+    assert.equal(obs.profile,p.role)
+    assert.equal(obs.allParameterStats.length,109)
+    assert.equal(new Set(obs.allParameterStats.map(x=>x.indexOfParameter)).size,109)
+    assert.equal(obs.tracked.length,80)
+    if(i<2){
+      assert.equal(obs.firstError,failure.firstError)
+      assert.equal(obs.reachedG,0)
+      assert(obs.allParameterStats.some(v=>v.mismatches>0))
+    }else{
+      assert.equal(obs.convs.length,75)
+      assert.equal(obs.firstError,null)
+      assert.equal(obs.reachedG,1)
+      assert(obs.allParameterStats.every(v=>v.mismatches===0&&v.largestRatio<=1))
+    }
+  }
+}
+export function verifyTerrainReductionStudy(refs,failure,weightStudy,{json,verified,terrainWeights}){
+  // This control did not reproduce the archived gradients exactly. Compare
+  // both reductions on each invocation's own inputs, never across invocations.
+  for(const stop of weightStudy?[refs.early,refs.bounded]:[refs.nonIdentical]){
+    const first=json(verified(stop).path)
+    assert(!first.ok&&first.receipt.cleanupConfirmed&&first.receipt.guardReleaseConfirmed)
+  }
+  if(!weightStudy)assert.equal(json(verified(refs.passive).path).reachedG,1)
+  assert.deepEqual(refs.probes.map(p=>p.role),weightStudy?
+    ['plain-weight','terrain-weight-reduction']:['matched-reductions','bias-operator-change'])
+  for(const p of refs.probes){
+    const scope=json(verified(p.scope).path),job=json(verified(p.owner).path),obs=json(verified(p.report).path)
+    assert.deepEqual(scope.inputs[0],verified(p.code))
+    verified(p.tensors)
+    assert.deepEqual(scope.source,refs.failure)
+    assert.equal(scope.role,p.role)
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.deepEqual(obs.position,failure.position)
+    assert.deepEqual(obs.sourceGradient,refs.gradient)
+    assert.deepEqual(obs.prePairState,refs.archive)
+    assert(obs.formalUpdates===0&&obs.privateD===1&&obs.privateG===0&&obs.unchangedGenerator)
+    assert.equal(obs.profile,p.role)
+    assert.equal(obs.bitExactOriginal,false)
+    assert.equal(obs.reachedG,1)
+    assert.equal(obs.firstError,null)
+    assert.equal(obs.allParameterStats.length,109)
+    assert.equal(new Set(obs.allParameterStats.map(v=>v.indexOfParameter)).size,109)
+    assert(obs.allParameterStats.every(v=>v.mismatches===0&&v.largestRatio<=1))
+    assert.equal(obs.matched.length,5)
+    assert(obs.matched.every(v=>v.correctedMatchesCpu===true))
+    if(weightStudy){
+      assert.equal(obs.tracked.length,40)
+      assert.deepEqual(obs.weightStats.map(v=>v.index),terrainWeights)
+      assert.equal(obs.weightStats[0].name,'core.core.terrain.down_1.layers.0.weight')
+      assert(obs.weightStats.every(v=>v.corrected.mismatches===0&&v.corrected.largestRatio<v.native.largestRatio))
+    }else{
+      assert.equal(obs.tracked.length,75)
+      assert.equal(obs.biasStats.length,15)
+      const bias=obs.biasStats.find(v=>v.index===5)
+      assert.equal(bias.name,'core.core.terrain.base_stem.layers.3.bias')
+      assert(bias.corrected.mismatches===0&&bias.corrected.largestRatio<bias.native.largestRatio)
+    }
+  }
+}
+
+// Forecast only. The original host and worker checks still use live memory.
+export function workerEntryForecast(change,{json,verified},availableBytes){
+  const read=r=>json(verified(r).path)
+  const refs=change.failure,terminal=read(refs.terminal),failure=read(refs.workerFailure)
+  const {runId,sealedSegments}=terminal
+  assert.equal(change.priorEntries.length,sealedSegments)
+  assert.equal(terminal.unconfirmedSegment,sealedSegments+1)
+  assert.equal(failure.runId,runId)
+  assert.deepEqual(failure.entryResources,failure.entryAdmission.last)
+  const floor=failure.entryResources.hostMinimumBytes
+  assert.equal(floor,13*2**30)
+  const observations=[...change.priorEntries,{startEvent:refs.startEvent}].map(({startEvent,commit},i)=>{
+    const start=read(startEvent),segment=i+1
+    assert.deepEqual([start.runId,start.segment],[runId,segment])
+    let row=failure
+    if(segment<=sealedSegments){
+      const event=read(commit),seal=read(event.receipt)
+      assert.deepEqual([event.runId,event.segment,seal.runId,seal.segment],[runId,segment,runId,segment])
+      assert.deepEqual(seal.ticket,start.ticket)
+      row=read(seal.result)
+      assert.deepEqual([row.runId,row.segment],[runId,segment])
+    }else assert.equal(commit,undefined)
+    assert.deepEqual(row.ticket,start.ticket)
+    const host=start.initial.hostFreeBytes,worker=row.entryAdmission.first.hostFreeBytes
+    assert(Number.isSafeInteger(host)&&host>=floor&&Number.isSafeInteger(worker)&&worker>=0)
+    return {segment,host,worker,dropBytes:host-worker}
+  })
+  assert(Number.isSafeInteger(availableBytes)&&availableBytes>=0)
+  const observedDropBytes=Math.max(0,...observations.map(r=>r.dropBytes))
+  const estimatedWorkerFreeBytes=availableBytes-observedDropBytes
+  return {observations,availableBytes,observedDropBytes,estimatedWorkerFreeBytes,minimumBytes:floor,
+    projectedShortfallBytes:Math.max(0,floor-estimatedWorkerFreeBytes)}
+}
+
+export function verifyPairedNormStudy(refs,failure,{json,verified},convolution=false){
+  const read=r=>json(verified(r).path)
+  const study=read(refs.comparison)
+  assert.equal(study.profile,convolution?'terrain-chain':'activation-normalization')
+  assert.equal(study.formalUpdates,0)
+  assert.equal(study.stageAdvance,false)
+  if(convolution){
+    const prior=read(refs.policy).pairedNormalization.failure
+    assert.deepEqual(study.prior,prior.comparison)
+    verifyPairedNormStudy(prior,read(prior.failure),{json,verified})
+  }
+  assert.deepEqual(study.inputs.failure,refs.failure)
+  assert.deepEqual(study.arms.map(a=>a.role),convolution?['baseline','terrain-chain']:
+    ['baseline','activation-normalization','terrain-chain'])
+  const arms=study.arms.map(({role,files,largestRatio},i)=>{
+    const job=read(files['owned.json']),result=read(files['result.json'])
+    const scope=read(files['alignment.json']),phases=read(files['phases.json'])
+    assert.deepEqual(scope.inputs.slice(0,3),[verified(files['replay.py']),verified(files['supervise.mjs']),verified(study.study)])
+    assert.equal(scope.role,role)
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.deepEqual(result.prePairState,refs.archive)
+    assert.deepEqual(result.sourceGradient,refs.gradient)
+    assert.deepEqual(result.position,failure.position)
+    assert.deepEqual([result.formalUpdates,result.privateD,result.privateG,result.reachedG],[0,1,0,i?1:0])
+    assert.equal(result.unchangedGenerator,true)
+    assert.equal(result.profile,role)
+    assert.equal(result.firstError,i?null:failure.firstError)
+    assert.equal(result.bitExactOriginal,i===0)
+    const stats=result.allParameterStats
+    assert.deepEqual(stats.map(t=>t.indexOfParameter).sort((a,b)=>a-b),Array.from({length:109},(_,i)=>i))
+    assert.deepEqual(stats.filter(t=>t.mismatches!==0).map(t=>t.indexOfParameter),i?[]:[0,1,108])
+    assert.equal(Math.max(...stats.map(t=>t.largestRatio)),largestRatio)
+    assert.equal(phases.phases.length,10)
+    if(i){
+      const chain=role==='terrain-chain'
+      assert.equal(phases.tracked.length,chain?155:80)
+      const labels=phases.phases.filter(([step])=>step==='complete').map(([,label])=>label)
+      assert.equal(new Set(labels).size,5)
+      for(const label of labels){
+        const rows=phases.tracked.filter(([k])=>k===label)
+        assert.equal(rows.length,chain?31:16)
+        if(convolution){
+          assert.equal(rows.filter(r=>r[2]==='conv').length,15)
+          assert.equal(rows.filter(r=>r[2]==='norm').length,16)
+        }
+      }
+    }
+    for(const name of ['critical.pt','coupled.pt','card.csv'])verified(files[name])
+    return result
+  })
+  assert.deepEqual(arms[0].critic,arms[1].critic)
+  if(convolution){
+    assert(study.arms[0].largestRatio>1&&study.arms[1].largestRatio<1)
+    return
+  }
+  assert.deepEqual(arms[0].critic,arms[2].critic)
+  assert(study.arms[1].largestRatio<study.arms[2].largestRatio&&study.arms[2].largestRatio<1)
+}
+
+export function verifyClockStop(refs,terminal,{json,verified,safe}){
+  const read=r=>json(verified(r).path)
+  const timing=read(refs.timing),wall=read(timing.wallEvent)
+  const owner=read(refs.ownership),pulse=read(refs.heartbeat),restore=read(refs.restore)
+  assert.equal(terminal.reason,'AssertionError [ERR_ASSERTION]: unconfirmed GPU measurement clock')
+  assert.equal(owner.reason,terminal.reason)
+  assert.equal(owner.receipt.proof.stopReason,terminal.reason)
+  assert.equal(owner.code,'ABORT_ERR')
+  assert.equal(owner.receipt.proof.rootPid,pulse.workerPid)
+  assert.equal(restore.workerPid,pulse.workerPid)
+  assert.deepEqual(restore.receipt,refs.lastSeal)
+  assert.deepEqual(restore.checkpoint,refs.checkpoint)
+  assert.deepEqual(timing.source,refs.card)
+  assert.equal(timing.monotonicGapMeasured,false)
+  assert.equal(timing.stageAdvanceAllowed,false)
+  assert.equal(wall.provider,'Microsoft-Windows-Kernel-General')
+  const change=wall.events[0]
+  assert.equal(change.eventId,1)
+  assert.equal(change.provider,wall.provider)
+  assert(Number.isSafeInteger(change.recordId)&&Number(change.TimeDeltaInMs)>=4000)
+  const samples=fs.readFileSync(safe(verified(refs.card).path),'ascii').trim().split(/\r?\n/)
+  assert.equal(samples.length,timing.samples)
+  assert.deepEqual(samples.slice(-2).map(s=>s.split(', ')),[timing.previous,timing.last])
+  const time=row=>Date.parse(row[0].replaceAll('/','-').replace(' ','T')+'+08:00')
+  assert(time(timing.previous)<=Date.parse(change.OldTime)&&Date.parse(change.NewTime)<time(timing.last))
+  assert.equal(time(timing.last)-time(timing.previous),timing.gapMs)
+  assert(timing.gapMs>=4000)
+  verified(refs.active)
+  verified(refs.unsealed)
+}
+
+export function verifyDecoderFilterStudy(refs,failure,{json,verified}){
+  const read=r=>json(verified(r).path)
+  const study=read(refs.comparison)
+  const scope=read(study.scope)
+  assert.deepEqual(scope.source,refs.failure)
+  assert.deepEqual(scope.archive,refs.archive)
+  assert.deepEqual(scope.gradient,refs.gradient)
+  assert.deepEqual(study.arms.map(a=>a.role),['original','decoder-weight'])
+  const traces=study.arms.map(({files,role},index)=>{
+    const alignment=read(files['alignment.json']),job=read(files['owned.json'])
+    const result=read(files['result.json'])
+    assert.equal(alignment.role,role)
+    assert.deepEqual(alignment.inputs.slice(0,3),[verified(files['replay.py']),verified(files['supervise.mjs']),study.scope])
+    for(const key of ['source','archive','gradient','resources'])assert.deepEqual(alignment[key],scope[key])
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.equal(result.profile,role)
+    assert.deepEqual(result.position,failure.position)
+    assert.deepEqual(result.prePairState,refs.archive)
+    assert.deepEqual(result.sourceGradient,refs.gradient)
+    assert.equal(result.firstError,index===0?failure.firstError:null)
+    assert.equal(result.bitExactOriginal,index===0)
+    assert.equal(result.reachedG,index)
+    assert(result.unchangedGenerator&&result.actualMatches&&result.originalMatchesNative)
+    assert.deepEqual([result.privateD,result.privateG,result.formalUpdates],[1,0,0])
+    assert.equal(result.tracked.length,5)
+    assert(result.tracked.every(t=>t.corrected===t.reference&&t.maxRoundedCPU===0))
+    assert.deepEqual(result.corrected,result.reference)
+    assert.equal(result.native.mismatches,1)
+    assert.equal(result.corrected.mismatches,0)
+    const stats=result.allParameterStats
+    assert.deepEqual(stats.map(t=>t.indexOfParameter).sort((a,b)=>a-b),Array.from({length:109},(_,i)=>i))
+    assert.deepEqual(stats.filter(t=>t.mismatches!==0).map(t=>t.indexOfParameter),index===0?[86]:[])
+    for(const file of ['critical.pt','coupled.pt','card.csv','phases.json'])verified(files[file])
+    return result
+  })
+  const [before,after]=traces
+  for(const key of ['critic','tracked','native','corrected','reference'])assert.deepEqual(before[key],after[key])
+  const unaffected=res=>res.allParameterStats.filter(t=>t.indexOfParameter!==86)
+  assert.deepEqual(unaffected(before),unaffected(after))
+  assert.deepEqual(study.native,before.native)
+  assert.deepEqual(study.corrected,after.corrected)
+}
+
+export function verifyOrderedStudy(refs,failure,{json,verified}){
+  const read=r=>json(verified(r).path)
+  const study=read(refs.comparison)
+  assert(study.diagnosticOnly===true&&study.admitted===false)
+  assert.deepEqual(study.source.failure,refs.failure)
+  assert.deepEqual(study.source.failedState,refs.archive)
+  assert.deepEqual(study.source.gradient,refs.gradient)
+  const roles=['original-order','fixed-order-a','fixed-order-b','decoder','activation','joint']
+  assert.deepEqual(study.arms.map(a=>a.role),roles)
+  const traces=study.arms.map((arm,i)=>{
+    const [job,result,trace,scope]=arm.sourceEvidence.map(read)
+    assert.equal(scope.role,roles[i])
+    assert.deepEqual(scope.inputs.slice(0,2),[verified(arm.script),verified(arm.supervisor)])
+    assert.deepEqual(scope.source,refs.failure)
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.equal(result.profile,roles[i])
+    assert.deepEqual(result.position,failure.position)
+    assert.deepEqual(result.prePairState,refs.archive)
+    assert.deepEqual(result.sourceGradient,refs.gradient)
+    assert(result.formalUpdates===0&&result.privateG===0&&result.privateD===1&&result.unchangedGenerator)
+    assert.equal(result.bitExactOriginal,false)
+    assert.equal(result.allParameterStats.length,109)
+    assert.deepEqual(trace.parameterGradients.map(v=>v.length),[109,109,109,109,109])
+    assert.deepEqual([result.tracked.length,result.dxOps?.length??0,result.actOps?.length??0],
+      [15,i===3||i===5?15:0,i>=4?135:0])
+    assert(result.tracked.every(t=>t[3]===0))
+    assert.equal(arm.limitRatio,Math.max(...result.allParameterStats.map(t=>t.largestRatio)))
+    assert.deepEqual(arm.bad,result.allParameterStats.filter(t=>t.mismatches))
+    assert.equal(arm.firstError,result.firstError)
+    if(i===1||i===2){
+      assert.equal(result.firstError,failure.firstError)
+      assert(arm.limitRatio>1&&arm.bad.some(t=>t.indexOfParameter===108))
+    }else if(i>=3){
+      assert(result.firstError===null&&result.reachedG===1&&arm.limitRatio<1&&arm.bad.length===0)
+    }
+    return trace
+  })
+  assert.deepEqual(traces[1].parameterGradients,traces[2].parameterGradients)
+  for(const t of traces.slice(2))assert.deepEqual(t.critic,traces[1].critic)
+  assert(study.arms[5].limitRatio<Math.min(...study.arms.slice(1,5).map(v=>v.limitRatio)))
+}
+
 function sources(root){
   const runtime=fs.realpathSync(path.resolve(root,'.runtime')),started=Date.now()
   let bytes=0,reads=0
@@ -178,21 +470,28 @@ async function subjectAudit(s,root,folder,v,src,epoch,runId){
     numericContract:c.frozenBindings.numericReview,detailContract:c.frozenBindings.detailReview,projectionPurpose:'legacy_auditor_transport_only'}
 }
 
-function readReviewPolicy(s,runId){
+async function readReviewPolicy(s,runId){
   assert(typeof runId==='string'&&/^[a-z0-9][a-z0-9-]{0,95}$/.test(runId),'invalid training run identity')
-  const registered=/^stage0-native-256-support-structure-(v[2-9]|v10|v11|v12|v13|v14)$/.exec(runId)
-  const version=runId===historicalRunId?'v1':(registered?.[1]??'v2')
+  const {nativeReviewRuns}=await import('../../src/server/local-backup/native-stage0-history.mjs')
+  const match=/^stage0-native-256-support-structure-(v[1-9]\d*)$/.exec(runId)
+  const version=runId===historicalRunId?'v1':(match?.[1]??'v2')
+  const registered=nativeReviewRuns[version]
+  if(match&&!/^v[2-8]$/.test(version))assert(registered?.runId===runId,'requested run differs from registered training policy')
   const policyPath=governance+'ai-painter-native-stage0-formal-training-'+version+'.json'
   const bytes=s.raw(policyPath),policy=json(bytes)
+  if(registered){
+    assert.equal(policyPath,registered.policy)
+    assert.equal(hash(bytes),registered.policyHash,'formal review policy differs from registered batch')
+  }
   assert.equal(policy.runId,runId,'requested run differs from registered training policy')
   const runRoot='.runtime/ai-painter/native-stage0-formal-training/'+runId
   assert.equal(policy.service.realRunRoot,runRoot,'different formal training root')
   assert.equal(policy.stage,0)
   assert.equal(policy.seed,20260929)
   assert.deepEqual(policy.geometry,[256,192])
-  if(['v9','v10','v11','v12','v13','v14'].includes(version)){
+  if(registered){
     const corrected=policy.sourceRelease,validation=policy.validationMembership
-    const expected=version==='v14'
+    const expected=Number(version.slice(1))>=14
       ?fixed('data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-825f98d31dc8744d3b55fa4a5aa2c37d9b43289176a4ac3d792fdb6c26a8963d/manifest.json','b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347')
       :version==='v12'||version==='v13'
       ?fixed('data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-4ddf4e39b24abdb61bffa2e9580c96ee9dd1a66e81661ad6ec733f7b73b45c0d/manifest.json','50caa71db3ed9d5a914b54a45f4c5110376c36b606c6b82e2c37beefe9c12642')
@@ -216,7 +515,7 @@ function readReviewPolicy(s,runId){
 
 export async function readNativeStage0FormalReview(epoch,{root=process.cwd(),runId=historicalRunId,heartbeatContinuation=false}={}){
   assert([12,24].includes(epoch),'only immutable development epochs 12 and 24')
-  const s=sources(root),policy=readReviewPolicy(s,runId)
+  const s=sources(root),policy=await readReviewPolicy(s,runId)
   let runRoot=policy.runRoot
   if(heartbeatContinuation){
     assert.equal(runId,'stage0-native-256-support-structure-v8')

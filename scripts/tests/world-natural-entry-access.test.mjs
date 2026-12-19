@@ -524,6 +524,7 @@ test('a journal appearing during a player receipt read is a frame conflict on bo
     t.after(()=>fs.rmSync(outputRoot,{recursive:true}))
     const raw = JSON.stringify({schemaVersion:'game-map-runtime-frame-transaction-v1',worldId,tick:30,state:'prepared'})
     let inserted = false
+    let withdrawOnConfirmation = false, receiptReads = 0
     const api = load('src/world/runtime/natural-player-view.ts',{
       'next/server':{NextResponse},'./natural-player-history':playerHistory,
       '../../../scripts/lib/runtime-working-directory.mjs':runtimePaths,
@@ -531,6 +532,7 @@ test('a journal appearing during a player receipt read is a frame conflict on bo
       './world-runtime-production-store':{createProductionWorldRuntimeStore:()=>({
         readNatural:async()=>({status:'found',record,fileSha256}),
         readNaturalTransition:async()=>{
+          if (withdrawOnConfirmation && ++receiptReads === 2) return {status:'invalid',receipt:null,event:null}
           if (!inserted) { fs.writeFileSync(journal,raw,{flag:'wx'}); inserted=true }
           return {status:'found',receipt:{fileSha256},event:{cursor:32,eventKind:'maintenance'}}
         }
@@ -549,6 +551,15 @@ test('a journal appearing during a player receipt read is a frame conflict on bo
     const view=await api.readNaturalPlayerView(grant)
     assert.equal(view.frameStatus,'conflict')
     assert.equal(view.lastEvent,'maintenance')
+    // The unavailable save takes precedence over the visual refusal. Neither
+    // endpoint may give a status about a head it can no longer confirm.
+    withdrawOnConfirmation = true
+    const uncertain = await GET(new NextRequest('http://localhost/api/'+endpoint+
+      '/game-map-runtime-frame/image?worldId='+worldId+'&tick=30&stateVersion=32'))
+    assert.equal(receiptReads,2)
+    assert.equal(uncertain.status,503)
+    assert.equal(uncertain.headers.get('cache-control'),'private, no-store')
+    assert.deepEqual(await uncertain.json(),{ok:false,status:'world_state_unavailable'})
     assert.equal(fs.readFileSync(journal,'utf8'),raw)
     assert.deepEqual(fs.readdirSync(path.dirname(journal)),[path.basename(journal)])
   }

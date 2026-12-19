@@ -33,6 +33,77 @@ def segment_scope():
         candidate._LEDGER.reset(token)
 
 
+class TerrainContrastTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+        cls.order = tuple(parent.FORMAL_CONDITION_CHANNEL_ORDER)
+
+    def test_local_contrast_at_native_scales_and_map_edges(self):
+        for stage in range(3):
+            geometry = NativeStageGeometry(stage)
+            x = torch.zeros(1, 23, *geometry.spatial_shape)
+            x[:, self.order.index('terrain_tall_grass'), 0, 0] = 1
+            x[:, self.order.index('terrain_natural_boundary')] = 1
+            x[:, self.order.index('terrain_mud_patch'), 80, 100] = 1
+            state = torch.random.get_rng_state()
+            features = candidate.terrain_contrast_basis(x, self.order, geometry)
+            self.assertEqual(features.shape, (1, 20, *geometry.spatial_shape))
+            self.assertTrue(torch.equal(state, torch.random.get_rng_state()))
+            for i, radius in enumerate((1, 2, 4, 8, 16)):
+                r = radius * geometry.scale
+                band = features[0, 4*i:4*i+4]
+                self.assertEqual(band[0].count_nonzero(), 0)
+                self.assertAlmostEqual(band[1, 80, 100].item(), 1 - 1 / (2*r + 1)**2)
+                self.assertAlmostEqual(band[2, 0, 0].item(), 1 - 1 / (r + 1)**2)
+                self.assertEqual(band[2, r+1:, :].count_nonzero(), 0)
+                self.assertEqual(band[2, :, r+1:].count_nonzero(), 0)
+                self.assertEqual(band[3].count_nonzero(), 0)
+
+    def test_ignores_non_ground_inputs_and_rejects_invalid_bindings(self):
+        geometry = NativeStageGeometry(0)
+        x = torch.ones(1, 23, *geometry.spatial_shape)
+        x[:, self.order.index('signed_distance_boundary'), :, 90:] = 0
+        basis = candidate.terrain_contrast_basis
+        expected = basis(x, self.order, geometry)
+        self.assertGreater(expected[:, 3::4].count_nonzero(), 0)
+        for i, name in enumerate(self.order):
+            if name not in candidate.CONTRAST_INPUTS:
+                x[:, i, :, 10:] = 0
+        self.assertTrue(torch.equal(expected, basis(x, self.order, geometry)))
+        for invalid, order in [(x.double(), self.order), (x[..., :-1], self.order),
+                               (x, self.order[::-1])]:
+            with self.assertRaises(ValueError):
+                basis(invalid, order, geometry)
+        for value in (-0.1, 1.2, float('nan'), float('inf')):
+            x[0, self.order.index('terrain_mud_patch'), 2, 3] = value
+            with self.assertRaises(ValueError):
+                basis(x, self.order, geometry)
+
+    def test_contrast_reaches_both_terrain_blocks_without_coordinate_basis(self):
+        geometry = NativeStageGeometry(0)
+        model = candidate.build_fresh_terrain_ecology_native_recomputed_stage(
+            geometry=geometry, capability=candidate.CONTRAST_CAPABILITY)
+        terrain = model.core.core.terrain.eval()
+        x = torch.zeros(1, 23, *geometry.spatial_shape)
+        x[:, self.order.index('terrain_tall_grass'), 32:50, 90:104] = 1
+        expected = candidate.terrain_contrast_basis(x, self.order, geometry)
+        received = []
+        def observe(block, values):
+            received.append(torch.equal(values[0][:, -20:], expected))
+        hooks = [m.register_forward_pre_hook(observe) for m in
+                 (terrain.base_stem, terrain.full_resolution_detail)]
+        contexts = (torch.eye(4)[1], torch.eye(7)[5], model.terrain_ecology_projection)
+        try:
+            with torch.no_grad(), candidate.execution_call_scope(model), candidate._BoundContexts(contexts), patch.object(
+                    candidate, 'aperiodic_detail_basis', side_effect=AssertionError('fixed detail')):
+                terrain(x)
+        finally:
+            for hook in hooks:
+                hook.remove()
+        self.assertEqual(received, [True, True])
+
+
 class NativeRecomputedIdentityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

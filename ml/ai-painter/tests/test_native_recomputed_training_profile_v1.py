@@ -18,6 +18,44 @@ class NativeRecomputedProfileTests(unittest.TestCase):
     def setUpClass(cls):
         torch.set_num_threads(2)
 
+    def test_contrast_is_separate_from_fixed_detail_at_all_stages(self):
+        for stage in range(3):
+            geometry = NativeStageGeometry(stage)
+            old, prior_d = profile.fresh_networks(ORDER, model_capability=identity.CAPABILITY, geometry=geometry)
+            capability = identity.CONTRAST_CAPABILITY
+            model, critic = profile.fresh_networks(ORDER, model_capability=capability, geometry=geometry)
+            self.assertEqual(model.capability_version, capability)
+            self.assertNotEqual(old.architecture_id, model.architecture_id)
+            self.assertNotEqual(old.numeric_rule, model.numeric_rule)
+            with self.assertRaises(ValueError):
+                identity.validate_model_identity(model)
+            with self.assertRaises(ValueError):
+                identity.validate_model_identity(old, capability=capability)
+            for a, b in ((model, old), (critic, prior_d)):
+                self.assertEqual(tuple(dict(a.named_parameters())), tuple(dict(b.named_parameters())))
+                for left, right in zip(a.parameters(), b.parameters()):
+                    self.assertTrue(torch.equal(left.detach().view(torch.uint8), right.detach().view(torch.uint8)))
+            params, groups, season, ecology = profile.bind_parameters(model)
+            self.assertEqual((len(params), sum(map(len, groups.values())), season, ecology), (109, 16, 78, 79))
+            for name, kind in identity.IDENTITIES:
+                self.assertFalse(torch.equal(old.state_dict()[name], model.state_dict()[name]))
+                self.assertTrue(torch.equal(model.state_dict()[name],
+                                            identity.identity_bytes(kind, geometry, capability=capability)))
+            for dst, src in ((old, model), (model, old)):
+                with self.assertRaisesRegex(ValueError, 'foreign/legacy'):
+                    dst.load_state_dict(src.state_dict(), strict=True)
+            other, _ = profile.fresh_networks(ORDER, model_capability=capability, geometry=geometry)
+            with torch.no_grad():
+                next(other.parameters()).add_(1)
+            other.load_state_dict(model.state_dict(), strict=True)
+            self.assertTrue(torch.equal(next(other.parameters()), next(model.parameters())))
+            if stage == 0:
+                with background.native_support_successor(model):
+                    self.assertIs(background._SUPPORT_SUCCESSOR.get(), model)
+            other.core.core.terrain.detail_capability = identity.CAPABILITY
+            with self.assertRaisesRegex(ValueError, 'metadata'):
+                profile.bind_parameters(other)
+
     def test_default_old_family_is_unchanged_and_native_requires_registered_geometry(self):
         old, _ = profile.fresh_networks(ORDER)
         self.assertEqual(old.capability_version, profile.MODEL_CAPABILITY)

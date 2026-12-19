@@ -103,7 +103,7 @@ async function historyStorageFixture(options = {}) {
   const sourcePath = 'src/server/ai-console/training-history-evidence-index.mjs'
   const source = ts.createSourceFile(sourcePath, fs.readFileSync(sourcePath, 'utf8'), ts.ScriptTarget.Latest, true)
   assert.equal(source.parseDiagnostics.length, 0)
-  const declarations = ['openIndex', 'scanHistoryEvidence', 'readHistoryEvidenceIndex'].map(name => {
+  const declarations = ['openIndex', 'nativeCatalog', 'scanHistoryEvidence', 'readHistoryEvidenceIndex'].map(name => {
     const declaration = source.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name)
     assert(declaration, name)
     return declaration.getText(source).replace(/^export\s+/u, '')
@@ -170,6 +170,7 @@ async function historyStorageFixture(options = {}) {
   }
   const context = vm.createContext({ Error, AggregateError, Date, path, DatabaseSync: ProbeDatabase,
     existsSync: fs.existsSync, mkdirSync: fs.mkdirSync,
+    nativeHistorySources: {directory: '.runtime/ai-painter/native-stage0-formal-training'}, readNativeScanBatches: () => ({}),
     HISTORY_INDEX_PATH: '.runtime/ai-console/training/history-index-v1.sqlite', SCAN_ROOTS: ['.runtime/ai-painter', 'cold/runs'],
   })
   vm.runInContext(declarations + '\nglobalThis.baseOpen = openIndex; globalThis.scan = scanHistoryEvidence; globalThis.read = readHistoryEvidenceIndex;', context)

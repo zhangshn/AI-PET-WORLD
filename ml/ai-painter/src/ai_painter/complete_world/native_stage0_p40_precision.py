@@ -19,7 +19,7 @@ def require(condition, message):
 class _WeightReduction(TorchDispatchMode):
     def __init__(self, model, guard):
         super().__init__()
-        validate_model_identity(model)
+        validate_model_identity(model, capability=getattr(model, 'capability_version', None))
         name, self.weight = tuple(model.named_parameters())[40]
         self.layer = model.get_submodule(TARGET.rsplit(".", 1)[0])
         require(name == TARGET and type(self.layer) is torch.nn.Conv2d and self.layer.weight is self.weight

@@ -202,9 +202,8 @@ test('weather input inspection binds saved values and seven native receipts to t
   assert.equal(preview.productionAdmitted,false)
 })
 
-test('weather memory remains bound while projecting all seven native receipts', async t => {
+async function weatherMemoryFixture(t,handoff,tag) {
   const project = process.cwd()
-  const handoff = await inspectWorldWeatherHandoff()
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'weather-memory-test-')))
   t.after(() => {
     process.chdir(project)
@@ -242,8 +241,8 @@ test('weather memory remains bound while projecting all seven native receipts', 
 
   // Replay only the already authenticated handoff. All checkpoint publication,
   // file verification and native receipt reads use the real code on private bytes.
-  const moduleUrl = new URL('../lib/world-weather-memory-checkpoint.mjs?private-checkpoint', import.meta.url)
-  const cliUrl = new URL('../inspect-world-weather-handoff.mjs?private-checkpoint', import.meta.url)
+  const moduleUrl = new URL('../lib/world-weather-memory-checkpoint.mjs?'+tag, import.meta.url)
+  const cliUrl = new URL('../inspect-world-weather-handoff.mjs?'+tag, import.meta.url)
   const savedHandoff = 'data:text/javascript,' + encodeURIComponent(
     'export let reads=0; export async function inspectWorldWeatherHandoff(){ reads++; return ' + JSON.stringify(handoff) + '}')
   const hook = registerHooks({resolve(spec, context, next) {
@@ -273,6 +272,12 @@ test('weather memory remains bound while projecting all seven native receipts', 
     return result.nextWeatherInput
   }
   process.chdir(root)
+  return {root,archive,rows,headReceipt,maintenance,isolated,service,readDefault}
+}
+
+test('weather memory remains bound while projecting all seven native receipts', async t => {
+  const handoff = await inspectWorldWeatherHandoff()
+  const {root,archive,rows,headReceipt,maintenance,isolated,readDefault} = await weatherMemoryFixture(t,handoff,'private-checkpoint')
   const serviceDir = path.dirname(handoff.evidence.completed.path)
   const beforeFiles = fs.readdirSync(serviceDir)
   await readDefault('not_prepared')
@@ -1363,7 +1368,7 @@ function weatherLifecycleCommands(t,{registry,root,project,original,keeper,spawn
       assert.equal(report.lifecycleAdvanced,false)
       assert.equal(report.mayRun,false)
       assert.equal(report.capabilityVersion,failure.modelVersion)
-      assert.equal(report.error,'capability state is missing')
+      assert.equal(report.error,args.includes(repairCaseFile)?'declined_at_development':'capability state is missing')
       assert(!JSON.stringify(report).includes(root))
     }
     t.diagnostic('upstream '+response.pid+' exit '+response.status+' '+(report?.reason??report?.boundary?.status??'no weather disposition'))
@@ -1380,6 +1385,199 @@ function weatherLifecycleCommands(t,{registry,root,project,original,keeper,spawn
   }
   return {command,cli,rowCount,noTask,registered}
 }
+
+test('weather lifecycle verifies saved input after the delivery read, including same-day maintenance',async t=>{
+  const record=path.join(path.dirname(path.dirname(repairCaseFile)),'day31-production-consumer-7jGM5R/handoff.json')
+  if (!fs.existsSync(record)||!fs.existsSync(repairCaseFile)) return t.skip('private handoff archive not installed')
+  const bytes=fs.readFileSync(record)
+  assert.equal(baselineSha256(bytes),'de7f90fb8728b787b1cc94ac4a8559a93d17ea3247b03b019af311d14f209b36')
+  const handoff=JSON.parse(bytes)
+  const source=inspectWeatherRepairHandoff()
+  const project=process.cwd()
+  const {root,archive,rows,maintenance,isolated,service,readDefault}=await weatherMemoryFixture(t,handoff,'delivery-order')
+  assert(maintenance)
+  for(const ref of source.intent.candidate.sourceEvidence){
+    const value=fs.readFileSync(path.join(project,ref.path))
+    assert.equal(baselineSha256(value),ref.sha256)
+    if (fs.existsSync(ref.path)) assert.deepEqual(fs.readFileSync(ref.path),value)
+    else {
+      fs.mkdirSync(path.dirname(ref.path),{recursive:true})
+      fs.writeFileSync(ref.path,value,{flag:'wx'})
+    }
+  }
+  const saved=await isolated.prepareCurrentWeatherMemory()
+  const summary=await readDefault('verified')
+  assert.deepEqual([summary.tick,summary.stateVersion,summary.cutoffCursor,summary.rowCount],[30,32,32,7])
+  assert.equal(summary.historyInputRef.sha256,saved.artifact.sha256)
+  const last=rows.at(-1)
+  const preMaintenance=fs.readFileSync(path.join(archive,last.businessKey+'.'+last.fileSha256+'.record.json'))
+  assert.equal(JSON.parse(preMaintenance).stateVersion,31)
+  const diagnosis=path.join(root,source.intent.candidate.sourceEvidence.find(x=>x.path.endsWith('/stationarity.log')).path)
+  for(const [name,file,substitute,expected] of [
+    ['same-tick rollback',handoff.evidence.store.path,preMaintenance,'conflict'],
+    ['replaced summary',saved.artifact.path,Buffer.from('{}'),'conflict'],
+    ['lost receipt',path.join(archive,rows[0].businessKey+'.receipt.json'),null,'unavailable'],
+  ]) await t.test(name,async child=>{
+    const before=fs.readFileSync(file)
+    let fired=false
+    const open=fs.openSync
+    child.mock.method(fs,'openSync',function(input,...args){
+      if(!fired && input===diagnosis){
+        fired=true
+        if(substitute) fs.writeFileSync(file,substitute)
+        else fs.unlinkSync(file)
+      }
+      return open.call(this,input,...args)
+    })
+    try {
+      const result=await service.inspectScheduledServiceHandoff()
+      assert(fired)
+      assert.equal(result.weatherRepair.status,'budget_exhausted')
+      assert.equal(result.serviceReturn.status,'verified')
+      assert.equal(result.predecessor.status,'verified_exhausted')
+      t.diagnostic(name+' during repair read: '+result.nextWeatherInput.status)
+      assert.equal(result.nextWeatherInput.status,expected)
+      assert.equal(result.nextWeatherInput.authorizedModelStarts,0)
+      assert(!('historyInputRef' in result.nextWeatherInput))
+    } finally { fs.writeFileSync(file,before) }
+    assert.deepEqual(await readDefault('verified'),summary)
+  })
+})
+
+test('weather lifecycle routes a completed delivery through the bound refusal across restart',async t=>{
+  if (!fs.existsSync(repairCaseFile)) return t.skip('private development case not installed')
+  const fixture=await weatherBoundaryFixture(t)
+  const {original,registry,root,seed,finishFixture,inspectDefault,live,snapshot,marker}=fixture
+  const {cli,command,noTask,rowCount,registered}=weatherLifecycleCommands(t,fixture)
+  const {failure,boundary,intent}=original
+  const delivery=command.with(7,repairCaseFile)
+  const bytes=fs.readFileSync(repairCaseFile)
+  const {verdict}=JSON.parse(bytes)
+  assert.deepEqual([verdict.path,verdict.sha256],[command[7],failure.source])
+  const expected={path:repairCaseFile,sha256:baselineSha256(bytes)}
+  const send=()=>{
+    const report=cli(delivery)
+    assert.deepEqual(report?.delivery,expected)
+    assert.deepEqual(report.review,boundary.terminal.parentReview)
+    return report
+  }
+  // No caller supplies a precomputed disposition or a registered capability.
+  assert.equal(send().reason,'weather_boundary_registry_busy')
+  noTask(seed)
+  const idle=await finishFixture(seed,'weather-delivery-idle')
+  fs.copyFileSync(repairCaseFile,'delivery-copy.json')
+  for (const args of [delivery.with(3,'different-source'),delivery.with(5,'released'),delivery.with(7,'delivery-copy.json'),
+    [...delivery,'--evidence',verdict.path],[...delivery,'--force']]) {
+    assert.equal(cli(args),null)
+    noTask(idle)
+  }
+  const changed=JSON.parse(bytes)
+  changed.verdict.path='delivery-copy.json'
+  fs.writeFileSync(repairCaseFile,JSON.stringify(changed))
+  try { assert.equal(cli(delivery),null);noTask(idle) }
+  finally { fs.writeFileSync(repairCaseFile,bytes) }
+  const review=fs.readFileSync(verdict.path)
+  fs.renameSync(verdict.path,verdict.path+'.held')
+  try {
+    const missing=send()
+    assert.equal(missing.reason,'repair_evidence_missing')
+    assert.equal(missing.evidencePath,verdict.path)
+    assert.equal(missing.boundary,undefined)
+    noTask(idle)
+  } finally { fs.renameSync(verdict.path+'.held',verdict.path) }
+  fs.appendFileSync(verdict.path,' ')
+  try { assert.equal(send().reason,'repair_evidence_invalid');noTask(idle) }
+  finally { fs.writeFileSync(verdict.path,review) }
+  const before=path.join(path.dirname(marker),JSON.parse(fs.readFileSync(marker)).before.name)
+  fs.copyFileSync(before,live)
+  try { assert.equal(send().reason,'weather_boundary_snapshot_changed');noTask(idle) }
+  finally { fs.writeFileSync(live,snapshot) }
+  cli(delivery,true)
+  const pending=inspectDefault('recovery_required')
+  assert.equal(rowCount(),0)
+  const result=send()
+  assert.equal(result.boundary.transactionId,pending.transactionId)
+  assert.equal(result.boundary.status,'already_recorded')
+  const head=await registry.readCurrentExecutionRegistry(root)
+  assert(head.ok)
+  assert.deepEqual(head.currentTaskTerminal,boundary.terminal)
+  assert.equal(head.registry.registryRevision,idle.registry.registryRevision+1)
+  assert.equal(head.registry.activeExecution,null)
+  assert.equal(head.registry.nextMachineAction,null)
+  assert.deepEqual(send(),result)
+  assert.deepEqual(cli().boundary,result.boundary)
+  assert.equal(inspectDefault('already_recorded').transactionId,pending.transactionId)
+  assert.equal(rowCount(),1)
+  assert.equal(baselineSha256(fs.readFileSync(registered)),head.registrySha256)
+  assert.equal(baselineSha256(fs.readFileSync(boundary.terminal.budget.charge.path)),failure.charge)
+  for(const id of [failure.modelVersion,intent.candidate.capabilityVersion])
+    assert(!fs.existsSync(path.join(root,'.runtime/ai-painter/capability-lifecycle',id)))
+  // A later task owns the live registry. Matching just one of the two
+  // keys or a damaged historical transaction must not attest this case.
+  const newer=await finishFixture(head,'later-unrelated-task')
+  assert(newer.ok)
+  const journal=path.join(root,registry.CURRENT_EXECUTION_REGISTRY_ROOT,'transactions',pending.transactionId,'current.staged.json')
+  const {keeper}=fixture
+  const history=()=>{
+    const answer=send()
+    assert.equal(answer.boundary,undefined)
+    assert.equal(baselineSha256(fs.readFileSync(registered)),newer.registrySha256)
+    return answer.reason
+  }
+  assert.equal(history(),'weather_boundary_already_recorded')
+  const observed=[]
+  for(const [table,field,value] of [
+    ['registry_revisions','run_id','unrelated-run'],
+    ['registry_revisions','task_id','unrelated-task'],
+    ['registry_transactions','status','prepared'],
+    ['registry_transactions','current_sha256','f'.repeat(64)],
+  ]){
+    const update=keeper.prepare('UPDATE '+table+' SET '+field+'=? WHERE transaction_id=?')
+    const id=pending.transactionId
+    const old=keeper.prepare('SELECT '+field+' FROM '+table+' WHERE transaction_id=?').get(id)[field]
+    assert.equal(update.run(value,id).changes,1)
+    try { observed.push(history()) } finally { assert.equal(update.run(old,id).changes,1) }
+  }
+  const staged=fs.readFileSync(journal)
+  fs.appendFileSync(journal,' ')
+  try { observed.push(history()) } finally { fs.writeFileSync(journal,staged) }
+  const terminal=boundary.task.terminalEvidencePath
+  const originalBytes=fs.readFileSync(terminal)
+  fs.appendFileSync(terminal,' ')
+  try { observed.push(history()) } finally { fs.writeFileSync(terminal,originalBytes) }
+  // The shared reader checks the latest event. An older refusal still has
+  // to match its own published event, independently of the SQLite index.
+  const events=path.join(root,registry.CURRENT_EXECUTION_REGISTRY_ROOT,'events.jsonl')
+  const published=fs.readFileSync(events,'utf8')
+  const records=published.trimEnd().split('\n')
+  const oldEvent=records.find(line=>JSON.parse(line).transactionId===pending.transactionId)
+  assert(oldEvent)
+  for(const change of [[],[oldEvent,oldEvent],[JSON.stringify({...JSON.parse(oldEvent),runId:'wrong-run'})]]) {
+    fs.writeFileSync(events,records.flatMap(line=>line===oldEvent?change:[line]).join('\n')+'\n')
+    try { observed.push(history()) } finally { fs.writeFileSync(events,published) }
+  }
+  t.diagnostic(JSON.stringify({historicalDenials:observed,owner:newer.registry.taskId,rows:rowCount()}))
+  // Restore a private snapshot lacking both local outputs and both index
+  // keys. The actual published event must still prevent a second advance.
+  const lookup=keeper.prepare('UPDATE registry_revisions SET task_id=?,run_id=? WHERE transaction_id=?')
+  const detached=[boundary.task.terminalEvidencePath,boundary.task.taskCapsulePath]
+  for(const file of detached) fs.renameSync(file,file+'.held')
+  assert.equal(lookup.run('unrelated-task','unrelated-run',pending.transactionId).changes,1)
+  const orphan=send()
+  t.diagnostic(JSON.stringify({orphan:orphan.reason??orphan.boundary?.status,old:pending.transactionId,
+    duplicate:orphan.boundary?.transactionId,registryRevision:orphan.boundary?.registryRevision,matchedRows:rowCount()}))
+  assert.equal(orphan.reason,'weather_boundary_registry_unverified')
+  noTask(newer)
+  inspectDefault('blocked','weather_boundary_registry_unverified')
+  assert.equal(lookup.run(boundary.task.taskId,boundary.task.runId,pending.transactionId).changes,1)
+  for(const file of detached) fs.renameSync(file+'.held',file)
+  assert.deepEqual(observed,Array(9).fill('weather_boundary_registry_unverified'))
+  assert.equal(history(),'weather_boundary_already_recorded')
+  assert.equal(rowCount(),1)
+  assert.equal((await registry.readCurrentExecutionRegistry(root)).registrySha256,newer.registrySha256)
+  t.diagnostic(JSON.stringify({delivery:expected,review:result.review,restored:pending.transactionId,rows:rowCount(),
+    status:head.currentTaskTerminal.status,remaining:head.currentTaskTerminal.budget.remaining}))
+})
 
 test('weather lifecycle distinguishes delayed evidence from invalid receipts before one bounded redelivery',async t=>{
   if (!fs.existsSync(repairCaseFile)) return t.skip('private development case not installed')

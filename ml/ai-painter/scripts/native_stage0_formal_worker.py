@@ -54,6 +54,11 @@ CORE_BALANCE = "stage0-native-256-support-structure-v11"
 SOURCE_TRAINING = "stage0-native-256-support-structure-v12"
 GUIDE_SOURCE = "stage0-native-256-support-structure-v14"
 GUIDE_SOURCE_POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json"
+FRESH_SOURCE = "stage0-native-256-support-structure-v15"
+FRESH_SOURCE_POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v15.json"
+HEARTBEAT_SOURCE = "stage0-native-256-support-structure-v16"
+HEARTBEAT_SOURCE_POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v16.json"
+GUIDE_SOURCES = (GUIDE_SOURCE, FRESH_SOURCE, HEARTBEAT_SOURCE, *c.CONTRAST_RUNS)
 CLOCK_SOURCE = "stage0-native-256-support-structure-v13"
 CLOCK_SOURCE_POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v13.json"
 SOURCE_POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v12.json"
@@ -75,7 +80,12 @@ DEVICE_TRAINING_POLICIES = {DEVICE_TRAINING:DEVICE_TRAINING_POLICY, STREAM_TRAIN
                             FILE_TRAINING:FILE_TRAINING_POLICY, CLOCK_TRAINING:CLOCK_TRAINING_POLICY, PRECISION_TRAINING:PRECISION_POLICY,
                             OUTPUT_TRAINING:OUTPUT_POLICY, CORRECTED_TRAINING:CORRECTED_POLICY,
                             OWNED_SAMPLING:OWNED_POLICY, CORE_BALANCE:CORE_POLICY, SOURCE_TRAINING:SOURCE_POLICY, CLOCK_SOURCE:CLOCK_SOURCE_POLICY,
-                            GUIDE_SOURCE:GUIDE_SOURCE_POLICY}
+                            GUIDE_SOURCE:GUIDE_SOURCE_POLICY, FRESH_SOURCE:FRESH_SOURCE_POLICY,
+                            HEARTBEAT_SOURCE:HEARTBEAT_SOURCE_POLICY,
+                            c.CONTRAST_RUN:HEARTBEAT_SOURCE_POLICY.with_name("ai-painter-native-stage0-formal-training-v17.json"),
+                            **{run: HEARTBEAT_SOURCE_POLICY.with_name(
+                                "ai-painter-native-stage0-formal-training-" + run.rsplit("-", 1)[1] + ".json")
+                               for run in c.STEM_REDUCTION_RUNS}}
 CANDIDATE_POLICIES = {SUCCESSOR:SUCCESSOR_POLICY, DEVICE_DIAGNOSTIC:DIAGNOSTIC_POLICY, **DEVICE_TRAINING_POLICIES}
 
 
@@ -242,7 +252,7 @@ def qualify_successor_cpu(folder, ticket, *, inputs_only=False):
     channels = manifest["identityPayload"]["channelOrder"]
     continuous = manifest["identityPayload"]["continuousChannelIds"]
     c.need(order == prepared["gateOrder"] and len(set(order)) == 48, "48 distinct train sources")
-    model, critic, origin = gate.fresh_networks(channels, reader.json(gate.R113))
+    model, critic, origin = gate.fresh_networks(channels, reader.json(gate.R113), policy=policy)
     c.need(origin == policy["initialState"], "candidate fresh model")
     input_rows = []
     for sid, expected_input in zip(order, prepared["inputs"], strict=True):
@@ -358,7 +368,7 @@ def successor_gpu_command(phase):
         reader=cpu.BoundReader(ROOT)
         manifest,rows,expected,order,plan=gate.source(reader, policy)
         channels=manifest["identityPayload"]["channelOrder"];continuous=manifest["identityPayload"]["continuousChannelIds"]
-        model,critic,origin=gate.fresh_networks(channels,reader.json(gate.R113))
+        model,critic,origin=gate.fresh_networks(channels,reader.json(gate.R113),policy=policy)
         c.need(origin==policy["initialState"],"wrong qualification start")
         model.to(dev);critic.to(dev)
         source=reader.json(policy["sourceOperands"])
@@ -391,7 +401,7 @@ def successor_gpu_command(phase):
             result["samples"].append({"index":index,"id":sid,"proof":receipt})
         reader.unchanged()
     else:
-        trial,_=entry.dataset(policy if c.RUN_ID in (CORRECTED_TRAINING, OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, GUIDE_SOURCE) else None)
+        trial,_=entry.dataset(policy if c.RUN_ID in (CORRECTED_TRAINING, OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, *GUIDE_SOURCES) else None)
         trial.lineage.update(scope="native_stage0_support_qualification",pair=c.RUN_ID,runId=c.RUN_ID,
                              policySha256=policy_ref["sha256"],executionDevice="cuda:0")
         driver.bind_training_precision(trial)
@@ -424,6 +434,39 @@ def successor_gpu_command(phase):
     c.publish(folder/"result.json",c.encoded(result),root)
 
 
+def _entry_headroom(root, cpu):
+    import psutil
+    import shutil
+    return {"hostFreeBytes": psutil.virtual_memory().available, "diskFreeBytes": shutil.disk_usage(root).free,
+            "hostMinimumBytes": (10 if cpu else 13) * 2**30, "diskMinimumBytes": 2 * 2**30}
+
+
+def _verify_headroom(sample):
+    failed = [key for key in ("host", "disk") if sample[key+"FreeBytes"] < sample[key+"MinimumBytes"]]
+    if failed:
+        c.need(False, "entry headroom " + "+".join(failed) + " " + c.encoded(sample).decode("ascii"))
+
+
+def _wait_for_entry_memory(root, ticket, sample, observation):
+    """Sample within this ticket's first minute. Never re-enter an update or restart a worker."""
+    issued = c.timestamp(ticket["issuedAtUtc"])
+    deadline = min(c.timestamp(ticket["segmentDeadlineUtc"]), c.timestamp(ticket["runDeadlineUtc"]))
+    until = min(issued + 60, deadline)
+    start = time.monotonic()
+    observation.update(first=sample, polls=0)
+    while (10 * 2**30 <= sample["hostFreeBytes"] < sample["hostMinimumBytes"]
+           and sample["diskFreeBytes"] >= sample["diskMinimumBytes"]):
+        remaining = min(until - time.time(), 60 - (time.monotonic() - start))
+        if remaining <= 0 or observation["polls"] >= 60:
+            break
+        c.need(not (root / "stop.json").exists(), "registered stop")
+        time.sleep(min(1, remaining))
+        sample = _entry_headroom(root, False)
+        observation["polls"] += 1
+    observation.update(last=sample, elapsedSeconds=time.monotonic() - start)
+    return sample
+
+
 def main():
     if len(sys.argv)>=3 and sys.argv[1]=="--candidate" and sys.argv[2] in CANDIDATE_POLICIES:
         c.RUN_ID=sys.argv[2]
@@ -437,8 +480,6 @@ def main():
     if sys.argv[1:] == ["--successor-cpu-qualify"]:
         return successor_cpu_command()
     import torch
-    import psutil
-    import shutil
     if c.RUN_ID in (SUCCESSOR,*DEVICE_TRAINING_POLICIES):
         monitor=constrain_stage0_job()
         def limit_tree():
@@ -454,15 +495,33 @@ def main():
     final=sys.argv[1]=="--verify-final"
     policy_sha=c.binding(policy)["sha256"]
     t=c.final_ticket(n,policy_sha,time.time()) if final else c.verify_ticket(root,n,cpu=cpu,policy_sha=policy_sha,current_time=time.time())
-    c.need(psutil.virtual_memory().available>= (10 if cpu else 13)*2**30 and shutil.disk_usage(root).free>=2*2**30,"entry headroom")
-    inspect=limit_tree();torch.set_num_threads(2);torch.set_num_interop_threads(2)
-    start=time.monotonic();started=c.now()
+    entry = None
+    admission = {}
+    checking_entry = True
     try:
+        entry = _entry_headroom(root, cpu)
+        if c.RUN_ID in c.HOST_ADMISSION_RUNS and not (cpu or final):
+            entry = _wait_for_entry_memory(root, t, entry, admission)
+            if admission["polls"]:
+                _verify_headroom(entry)
+                checked = c.verify_ticket(root, n, cpu=False, policy_sha=policy_sha, current_time=time.time())
+                c.need(checked == t, "ticket changed while waiting for memory")
+                entry = _entry_headroom(root, False)
+                admission["last"] = entry
+            c.need(not (root / "stop.json").exists(), "registered stop")
+            c.need(time.time() < min(c.timestamp(t["segmentDeadlineUtc"]), c.timestamp(t["runDeadlineUtc"])),
+                   "entry deadline")
+        _verify_headroom(entry)
+        checking_entry = False
+        inspect=limit_tree();torch.set_num_threads(2);torch.set_num_interop_threads(2)
+        start=time.monotonic();started=c.now()
         if cpu:
             value=cpu_segment(t,root,folder,inspect)
         else:
             from ai_painter.complete_world.native_stage0_formal_device import device_segment,final_readback
             value=(final_readback if final else device_segment)(t,root,folder,inspect)
+        if admission:
+            value["entryAdmission"] = admission
         value.update(runId=c.RUN_ID,phase=t["phase"],segment=n,startPair=t["startPair"],endPair=t["endPair"],
                      workerPid=os.getpid(),policySha256=policy_sha,ticket=c.binding(folder/("final-readback-ticket.json" if final else "ticket.json")),
                      startedAtUtc=started,finishedAtUtc=c.now(),elapsedSeconds=time.monotonic()-start)
@@ -470,7 +529,14 @@ def main():
     except BaseException as exc:
         path=folder/("final-readback-failure.json" if final else "worker-failure.json")
         if not path.exists():
-            try:c.publish(path,c.encoded({"pid":os.getpid(),"segment":n,"atUtc":c.now(),"errorType":type(exc).__name__,"detail":str(exc)[:4096]}),root)
+            try:
+                failure = {"pid":os.getpid(),"segment":n,"atUtc":c.now(),"errorType":type(exc).__name__,"detail":str(exc)[:4096]}
+                if admission:
+                    failure["entryAdmission"] = admission
+                if checking_entry and entry is not None:
+                    failure.update(entryResources=entry, runId=t["runId"], policySha256=policy_sha,
+                                   ticket=c.binding(folder/("final-readback-ticket.json" if final else "ticket.json")))
+                c.publish(path,c.encoded(failure),root)
             except Exception as secondary:
                 exc.add_note("Could not write worker-failure metadata: "+str(secondary)[:400])
         raise
@@ -500,7 +566,7 @@ def run_registered_worker():
         c.bound(permit["oldTerminal"], base / "terminal.json")
         c.CONTINUATION_BASE, c.RUN, c.CONTINUATION = base, run, permit
         del sys.argv[3]
-    if (len(sys.argv)<3 or sys.argv[1]!="--candidate" or sys.argv[2] not in (CLOCK_TRAINING, PRECISION_TRAINING, OUTPUT_TRAINING, CORRECTED_TRAINING, OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, GUIDE_SOURCE)
+    if (len(sys.argv)<3 or sys.argv[1]!="--candidate" or sys.argv[2] not in (CLOCK_TRAINING, PRECISION_TRAINING, OUTPUT_TRAINING, CORRECTED_TRAINING, OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, *GUIDE_SOURCES)
             or sys.argv[3:] == ["--qualify", "cpu"]):
         return main()
     allowed = len(sys.argv)==5 and (sys.argv[3] in ("--segment", "--verify-final") or
@@ -514,7 +580,7 @@ def run_registered_worker():
     executable=Path(os.environ["SystemRoot"])/"System32"/"nvidia-smi.exe"
     card="GPU-48ef1a4c-5905-0ab2-bc2d-1f8ea9b1bbcd"
     arguments=[str(executable),"--id="+card,"--query-gpu=timestamp,uuid,memory.total,memory.used,memory.free,temperature.gpu",
-               "--format=csv,noheader,nounits","--loop-ms=250" if sys.argv[2] in (CLOCK_SOURCE, GUIDE_SOURCE) else "--loop-ms=500"]
+               "--format=csv,noheader,nounits","--loop-ms=250" if sys.argv[2] in (CLOCK_SOURCE, *GUIDE_SOURCES) else "--loop-ms=500"]
     constrain_stage0_job()
     candidate=sys.argv[2]
     run=c.RUN if c.CONTINUATION is not None else ROOT/".runtime/ai-painter/native-stage0-formal-training"/candidate
@@ -537,7 +603,7 @@ def run_registered_worker():
             arguments, stdin=subprocess.DEVNULL, stdout=log, stderr=sys.stderr,
             creationflags=subprocess.CREATE_NO_WINDOW) as sampler:
         try:
-            if candidate in (OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, GUIDE_SOURCE):
+            if candidate in (OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, *GUIDE_SOURCES):
                 c.owned_card_stream = OwnedCardStream(output, log, sampler)
             result=main()
             c.need(sampler.poll() is None, "card sampler stopped during GPU execution")

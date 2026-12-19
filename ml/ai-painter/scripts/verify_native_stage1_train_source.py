@@ -16,7 +16,7 @@ def main():
     stage0_run = args[2] if len(args) >= 3 else None
     source = NativeStageTrainSource(ROOT, stage=2 if len(args) == 5 else 1, stage0_run=stage0_run)
     def write(row):print(json.dumps(row,separators=(",",":"),allow_nan=False),flush=True)
-    write({"kind":"source",**({"stage0RunId":stage0_run} if stage0_run else {}),
+    write({"kind":"source",**({"stage0RunId":stage0_run,"parentEvidence":source.parent_evidence()} if stage0_run else {}),
            "sourceRelease":source.source_release,"trainMembership":source.manifest["splits"]["train"],"trainCount":len(source),
            "geometry":list(source.geometry.identity()),"stageTrainingAuthorized":False})
     objects=0

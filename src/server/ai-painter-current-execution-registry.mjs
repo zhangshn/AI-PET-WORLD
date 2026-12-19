@@ -1,4 +1,6 @@
 import {runtimeWorkingDirectory,resolveRuntimePath} from '../../scripts/lib/runtime-working-directory.mjs'
+import { isDeepStrictEqual } from "node:util"
+import { fileURLToPath } from "node:url"
 import { createHash, randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { closeSync, fsyncSync, openSync } from "node:fs"
@@ -116,7 +118,13 @@ async function readCurrentExecutionRegistryInternal(
       projectRoot,
       current.value.latestTrainingTerminal,
       archivedNamespaces,
+      deadlineUnixMs,
     )
+    await verifyNativeTransition(projectRoot, current.value, transaction.value.previousCurrentSha256)
+    if (nativeReviewCase(terminalEvidence.value, current.value.taskId)) {
+      verifyNativeRegistration(current.value, terminalEvidence.value, taskCapsule.value, latestTrainingTerminal?.native)
+    }
+    if (latestTrainingTerminal?.native) delete latestTrainingTerminal.native
 
     requireRegistryDeadline(deadlineUnixMs)
     return {
@@ -417,11 +425,39 @@ export async function prepareCurrentExecutionRegistryAdvance({
   requireValue(isTerminalExecutionState(terminal.value?.executionState), "advanced_terminal_not_completed")
   requireValue(typeof terminal.value?.status === "string" && terminal.value.status.length > 0, "advanced_terminal_status_invalid")
   let nextLatestTrainingTerminal = previous.registry.latestTrainingTerminal
+  const nativeCase = nativeReviewCase(terminal.value, taskId)
+  verifyNativeClosedTask({runId, executionState, capabilityVersion, taskId, packageId, activeExecution,
+    nextMachineAction: taskControl.nextMachineAction, lifecycleStage, latestTrainingTerminal,
+    sourceTerminal: capsule.value.sourceTerminal})
+  if (nativeCase) requireValue(nativeIdentity(latestTrainingTerminal), "native_case_explicit_training_required")
+  if (nativeIdentity(latestTrainingTerminal)) {
+    requireValue(isDeepStrictEqual(previous.registry.latestTrainingTerminal, latestTrainingTerminal),
+      "native_training_source_not_registered")
+    const checked = await readLatestTrainingTerminal(projectRoot, latestTrainingTerminal, archivedNamespaces, deadlineUnixMs)
+    if (checked.native.proof.reason === "stage0_quality_rejected") {
+      requireValue(nativeCase, "native_review_case_required")
+    }
+    if (nativeCase) {
+      const blocker = nativeSourceBlocker(previous.registry, latestTrainingTerminal)
+      requireValue(!blocker, blocker)
+      verifyNativeRegistration({taskId, taskKind, runId, lifecycleStage, executionState, activeExecution,
+        capabilityVersion, packageId, packageSha256: terminal.sha256, queueStatus: taskControl.queueStatus,
+        registryRevision: previous.registry.registryRevision + 1, taskCapsule: {path: normalizedCapsulePath},
+        supersedes: {registryRevision: previous.registry.registryRevision, currentSha256: previous.registrySha256},
+        latestTrainingTerminal, sourceTerminal: capsule.value.sourceTerminal, nextMachineAction: taskControl.nextMachineAction,
+        terminalEvidence: {path: normalizedTerminalPath, sha256: terminal.sha256}}, terminal.value, capsule.value, checked.native)
+      await verifyNativeDecisionCommit(projectRoot, taskId, terminal.value, terminal)
+    }
+  }
   if (latestTrainingTerminal !== null) {
     requireValue(typeof latestTrainingTerminal.runId === "string" && latestTrainingTerminal.runId.length > 0, "latest_training_run_id_invalid")
     const latestTerminal = await readBoundJson(projectRoot, normalizeRelativePath(latestTrainingTerminal.path))
     requireValue(latestTerminal.sha256 === latestTrainingTerminal.sha256, "latest_training_terminal_sha256_invalid")
-    requireValue(isTerminalExecutionState(latestTerminal.value?.executionState), "latest_training_terminal_not_completed")
+    requireValue(!nativeReviewCase(latestTerminal.value, latestTerminal.value.taskId), "adjudication_is_not_training")
+    if (!nativeIdentity(latestTrainingTerminal)) {
+      requireValue(!nativeIdentity(latestTerminal.value) && isTerminalExecutionState(latestTerminal.value?.executionState),
+        "latest_training_terminal_not_completed")
+    }
     requireValue(latestTerminal.value?.status === latestTrainingTerminal.status, "latest_training_terminal_status_invalid")
     requireValue(trainingTerminalRunId(latestTerminal.value) === latestTrainingTerminal.runId, "latest_training_run_id_mismatch")
     const normalizedEvidence = {}
@@ -501,6 +537,8 @@ export async function prepareCurrentExecutionRegistryAdvance({
     },
     activeExecution: normalizedActiveExecution,
     latestTrainingTerminal: nextLatestTrainingTerminal,
+    ...((nativeCase || (nativeIdentity({runId}) && isTerminalExecutionState(executionState))) &&
+      {sourceTerminal: capsule.value.sourceTerminal}),
     selectedHistoricalRun: null,
     archivedEvidenceNamespaces: previous.registry.archivedEvidenceNamespaces,
     supersedes: {
@@ -834,6 +872,7 @@ async function finalizePreparedAdvanceInternal({ projectRoot, transactionId, _te
   requireValue(stagedCurrentValue.transactionId === transactionId, "registry_staged_current_transaction_mismatch")
   requireValue(stagedCurrentValue.registryRevision === pending.value.registryRevision, "registry_staged_current_revision_mismatch")
   requireValue(stagedCurrentValue.eventSequence === pending.value.eventSequence, "registry_staged_current_sequence_mismatch")
+  await verifyNativeTransition(projectRoot, stagedCurrentValue, pending.value.previousCurrentSha256)
   let expiredActiveRecovery = null
   let recoverDeadActive = false
   if (recoveryClaim !== null && stagedCurrentValue.activeExecution != null) {
@@ -933,6 +972,18 @@ async function finalizePreparedAdvanceInternal({ projectRoot, transactionId, _te
     await readRawBinding(projectRoot, pending.value.registryEventStaged, "registry_staged_event")
     await readRawBinding(projectRoot, pending.value.dependencyManifest, "registry_dependency_manifest")
     await verifyDependencyManifest(projectRoot, dependencyManifest.value)
+    if (nativeIdentity(stagedCurrentValue.latestTrainingTerminal) || nativeReviewCase(null, stagedCurrentValue.taskId)) {
+      await verifyNativeTransition(projectRoot, stagedCurrentValue, pending.value.previousCurrentSha256)
+      const archived = normalizeArchivedNamespaces(stagedCurrentValue.archivedEvidenceNamespaces)
+      const original = await readLatestTrainingTerminal(projectRoot, stagedCurrentValue.latestTrainingTerminal, archived, deadlineUnixMs)
+      const task = await readRegistryBinding(projectRoot, stagedCurrentValue.terminalEvidence, archived, "current_task_terminal")
+      if (nativeReviewCase(task.value, stagedCurrentValue.taskId)) {
+        const capsule = await readRegistryBinding(projectRoot, stagedCurrentValue.taskCapsule, archived, "current_task_capsule")
+        await verifyCapsuleEvidence(projectRoot, capsule.value, archived)
+        verifyNativeRegistration(stagedCurrentValue, task.value, capsule.value, original?.native)
+        await verifyNativeDecisionCommit(projectRoot, stagedCurrentValue.taskId, task.value, task)
+      }
+    }
     await verifyStoredActiveExecution(projectRoot, stagedCurrentValue, normalizeArchivedNamespaces(stagedCurrentValue.archivedEvidenceNamespaces), expiredActiveRecovery, deadlineUnixMs)
     await verifyCommittedHistoricalTransaction(projectRoot, stagedCurrentValue, pending.value.currentSha256)
     const beforePublish = await readBoundJson(projectRoot, CURRENT_EXECUTION_REGISTRY_PATH)
@@ -957,6 +1008,430 @@ async function finalizePreparedAdvanceInternal({ projectRoot, transactionId, _te
   return publicationDiagnostics === null ? result : { ...result, publicationDiagnostics }
 }
 
+
+// The native service has a dedicated terminal/event pair, not the generic
+// execution-state schema. A caller must present the original immutable event
+// and training identity. A derived registry state is never added to the file.
+const nativeProofs = new WeakMap()
+const NATIVE_ROOT = ".runtime/ai-painter/native-stage0-formal-training/"
+function nativeIdentity(binding) {
+  return binding?.runId?.startsWith?.("stage0-native-256-support-structure-") ||
+    (typeof binding?.path === "string" && normalizeRelativePath(binding.path).toLowerCase().startsWith(NATIVE_ROOT))
+}
+
+// Read the launch records from service-owned paths. The dispatch only
+// proves the identity of an earlier attempt. Its qualification references
+// are not followed, and it confers no authority for any new execution.
+async function readNativeDispatch(bounded, registration, policy) {
+  try {
+    const { runId, policyHash } = registration
+    const root = policy.service.realRunRoot
+    async function record(name) {
+      const bytes = await bounded(name)
+      const value = JSON.parse(bytes)
+      requireValue(bytes.equals(jsonBytes(value)), "native_launch_bytes_changed")
+      return { value, binding: { path: name, bytes: bytes.length, sha256: sha256Bytes(bytes) } }
+    }
+    const opening = await record(root + "/opening.json")
+    const accepted = await record(root + "/events/accepted.json")
+    const grant = await record(root + "-qualification/formal-dispatch.json")
+    const launch = opening.value, event = accepted.value, dispatch = grant.value
+    requireValue(launch.runId === runId && launch.phase === "train" &&
+      launch.policy.path === registration.policy && launch.policy.sha256 === policyHash &&
+      launch.automaticRetries === policy.automaticRetries && launch.maximumSegments === policy.budget.segments &&
+      event.runId === runId && event.phase === launch.phase && event.eventId === "accepted" &&
+      isDeepStrictEqual(event.policy, launch.policy) && isDeepStrictEqual(launch.grant, grant.binding),
+      "native_launch_mismatch")
+    const windowMs = Date.parse(dispatch.startBeforeUtc) - Date.parse(launch.startedAtUtc)
+    requireValue(dispatch.mode === "formal_stage0_single_attempt" && dispatch.runId === runId &&
+      dispatch.policySha256 === policyHash && windowMs > 0 && windowMs <= 600000,
+      "native_launch_window_invalid")
+    const phases = ["cpu", "gpu-first24", "gpu-last24", "pair", "restore"]
+    const refs = [dispatch.qualification.cpu, ...dispatch.qualification.phases]
+    requireValue(refs.length === phases.length && refs.every((ref, i) =>
+      ref.path === root + "-qualification/" + phases[i] + "-" + policyHash + "/terminal.json" &&
+      Number.isSafeInteger(ref.bytes) && ref.bytes > 0 && /^[a-f0-9]{64}$/u.test(ref.sha256)),
+    "native_launch_reference_mismatch")
+    return { opening: opening.binding, accepted: accepted.binding, grant: grant.binding }
+  } catch (cause) {
+    const error = new Error("native_dispatch_unverified", { cause })
+    error.nativeEvidence = { reason: error.message }
+    throw error
+  }
+}
+
+const nativeDispatchReaders = new WeakMap()
+export async function recheckNativeDispatch(parent) {
+  requireValue(nativeProofs.has(parent) && isDeepStrictEqual(nativeProofs.get(parent), parent),
+    "native_case_parent_required")
+  const source = await nativeDispatchReaders.get(parent)()
+  if (!isDeepStrictEqual(source, parent.dispatchSource)) {
+    const error = new Error("native_dispatch_unverified")
+    error.nativeEvidence = { reason: error.message }
+    throw error
+  }
+  return source
+}
+
+export async function readNativeTrainingFailure(projectRoot, request, archivedNamespaces, deadlineUnixMs = null) {
+  requireRegistryDeadline(deadlineUnixMs)
+  requireValue(request && typeof request === "object" && !Array.isArray(request), "native_training_reference_required")
+  const { runId, path: terminalPath, sha256, status, evidence } = structuredClone(request)
+  const { nativeReviewRuns } = await import("./local-backup/native-stage0-history.mjs")
+  const registration = Object.values(nativeReviewRuns).find(item => item.runId === runId)
+  requireValue(registration && runId.startsWith("stage0-native-256-support-structure-"), "unregistered_native_training")
+  const directory = NATIVE_ROOT + runId
+  requireValue(terminalPath === directory + "/terminal.json", "native_terminal_path_invalid")
+  requireValue(Array.isArray(archivedNamespaces) && evidence?.terminalEvent?.path === directory + "/events/terminal.json",
+    "native_event_required")
+  const { readImmutableJson } = await import("../../scripts/lib/ai-painter-capability-scope-admission.mjs")
+  const { resolveWritableProjectPath } = await import("../../scripts/lib/ai-painter-autonomous-package-validation-v1.mjs")
+  rejectArchivedPath(registration.policy, archivedNamespaces)
+  const { value: policy } = readImmutableJson(projectRoot, registration.policy, "native policy", registration.policyHash)
+  requireValue(policy.runId === runId && policy.service.realRunRoot === directory, "native_policy_mismatch")
+  async function bounded(name) {
+    rejectArchivedPath(name, archivedNamespaces)
+    const file = resolveWritableProjectPath(projectRoot, name)
+    const handle = await open(file, "r")
+    try {
+      const info = await handle.stat()
+      requireValue(info.isFile() && info.size <= 1024 * 1024, "native_record_size")
+      const bytes = await handle.readFile()
+      requireValue(bytes.length === info.size, "native_record_changed")
+      return bytes
+    } finally { await handle.close() }
+  }
+  const terminalBytes = await bounded(terminalPath)
+  const terminal = JSON.parse(terminalBytes)
+  const binding = {path: terminalPath, sha256: sha256Bytes(terminalBytes), bytes: terminalBytes.length}
+  const eventBytes = await bounded(evidence.terminalEvent.path)
+  const event = JSON.parse(eventBytes)
+  requireValue(sha256 === binding.sha256 && sha256Bytes(eventBytes) === evidence.terminalEvent.sha256 &&
+    isDeepStrictEqual(event.source, binding) && terminal.runId === runId && event.runId === runId &&
+    event.eventId === "terminal" && event.phase === "train" && terminal.phase === "train" &&
+    terminal.status === status && event.status === status && terminal.stageAdvanceAllowed === false &&
+    terminal.worldEntryAllowed === false && terminal.executionState === undefined &&
+    Date.parse(terminal.atUtc) <= Date.parse(event.atUtc), "native_terminal_identity_invalid")
+  const quality = status === "training_completed_fixed_review_failed"
+  requireValue(quality || status === "failed_closed", "native_failure_only")
+  const readDispatch = () => readNativeDispatch(bounded, registration, policy)
+  const dispatchSource = await readDispatch().catch(error => {
+    error.nativeEvidence = { reason: "native_dispatch_unverified", terminalStatus: status }
+    throw error
+  })
+  const segment = terminal.reservedSegments
+  requireValue(Number.isInteger(segment) && segment > 0 && segment <= policy.budget.segments,
+    "native_ticket_segment_invalid")
+  const folder = directory + "/segments/" + String(segment).padStart(2, "0") + "/"
+  const ticketPath = folder + (quality ? "final-readback-ticket.json" : "ticket.json")
+  requireValue(evidence.ticket?.path === ticketPath, "native_ticket_path_invalid")
+  rejectArchivedPath(ticketPath, archivedNamespaces)
+  if (quality) {
+    const review = terminal.reason?.review
+    requireValue(terminal.reason.qualityPassed === false &&
+      review?.path === directory + "/review/epoch-" + policy.budget.epochs + ".json" &&
+      isDeepStrictEqual(evidence.machineReview, {path: review.path, sha256: review.sha256}), "native_review_binding_invalid")
+    rejectArchivedPath(review.path, archivedNamespaces)
+  }
+  const interpreter = policy.service.interpreter
+  requireValue(path.isAbsolute(interpreter.path) && sha256Bytes(await readFile(interpreter.path)) === interpreter.sha256,
+    "native_interpreter_unverified")
+  const code = resolveRuntimePath(path.dirname(fileURLToPath(import.meta.url)), "../../ml/ai-painter")
+  const bridge = `
+import json, sys
+from pathlib import Path
+code = Path(sys.argv[1])
+sys.path.extend([str(code / "src"), str(code / ".venv/Lib/site-packages"), str(Path(sys.base_prefix) / "Lib/site-packages")])
+from ai_painter.complete_world.split_formal_training import load_formal_parent_checkpoint
+try:
+    load_formal_parent_checkpoint(root=Path.cwd(), source_run_id=sys.argv[2],
+        parent_terminal_binding=json.loads(sys.argv[3]), stage_index=1,
+        model=None, package_id=None, batch_run_id=None, max_checkpoint_bytes=1)
+except ValueError as error:
+    print(json.dumps(error.parent_evidence, allow_nan=False))
+else:
+    raise RuntimeError("unexpected parent acceptance")
+`;
+
+  // The verifier rejects before touching any checkpoint. It checks the
+  // original tickets and seals, worker failure or full fixed review and reload.
+  const result = spawnSync(interpreter.path, ["-I", "-S", "-B", "-c", bridge, code, runId, JSON.stringify(binding)], {
+    cwd: projectRoot, timeout: requireRegistryDeadline(deadlineUnixMs), maxBuffer: 128 * 1024, windowsHide: true, encoding: "utf8",
+    env: { ...process.env, CUDA_VISIBLE_DEVICES: "", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1" }
+  })
+  requireRegistryDeadline(deadlineUnixMs)
+  requireValue(result.status === 0, "native_parent_check_unavailable")
+  const proof = JSON.parse(result.stdout)
+  requireValue(proof.runId === runId && proof.policySha256 === registration.policyHash &&
+    proof.sourceReleaseSha256 === policy.sourceRelease.sha256 && isDeepStrictEqual(proof.terminal, binding) &&
+    proof.terminalStatus === status && proof.automaticRetries === 0 && policy.automaticRetries === 0 &&
+    terminalBytes.equals(await bounded(terminalPath)) && eventBytes.equals(await bounded(evidence.terminalEvent.path)),
+    "native_parent_changed")
+  const expected = {terminalEvent: {path: evidence.terminalEvent.path, sha256: sha256Bytes(eventBytes)}, ticket:evidence.ticket}
+  if (quality) expected.machineReview = {path: terminal.reason.review.path, sha256: terminal.reason.review.sha256}
+  requireValue(isDeepStrictEqual(expected, evidence), "native_training_evidence_mismatch")
+  const verified = quality
+    ? proof.reason === "stage0_quality_rejected" && proof.reviewStatus === "stage0_quality_rejected" &&
+      proof.reviewSha256 === expected.machineReview.sha256 && proof.finalReload === "verified_records" &&
+      proof.predictionEvidence === "verified" && proof.verifiedPredictions === policy.dataRoles.developmentCount &&
+      proof.sealedPairs === proof.requiredPairs && proof.reviewFeedback?.issues?.length > 0
+    : proof.reason === "failed_closed" && proof.unconfirmedSegment === terminal.unconfirmedSegment &&
+      proof.unconfirmedSegment === proof.sealedSegments + 1 && proof.restoreEvidence === "prior_state_verified" &&
+      proof.restoredFromSealSha256 === proof.lastSealSha256 && proof.ticketSha256 && proof.ownershipSha256 &&
+      ["worker_and_pair_failure", "owner_stop_and_active_pair"].includes(proof.failureEvidence)
+  if (!verified) {
+    const failure = new Error("native_training_failure_unverified")
+    failure.nativeEvidence = {reason: proof.reason, missingOrInvalid: proof.missingOrInvalid,
+      predictionEvidence: proof.predictionEvidence}
+    if (terminal.reason === "absolute run deadline reached" && proof.missingOrInvalid === "ownership" &&
+        proof.unconfirmedSegment === segment && proof.reason === "reserved_segment_evidence_unavailable") {
+      // Never turn a matching outstanding reservation into a publishable terminal.
+      try {
+        const { inspectNativeReservation } = await import("../../scripts/lib/ai-painter-owned-worker-recovery-input.mjs")
+        requireValue(proof.ticketSha256 === evidence.ticket.sha256, "reservation_ticket")
+        const observation = inspectNativeReservation(projectRoot, policy, proof)
+        requireValue(terminalBytes.equals(await bounded(terminalPath)) &&
+          eventBytes.equals(await bounded(evidence.terminalEvent.path)), "reservation_changed")
+        failure.nativeEvidence.reservation = observation
+      } catch (error) {
+        const message = String(error.message)
+        failure.nativeEvidence.reservationError = /^reservation_[a-z_]+$/.test(message)
+          ? message : "reservation_evidence_unverified"
+      }
+    }
+    throw failure
+  }
+  // The caller and the on-disk result can both have seen a different ticket
+  // from Python. Keep the verifier's snapshot through the existing commit gates.
+  const reload = quality ? [
+    [ticketPath, proof.ticketSha256],
+    [folder + "final-readback-result.json", proof.finalReloadResultSha256],
+    [folder + "final-readback-ownership.json", proof.finalReloadOwnershipSha256],
+    [folder + "final-readback-seal.json", proof.finalReloadSealSha256]
+  ] : []
+  async function reloadBytes(name, expectedHash) {
+    try {
+      const bytes = await bounded(name)
+      requireValue(sha256Bytes(bytes) === expectedHash, "native_reload_binding_invalid")
+      return bytes
+    } catch (cause) {
+      const error = new Error("native_reload_evidence_changed", {cause})
+      error.nativeEvidence = {reason: error.message, terminalStatus: status}
+      throw error
+    }
+  }
+  async function recheckSource() {
+    const source = await readDispatch()
+    for (const [name, hash] of reload) await reloadBytes(name, hash)
+    return source
+  }
+  const ticketBytes = quality ? await reloadBytes(ticketPath, proof.ticketSha256) : await bounded(ticketPath)
+  const ticket = JSON.parse(ticketBytes)
+  const ticketHash = sha256Bytes(ticketBytes)
+  requireValue(isDeepStrictEqual(evidence.ticket, {path: ticketPath, sha256: ticketHash}) && ticketHash === proof.ticketSha256 &&
+    ticket.runId === runId && ticket.segment === segment && ticket.phase === (quality ? "verify_final" : "train") &&
+    ticket.policySha256 === registration.policyHash && Date.parse(ticket.issuedAtUtc) <= Date.parse(terminal.atUtc),
+    "native_ticket_identity_invalid")
+  const latestTrainingTerminal = {runId, path: terminalPath, sha256, status, evidence: structuredClone(expected)}
+  requireValue(isDeepStrictEqual(request, latestTrainingTerminal), "native_training_binding_invalid")
+  const verifiedParent = {proof, policy, registration, terminal, latestTrainingTerminal, dispatchSource}
+  nativeProofs.set(verifiedParent, structuredClone(verifiedParent))
+  nativeDispatchReaders.set(verifiedParent, recheckSource)
+  await recheckNativeDispatch(verifiedParent)
+  return verifiedParent
+}
+
+// A closed review case is a separate task. It never supplies its own
+// training identity, and cannot inherit an unrelated prior training pointer.
+function nativeReviewCase(terminal, taskId) {
+  return terminal?.status === "native_review_declined" ||
+    terminal?.failureCase?.sourceTerminal?.path?.startsWith?.(NATIVE_ROOT) ||
+    taskId?.startsWith?.("failure-boundary-native-stage0-")
+}
+
+export function verifyNativeCaseSource(task, terminal, parent) {
+  requireValue(nativeProofs.has(parent) && isDeepStrictEqual(nativeProofs.get(parent), parent) &&
+    parent.proof.reason === "stage0_quality_rejected", "native_case_parent_required")
+  const {proof, policy} = parent
+  requireValue(task.terminalEvidence?.path === ".runtime/ai-painter/controller-repair-reviews/" + task.taskId + "/phase-terminal.json",
+    "native_case_path_invalid")
+  const caseId = "native-stage0-" + sha256Bytes(Buffer.from(JSON.stringify([proof.runId, proof.policySha256])))
+  requireValue(task.taskKind === "failure_boundary_adjudication" && task.taskId === "failure-boundary-" + caseId &&
+    task.runId === task.taskId && task.lifecycleStage === "unknown_or_stale" && task.executionState === "failed_closed" &&
+    task.activeExecution === null && task.nextMachineAction === null &&
+    terminal.taskId === task.taskId && terminal.taskKind === task.taskKind && terminal.runId === task.runId &&
+    terminal.decision?.ruleVersion === "review-8.2" && terminal.decision.ownerResponseRequired === false &&
+    isDeepStrictEqual(terminal.decision.evidenceReferences?.[1], proof.terminal) &&
+    isDeepStrictEqual(terminal.decision.evidenceReferences?.[2], parent.terminal.reason.review) &&
+    terminal.status === "native_review_declined" && terminal.executionState === task.executionState &&
+    terminal.caseId === caseId && terminal.failureCase?.caseId === caseId && terminal.failureCase.runId === proof.runId &&
+    terminal.writer?.role === "capability_lifecycle_execution" && terminal.writer.packageScript === "run:ai-painter-capability-lifecycle" &&
+    terminal.writer.entryFile === "scripts/run-ai-painter-capability-lifecycle.mjs" &&
+    terminal.reason === "no_registered_native_repair_strategy" && terminal.qualification?.status === "unknown_or_stale" && terminal.qualification.capabilityVersion === null &&
+    terminal.qualification.sourceRunId === proof.runId && terminal.qualification.lastSuccessfulStage === null &&
+    isDeepStrictEqual(terminal.decision.evidenceReferences?.[0], {path: parent.registration.policy, sha256: proof.policySha256}) &&
+    terminal.decision.evidenceReferences?.[3]?.path === "data/ai-painter/system-governance/ai-painter-capability-lifecycle-contract-v1.json" &&
+    terminal.caseOutcome === "inconclusive" && terminal.decision?.matchedOption === terminal.caseOutcome &&
+    terminal.decision.decisionSetId === caseId && terminal.mayRun === false &&
+    terminal.authorizedModelStarts === 0 && terminal.registeredSuccessor === null &&
+    terminal.activeExecution === null && terminal.nextMachineAction === null && terminal.lifecycleAdvanced === false &&
+    terminal.reReviewRequest === null && terminal.strategyId === null && terminal.automaticRetries === 0 &&
+    terminal.failedTrainingStage === policy.stage && terminal.failedActionId === proof.reviewStatus &&
+    isDeepStrictEqual(terminal.remainingIssues, proof.reviewFeedback.issues) &&
+    terminal.lifecycleStage === task.lifecycleStage && terminal.failureCase.checkpointSha256 === proof.lastSealedCheckpointSha256 &&
+    terminal.failureCase.sealedPairs === proof.sealedPairs && terminal.decision.status === "uniquely_adjudicated" &&
+    isDeepStrictEqual(terminal.latestTrainingTerminal, parent.latestTrainingTerminal) &&
+    isDeepStrictEqual(terminal.failureCase.sourceTerminal, {...proof.terminal, status: proof.terminalStatus, atUtc: parent.terminal.atUtc}) &&
+    isDeepStrictEqual(terminal.failureCase.parentReview, parent.terminal.reason.review) &&
+    isDeepStrictEqual(terminal.failureCase.sourceRelease, policy.sourceRelease) &&
+    isDeepStrictEqual(terminal.failureCase.dispatchSource, parent.dispatchSource) &&
+    isDeepStrictEqual(terminal.failureCase.observations, proof.reviewFeedback), "native_case_parent_mismatch")
+}
+
+
+// A service dispatch and terminal prove a run, not its place in the
+// current-task registry. A review may only follow its own registered run.
+// Ordering comes from the writer revision/event chain, never timestamps.
+export function nativeSourceBlocker(prior, training) {
+  if (!prior) return "current_execution_registry_not_verified"
+  if (prior.activeExecution !== null || prior.nextMachineAction !== null ||
+      !["failed_closed", "completed"].includes(prior.executionState)) return "current_task_not_idle"
+  if (!nativeIdentity(training) || prior.runId !== training.runId)
+    return "native_source_task_not_registered"
+  if (!isDeepStrictEqual(prior.latestTrainingTerminal, training)) return "native_registered_terminal_mismatch"
+  if (prior.executionState !== "failed_closed" || prior.lifecycleStage !== "unknown_or_stale" ||
+      prior.capabilityVersion !== training.runId || !prior.packageId || !prior.taskId ||
+      !isDeepStrictEqual(prior.sourceTerminal, { path: training.path, sha256: training.sha256, status: training.status }))
+    return "native_source_package_unverified"
+  return null
+}
+
+// A generic closed task cannot appropriate a service run ID by omitting
+// latestTrainingTerminal and inheriting a different run. A review task has
+// its own ID. Active work is separate from the latest closed training.
+function verifyNativeClosedTask(task) {
+  if (!nativeIdentity({runId: task.runId}) || !isTerminalExecutionState(task.executionState)) return
+  const source = task.latestTrainingTerminal
+  requireValue(nativeIdentity(source) && source.runId === task.runId, "native_training_source_not_registered")
+  const blocker = nativeSourceBlocker(task, source)
+  requireValue(!blocker, blocker)
+}
+
+// Prepared transactions may outlive the process which created them. Do
+// not allow recovery to introduce an unregistered historical training run.
+async function verifyNativeTransition(projectRoot, current, predecessorSha) {
+  verifyNativeClosedTask(current)
+  const training = current.latestTrainingTerminal
+  const review = nativeReviewCase(null, current.taskId)
+  if (!nativeIdentity(training) && !review) return
+  const prior = current.supersedes
+  requireSafeTransactionId(prior?.transactionId)
+  const original = await readBoundJson(projectRoot,
+    `${CURRENT_EXECUTION_REGISTRY_ROOT}/transactions/${prior.transactionId}/current.staged.json`)
+  const previous = original.value
+  requireValue(original.sha256 === predecessorSha && predecessorSha === prior.currentSha256 &&
+    previous.transactionId === prior.transactionId && previous.taskId === prior.taskId && previous.runId === prior.runId &&
+    previous.registryRevision === prior.registryRevision && previous.eventSequence === prior.eventSequence &&
+    current.registryRevision === previous.registryRevision + 1 && current.eventSequence === previous.eventSequence + 1,
+    "native_predecessor_binding_mismatch")
+  requireValue(isDeepStrictEqual(previous.latestTrainingTerminal, training), "native_training_source_not_registered")
+  if (review) {
+    const reason = nativeSourceBlocker(previous, training)
+    requireValue(!reason, reason)
+  }
+}
+
+// A native run has no generic capability binding. This checks only the
+// registered lifecycle writer, never an executable successor to the failure.
+export async function nativeCaseWriter(projectRoot) {
+  const { readImmutableJson } = await import("../../scripts/lib/ai-painter-capability-scope-admission.mjs")
+  const registry = readImmutableJson(projectRoot,
+    "data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json", "entrypoint registry").value
+  const packageScript = "run:ai-painter-capability-lifecycle"
+  const entryFile = "scripts/run-ai-painter-capability-lifecycle.mjs"
+  const matches = registry.currentEntrypoints?.filter(row => row.packageScript === packageScript || row.entryFile === entryFile)
+  requireValue(registry.schemaVersion === "ai-painter-current-entrypoint-registry-v1" &&
+    registry.contractId === registry.schemaVersion && registry.status === "active" &&
+    registry.normalAuthority === "local_ai_pet_world_program" && registry.ownerInNormalStateMachine === false &&
+    matches?.length === 1 && matches[0].entryFile === entryFile && matches[0].packageScript === packageScript &&
+    matches[0].role === "capability_lifecycle_execution" &&
+    readImmutableJson(projectRoot, "package.json", "command registration").value.scripts?.[packageScript] === "node " + entryFile,
+    "native_case_writer_not_registered")
+  return matches[0]
+}
+
+// The separate decision must already be durably indexed before the
+// registry writer reserves or publishes a revision. Never fall back to the
+// host catalogue when an alternate project was supplied by a caller.
+async function verifyNativeDecisionCommit(projectRoot, taskId, terminal, ref) {
+  const storage = await import("../../scripts/lib/ai-pet-world-storage.mjs")
+  requireValue(resolveRuntimePath(projectRoot) === storage.projectRoot, "native_catalog_project_mismatch")
+  const writer = await nativeCaseWriter(projectRoot)
+  requireValue(isDeepStrictEqual(terminal.writer, writer), "native_case_writer_mismatch")
+  const catalog = new DatabaseSync(path.toNamespacedPath(resolveTrustedCatalogDatabasePath(projectRoot, storage.catalogPath)),
+    { readOnly: true })
+  try {
+    const row = catalog.prepare(`SELECT e.event_json, e.run_id, e.status, e.action, e.kind, e.evidence_path,
+      e.timestamp_utc, a.sha256, a.run_id AS artifact_owner FROM program_events e
+      JOIN artifacts a ON a.logical_path = e.evidence_path WHERE e.event_id = ?`).get(taskId)
+    const event = row && JSON.parse(row.event_json)
+    requireValue(event?.id === taskId && row.artifact_owner === taskId && row.sha256 === ref.sha256 &&
+      event.evidencePath === ref.path && event.evidenceSha256 === ref.sha256 && row.evidence_path === ref.path &&
+      event.runId === terminal.latestTrainingTerminal.runId && row.run_id === event.runId &&
+      event.action === terminal.taskKind && row.action === event.action && event.kind === "native_stage0_review" &&
+      row.kind === event.kind && event.status === "blocked" && row.status === event.status &&
+      event.caseId === terminal.caseId && event.caseOutcome === terminal.caseOutcome &&
+      event.timestamp === row.timestamp_utc && Date.parse(event.timestamp) >= Date.parse(terminal.failureCase.sourceTerminal.atUtc),
+      "native_decision_commit_unverified")
+  } finally { catalog.close() }
+}
+
+// A closed disposition records no runnable successor. Its immutable capsule
+// links the original training failure and the separate adjudication to exactly
+// one predecessor. The source run is only a namespace, never a qualification.
+export function nativeFailureCapsule(terminal, terminalRef, parent, revision, previousSha256) {
+  verifyNativeCaseSource({...terminal, terminalEvidence: terminalRef}, terminal, parent)
+  requireValue(Number.isSafeInteger(revision) && revision > 1 && /^[a-f0-9]{64}$/.test(previousSha256),
+    "native_capsule_predecessor_missing")
+  const {taskId, latestTrainingTerminal: training, decision} = terminal
+  const row = (kind, ref) => ({kind, path: ref.path, sha256: ref.sha256, sha256Verified: true})
+  const sourceTerminal = {path: training.path, sha256: training.sha256, status: training.status}
+  return {
+    schemaVersion: CAPSULE_SCHEMA, generatedFrom: "program_saved_evidence", readOnly: true,
+    taskIdentity: {modelId: training.runId, taskId, runId: taskId},
+    registryRevision: revision, previousRegistrySha256: previousSha256,
+    latestTerminal: terminalRef, sourceTerminal, latestTrainingTerminal: training,
+    latestBlocker: terminal.reason, nextAllowedAction: null, lifecycleStage: terminal.lifecycleStage,
+    qualification: terminal.qualification, ownerAuthorizationRequired: false,
+    writer: terminal.writer, programLineage: terminal.producer,
+    evidence: [
+      row("actual_action_terminal", terminalRef), row("native_training_terminal", training),
+      row("native_formal_dispatch", parent.dispatchSource.grant),
+      row("native_opening", parent.dispatchSource.opening),
+      row("native_accepted_event", parent.dispatchSource.accepted),
+      row("native_terminal_event", training.evidence.terminalEvent),
+      row("native_final_readback_ticket", training.evidence.ticket),
+      row("native_machine_review", training.evidence.machineReview),
+      row("native_policy", decision.evidenceReferences[0]),
+      row("lifecycle_contract", decision.evidenceReferences[3])
+    ],
+    integrity: {status: "verified", requiredEvidencePresent: true, boundEvidenceVerified: true, identityMatches: true}
+  }
+}
+
+function verifyNativeRegistration(task, terminal, capsule, parent) {
+  verifyNativeCaseSource(task, terminal, parent)
+  const ref = {path: task.terminalEvidence.path, sha256: task.terminalEvidence.sha256}
+  const expected = nativeFailureCapsule(terminal, ref, parent, task.registryRevision, task.supersedes?.currentSha256)
+  requireValue(task.capabilityVersion === parent.proof.runId && task.packageId === terminal.caseId &&
+    task.packageSha256 === ref.sha256 && task.queueStatus === "failed_closed" &&
+    task.registryRevision === task.supersedes.registryRevision + 1 &&
+    task.taskCapsule.path === path.posix.dirname(ref.path) + "/task-capsule.json" &&
+    isDeepStrictEqual(task.latestTrainingTerminal, expected.latestTrainingTerminal) &&
+    isDeepStrictEqual(task.sourceTerminal, expected.sourceTerminal) &&
+    isDeepStrictEqual(capsule, expected), "native_capsule_identity_mismatch")
+}
+
 function trainingTerminalRunId(terminal) {
   if (terminal?.schemaVersion !== "ai-painter-learning-capacity-experiment-terminal-v1") return terminal?.runId
   // The isolated schema originally used experimentIdentity, not runId. Keep
@@ -971,10 +1446,14 @@ function trainingTerminalRunId(terminal) {
   return terminal.experimentIdentity
 }
 
-async function readLatestTrainingTerminal(projectRoot, binding, archivedNamespaces) {
+async function readLatestTrainingTerminal(projectRoot, binding, archivedNamespaces, deadlineUnixMs = null) {
   if (binding === null || binding === undefined) return null
   requireValue(typeof binding.runId === "string" && binding.runId.length > 0, "latest_training_run_id_invalid")
+  const native = nativeIdentity(binding)
+    ? await readNativeTrainingFailure(projectRoot, binding, archivedNamespaces, deadlineUnixMs) : null
   const terminal = await readRegistryBinding(projectRoot, binding, archivedNamespaces, "latest_training_terminal")
+  requireValue(!nativeReviewCase(terminal.value, terminal.value?.taskId) &&
+    (native || !nativeIdentity(terminal.value)), "adjudication_is_not_training")
   requireValue(trainingTerminalRunId(terminal.value) === binding.runId, "latest_training_run_id_mismatch")
   requireValue(terminal.value?.status === binding.status, "latest_training_status_mismatch")
   const evidence = {}
@@ -986,6 +1465,7 @@ async function readLatestTrainingTerminal(projectRoot, binding, archivedNamespac
     evidence[key] = (await readRegistryBinding(projectRoot, value, archivedNamespaces, `latest_training_${key}`)).value
   }
   return {
+    ...(native && {native}),
     runId: binding.runId,
     terminalPath: binding.path,
     terminal: terminal.value,
@@ -998,6 +1478,7 @@ async function readLatestTrainingTerminal(projectRoot, binding, archivedNamespac
     progressPath: binding.evidence?.trainingProgress?.path ?? "",
     progress: evidence.trainingProgress ?? null,
     occurredAtUtc:
+      native?.terminal.atUtc ??
       terminal.value?.recordedAtUtc ??
       evidence.executionState?.updatedAtUtc ??
       evidence.trainingProgress?.updatedAtUtc ??
@@ -1253,6 +1734,12 @@ function ensurePreparedDatabaseRows(projectRoot, pending, current, testHooks = n
     } else {
       const row = database.prepare("SELECT MAX(registry_revision) AS revision FROM registry_revisions").get()
       requireValue(row?.revision === pending.previousRegistryRevision, "registry_concurrent_revision_conflict")
+      // An interrupted prepare may finish its own revision above. Never
+      // allocate a different revision for the same closed native case.
+      if (nativeReviewCase(null, current.taskId)) {
+        const duplicate = database.prepare("SELECT 1 FROM registry_revisions WHERE task_id = ? LIMIT 1").get(current.taskId)
+        requireValue(!duplicate, "native_case_already_registered")
+      }
       database.prepare(`
         INSERT INTO registry_revisions
         (registry_revision, event_sequence, transaction_id, current_sha256, task_id, run_id, recorded_at_utc)

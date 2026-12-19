@@ -67,6 +67,52 @@ async function fixture(t, count = 2, options = {}) {
   for (let i = 1; i <= count; i++) await append(i)
   return { root, append, db }
 }
+test('a running scanner and history reader pick up a new registered batch, including failure before the first seal',async t=>{
+  const {root}=await fixture(t,1)
+  const manifest='src/server/local-backup/native-stage0-batches.json'
+  const registration=JSON.parse(await readFile(manifest,'utf8'))
+  const cwd=process.cwd(),batch='v90909',runId='stage0-native-256-support-structure-'+batch
+  const dir='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  const policy=await put(root,'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-'+batch+'.json',
+    {runId,stage:0,geometry:[256,192],budget:{epochs:24,maxRunSeconds:32400,segments:48},service:{realRunRoot:dir}})
+  const opening=await put(root,dir+'/opening.json',{runId,policy,phase:'train',
+    startedAtUtc:'2026-01-01T01:00:00Z',runDeadlineUtc:'2026-01-01T10:00:00Z'})
+  await put(root,dir+'/events/accepted.json',{runId,phase:'train',eventId:'accepted',opening,policy,atUtc:'2026-01-01T01:00:01Z'})
+  const failed={runId,phase:'train',status:'failed_closed',atUtc:'2026-01-01T01:00:02Z',reason:'fixture',
+    reservedSegments:1,unconfirmedSegment:1,sealedSegments:0,sealedPairs:0,lastSealed:null,
+    mostRecentSealedCheckpoint:null,stageAdvanceAllowed:false,worldEntryAllowed:false}
+  const source=await put(root,dir+'/terminal.json',failed)
+  await put(root,dir+'/events/terminal.json',{runId,source,phase:'train',eventId:'terminal',
+    status:failed.status,atUtc:'2026-01-01T01:00:03Z'})
+  await put(root,manifest,registration)
+  try {
+    process.chdir(root)
+    await scanHistoryEvidence({root})
+    assert.equal(readHistoryEvidenceIndex(root,runId).sources.length,0)
+    registration.batches.unshift({batch,label:'fixture',runId,policy:policy.path,policyHash:policy.sha256})
+    await put(root,manifest,registration)
+    assert.equal(readHistoryEvidenceIndex(root,runId).sources.length,0)
+    await scanHistoryEvidence({root})
+    const observed=readHistoryEvidenceIndex(root,runId)
+    assert.equal(observed.sources.length,1)
+    assert.equal(observed.sources[0].status,'verified')
+    const page=await listTrainingHistory({root})
+    assert.equal(page.records.filter(r=>r.runId===runId).length,1)
+    const {record}=await readTrainingRun(runId,{root})
+    assert.equal(record.terminalStatus,'failed_closed')
+    assert.equal(record.sealedPairs,0)
+    assert.equal(record.optimizerSteps,null)
+    assert.equal(record.failureSummary.message,'fixture')
+    await scanHistoryEvidence({root})
+    assert.equal(readHistoryEvidenceIndex(root,runId).indexRevision,observed.indexRevision)
+    await put(root,dir+'/terminal.json',{...failed,sealedPairs:1})
+    await assert.rejects(readTrainingRun(runId,{root}),/history_native_source_conflict/)
+    registration.batches.push(registration.batches[0])
+    await put(root,manifest,registration)
+    await assert.rejects(scanHistoryEvidence({root}),/native training batch identity/)
+  } finally { process.chdir(cwd) }
+})
+
 test('registered native batches share history across sealed progress, failed stops and both review epochs',async t=>{
   const {nativeReviewRuns}=await import('../../src/server/local-backup/native-stage0-history.mjs')
   const {v12:failed,v13:completed}=nativeReviewRuns

@@ -8,7 +8,7 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {nativeHistoryRoot,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
+import {currentNativeBatch,nativeReviewRuns,nativeReviewBatches,nativeHistoryRoot,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
 
 test('native history paths only come from pinned batches',()=>{
   for(const id of [undefined,'../fake','stage0-native-256-support-structure-v14/../v9','stage0-native-256-support-structure-v99']){
@@ -250,16 +250,17 @@ test('historical V10 rejection stays readable without V11 eligibility',async t=>
   assert.throws(()=>corrected({...status,runId:id.replace('v10','v11')},process.cwd()))
 })
 
-test('current delivery verifies the installed V14 reporter and never aliases older data',async t=>{
+test('current delivery verifies the registered reporter and never aliases older data',async()=>{
   const root=process.cwd()
-  if(!fs.existsSync('data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json'))return t.skip('V14 not installed')
+  const current=nativeReviewRuns[currentNativeBatch]
+  assert(fs.existsSync(current.policy))
   const start=performance.now()
   let view=readNativeStage0TrainingProgress(root)
   while(view?.kind==='reading'&&performance.now()-start<12000){
     await new Promise(resolve=>setTimeout(resolve,100));view=readNativeStage0TrainingProgress(root)
   }
   assert.equal(view?.kind,'verified',view?.message)
-  assert.equal(view.runId,'stage0-native-256-support-structure-v14')
+  assert.equal(view.runId,current.runId)
   const consoleView=readCurrentNativeTraining(root)
   for(const field of ['runId','status','sourceTime','committed','currentSegment','hostPid','workerPid','pendingG','pendingD']){
     assert.equal(consoleView[field],view[field],field)
@@ -274,7 +275,8 @@ test('current delivery verifies the installed V14 reporter and never aliases old
     assert.equal(view.stage1Parent.checkpointSha256,undefined)
   }
   const html=render(view)
-  assert(html.includes('V14 对象原图纠正批次')&&!html.includes('batch=v13')&&!html.includes('batch=v12')&&!html.includes('batch=v11')&&!html.includes('batch=v9')&&!html.includes('batch=v10'))
+  assert(html.includes(current.label))
+  for(const key of nativeReviewBatches)if(key!==currentNativeBatch)assert(!html.includes('batch='+key))
 })
 
 test('historical delivery renders the installed V9 handoff through its own service status',t=>{

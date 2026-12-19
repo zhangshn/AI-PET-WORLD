@@ -4,12 +4,46 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[5]
 WORK = ROOT / ".runtime/ai-painter/controller-repair-reviews/native-stage0-formal-training-229-20261103"
 RUN_ID = "stage0-native-256-formal-229"
+CONTRAST_RUN = "stage0-native-256-support-structure-v17"
+STEM_BIAS_RUN = "stage0-native-256-support-structure-v18"
+STEM_NORM_RUN = "stage0-native-256-support-structure-v19"
+TERRAIN_INPUT_RUN = "stage0-native-256-support-structure-v20"
+TERRAIN_BIAS_RUN = "stage0-native-256-support-structure-v21"
+TERRAIN_WEIGHT_RUN = "stage0-native-256-support-structure-v22"
+RESOURCE_EVIDENCE_RUN = "stage0-native-256-support-structure-v23"
+HOST_ADMISSION_RUN = "stage0-native-256-support-structure-v24"
+ORDERED_ADJOINT_RUN = "stage0-native-256-support-structure-v25"
+DECODER_WEIGHT_RUN = "stage0-native-256-support-structure-v26"
+CLOCK_CHECK_RUN = "stage0-native-256-support-structure-v27"
+PAIRED_NORM_RUN = "stage0-native-256-support-structure-v28"
+PAIRED_CONV_RUN = "stage0-native-256-support-structure-v29"
+WORKER_ENTRY_RUN = "stage0-native-256-support-structure-v30"
+PAIRED_CONV_RUNS = (PAIRED_CONV_RUN, WORKER_ENTRY_RUN)
+PAIRED_NORM_RUNS = (PAIRED_NORM_RUN, *PAIRED_CONV_RUNS)
+DECODER_WEIGHT_RUNS = (DECODER_WEIGHT_RUN, CLOCK_CHECK_RUN, *PAIRED_NORM_RUNS)
+ORDERED_ADJOINT_RUNS = (ORDERED_ADJOINT_RUN, *DECODER_WEIGHT_RUNS)
+HOST_ADMISSION_RUNS = (HOST_ADMISSION_RUN, *ORDERED_ADJOINT_RUNS)
+TERRAIN_WEIGHT_RUNS = (TERRAIN_WEIGHT_RUN, RESOURCE_EVIDENCE_RUN, *HOST_ADMISSION_RUNS)
+TERRAIN_BIAS_RUNS = (TERRAIN_BIAS_RUN, *TERRAIN_WEIGHT_RUNS)
+TERRAIN_INPUT_RUNS = (TERRAIN_INPUT_RUN, *TERRAIN_BIAS_RUNS)
+STEM_NORM_RUNS = (STEM_NORM_RUN, *TERRAIN_INPUT_RUNS)
+STEM_REDUCTION_RUNS = (STEM_BIAS_RUN, *STEM_NORM_RUNS)
+CONTRAST_RUNS = (CONTRAST_RUN, *STEM_REDUCTION_RUNS)
+CONTRAST_MODEL = "terrain_ecology_native_terrain_contrast_v1"
+ORIGINAL_MODEL = "terrain_ecology_native_recomputed_stage_v1"
+
+
+def registered_model(run_id):
+    return CONTRAST_MODEL if run_id in CONTRAST_RUNS else ORIGINAL_MODEL
+
+
 RUN = ROOT / ".runtime/ai-painter/native-stage0-formal-training" / RUN_ID
 CPU_RUN = WORK / "service/cpu-fixture"
 POLICY = ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json"
@@ -115,13 +149,18 @@ def replace_status(temp, path, deadline):
             time.sleep(delay)
 
 
-def publish(path, raw, root, *, reserve=0, replace=False, deadline=None):
+def _stage(path, raw, root, reserve):
     need(path.is_relative_to(root) and isinstance(raw, bytes), "output location or bytes")
+    room(root, len(raw), reserve)
+    temp = path.with_name("." + path.name + "." + str(os.getpid()) + ".pending")
+    with temp.open("xb") as f:
+        f.write(raw); f.flush(); os.fsync(f.fileno())
+    return temp
+
+
+def publish(path, raw, root, *, reserve=0, replace=False, deadline=None):
     with WRITE_LOCK:
-        room(root, len(raw), reserve)
-        temp = path.with_name("." + path.name + "." + str(os.getpid()) + ".pending")
-        with temp.open("xb") as f:
-            f.write(raw); f.flush(); os.fsync(f.fileno())
+        temp = _stage(path, raw, root, reserve)
         if replace:
             replace_status(temp, path, deadline)
         else:
@@ -129,6 +168,83 @@ def publish(path, raw, root, *, reserve=0, replace=False, deadline=None):
             need(os.name == "nt", "require registered Windows atomic publication")
             os.rename(temp,path)
     return binding(path)
+
+
+class TrainingHeartbeat:
+    """Only the existing training guard may revisit one proven shared snapshot."""
+
+    def __init__(self, root, folder, deadline):
+        from .bounded_progress_publication_cpu_v1 import _regular
+        need(folder.is_relative_to(root), "heartbeat folder")
+        self.root, self.target = root, folder / "heartbeat.json"
+        # Resolve only the registered volume junction. Reject any redirected descendant.
+        self.physical = root.resolve(strict=True) / self.target.relative_to(root)
+        _regular(self.physical, missing=True)
+        need(not self.physical.exists(), "first heartbeat already exists")
+        self.deadline = deadline
+        self.published = self.pending = None
+        self.attempts = 0
+
+    def _identity(self, name):
+        from .bounded_progress_publication_cpu_v1 import _regular, _identity, MAX_SNAPSHOT_BYTES
+        path = self.physical.with_name(name)
+        need(self.target.parent.resolve(strict=True) == path.parent, "heartbeat folder redirected")
+        info = _regular(path)
+        need(info.st_nlink == 1 and info.st_size <= MAX_SNAPSHOT_BYTES and
+             not getattr(info, "st_file_attributes", 0) & 1, "heartbeat file type")
+        return _identity(info), hashlib.sha256(path.read_bytes()).digest()
+
+    def check_time(self):
+        if self.pending is not None:
+            need(time.monotonic() < self.expiry and time.time() < self.deadline,
+                 "original heartbeat freshness or execution deadline elapsed")
+
+    def update(self, raw, reserve, *, final=False):
+        from .bounded_progress_publication_cpu_v1 import confirmed_windows_sharing, MAX_SNAPSHOT_BYTES, FRESHNESS_SECONDS
+        with WRITE_LOCK:
+            self.check_time()
+            if self.published is not None:
+                need(self._identity(self.target.name) == self.published, "published heartbeat changed")
+            else:
+                need(not self.physical.exists(), "first heartbeat already exists")
+            retry = self.pending is not None
+            captured = time.monotonic()
+            if retry:
+                room(self.root, reserve=reserve)
+                temp, identity, captured = self.pending
+                need(self._identity(temp.name) == identity, "staged heartbeat changed")
+            else:
+                need(len(raw) <= MAX_SNAPSHOT_BYTES, "heartbeat size")
+                temp = _stage(self.target, raw, self.root, reserve)
+                identity = self._identity(temp.name)
+                need(identity[1] == hashlib.sha256(raw).digest(), "heartbeat bytes")
+            end = self.deadline
+            if self.published is not None:
+                end = min(end, time.time() + self.expiry - time.monotonic())
+            try:
+                if self.published is None:
+                    need(os.name == "nt" and time.time() < end, "first heartbeat deadline/platform")
+                    os.rename(temp, self.target)
+                else:
+                    replace_status(temp, self.target, end)
+            except OSError as error:
+                self.attempts += 1
+                print(now(), "heartbeat publication", self.attempts, self.target.name,
+                      "winerror", getattr(error, "winerror", None), repr(error), file=sys.stderr, flush=True)
+                if (self.published is None or final or time.monotonic() >= self.expiry
+                        or time.time() >= self.deadline or not confirmed_windows_sharing(
+                            error, self.physical.with_name(temp.name), self.physical)):
+                    raise
+                need(self._identity(temp.name) == identity and self._identity(self.target.name) == self.published,
+                     "heartbeat identity changed during sharing proof")
+                self.pending = (temp, identity, captured)
+                return
+            self.published = self._identity(self.target.name)
+            need(self.published[1] == identity[1], "heartbeat readback changed")
+            self.expiry = captured + FRESHNESS_SECONDS
+            self.pending = None
+            if retry and final:
+                self.update(raw, reserve, final=True)
 
 
 def verify_ticket(root, segment, *, cpu, policy_sha, current_time):

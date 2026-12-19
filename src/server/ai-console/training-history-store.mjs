@@ -6,10 +6,11 @@ import { readCurrentExecutionRegistry, CURRENT_EXECUTION_REGISTRY_ROOT as REG } 
 import { adaptLegacyTrainingDetail, legacyRunKind, DRY_RECOVERY_CANDIDATE_SCHEMA, readDryRecoveryCandidate, readCompletionTrainingObservation } from './training-history-detail-adapters.mjs'
 import { isReadonlyPostReviewTerminal, readReadonlyPostReviewEnvelope, publicReadonlyReviewArtifact } from './readonly-post-review-history.mjs'
 import { readBoundLargeExperimentProjection } from './training-history-large-result-projection.mjs'
-import { nativeHistoryRunId, nativeHistoryRunIds, readNativeHistoryRecord, readHistoryEvidenceIndex, HISTORY_INDEX_PATH } from './training-history-evidence-index.mjs'
+import { nativeHistoryRunId, currentNativeHistoryIds, readNativeHistoryRecord, readHistoryEvidenceIndex, HISTORY_INDEX_PATH } from './training-history-evidence-index.mjs'
 import { nativeHistoryRoot, nativeReviewRuns, verifyNativeQueryTimeout } from '../local-backup/native-stage0-history.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { HistoryError, requireFact, safePath, bytes } from './training-history-safe-bytes.mjs'
+import { readNativeProgramLogs, verifyNativeProgramLog } from './training-history-native-logs.mjs'
 import { OBSERVATION_CONTRACT, publicObservationTiming, publicControllerTiming, sameBinding } from './training-observation-contract.mjs'
 import { readObservationRecord, readInterruptedObservation, legacySingleMapElapsed } from './training-observation-history.mjs'
 import {publicObservationArtifact} from './training-observation-public-fields.mjs'
@@ -278,7 +279,7 @@ async function nativeHistoryEntry(root, index, registered, runId) {
 
 async function readHistoryPage(root, history, cursor, limit, includeRunSummaries) {
   const index = readHistoryEvidenceIndex(root)
-  const nativeIds = new Set(nativeHistoryRunIds)
+  const nativeIds = new Set(currentNativeHistoryIds())
   const nativeSources = []
   const nativeRecords = new Map()
   const runtimeCoverage = []
@@ -795,7 +796,7 @@ async function addNativeDevelopmentObservation(root, detail) {
 
 async function readRunFromHistory(root, history, runId, previewArtifactId) {
   const registration = history.records.find(record => record.runId === runId)
-  if(nativeHistoryRunIds.includes(runId)){
+  if(currentNativeHistoryIds().includes(runId)){
     const index=readHistoryEvidenceIndex(root,runId)
     const native=await nativeHistoryEntry(root,index,registration,runId)
     requireFact(!native.reason,native.reason??'history_native_source_conflict')
@@ -914,14 +915,17 @@ export async function readTrainingRunSection(runId, { root = historyRoot(), sect
   requireFact(['artifacts', 'metrics', 'events', 'logs'].includes(section), 'history_section_invalid', 400)
   requireFact(Number.isInteger(limit) && limit >= 1 && limit <= 50, 'history_limit_invalid', 400)
   const detail = await readHistoryDetail(runId, { root })
+  const nativeLogs = section === 'logs' && detail.record.runKind === 'native_stage0_formal_training'
+    ? await readNativeProgramLogs(root, detail.record.runId) : null
   const artifactOrder = { output: 0, image: 1, original: 2, checkpoint: 3 }
   const rows = section === 'artifacts' ? [...(detail.record.artifacts ?? [])].sort((a, b) =>
     detail.record.runKind === 'native_stage0_formal_training' ? 0 : (artifactOrder[a.role] ?? 4) - (artifactOrder[b.role] ?? 4))
     : section === 'metrics' ? detail.record.metrics ?? []
-      : section === 'events' ? detail.record.events ?? [] : detail.record.logs ?? []
+      : section === 'events' ? detail.record.events ?? [] : nativeLogs ?? detail.record.logs ?? []
   const sourceIdentity = hash(JSON.stringify([runId, section, detail.sourceRevision,
     detail.record.terminalBinding?.sha256 ?? detail.record.progressBinding?.sha256 ?? null, detail.record.detailCoverage?.indexRevision ?? null,
-    (section === 'artifacts' ? rows : detail.record.artifacts)?.map(item => item.artifactId) ?? [], rows.length]))
+    (section === 'artifacts' ? rows : detail.record.artifacts)?.map(item => item.artifactId) ?? [], rows.length,
+    ...(nativeLogs ? [nativeLogs] : [])]))
   let offset = 0
   if (cursor !== null) {
     let decoded
@@ -935,14 +939,16 @@ export async function readTrainingRunSection(runId, { root = historyRoot(), sect
     requireFact(decoded.offset <= rows.length, 'history_cursor_invalid', 400)
     offset = decoded.offset
   }
-  const logsMissing = section === 'logs' && detail.record.logs == null
+  const logsMissing = section === 'logs' && nativeLogs == null && detail.record.logs == null
   const unavailable = logsMissing || (section === 'metrics' && detail.unavailableFields?.includes('metrics') && rows.length === 0)
   const nextOffset = offset + limit
+  const page = rows.slice(offset, nextOffset)
+  const items = nativeLogs ? await Promise.all(page.map(binding => verifyNativeProgramLog(root, binding))) : page
   return { schemaVersion: 'ai_console_training_run_detail_v1', dataStatus: unavailable || detail.dataStatus !== 'connected' ? 'partial' : 'connected',
     reasonCode: logsMissing ? 'history_logs_not_indexed' : unavailable ? detail.reasonCode ?? 'history_section_not_recorded' : detail.reasonCode,
     sourceRevision: detail.sourceRevision, indexRevision: detail.record.detailCoverage?.indexRevision ?? null,
     observedAtUtc: detail.observedAtUtc, record: { runId, terminalStatus: detail.record.terminalStatus },
-    section, items: rows.slice(offset, nextOffset), knownItemCount: rows.length,
+    section, items, knownItemCount: rows.length,
     total: unavailable || detail.dataStatus !== 'connected' ? null : rows.length,
     nextCursor: nextOffset < rows.length ? Buffer.from(JSON.stringify({ runId, section, offset: nextOffset, sourceIdentity })).toString('base64url') : null,
     coverage: { scope: 'verified_record_section_only', complete: !unavailable && detail.dataStatus === 'connected',

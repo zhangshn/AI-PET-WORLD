@@ -152,6 +152,174 @@ export function validateRuntimeAutonomyPolicy(policy) {
   return true;
 }
 
+const PAINTER_CONDITION_PATH = "data/ai-painter/system-governance/ai-painter-complete-map-condition-contract-v1.json";
+const PAINTER_CONDITION_ID = "ai-painter-complete-map-23-channel-condition-v1";
+const PAINTER_DATA_ROOT = "data/world-samples/ai-assisted-cold-start-dataset-packages/";
+const PAINTER_WRITER = "scripts/lib/ai-painter-machine-capability-release-orchestrator-v1.mjs";
+
+function painterRefusal(code, details = {}) {
+  const assessment = deepFreeze({requiredCapabilityScope:"ai_painter", productionAdmitted:false, ...details});
+  throw Object.assign(new Error(code), {code, status:code, productionAdmitted:false, assessment});
+}
+
+// A domain-less ticket cannot launder the native contract, dataset or a Stage0 checkpoint.
+export function assertNoGenericPainterEvidence(root, candidate) {
+  if (candidate.capabilityScope === "ai_painter" || candidate.requiredCapabilityScope === "ai_painter"
+      || Object.values(candidate.bindings ?? {}).some(binding => {
+        const file = typeof binding?.path === "string" ? path.posix.normalize(binding.path.replaceAll("\\","/")).toLowerCase() : "";
+        return file === PAINTER_CONDITION_PATH || binding?.identity === PAINTER_CONDITION_ID
+          || /^stage4-src64-[a-f0-9]{64}$/.test(binding?.identity)
+          || file.startsWith(PAINTER_DATA_ROOT+"stage4-src64-")
+          || file.startsWith(".runtime/ai-painter/native-stage0-formal-training/");
+      })) painterRefusal("painter_explicit_scope_required");
+  const condition = candidate.bindings?.conditionContract;
+  if (condition && fs.existsSync(path.join(root, PAINTER_CONDITION_PATH))
+      && readImmutableFile(root, PAINTER_CONDITION_PATH, "painter condition").sha256 === condition.sha256)
+    painterRefusal("painter_explicit_scope_required");
+}
+
+function painterCondition(root, ref) {
+  invariant(ref.path === PAINTER_CONDITION_PATH && ref.identity === PAINTER_CONDITION_ID, "painter condition identity");
+  validateSha256(ref.sha256, "conditionContract");
+  const {value:c} = readImmutableJson(root, PAINTER_CONDITION_PATH, "painter condition", ref.sha256);
+  invariant(c.schemaVersion === "ai-painter-complete-map-condition-contract-v1"
+    && c.conditionContractIdentity === ref.identity && c.authority === "local_ai_pet_world_program"
+    && c.status === "active_current_machine_condition_contract" && c.scope.outputScope === "native_complete_world_map"
+    && c.scope.nativeWidth === 1024 && c.scope.nativeHeight === 768, "inactive painter condition");
+  const order = c.tensorContract.channelOrder, definitions = c.channelDefinitions;
+  invariant(c.tensorContract.channelCount === 23 && order.length === 23 && new Set(order).size === 23
+    && definitions.length === 23 && definitions.every((x,i) => x.index === i && x.id === order[i]
+      && ["continuous","discrete"].includes(x.type)), "painter channel definitions");
+  return {order, continuous:definitions.filter(x=>x.type === "continuous").map(x=>x.id)};
+}
+
+// Recompute the existing corrected-release envelope. Do not traverse dataset assets,
+// run archived programs or count retained verifier bytes as a current execution grant.
+function painterDataset(root, ref, channels) {
+  invariant(/^stage4-src64-[a-f0-9]{64}$/.test(ref.identity)
+    && ref.path === PAINTER_DATA_ROOT+ref.identity+"/manifest.json", "painter release location");
+  validateSha256(ref.sha256, "datasetRelease");
+  const {value:m} = readImmutableJson(root, ref.path, "painter dataset", ref.sha256);
+  const payload = m.identityPayload;
+  invariant(m.schemaVersion === "ai-painter-stage4-source-correction-release-v1" && m.immutable === true
+    && m.packageId === ref.identity && m.datasetReleaseIdentity === ref.identity
+    && payload.schemaVersion === m.schemaVersion && "stage4-src64-"+sha256Of(payload) === ref.identity,
+    "painter release identity");
+  invariant(m.sampleCount === 64 && canonicalJson(m.splitCounts) === canonicalJson({train:48,validation:8,challenge:4,regression:4})
+    && canonicalJson(payload.splitCounts) === canonicalJson(m.splitCounts)
+    && canonicalJson(payload.channelOrder) === canonicalJson(channels.order)
+    && canonicalJson(payload.continuousChannelIds) === canonicalJson(channels.continuous), "painter dataset channel/split mismatch");
+  const prefix = PAINTER_DATA_ROOT+ref.identity+"/";
+  for (const [file, binding] of [["source-index.json", m.sourceIndex],
+      ...Object.keys(m.splitCounts).map(split => ["splits/"+split+".json", m.splits[split]])]) {
+    validateSha256(binding.sha256, file);
+    invariant(binding.path === prefix+file && payload.artifactHashes[file] === binding.sha256, "painter membership binding");
+  }
+  validateEvidence(payload.verifierPrograms);
+  const programs = new Set();
+  for (const program of payload.verifierPrograms) {
+    invariant(!programs.has(program.path) && /^(scripts\/[\w/-]+\.mjs|ml\/ai-painter\/(src|scripts)\/[\w/-]+\.py)$/.test(program.path),
+      "painter verifier program path");
+    programs.add(program.path);
+    readImmutableFile(root, program.path, "painter data verifier", program.sha256);
+  }
+  return programs.size;
+}
+
+// AP-ID-001/002. Compare only records from the trusted registry, never
+// caller-supplied release history. Other domains can use the same channel file.
+function checkPainterHistory(root, registry, candidate) {
+  for (const record of registry.releaseRecords) {
+    if (record.capabilityScope !== "ai_painter") continue;
+    const expected = registry.releaseRoot+"/"+record.capabilityReleaseIdentity+"/release.json";
+    if (record.releasePath !== expected) painterRefusal("painter_registered_binding_mismatch");
+    const {value:prior} = readImmutableJson(root, expected, "registered Painter release", record.releaseSha256);
+    if (prior.capabilityScope !== record.capabilityScope || prior.capabilityReleaseIdentity !== record.capabilityReleaseIdentity
+        || prior.schemaVersion !== CAPABILITY_RELEASE_SCHEMA || prior.status !== "released"
+        || !prior.bindings?.datasetRelease || sha256Of(prior.bindings) !== record.bindingSetSha256)
+      painterRefusal("painter_registered_binding_mismatch");
+    if (prior.modelCapabilityVersion === candidate.modelCapabilityVersion
+        && canonicalJson(prior.bindings.datasetRelease) !== canonicalJson(candidate.bindings.datasetRelease))
+      painterRefusal("painter_model_dataset_conflict");
+    if (prior.capabilityReleaseIdentity === candidate.capabilityReleaseIdentity
+        && (prior.modelCapabilityVersion !== candidate.modelCapabilityVersion
+          || record.bindingSetSha256 !== sha256Of(candidate.bindings)
+          || canonicalJson(prior.programLineage) !== canonicalJson(candidate.programLineage)))
+      painterRefusal("painter_release_identity_conflict");
+  }
+}
+
+// §12.2: application artifacts must be independently linked to a registered
+// domain. The v3 generic role hashes and self-reported stage results cannot do so.
+export function requirePainterReleaseEvidence(root, candidate, expectedRevision) {
+  return checkPainterEvidence(root, candidate, expectedRevision, painterRegistry(root, TRUSTED_RELEASE_REGISTRY_PATH));
+}
+
+function checkPainterEvidence(root, candidate, expectedRevision, registry) {
+  let inventory;
+  try {
+    const policy = readImmutableJson(root, RUNTIME_AUTONOMY_POLICY_PATH, "runtime autonomy policy");
+    validateRuntimeAutonomyPolicy(policy.value);
+  } catch {
+    painterRefusal("painter_runtime_policy_unavailable");
+  }
+  try {
+    inventory = inspectCapabilityScopeAdmission({projectRoot:root, requiredCapabilityScope:"ai_painter"});
+  } catch {
+    painterRefusal("painter_registry_unavailable");
+  }
+  if (inventory.registry.sha256 !== registry.sha256 || inventory.registry.revision !== expectedRevision)
+    painterRefusal("painter_registry_revision_conflict");
+  const {bindings, programLineage, modelCapabilityVersion, capabilityReleaseIdentity} = candidate;
+  if ([candidate.capabilityScope,candidate.requiredCapabilityScope].some(x=>x !== undefined && x !== "ai_painter")
+      || [modelCapabilityVersion,capabilityReleaseIdentity].some(x=>worldEvolutionProfile(x)))
+    painterRefusal("painter_scope_mismatch");
+  assertNoScopedWeatherBindings(bindings);
+  assertUnreservedWeatherVersion(modelCapabilityVersion,capabilityReleaseIdentity);
+  const missing = REQUIRED_BINDING_ROLES.filter(role => !bindings?.[role]);
+  const details = {registryRevision:inventory.registry.revision, missing, verifiedDatasetPrograms:0};
+  if (!bindings?.conditionContract) painterRefusal("painter_condition_missing", details);
+  let channels;
+  try {
+    channels = painterCondition(root, bindings.conditionContract);
+    details.conditionSha256 = bindings.conditionContract.sha256;
+  } catch { painterRefusal("painter_condition_invalid", details); }
+  if (!bindings.datasetRelease) painterRefusal("painter_dataset_missing", details);
+  try {
+    details.verifiedDatasetPrograms = painterDataset(root, bindings.datasetRelease, channels);
+    details.datasetIdentity = bindings.datasetRelease.identity;
+  } catch { painterRefusal("painter_dataset_or_lineage_invalid", details); }
+  try {
+    validateProgramLineage(programLineage);
+    const writer = readImmutableFile(root, PAINTER_WRITER, "painter release writer");
+    invariant(Object.hasOwn(programLineage, "releaseOrchestrator")
+      ? programLineage.releaseOrchestrator === writer.sha256
+      : Object.values(programLineage).includes(writer.sha256), "unbound release writer");
+    details.writerSha256 = writer.sha256;
+  } catch { painterRefusal("painter_writer_lineage_unverified", details); }
+  if (typeof bindings.modelArtifact?.path === "string" &&
+      bindings.modelArtifact.path.startsWith(".runtime/ai-painter/native-stage0-formal-training/"))
+    painterRefusal("painter_stage0_not_final_model", details);
+  if (missing.length) painterRefusal("painter_bindings_incomplete", details);
+  try {
+    validateSafeId(modelCapabilityVersion, "model capability version");
+    validateSafeId(capabilityReleaseIdentity, "release identity");
+    invariant(Object.keys(bindings).length === REQUIRED_BINDING_ROLES.length, "unexpected binding role");
+    for (const role of REQUIRED_BINDING_ROLES) {
+      validateSafeId(bindings[role].identity, role);
+      validateProjectRelativePath(bindings[role].path, role);
+      validateSha256(bindings[role].sha256, role);
+    }
+  } catch { painterRefusal("painter_binding_invalid", details); }
+  checkPainterHistory(root, registry.value, candidate);
+  // §17.1 registers the condition contract, but no trusted final model/review/
+  // runtime or independent qualification producer for this scope. Never fall
+  // through to the generic writer or ticket issuer on a caller-provided bundle.
+  painterRefusal("painter_domain_qualification_unregistered", {
+    ...details, unverified:["modelArtifact","reviewContract","runtimeInterfaceContract","independent_regression_completed"],
+  });
+}
+
 // Scope alone grants nothing. The fixed weather identity has its own explicit entry below.
 export function assertSupportedCapabilityScope(requiredCapabilityScope) {
   if (requiredCapabilityScope === undefined) return;
@@ -372,7 +540,49 @@ export function verifyWorldEvolutionReleaseForLifecycle(version,{ projectRoot, c
   return { release: { modelCapabilityVersion: release.modelCapabilityVersion, capabilityReleaseIdentity: release.capabilityReleaseIdentity } };
 }
 
+function painterRegistry(projectRoot, trustedReleaseRegistryPath) {
+  try {
+    const evidence = loadTrustedReleaseRegistry(projectRoot, trustedReleaseRegistryPath);
+    invariant(evidence.value.releaseRoot === "data/ai-painter/capability-releases", "Painter release root");
+    return evidence;
+  } catch {
+    painterRefusal("painter_registry_unavailable");
+  }
+}
+
+// Selection is explicit. A damaged or revoked identity must never redirect
+// a request to another release, even when the registry still has other entries.
+function readPainterRelease(projectRoot, trustedReleaseRegistryPath, capabilityReleasePath) {
+  const evidence = painterRegistry(projectRoot, trustedReleaseRegistryPath);
+  const {releaseRecords, registryRevision, releaseRoot} = evidence.value;
+  const matching = releaseRecords.filter(row => row?.releasePath === capabilityReleasePath);
+  if (!matching.length) painterRefusal("painter_release_not_registered", {registryRevision});
+  const [record] = matching;
+  if (matching.length !== 1 || !record) painterRefusal("painter_registry_unavailable");
+  if (record.capabilityScope !== "ai_painter") painterRefusal("painter_scope_mismatch");
+  if (record.status !== "released_trusted" || !Number.isSafeInteger(record.registryRevision)
+      || record.registryRevision < 1 || record.registryRevision > registryRevision)
+    painterRefusal("painter_release_not_trusted", {registryRevision});
+  let release;
+  try {
+    validateSafeId(record.capabilityReleaseIdentity, "Painter release identity");
+    validateSha256(record.releaseSha256, "Painter release");
+    invariant(capabilityReleasePath === releaseRoot+"/"+record.capabilityReleaseIdentity+"/release.json",
+      "Painter release path");
+    release = readImmutableJson(projectRoot, capabilityReleasePath, "Painter release", record.releaseSha256).value;
+  } catch {
+    painterRefusal("painter_release_artifact_unavailable", {registryRevision});
+  }
+  if (release.capabilityScope !== record.capabilityScope || release.capabilityReleaseIdentity !== record.capabilityReleaseIdentity
+      || release.status !== "released" || release.schemaVersion !== CAPABILITY_RELEASE_SCHEMA
+      || !release.bindings || sha256Of(release.bindings) !== record.bindingSetSha256)
+    painterRefusal("painter_registered_binding_mismatch");
+  return checkPainterEvidence(projectRoot, release, registryRevision, evidence);
+}
+
 function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedReleaseRegistryPath, requiredCapabilityScope }, lifecycleTransition, historicalDisplay=false) {
+  if (requiredCapabilityScope === "ai_painter")
+    return readPainterRelease(projectRoot, trustedReleaseRegistryPath, capabilityReleasePath);
   if ([WEATHER_RELEASE_PATH,FIRST_WEATHER_RELEASE_PATH].includes(capabilityReleasePath) && [undefined, "world_evolution"].includes(requiredCapabilityScope)) {
     invariant(trustedReleaseRegistryPath === TRUSTED_RELEASE_REGISTRY_PATH, "untrusted capability release registry path rejected");
     requireWeatherProductionAdmission(projectRoot,capabilityReleasePath===WEATHER_RELEASE_PATH ? WEATHER_VERSION : FIRST_WEATHER_VERSION);
@@ -395,6 +605,10 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
 
   const releaseEvidence = readImmutableJson(projectRoot, capabilityReleasePath, "capability release", registryRecord.releaseSha256);
   const release = releaseEvidence.value;
+  if (!scopedProfile) {
+    assertNoGenericPainterEvidence(projectRoot, registryRecord);
+    assertNoGenericPainterEvidence(projectRoot, release);
+  }
   const reservedWeather=[WEATHER_VERSION,FIRST_WEATHER_VERSION].find(v=>v===release.modelCapabilityVersion || v===release.capabilityReleaseIdentity);
   if (reservedWeather) requireWeatherProductionAdmission(projectRoot,reservedWeather);
   if (scopedProfile) {
@@ -453,6 +667,7 @@ function readReleasedCapability({ projectRoot, capabilityReleasePath, trustedRel
   invariant(adjudicationBinding.sha256 === registryRecord.machineReleaseAdjudicationSha256, "machine adjudication SHA differs from trusted registry");
   const adjudicationEvidence = readImmutableJson(projectRoot, adjudicationBinding.path, "machine release adjudication", adjudicationBinding.sha256);
   const adjudication = adjudicationEvidence.value;
+  if (!scopedProfile) assertNoGenericPainterEvidence(projectRoot, adjudication);
   invariant(adjudication.schemaVersion === MACHINE_RELEASE_ADJUDICATION_SCHEMA, "machine release adjudication schema mismatch");
   invariant(adjudication.status === "released", "machine release adjudication is not released");
   invariant(adjudication.writerIdentity === RELEASE_ORCHESTRATOR_IDENTITY, "machine release adjudication writer mismatch");

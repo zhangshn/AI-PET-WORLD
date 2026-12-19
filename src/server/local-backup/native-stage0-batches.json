@@ -1,0 +1,152 @@
+{
+  "current": "v30",
+  "batches": [
+    {
+      "batch": "v30",
+      "label": "V30 正式训练与启动内存预检",
+      "runId": "stage0-native-256-support-structure-v30",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json",
+      "policyHash": "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d"
+    },
+    {
+      "batch": "v29",
+      "label": "V29 正式训练与地形卷积梯度核验",
+      "runId": "stage0-native-256-support-structure-v29",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v29.json",
+      "policyHash": "c2267cd58e4bf4e292220fe2ae2892c0966d2b8eb0294a0af93418882ebb92d5"
+    },
+    {
+      "batch": "v28",
+      "label": "V28 正式训练与地形归一化梯度核验",
+      "runId": "stage0-native-256-support-structure-v28",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v28.json",
+      "policyHash": "9eee4f4719382afd48c1473ad3ebdd5c5fb109b763a320a5cce823bf2cc612d0"
+    },
+    {
+      "batch": "v27",
+      "label": "V27 正式训练与采样时钟核验",
+      "runId": "stage0-native-256-support-structure-v27",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v27.json",
+      "policyHash": "e1b29cffe03ac38d27e0519580a666112b5f9cf0f4bb2797fc2231cf44e05844"
+    },
+    {
+      "batch": "v26",
+      "label": "V26 正式训练与 RGB 解码器梯度复核",
+      "runId": "stage0-native-256-support-structure-v26",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v26.json",
+      "policyHash": "a22c0833f9d5b553251c43fb561115879430347ae710396db921af11d0573e7e"
+    },
+    {
+      "batch": "v25",
+      "label": "V25 正式训练与反向计算精度复核",
+      "runId": "stage0-native-256-support-structure-v25",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v25.json",
+      "policyHash": "b1ec52a4bdc8694271a88b135d32c5186aa5090f63f29b208dddc1e4976b7d83"
+    },
+    {
+      "batch": "v24",
+      "label": "V24 正式训练与启动内存复查",
+      "runId": "stage0-native-256-support-structure-v24",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v24.json",
+      "policyHash": "1903945af7be14152ad27d2155dd096ec83b21e12b2dc9e4d8d3fceb8e65887c"
+    },
+    {
+      "batch": "v23",
+      "label": "V23 地形训练与启动资源记录",
+      "runId": "stage0-native-256-support-structure-v23",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v23.json",
+      "policyHash": "2a369461e42139229a24820ee7c7ee69cbacb7c71de2b53d29b1368b50601978"
+    },
+    {
+      "batch": "v22",
+      "label": "V22 地形卷积权重精度对照训练",
+      "runId": "stage0-native-256-support-structure-v22",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v22.json",
+      "policyHash": "da01cb4f8741e8a7c3e4871bcb71336d5290d382f517495aba529aeba1febec8"
+    },
+    {
+      "batch": "v21",
+      "label": "V21 地形卷积偏置精度对照训练",
+      "runId": "stage0-native-256-support-structure-v21",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v21.json",
+      "policyHash": "47967f4f206e2934d6d0e51b5af51a7965edd3962d5c9758aeb3b0d9dabffdb7"
+    },
+    {
+      "batch": "v20",
+      "label": "V20 地形网络反向精度对照训练",
+      "runId": "stage0-native-256-support-structure-v20",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v20.json",
+      "policyHash": "3b944eb933d3bc6e01263dc65e0bb8ee48d0f990d7afb428e9d726262232da79"
+    },
+    {
+      "batch": "v19",
+      "label": "V19 地形首层归一化精度对照训练",
+      "runId": "stage0-native-256-support-structure-v19",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v19.json",
+      "policyHash": "51fd32f585a24033e941b94d7d572535f27316fe8538c9278f60499199838790"
+    },
+    {
+      "batch": "v18",
+      "label": "V18 地形首层偏置精度对照训练",
+      "runId": "stage0-native-256-support-structure-v18",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v18.json",
+      "policyHash": "56afba19312a589969d24d9cc221108886ffb845ae329fb2a69c625eb20358f9"
+    },
+    {
+      "batch": "v17",
+      "label": "V17 地形局部细节对照训练",
+      "runId": "stage0-native-256-support-structure-v17",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v17.json",
+      "policyHash": "f311bf6dfd7fec19786cd72905c5d2812396a305a27f4f55d92b7c163a15a3d6"
+    },
+    {
+      "batch": "v16",
+      "label": "V16 进度写入修复后独立训练",
+      "runId": "stage0-native-256-support-structure-v16",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v16.json",
+      "policyHash": "0d0ec07db9712961643ca9e763180d16c8fc1fb3ee27c28172da3c8722064d91"
+    },
+    {
+      "batch": "v15",
+      "label": "V15 对象原图纠正独立训练",
+      "runId": "stage0-native-256-support-structure-v15",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v15.json",
+      "policyHash": "05da058ca0837e87e21956171aaec0f58d024e8027ab9f4097bf6b08c6244439"
+    },
+    {
+      "batch": "v14",
+      "label": "V14 对象原图纠正批次",
+      "runId": "stage0-native-256-support-structure-v14",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json",
+      "policyHash": "abd94fbfe1baf763a695b32eb2609c129f5c21b152ac32c6f0fba98b07c8f314"
+    },
+    {
+      "batch": "v13",
+      "label": "V13 采样时钟批次",
+      "runId": "stage0-native-256-support-structure-v13",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v13.json",
+      "policyHash": "100392f83d62abaaf5d803f5e9b2b8cb9cb072e11bdf149f7139b4233a32a589"
+    },
+    {
+      "batch": "v12",
+      "label": "V12 原图纠正批次",
+      "runId": "stage0-native-256-support-structure-v12",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v12.json",
+      "policyHash": "980b82105b38776ca1a1c0a5aaa4ded990f8233ae2dd3f213c446e83a7812e51"
+    },
+    {
+      "batch": "v11",
+      "label": "V11 对象结构批次",
+      "runId": "stage0-native-256-support-structure-v11",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v11.json",
+      "policyHash": "1004f65114ee0fae868872a14b8f368fce7a572430d358dcfa8846ca5d79e552"
+    },
+    {
+      "batch": "v10",
+      "label": "V10 受管采样批次",
+      "runId": "stage0-native-256-support-structure-v10",
+      "policy": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v10.json",
+      "policyHash": "d77340c0c0e04fef600d1f638c5be1f4e0ebfbf18edd43f54b2ae9097a12e359"
+    }
+  ]
+}

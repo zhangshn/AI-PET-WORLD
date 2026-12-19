@@ -10,6 +10,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {launchProjectCommandBackground,validateProjectCommandBackgroundReceipt} from './ai-painter-autonomous-background-launcher-v1.mjs'
 import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
 import {ensureAiPainterProgramEventCommitted} from './ai-painter-program-event-store.mjs'
+import {queryNativeHost} from './ai-painter-owned-worker-recovery-input.mjs'
 import {ROOT,safe} from './world-initialized-evolution.mjs'
 
 const MiB=1024**2,GiB=1024**3
@@ -50,7 +51,9 @@ function save(p,body){
   // Publish immutable records whole; a losing writer can only adopt identical bytes.
   const target=safe(p),tmp=target+'.'+randomUUID()+'.tmp',raw=Buffer.from(JSON.stringify(body,null,2)+'\n')
   if(!exists(p)){
-    const run=['.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-formal-229','.runtime/ai-painter/native-stage0-formal-training/'+successorId,'.runtime/ai-painter/native-stage0-formal-training/'+deviceTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+streamTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+fileTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+clockTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+precisionTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+outputTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+correctedTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+ownedSamplingId,'.runtime/ai-painter/native-stage0-formal-training/'+coreTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+sourceTrainingId,'.runtime/ai-painter/native-stage0-formal-training/'+clockSourceId,'.runtime/ai-painter/native-stage0-formal-training/'+guideSourceId,task+'/service/cpu-fixture'].find(v=>p.startsWith(v+'/'))
+    const runs=['stage0-native-256-formal-229',successorId,...deviceTrainingPolicies.keys()]
+      .map(id=>'.runtime/ai-painter/native-stage0-formal-training/'+id)
+    const run=[...runs,task+'/service/cpu-fixture'].find(v=>p.startsWith(v+'/'))
     if(run)assert(usage(run)+raw.length+(p.endsWith('/terminal.json')||p.endsWith('/terminal.json.tmp')?0:65536)<=128*MiB,'aggregate artifact quota')
   }
   try{
@@ -103,15 +106,20 @@ export function confirmCardReceipt(earliest,observed,captured,now=Date.now){
 // observes a system time adjustment. Read the OS clock through SQLite's
 // built-in VFS. This connection is memory-only and never holds project data.
 let cardWallStatement
-function cardWallTime(){
+export function checkNativeClock(osMs,jsMs){
+  const deltaMs=osMs-jsMs
+  assert(Number.isSafeInteger(osMs)&&Number.isSafeInteger(jsMs)&&Math.abs(deltaMs)<4000,
+    'unconfirmed GPU measurement clock '+JSON.stringify({osMs,jsMs,deltaMs}))
+  return {osMs,jsMs,deltaMs}
+}
+function observeCardClock(){
   if(!cardWallStatement){
     const db=new DatabaseSync(':memory:')
     cardWallStatement=db.prepare("SELECT CAST(round(unixepoch('subsec')*1000) AS INTEGER) AS ms")
   }
-  const value=cardWallStatement.get().ms
-  assert(Number.isSafeInteger(value)&&Math.abs(value-Date.now())<4000,'unconfirmed GPU measurement clock')
-  return value
+  return checkNativeClock(cardWallStatement.get().ms,Date.now())
 }
+function cardWallTime(){return observeCardClock().osMs}
 export function nativeStage0CardStream(initial,now=Date.now,confirm=null,steady=()=>performance.now()){
   let captured=now(),previous=null,pending='',failure=null,row=initial,number=0
   let lastRead=steady(),lastWall=captured
@@ -251,6 +259,42 @@ function verifyHeartbeatContinuation(original,policy,route){
   return {permit,programs:policy.programs.map(r=>selected.get(r.path)??r)}
 }
 
+export function nativeStage0EntryFailure(row,ticket,binding,receipt,stderr){
+  if(!row?.entryResources||!ticket||!binding||!row.ticket)return null
+  const {hostFreeBytes:host,diskFreeBytes:disk}=row.entryResources
+  if(!Number.isSafeInteger(host)||!Number.isSafeInteger(disk)||host<0||disk<0)return null
+  const sample={diskFreeBytes:disk,diskMinimumBytes:2*GiB,hostFreeBytes:host,hostMinimumBytes:13*GiB}
+  const failed=[...(host<sample.hostMinimumBytes?['host']:[]),...(disk<sample.diskMinimumBytes?['disk']:[])]
+  const message='native_stage0_formal/entry headroom '+failed.join('+')+' '+JSON.stringify(sample)
+  if(!failed.length||row.errorType!=='ValueError'||row.detail!==message||typeof stderr!=='string'||
+     !stderr.split(/\r?\n/).includes('ValueError: '+message)||
+     !Number.isSafeInteger(row.pid)||row.pid!==receipt?.proof?.rootPid||!receipt.cleanupConfirmed||
+     !receipt.guardReleaseConfirmed||receipt.proof.activeProcessesAfterCleanup!==0||
+     row.runId!==ticket.runId||row.segment!==ticket.segment||row.policySha256!==ticket.policySha256||
+     !same(row.ticket,binding)||row.ticket.bytes!==binding.bytes)return null
+  if(Object.keys(sample).some(k=>row.entryResources[k]!==sample[k]))return null
+  const reason=[...(failed.includes('host')?['可用内存低于 13 GiB']:[]),...(failed.includes('disk')?['可用磁盘低于 2 GiB']:[])]
+  return '第 '+ticket.segment+' 段启动检查未通过，'+reason.join('，')+'。实测内存 '+host+' 字节，磁盘 '+disk+' 字节。'
+}
+// This wait consumes the original segment clock. The actual admission check still runs afterwards.
+export async function waitForStage0EntryMemory({issued,deadline,stopped,free=os.freemem,wall=Date.now,
+  steady=()=>performance.now(),sleep=delay,diskFree=()=>{const d=fs.statfsSync(ROOT);return d.bavail*d.bsize}}){
+  const floor=nativeStage0ServiceLimits.minimumHostEntryGiB*GiB
+  const running=nativeStage0ServiceLimits.minimumHostRunningGiB*GiB
+  const first=free(),start=steady()
+  let available=first,polls=0
+  while(available>=running&&available<floor&&polls<60){
+    const remaining=Math.min(deadline-wall(),issued+60000-wall(),60000-(steady()-start))
+    if(remaining<=0||diskFree()<nativeStage0ServiceLimits.minimumDiskMiB*MiB)break
+    assert(!stopped(),'registered stop')
+    await sleep(Math.min(1000,remaining))
+    polls++
+    available=free()
+  }
+  assert(!stopped(),'registered stop')
+  assert(wall()<deadline,'segment deadline')
+  return {firstHostFreeBytes:first,lastHostFreeBytes:available,polls,elapsedMs:steady()-start}
+}
 function formalService(candidate,recoveryRoute=null){
   const recovery=continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
   const successor=Boolean(candidate)
@@ -338,9 +382,21 @@ async function verifyOwnHost(a,n){
   }
   throw Error('detached host or previous launcher could not be verified')
 }
+function workerError(error,file,ticketPath){
+  try{
+    if(!exists(file))return error
+    const reason=nativeStage0EntryFailure(json(file),json(ticketPath),ref(ticketPath),error.ownedReceipt,error.stderr)
+    return reason?new Error(reason,{cause:error}):error
+  }catch(readError){
+    return new AggregateError([error,readError],error.message+' (worker evidence unreadable)',{cause:error})
+  }
+}
 function resource(a,enter,gradient=false,stream=null){
   const b=usage(recovery?actual:a.run),d=fs.statfsSync(ROOT),free=os.freemem(),disk=d.bavail*d.bsize
-  assert(free>=(enter?13:10)*GiB&&disk>=2048*MiB,'host or disk below floor')
+  const hostFloor=(enter?nativeStage0ServiceLimits.minimumHostEntryGiB:nativeStage0ServiceLimits.minimumHostRunningGiB)*GiB
+  const diskFloor=nativeStage0ServiceLimits.minimumDiskMiB*MiB
+  assert(free>=hostFloor&&disk>=diskFloor,
+    'host or disk below floor: host='+free+'/'+hostFloor+' bytes, disk='+disk+'/'+diskFloor+' bytes')
   assert(b+(gradient?64*MiB:0)<=128*MiB,'retention failure reserve exhausted')
   const current=json('.runtime/ai-painter/current-execution-registry/current.json');assert.equal(current.activeExecution,null,'conflicting legacy trainer')
   return {bytes:b,hostFreeBytes:free,diskFreeBytes:disk,card:a.cpu?null:stream?stream.check():gpu(a,enter)}
@@ -358,6 +414,14 @@ function validateResult(a,n,withCheckpoint){
   assert.equal(out.schema,a.cpu?'native-stage0-formal-cpu-fixture-v1':'native-stage0-formal-segment-result-v1')
   assert.equal(out.runId,name);assert.equal(out.segment,n);assert.equal(out.startPair,ticket.startPair);assert.equal(out.endPair,ticket.endPair)
   assert.equal(out.policySha256,ticket.policySha256);assert(same(out.ticket,ref(ticketPath)));assert.deepEqual(out.counts,{generator:n*24,discriminator:n*24})
+  if(hostAdmissionRuns.has(name)&&!a.cpu){
+    const {polls,last,elapsedSeconds}=out.entryAdmission
+    assert(Number.isInteger(polls)&&polls>=0&&polls<=60&&Number.isFinite(elapsedSeconds)&&elapsedSeconds>=0)
+    assert.equal(last.hostMinimumBytes,nativeStage0ServiceLimits.minimumHostEntryGiB*GiB)
+    assert.equal(last.diskMinimumBytes,nativeStage0ServiceLimits.minimumDiskMiB*MiB)
+    assert(Number.isSafeInteger(last.hostFreeBytes)&&last.hostFreeBytes>=last.hostMinimumBytes)
+    assert(Number.isSafeInteger(last.diskFreeBytes)&&last.diskFreeBytes>=last.diskMinimumBytes)
+  }
   assert.equal(out.checkpoint.path,dir+'/recovery.pt');assert(Number.isSafeInteger(out.checkpoint.bytes)&&out.checkpoint.bytes>0&&out.checkpoint.bytes<=32*MiB&&hx(out.checkpoint.sha256))
   if(withCheckpoint)verified(out.checkpoint)
   assert.deepEqual(Object.keys(out.stateDigest).sort(),[...topology].sort());assert(Object.values(out.stateDigest).every(hx))
@@ -368,6 +432,7 @@ function validateResult(a,n,withCheckpoint){
     assert.deepEqual([position.epoch,position.zeroBasedEpochPosition],[Math.floor(pair/48)+1,pair%48])
     assert.equal(position.sampleId,a.base.historicalTrainOrder[position.trainIndex]);assert(!ids.has(position.sampleId));ids.add(position.sampleId)
     assert.deepEqual(row.counts,{generator:pair+1,discriminator:pair+1})
+    if(!a.cpu && usesStemReduction(name))verifyPrecisionReceipt(name,row.trainingNumerics)
     if(!a.cpu&&usesCoreObjective(name))verifyCoreEvidence(row.lossEvidence,row.generatorLoss)
     if(!a.cpu){assert(Number.isFinite(row.generatorLoss)&&Number.isFinite(row.discriminatorLoss));assert(hx(row.historySha256))}
   }
@@ -544,7 +609,10 @@ async function finalReadback(a){
         }})
       if(stream)stream.finish()
       save(owner,{ok:true,receipt:v.ownedReceipt,stdout:v.stdout,stderr:v.stderr})
-    }catch(error){if(!exists(owner))save(owner,{ok:false,error:error.message,receipt:error.ownedReceipt??null,stderr:error.stderr??null});throw error}
+    }catch(error){
+      if(!exists(owner))save(owner,{ok:false,error:error.message,receipt:error.ownedReceipt??null,stderr:error.stderr??null})
+      throw workerError(error,d+'/final-readback-failure.json',ticket)
+    }
   }
   // A consumed readback ticket without genuine terminal evidence may not consume another forward.
   const proof=verifyFinalReadback(a);save(d+'/final-readback-seal.json',proof)
@@ -568,8 +636,12 @@ function actualEnd(a){
 async function runOne(a,n,opening){
   const dir=segment(a,n),now=Date.now(),deadline=Math.min(now+a.segmentSeconds*1000,Date.parse(opening.runDeadlineUtc))
   assert(deadline-now>=1000,'run budget elapsed')
+  const admission=hostAdmissionRuns.has(name)&&!a.cpu?await waitForStage0EntryMemory({
+    issued:now,deadline,stopped:()=>exists(a.run+'/stop.json')
+  }):null
   assert(!exists(globalGuard+'/active.json'),'original Job unavailable')
   const initial=resource(a,true,true);repeat(a)
+  if(admission)initial.hostAdmission=admission
   let previous=null
   if(n>1){
     const latest=json(seal(a,n-1));verified(latest.checkpoint,segment(a,n-1)+'/recovery.pt')
@@ -607,7 +679,7 @@ async function runOne(a,n,opening){
   }catch(error){
     if(!exists(dir+'/ownership.json'))save(dir+'/ownership.json',{ok:false,reason:error.message,code:error.code??null,
       stdout:error.stdout??'',stderr:error.stderr??'',receipt:error.ownedReceipt??null,peak})
-    throw error
+    throw workerError(error,dir+'/worker-failure.json',dir+'/ticket.json')
   }
   await finish(a,n)
 }
@@ -661,6 +733,7 @@ function launch(a){
     mkdir(a.run+'/segments');mkdir(a.run+'/activations')
     events(a,'accepted',{policy:a.p,continuation:ref(heartbeatPermit),startPair:96})
   }else if(!o){
+    const hostIdentity=recordsHost(name)?openingHostIdentity(json(a.policy)):null
     if(successor){
       resource(a,true)
       mkdir(path.posix.dirname(a.grant))
@@ -675,8 +748,10 @@ function launch(a){
     mkdir(path.posix.dirname(a.run));fs.mkdirSync(safe(a.run))
     // The durable run root owns one cumulative deadline independent of host activations.
     save(a.run+'/opening.json',{runId:name,phase:a.phase,grant:g,policy:a.p,startedAtUtc:new Date(now).toISOString(),
-      runDeadlineUtc:new Date(now+a.totalSeconds*1000).toISOString(),maximumSegments:a.maximum,automaticRetries:0})
-    mkdir(a.run+'/segments');mkdir(a.run+'/activations');events(a,'accepted',{policy:a.p})
+      runDeadlineUtc:new Date(now+a.totalSeconds*1000).toISOString(),maximumSegments:a.maximum,automaticRetries:0,
+      ...(hostIdentity?{hostIdentity}:{})})
+    mkdir(a.run+'/segments');mkdir(a.run+'/activations')
+    events(a,'accepted',{policy:a.p,...(hostIdentity?{opening:ref(a.run+'/opening.json')}:{})})
   }else{assert(same(o.policy,a.p));if(exists(a.run+'/terminal.json'))return status(a.cpu)}
   const current=priorHost(a);if(current?.alive||current?.alive===null)return status(a.cpu)
   if(exists(a.run+'/stop.json'))return terminal(a,'stopped','persistent stop request')
@@ -727,7 +802,8 @@ async function serve(a,n){
   const a=configure(cpu)
   if(route==='--serve'){assert(args.length===1&&/^[1-9][0-9]*$/.test(args[0]));return serve(a,Number(args[0]))}
   assert.equal(args.length,0)
-  if(route==='--preflight')return {runId:name,mode:a.phase,policy:a.p,sourceCases:a.base.historicalTrainOrder.length,optimizerUpdates:0,plannedSegments:a.maximum,limits:a.s.resourceLimits}
+  const clock=!cpu&&clockCheckRuns.has(name)?observeCardClock():null
+  if(route==='--preflight')return {runId:name,mode:a.phase,policy:a.p,sourceCases:a.base.historicalTrainOrder.length,optimizerUpdates:0,plannedSegments:a.maximum,limits:a.s.resourceLimits,...(clock?{clock}:{})}
   if(route==='--resume')assert(exists(a.run+'/opening.json'),'missing original run to resume')
   return launch(a)
 }
@@ -736,44 +812,109 @@ const successorId='stage0-native-256-support-structure-v2'
 const successorPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v2.json'
 const diagnosticId='stage0-native-256-support-structure-device-diag-v1'
 const diagnosticPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-support-structure-device-diag-v1.json'
-const deviceTrainingId='stage0-native-256-support-structure-v3'
-const deviceTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v3.json'
-const streamTrainingId='stage0-native-256-support-structure-v4'
-const streamTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v4.json'
-const fileTrainingId='stage0-native-256-support-structure-v5'
-const fileTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v5.json'
-const clockTrainingId='stage0-native-256-support-structure-v6'
-const clockTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v6.json'
-const precisionTrainingId='stage0-native-256-support-structure-v7'
-const precisionTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v7.json'
+const deviceTrainingPolicies=new Map()
+function registerBatch(version){
+  const id='stage0-native-256-support-structure-v'+version
+  assert(!deviceTrainingPolicies.has(id))
+  deviceTrainingPolicies.set(id,'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v'+version+'.json')
+  return id
+}
+const deviceTrainingId=registerBatch(3)
+const streamTrainingId=registerBatch(4)
+const fileTrainingId=registerBatch(5)
+const clockTrainingId=registerBatch(6)
+const precisionTrainingId=registerBatch(7)
+const outputTrainingId=registerBatch(8)
+const correctedTrainingId=registerBatch(9)
+const ownedSamplingId=registerBatch(10)
+const coreTrainingId=registerBatch(11)
+const sourceTrainingId=registerBatch(12)
+const clockSourceId=registerBatch(13)
+const guideSourceId=registerBatch(14)
+const freshSourceId=registerBatch(15)
+const heartbeatSourceId=registerBatch(16)
+const contrastId=registerBatch(17)
+const stemBiasId=registerBatch(18)
+const stemNormId=registerBatch(19)
+const terrainInputId=registerBatch(20)
+const terrainBiasId=registerBatch(21)
+const terrainWeightId=registerBatch(22)
+const resourceEvidenceId=registerBatch(23)
+const hostAdmissionId=registerBatch(24)
+const orderedId=registerBatch(25)
+const decoderFilterId=registerBatch(26)
+const clockCheckId=registerBatch(27)
+const pairedNormId=registerBatch(28)
+const pairedConvId=registerBatch(29)
+const workerEntryId=registerBatch(30)
+const convRuns=new Set([pairedConvId,workerEntryId])
+const pairedRuns=new Set([pairedNormId,...convRuns])
+const clockCheckRuns=new Set([clockCheckId,...pairedRuns])
+const decoderFilterRuns=new Set([decoderFilterId,...clockCheckRuns])
+const orderedRuns=new Set([orderedId,...decoderFilterRuns])
+const hostAdmissionRuns=new Set([hostAdmissionId,...orderedRuns])
 const precisionModule='ml/ai-painter/src/ai_painter/complete_world/native_stage0_p40_precision.py'
 const precisionRule='stage0_p40_full_mask_native_dx_db_fp64_unfold_dw_v1'
-const outputTrainingId='stage0-native-256-support-structure-v8'
-const outputPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v8.json'
-const guideSourceId='stage0-native-256-support-structure-v14'
-const guideSourcePolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v14.json'
-const usesCardWallTime=id=>id===clockSourceId||id===guideSourceId
-const clockSourceId='stage0-native-256-support-structure-v13'
-const clockSourcePolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v13.json'
-const sourceTrainingId='stage0-native-256-support-structure-v12'
-const sourceTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v12.json'
+const contrastModel='terrain_ecology_native_terrain_contrast_v1'
+const stemBiasRule='stage0_p1_bias_p40_p90_fp64_reductions_v1'
+const stemNormRule='stage0_stem_norm_dx_p1_p40_p90_fp64_reductions_v1'
+const terrainInputRule='stage0_terrain_dx_p1_p40_p90_fp64_reductions_v1'
+const terrainBiasRule='stage0_terrain_dx_db_p40_p90_fp64_reductions_v1'
+const terrainWeightRule='stage0_terrain_dx_db_dw_p40_p90_fp64_reductions_v1'
+const orderedRule='stage0_ordered_bilinear_decoder_silu_fp64_v1'
+const decoderFilterRule='stage0_decoder_first_filter_fp64_v1'
+const pairedNormRule='stage0_paired_silu_norm_fp64_v1'
+const pairedConvRule='stage0_paired_terrain_conv_fp64_v1'
+const terrainWeightRuns=new Set([terrainWeightId,resourceEvidenceId,...hostAdmissionRuns])
+const terrainWeights=Object.freeze([8,12,16,20,24,28,32,36])
+const reductionSources=new Map([
+  [stemBiasId,{field:'biasCorrection',strategy:'stage0_stem_bias_reduction_v1',prior:contrastId,parameter:1}],
+  [stemNormId,{field:'normCorrection',strategy:'stage0_stem_norm_input_v1',prior:stemBiasId,parameter:0}],
+  [terrainInputId,{field:'terrainInputCorrection',strategy:'stage0_terrain_input_v1',prior:stemNormId,parameter:108}],
+  [terrainBiasId,{field:'terrainBiasCorrection',strategy:'stage0_terrain_bias_v1',prior:terrainInputId,parameter:5}],
+  [terrainWeightId,{field:'terrainWeightCorrection',strategy:'stage0_terrain_weight_v1',prior:terrainBiasId,parameter:8}],
+  [resourceEvidenceId,{field:'entryObservation',strategy:'stage0_resource_entry_receipt_v1',prior:terrainWeightId}],
+  [hostAdmissionId,{field:'hostAdmission',strategy:'stage0_bounded_host_admission_v1',prior:resourceEvidenceId}],
+  [orderedId,{field:'orderedAdjoints',strategy:'stage0_ordered_decoder_and_activation_v1',prior:hostAdmissionId,parameter:108}],
+  [decoderFilterId,{field:'decoderFilterCorrection',strategy:'stage0_decoder_filter_v1',prior:orderedId,parameter:86}],
+  [clockCheckId,{field:'clockObservation',strategy:'stage0_fresh_clock_observation_v1',prior:decoderFilterId}],
+  [pairedNormId,{field:'pairedNormalization',strategy:'stage0_paired_silu_norm_v1',prior:clockCheckId,parameter:108}],
+  [pairedConvId,{field:'pairedConvolution',strategy:'stage0_paired_terrain_conv_v1',prior:pairedNormId,parameter:108}],
+  [workerEntryId,{field:'workerEntry',strategy:'stage0_worker_entry_forecast_v1',prior:pairedConvId}],
+])
+const usesStemReduction=id=>reductionSources.has(id)
+const usesContrast=id=>id===contrastId||usesStemReduction(id)
+const contrastModelSources=[
+  'ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_native_recomputed_stage_v1.py',
+  'ml/ai-painter/src/ai_painter/complete_world/terrain_ecology_native_joint_priority_device_v1.py',
+  'ml/ai-painter/scripts/painter_stage4_decode1_entry_weight_training_profile_v1.py',
+  'ml/ai-painter/scripts/painter_stage4_rock_background_training_profile_v1.py',
+]
+const sharingProbe='ml/ai-painter/src/ai_painter/complete_world/bounded_progress_publication_cpu_v1.py'
+const recordsHost=id=>id===freshSourceId||id===heartbeatSourceId||usesContrast(id)
+const recoveryAdapter='scripts/lib/ai-painter-owned-worker-reboot-recovery-v1.mjs'
+const usesCardWallTime=id=>id===clockSourceId||id===guideSourceId||recordsHost(id)
 const usesUpdatedSources=id=>id===sourceTrainingId||usesCardWallTime(id)
 const usesCoreObjective=id=>id===coreTrainingId||usesUpdatedSources(id)
-const coreTrainingId='stage0-native-256-support-structure-v11'
-const coreTrainingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v11.json'
-const ownedSamplingId='stage0-native-256-support-structure-v10'
-const ownedSamplingPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v10.json'
-const correctedTrainingId='stage0-native-256-support-structure-v9'
-const correctedPolicy='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v9.json'
 const outputModule='ml/ai-painter/src/ai_painter/complete_world/native_stage0_output_precision.py'
 const outputRule='stage0_p40_p90_full_mask_native_fp64_weight_reductions_v1'
-const hasCardFile=id=>[clockTrainingId,precisionTrainingId,outputTrainingId,correctedTrainingId,ownedSamplingId,coreTrainingId,sourceTrainingId,clockSourceId,guideSourceId].includes(id)
+const hasCardFile=id=>usesCardWallTime(id)||[clockTrainingId,precisionTrainingId,outputTrainingId,correctedTrainingId,ownedSamplingId,coreTrainingId,sourceTrainingId].includes(id)
 function verifyPrecisionReceipt(id,receipt){
+  if(terrainWeightRuns.has(id)){
+    const expected={profile:terrainWeightRule,normInputCalls:80,convInputCalls:75,terrainConvBiasCalls:75,terrainWeightCalls:40,biasCalls:5,terrainCalls:5,outputCalls:5}
+    if(orderedRuns.has(id))Object.assign(expected,{profile:orderedRule,decoderInputCalls:15,orderedBilinearCalls:15,siluCalls:135})
+    if(decoderFilterRuns.has(id))Object.assign(expected,{profile:decoderFilterRule,decoderFilterCalls:5})
+    if(pairedRuns.has(id))Object.assign(expected,{profile:pairedNormRule,pairedNormCalls:80})
+    if(convRuns.has(id))Object.assign(expected,{profile:pairedConvRule,pairedConvCalls:75})
+    return assert.deepEqual(receipt,expected)
+  }
+  if(id===terrainBiasId)return assert.deepEqual(receipt,{profile:terrainBiasRule,normInputCalls:80,convInputCalls:75,terrainConvBiasCalls:75,biasCalls:5,terrainCalls:5,outputCalls:5})
+  if(id===terrainInputId)return assert.deepEqual(receipt,{profile:terrainInputRule,normInputCalls:80,convInputCalls:75,biasCalls:5,terrainCalls:5,outputCalls:5})
+  if(id===stemNormId)return assert.deepEqual(receipt,{profile:stemNormRule,normInputCalls:5,biasCalls:5,terrainCalls:5,outputCalls:5})
+  if(id===stemBiasId)return assert.deepEqual(receipt,{profile:stemBiasRule,biasCalls:5,terrainCalls:5,outputCalls:5})
   if(id===precisionTrainingId)assert.deepEqual(receipt,{profile:precisionRule,calls:5})
   if(id===outputTrainingId||id===correctedTrainingId||id===ownedSamplingId||usesCoreObjective(id))assert.deepEqual(receipt,{profile:outputRule,terrainCalls:5,outputCalls:5})
 }
-const deviceTrainingPolicies=new Map([[deviceTrainingId,deviceTrainingPolicy],[streamTrainingId,streamTrainingPolicy],
-  [fileTrainingId,fileTrainingPolicy],[clockTrainingId,clockTrainingPolicy],[precisionTrainingId,precisionTrainingPolicy],[outputTrainingId,outputPolicy],[correctedTrainingId,correctedPolicy],[ownedSamplingId,ownedSamplingPolicy],[coreTrainingId,coreTrainingPolicy],[sourceTrainingId,sourceTrainingPolicy],[clockSourceId,clockSourcePolicy],[guideSourceId,guideSourcePolicy]])
 const qualificationPhases=['gpu-first24','gpu-last24','pair','restore']
 function qualificationFolder(policy,binding,phase){
   return policy.service.realRunRoot+'-qualification/'+phase+'-'+binding.sha256
@@ -1054,7 +1195,7 @@ async function successorQualification(action){
 function verifySamplingSuccessor(policy){
   const evidence=policy.workerTelemetry
   assert.equal(evidence.mode,'owned_phase_driver_stream')
-  const old=verified(evidence.policy,correctedPolicy)
+  const old=verified(evidence.policy,deviceTrainingPolicies.get(correctedTrainingId))
   assert.equal(old.sha256,'aae63fc1f8196bf0b804633a733e7213236239b486be9601fa1f86c0b1e29a50')
   const previous=json(old.path),root=previous.service.realRunRoot
   for(const key of Object.keys(previous)){
@@ -1094,7 +1235,7 @@ function verifyCoreBalanceSuccessor(policy){
   assert.equal(policy.frozenCorrection.sha256,'faf2cc97fb081c591158e1622d757fa1ab141ed3db7b289a0dfd1deef0288958')
   const scope=json(verified(policy.frozenCorrection).path)
   assert.equal(scope.runId,coreTrainingId)
-  const prior=json(verified(scope.priorPolicy,ownedSamplingPolicy).path),root=prior.service.realRunRoot
+  const prior=json(verified(scope.priorPolicy,deviceTrainingPolicies.get(ownedSamplingId)).path),root=prior.service.realRunRoot
   verifySamplingSuccessor(prior)
   const terminal=json(verified(scope.previousTerminal,root+'/terminal.json').path)
   const review=json(verified(scope.previousReview,root+'/review/epoch-24.json').path)
@@ -1119,7 +1260,7 @@ function verifyTrainSourceSuccessor(policy){
     :'a97ec7d053cd6f1b200bd5a6c89f1e79b6ce0e33f8dccdfbaed604f90e88c209')
   const scope=json(verified(policy.frozenCorrection).path)
   assert.equal(scope.runId,guide?guideSourceId:sourceTrainingId)
-  const prior=json(verified(scope.priorPolicy,guide?clockSourcePolicy:coreTrainingPolicy).path),root=prior.service.realRunRoot
+  const prior=json(verified(scope.priorPolicy,guide?deviceTrainingPolicies.get(clockSourceId):deviceTrainingPolicies.get(coreTrainingId)).path),root=prior.service.realRunRoot
   if(guide){
     verifyClockSourceSuccessor(prior)
     verified(scope.inputScript)
@@ -1182,7 +1323,7 @@ function verifyClockSourceSuccessor(policy){
   assert.equal(scope.intervalMs,250)
   assert.equal(scope.hardExpiryMs,4000)
   verified(scope.alignment)
-  const prior=json(verified(scope.priorPolicy,sourceTrainingPolicy).path),root=prior.service.realRunRoot
+  const prior=json(verified(scope.priorPolicy,deviceTrainingPolicies.get(sourceTrainingId)).path),root=prior.service.realRunRoot
   verifyTrainSourceSuccessor(prior)
   const evidence=json(verified(scope.previous).path)
   assert.equal(evidence.runId,prior.runId)
@@ -1217,6 +1358,358 @@ function verifyClockSourceSuccessor(policy){
   assert.deepEqual(policy.service.resourceLimits,prior.service.resourceLimits)
   assert.deepEqual(prior.programs.filter((row,i)=>!same(row,policy.programs[i])),scope.previousSource)
 }
+function openingHostIdentity(policy){
+  const {MachineIdentitySha256,BootProvider,BootEventId,BootEventRecordId,BootEventUtc,OsBootUtc,ObservedUtc}=queryNativeHost()
+  const audit=json(verified(policy.predecessorClosure.audit).path)
+  assert(hx(MachineIdentitySha256)&&MachineIdentitySha256===audit.host.MachineIdentitySha256,'different training machine')
+  assert(BootProvider==='Microsoft-Windows-Kernel-General'&&BootEventId===12&&Number.isSafeInteger(BootEventRecordId))
+  assert(BootEventRecordId>=audit.host.BootEventRecordId&&Math.abs(Date.parse(OsBootUtc)-Date.parse(BootEventUtc))<=1000)
+  assert(Date.parse(OsBootUtc)<=Date.parse(ObservedUtc)&&Date.parse(ObservedUtc)<=Date.now())
+  return {MachineIdentitySha256,BootProvider,BootEventId,BootEventRecordId,BootEventUtc,OsBootUtc,ObservedUtc}
+}
+function verifyHeartbeatFailure(prior,c){
+  const root=prior.service.realRunRoot
+  const read=(key,rel)=>json(verified(c[key],root+'/'+rel).path)
+  const terminal=read('terminal','terminal.json'),event=read('event','events/terminal.json')
+  assert.equal(terminal.runId,freshSourceId)
+  assert.equal(terminal.status,'failed_closed')
+  assert(event.status===terminal.status&&event.runId===terminal.runId&&same(event.source,c.terminal))
+  assert(terminal.stageAdvanceAllowed===false&&terminal.worldEntryAllowed===false)
+  const n=terminal.unconfirmedSegment,dir='segments/'+two(n)+'/',prev='segments/'+two(n-1)+'/'
+  assert(n===terminal.sealedSegments+1&&terminal.sealedPairs===terminal.sealedSegments*prior.budget.pairsPerSegment)
+  const seal=read('seal',prev+'seal.json'),restore=read('restore',dir+'restore-proof.json'),ticket=read('ticket',dir+'ticket.json')
+  verified(c.checkpoint,root+'/'+prev+'recovery.pt')
+  assert(ticket.policySha256===c.policy.sha256&&ticket.runId===prior.runId&&ticket.segment===n)
+  assert(seal.endPair===terminal.sealedPairs&&same(terminal.lastSealed,c.seal)&&same(restore.receipt,c.seal))
+  for(const checkpoint of [terminal.mostRecentSealedCheckpoint,restore.checkpoint,ticket.previous.checkpoint,seal.checkpoint])
+    assert(same(checkpoint,c.checkpoint))
+  const owner=read('ownership',dir+'ownership.json'),receipt=owner.receipt
+  assert(!owner.ok&&receipt.ownerClosed&&receipt.cleanupConfirmed&&receipt.guardReleaseConfirmed&&receipt.liveOwnerCleanupConfirmed)
+  assert(receipt.firstStop===null&&receipt.proof.exitCode===1&&receipt.proof.activeProcessesAfterCleanup===0)
+  const failure=read('failure',dir+'worker-failure.json'),pair=read('pair',dir+'pair-failure.json')
+  assert(failure.pid===receipt.proof.rootPid&&failure.segment===n&&failure.errorType==='PermissionError')
+  assert(failure.detail.includes('[WinError 5]')&&failure.detail.includes('.heartbeat.json.'+failure.pid+'.pending'))
+  assert(pair.firstError===failure.detail&&pair.officialSegmentCommitted===false)
+  verified(c.prePair,root+'/'+dir+'failed-pre-pair.pt')
+  assert(same(c.prePair,pair.prePairState))
+  const published=read('published',dir+'heartbeat.json'),pending=read('pending',dir+'.heartbeat.json.'+failure.pid+'.pending')
+  for(const hb of [published,pending])assert(hb.workerPid===failure.pid&&hb.runId===prior.runId&&hb.segment===n)
+  assert(Date.parse(pending.utc)>Date.parse(published.utc))
+  assert.deepEqual(pending.completedInMemory,pair.completedInMemory)
+}
+
+// A new model has to prove its own origin. The failed case is evidence only.
+// The original order, optimizer, precision, review and ceilings are still pinned.
+async function verifyContrastCandidate(policy,binding,action,registered){
+  assert.equal(binding.sha256,registered.v17.policyHash,'unregistered terrain contrast candidate')
+  const change=policy.changeCandidate
+  const prior=json(verified(change.priorPolicy,deviceTrainingPolicies.get(heartbeatSourceId)).path)
+  await verifyFreshSource(prior,change.priorPolicy,action)
+  const caseId='native-stage0-'+createHash('sha256')
+    .update(JSON.stringify([prior.runId,change.priorPolicy.sha256])).digest('hex')
+  const closure=json(verified(change.failureCase,historical+'failure-boundary-'+caseId+'/phase-terminal.json').path)
+  assert.equal(closure.caseId,caseId)
+  assert.equal(closure.caseOutcome,'inconclusive')
+  assert.equal(closure.authorizedModelStarts,0)
+  assert.equal(closure.mayRun,false)
+  const terminal=json(verified(closure.failureCase.sourceTerminal,prior.service.realRunRoot+'/terminal.json').path)
+  assert.equal(terminal.status,'training_completed_fixed_review_failed')
+  assert.equal(terminal.runId,prior.runId)
+  assert.equal(terminal.stageAdvanceAllowed,false)
+  assert.equal(terminal.worldEntryAllowed,false)
+  assert.equal(terminal.sealedPairs,prior.budget.maxG)
+  assert.deepEqual(terminal.reason.review,closure.failureCase.parentReview)
+  const review=json(verified(terminal.reason.review,prior.service.realRunRoot+'/review/epoch-24.json').path)
+  assert.equal(review.epoch,prior.budget.epochs)
+  assert.equal(review.runId,prior.runId)
+  assert.equal(review.qualityPassed,false)
+  assert.equal(review.closedSplitsRead,0)
+  assert.equal(change.strategyId,'terrain_contrast_train_only_v1')
+  assert.equal(change.taskId,contrastId)
+  assert.equal(change.lifecycleStage,'change_candidate')
+  assert.equal(change.idempotencyKey,caseId+'/'+contrastId)
+  const init=json(verified(change.initialization).path)
+  const inputs=json(verified(policy.sourceOperands).path)
+  const previous=json(verified(prior.sourceOperands).path)
+  assert.deepEqual(init.scope,{runId:contrastId,model:contrastModel})
+  assert.equal(init.parameters,109)
+  assert.equal(init.modelForwards,0)
+  assert.equal(init.optimizerUpdates,0)
+  assert.deepEqual(init.prior,prior.initialState)
+  assert.deepEqual(init.order,previous.gateOrder)
+  assert.deepEqual(init.origin.critic,prior.initialState.critic)
+  assert.deepEqual(init.origin.model,{...prior.initialState.model,sha256:init.origin.model.sha256})
+  assert(hx(init.origin.model.sha256)&&init.origin.model.sha256!==prior.initialState.model.sha256)
+  assert.deepEqual(inputs,{...previous,state:init.origin,originalInspection:prior.sourceOperands})
+  const screen=json(verified(change.inputAudit).path)
+  assert.equal(screen.caseId,caseId)
+  assert.equal(screen.modelForwards,0)
+  assert.equal(screen.updates,0)
+  assert.equal(screen.holdoutImages,0)
+  assert.equal(screen.nonTerrainExclusionChecks,48)
+  assert.deepEqual(screen.samples.map(row=>row.id),previous.historicalTrainOrder)
+  assert.equal(new Set(screen.samples.map(row=>row.detailHash)).size,48)
+  assert.deepEqual(policy,{...prior,schemaVersion:policy.schemaVersion,runId:contrastId,model:contrastModel,
+    service:{...prior.service,runId:contrastId,realRunRoot:policy.service.realRunRoot},
+    initialState:init.origin,sourceOperands:policy.sourceOperands,programs:policy.programs,
+    comparisonScope:policy.comparisonScope,changeCandidate:change})
+  assert.deepEqual(policy.programs.map(r=>r.path),prior.programs.map(r=>r.path))
+  const changed=policy.programs.filter((row,i)=>!same(row,prior.programs[i]))
+  assert.deepEqual(changed,change.changedPrograms)
+  assert(contrastModelSources.every(file=>changed.some(row=>row.path===file)))
+  // P40 only changes the explicit capability check. Verify all arithmetic bytes.
+  const p40=prior.programs.find(row=>row.path===precisionModule)
+  assert.equal(p40.sha256,policy.precisionEvidence.implementationSha256)
+  assert.equal(verified(change.previousPrecisionSource).sha256,p40.sha256)
+  const before=fs.readFileSync(safe(change.previousPrecisionSource.path),'utf8')
+  const after=before.replace('validate_model_identity(model)',
+    "validate_model_identity(model, capability=getattr(model, 'capability_version', None))")
+  assert.notEqual(after,before)
+  assert.equal(createHash('sha256').update(after).digest('hex'),
+    policy.programs.find(row=>row.path===precisionModule).sha256)
+}
+async function numericalReviewer(){
+  assert.equal(ref(paths.reviewer).sha256,'044a6880cfcd82ddfdee4ed18bc30a440c8fdc05875fce773406dd06020f17d1')
+  return import(pathToFileURL(safe(paths.reviewer)).href)
+}
+async function verifyStemCandidate(policy,binding,action,registered){
+  const id=policy.runId,registration=registered[id.split('-').at(-1)]
+  const source=reductionSources.get(id)
+  assert.equal(id,registration.runId)
+  assert.equal(binding.sha256,registration.policyHash,'unregistered stem candidate')
+  const field=source.field
+  const change=policy[field],refs=change.failure
+  const prior=json(verified(refs.policy,deviceTrainingPolicies.get(source.prior)).path)
+  assert.equal(prior.runId,source.prior)
+  if(usesStemReduction(prior.runId))await verifyStemCandidate(prior,refs.policy,action,registered)
+  else await verifyContrastCandidate(prior,refs.policy,action,registered)
+  assert.equal(change.taskId,id)
+  assert.equal(change.strategyId,source.strategy)
+  assert.equal(change.idempotencyKey,refs.terminal.sha256+'/'+id)
+  const trainingNumerics={profile:stemBiasRule,parameters:[1,40,90],bias:'core.core.terrain.base_stem.layers.0.bias',callsPerParameter:5}
+  if(id!==stemBiasId)Object.assign(trainingNumerics,{profile:stemNormRule,normInput:'core.core.terrain.base_stem.layers.1'})
+  if(id===terrainInputId||id===terrainBiasId||terrainWeightRuns.has(id))Object.assign(trainingNumerics,{profile:terrainInputRule,terrainNormInputs:16,terrainConvInputs:15})
+  if(id===terrainBiasId||terrainWeightRuns.has(id))Object.assign(trainingNumerics,{profile:terrainBiasRule,terrainConvBiases:15})
+  if(terrainWeightRuns.has(id))Object.assign(trainingNumerics,{profile:terrainWeightRule,terrainWeights})
+  if(orderedRuns.has(id))Object.assign(trainingNumerics,{profile:orderedRule,decoderWeights:[86,88,90],orderedBilinear:3,silu:27,cudnnDeterministic:true})
+  if(decoderFilterRuns.has(id))Object.assign(trainingNumerics,{profile:decoderFilterRule,decoderFilter:86})
+  if(pairedRuns.has(id))Object.assign(trainingNumerics,{profile:pairedNormRule,pairedTerrainNorms:16})
+  if(convRuns.has(id))Object.assign(trainingNumerics,{profile:pairedConvRule,pairedTerrainConvs:15})
+  assert.deepEqual(policy,{...prior,schemaVersion:policy.schemaVersion,runId:id,
+    service:{...prior.service,runId:id,realRunRoot:policy.service.realRunRoot},
+    programs:policy.programs,comparisonScope:policy.comparisonScope,[field]:change,trainingNumerics})
+  assert.deepEqual(policy.programs.map(r=>r.path),prior.programs.map(r=>r.path))
+  assert.deepEqual(policy.programs.filter((r,i)=>!same(r,prior.programs[i])),change.changedPrograms)
+  const root=prior.service.realRunRoot
+  const terminal=json(verified(refs.terminal,root+'/terminal.json').path)
+  const event=json(verified(refs.event,root+'/events/terminal.json').path)
+  assert.deepEqual(event.source,refs.terminal)
+  assert.equal(event.runId,prior.runId)
+  assert.equal(event.status,terminal.status)
+  assert.equal(terminal.runId,prior.runId)
+  assert.equal(terminal.status,'failed_closed')
+  assert.equal(terminal.stageAdvanceAllowed,false)
+  assert.equal(terminal.worldEntryAllowed,false)
+  assert.equal(terminal.unconfirmedSegment,terminal.sealedSegments+1)
+  assert.equal(terminal.sealedPairs,terminal.sealedSegments*prior.budget.pairsPerSegment)
+  const dir=root+'/segments/'+two(terminal.unconfirmedSegment)+'/'
+  const last=root+'/segments/'+two(terminal.sealedSegments)+'/'
+  const seal=json(verified(refs.lastSeal,last+'seal.json').path)
+  assert.deepEqual(terminal.lastSealed,refs.lastSeal)
+  assert.deepEqual(terminal.mostRecentSealedCheckpoint,verified(refs.checkpoint,last+'recovery.pt'))
+  assert.deepEqual(seal.checkpoint,refs.checkpoint)
+  if([resourceEvidenceId,hostAdmissionId,clockCheckId,workerEntryId].includes(id)){
+    assert.deepEqual(policy.trainingNumerics,prior.trainingNumerics)
+    const ticket=json(verified(refs.ticket,dir+'ticket.json').path)
+    const owner=json(verified(refs.ownership,dir+'ownership.json').path)
+    const start=json(verified(refs.startEvent,root+'/events/start-'+two(terminal.unconfirmedSegment)+'.json').path)
+    assert.equal(ticket.runId,prior.runId)
+    assert.equal(ticket.policySha256,refs.policy.sha256)
+    assert.equal(ticket.segment,terminal.unconfirmedSegment)
+    assert.equal(ticket.startPair,terminal.sealedPairs)
+    assert.deepEqual(ticket.previous,{receipt:refs.lastSeal,checkpoint:refs.checkpoint})
+    assert.deepEqual(start.ticket,refs.ticket)
+    assert.equal(start.runId,prior.runId)
+    assert.equal(owner.ok,false)
+    assert(owner.receipt.cleanupConfirmed&&owner.receipt.guardReleaseConfirmed&&owner.receipt.proof.activeProcessesAfterCleanup===0)
+    verified(refs.card,dir+'card.csv')
+    if(id===clockCheckId){
+      for(const [k,f] of Object.entries({restore:'restore-proof.json',active:'active-pair.json',heartbeat:'heartbeat.json',unsealed:'pairs.jsonl'}))
+        assert.equal(refs[k].path,dir+f)
+      return (await numericalReviewer()).verifyClockStop(refs,terminal,{json,verified,safe})
+    }
+    assert.equal(owner.code,1)
+    if(id===hostAdmissionId||id===workerEntryId){
+      const failure=json(verified(refs.workerFailure,dir+'worker-failure.json').path)
+      assert.equal(change.windowFromIssueSeconds,60)
+      assert.equal(change.pollSeconds,1)
+      assert.equal(nativeStage0EntryFailure(failure,ticket,refs.ticket,owner.receipt,owner.stderr),terminal.reason)
+      assert(failure.entryResources.hostFreeBytes<failure.entryResources.hostMinimumBytes)
+      assert(failure.entryResources.diskFreeBytes>=failure.entryResources.diskMinimumBytes)
+      return
+    }
+    assert(owner.stderr.split(/\r?\n/).includes('ValueError: native_stage0_formal/entry headroom'))
+    verified(refs.scope)
+    verified(refs.sample)
+    return
+  }
+  const failure=json(verified(refs.failure,dir+'pair-failure.json').path)
+  const worker=json(verified(refs.worker,dir+'worker-failure.json').path)
+  const owner=json(verified(refs.ownership,dir+'ownership.json').path)
+  const active=json(verified(refs.active,dir+'active-pair.json').path)
+  const ticket=json(verified(refs.ticket,dir+'ticket.json').path)
+  assert.equal(ticket.runId,prior.runId)
+  assert.equal(ticket.segment,terminal.unconfirmedSegment)
+  assert.equal(ticket.policySha256,refs.policy.sha256)
+  assert.equal(owner.ok,false)
+  assert(owner.receipt.cleanupConfirmed&&owner.receipt.guardReleaseConfirmed)
+  assert.equal(owner.receipt.proof.activeProcessesAfterCleanup,0)
+  assert.equal(owner.receipt.proof.rootPid,worker.pid)
+  assert.equal(worker.detail,failure.firstError)
+  assert.equal(worker.segment,ticket.segment)
+  assert.equal(failure.firstError,'actual four-term total gradient identity differs at parameter '+source.parameter)
+  assert.equal(failure.officialSegmentCommitted,false)
+  assert.deepEqual(failure.position,active.position)
+  assert.deepEqual(failure.completedInMemory,{G:active.startCounts.generator,D:active.startCounts.generator+1})
+  assert.equal(json(verified(prior.trainMembership).path).sampleIds[failure.position.trainIndex],failure.position.sampleId)
+  assert.deepEqual(failure.prePairState,verified(refs.archive,dir+'failed-pre-pair.pt'))
+  assert.deepEqual(failure.failedParameterGradients,verified(refs.gradient,dir+'failed-parameter-vjps.pt'))
+  assert.deepEqual(json(verified(refs.restore,dir+'restore-proof.json').path).receipt,refs.lastSeal)
+  verified(refs.unsealed,dir+'pairs.jsonl')
+  const algebra=json(verified(refs.algebra).path)
+  assert.equal(algebra.parameterIndex,source.parameter)
+  assert(algebra.allFinite&&algebra.bad>0&&algebra.delta>algebra.allowed)
+  if(pairedRuns.has(id)){
+    assert.equal(algebra.parameterName,'terrain_ecology_projection.weight')
+    return (await numericalReviewer()).verifyPairedNormStudy(refs,failure,{json,verified},id===pairedConvId)
+  }
+  if(id===decoderFilterId){
+    assert.equal(algebra.parameterName,'core.core.final_rgb_decoder.base.layers.0.weight')
+    return (await numericalReviewer()).verifyDecoderFilterStudy(refs,failure,{json,verified})
+  }
+  if(id===orderedId){
+    assert.equal(algebra.parameterName,'terrain_ecology_projection.weight')
+    return (await numericalReviewer()).verifyOrderedStudy(refs,failure,{json,verified})
+  }
+  if(id===terrainBiasId||id===terrainWeightId){
+    const weightStudy=id===terrainWeightId
+    assert.equal(algebra.parameterName,weightStudy?'core.core.terrain.down_1.layers.0.weight':'core.core.terrain.base_stem.layers.3.bias')
+    return (await numericalReviewer()).verifyTerrainReductionStudy(refs,failure,weightStudy,{json,verified,terrainWeights})
+  }
+  if(id===terrainInputId){
+    assert.equal(algebra.parameterName,'terrain_ecology_projection.weight')
+    return (await numericalReviewer()).verifyTerrainInputStudy(refs,failure,{json,verified})
+  }
+  if(id===stemNormId){
+    assert.equal(algebra.parameterName,'core.core.terrain.base_stem.layers.0.weight')
+    const earlier=json(verified(refs.previousResult).path)
+    assert.equal(json(verified(refs.previousExperiment).path).ok,false)
+    assert.deepEqual(earlier.sourceGradient,refs.gradient)
+    assert.equal(earlier.bitExactOriginal,false)
+    const isolation=json(verified(refs.isolation).path)
+    assert.deepEqual(isolation.source,refs.failure)
+    assert.deepEqual(isolation.policy,refs.policy)
+    assert.deepEqual(isolation.gradient,refs.gradient)
+    verified(refs.inputs)
+    verified(refs.capture)
+    const obs=json(verified(refs.observer).path), job=json(verified(refs.owner).path)
+    assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+    assert.equal(job.receipt.proof.activeProcessesAfterCleanup,0)
+    assert.equal(obs.firstError,failure.firstError)
+    assert.deepEqual(obs.position,failure.position)
+    assert.deepEqual(obs.sourceGradient,refs.gradient)
+    assert.deepEqual(obs.prePairState,refs.archive)
+    assert(obs.formalUpdates===0&&obs.privateD===1&&obs.privateG===0&&obs.unchangedGenerator)
+    const study=json(verified(refs.probe).path)
+    assert.equal(study.firstNorm,trainingNumerics.normInput)
+    assert(study.exactSameAdjoints&&study.sameP0&&Number.isFinite(study.analyticMaxError)&&study.analyticMaxError<1e-10)
+    assert.equal(study.native.weight.mismatches,algebra.bad)
+    assert.equal(study.native.weight.index,algebra.index)
+    assert.equal(study.stable.weight.mismatches,0)
+    assert.equal(study.stable.bias.mismatches,0)
+    return
+  }
+  assert.equal(algebra.parameterName,policy.trainingNumerics.bias)
+  // Preserve the negative reproduction result. The operator study isolates
+  // reduction error only. It cannot qualify a model or resume a failed run.
+  verified(refs.failedProbe)
+  const capture=json(verified(refs.captureResult).path)
+  assert.equal(capture.bitExactOriginal,false)
+  assert.equal(capture.formalUpdates,0)
+  assert.equal(capture.privateG,0)
+  assert.deepEqual(capture.sourceGradient,refs.gradient)
+  assert.deepEqual(capture.prePairState,refs.archive)
+  assert.equal(capture.archiveSha256,verified(refs.capture).sha256)
+  assert.equal(json(verified(refs.captureStatus).path).ok,false)
+  const probe=json(verified(refs.kernel).path), job=json(verified(refs.kernelStatus).path)
+  assert(job.ok&&job.receipt.cleanupConfirmed&&job.receipt.guardReleaseConfirmed)
+  assert.deepEqual(probe.observation,refs.capture)
+  assert.equal(probe.modelCalls,0)
+  assert.equal(probe.updates,0)
+  assert(probe.allCorrectlyRounded&&probe.fp64.mismatches===0&&probe.fp64.maxAbsErrorToFsum<probe.fp32.maxAbsErrorToFsum)
+}
+async function verifyFreshSource(policy,binding,action){
+  const {nativeReviewRuns}=await import('../../src/server/local-backup/native-stage0-history.mjs')
+  if(usesStemReduction(policy.runId))return verifyStemCandidate(policy,binding,action,nativeReviewRuns)
+  if(policy.runId===contrastId)return verifyContrastCandidate(policy,binding,action,nativeReviewRuns)
+  if(policy.runId===heartbeatSourceId){
+    assert.equal(binding.sha256,nativeReviewRuns.v16.policyHash,'unregistered heartbeat repair')
+    const correction=policy.publicationCorrection
+    const prior=json(verified(correction.policy,deviceTrainingPolicies.get(freshSourceId)).path)
+    await verifyFreshSource(prior,correction.policy,action)
+    verifyHeartbeatFailure(prior,correction)
+    assert.deepEqual(policy,{...prior,schemaVersion:policy.schemaVersion,runId:heartbeatSourceId,
+      service:{...prior.service,runId:heartbeatSourceId,realRunRoot:policy.service.realRunRoot},
+      programs:policy.programs,comparisonScope:policy.comparisonScope,publicationCorrection:correction},
+    'heartbeat repair changed training or review terms')
+    return
+  }
+  assert.equal(binding.sha256,nativeReviewRuns.v15.policyHash,'unregistered fresh training policy')
+  const c=policy.predecessorClosure
+  assert.equal(c.policy.sha256,nativeReviewRuns.v14.policyHash)
+  const prior=json(verified(c.policy,deviceTrainingPolicies.get(guideSourceId)).path)
+  verifyTrainSourceSuccessor(prior)
+  const terminal=json(verified(c.failure,prior.service.realRunRoot+'/terminal.json').path)
+  assert.equal(terminal.runId,guideSourceId)
+  assert(terminal.status==='failed_closed'&&terminal.reason==='absolute run deadline reached')
+  assert(terminal.stageAdvanceAllowed===false&&terminal.worldEntryAllowed===false)
+  assert.equal(terminal.sealedPairs,terminal.sealedSegments*prior.budget.pairsPerSegment)
+  const profile=json(verified(c.profile).path)
+  assert.equal(profile.schema,'ai-painter-owned-worker-reboot-recovery-profile-v5')
+  assert.equal(profile.runId,guideSourceId)
+  const dir=globalGuard+'/reboot-recovery-'+profile.caseId
+  const receipt=json(verified(c.result,dir+'/result.json').path)
+  const intent=json(verified(c.intent,dir+'/intent.json').path)
+  const audit=json(verified(c.audit,dir+'/audit.json').path)
+  verified(c.archive,dir+'/guard.json')
+  for(const row of [audit,intent,receipt]){
+    assert.equal(row.caseId,profile.caseId)
+    assert.equal(row.profileSha256,c.profile.sha256)
+    assert.equal(row.guardSha256,c.archive.sha256)
+  }
+  assert.equal(receipt.archivePath,c.archive.path)
+  assert.equal(profile.guard.sha256,c.archive.sha256)
+  assert.equal(receipt.intentSha256,c.intent.sha256)
+  assert.equal(receipt.transactionId,intent.transactionId)
+  assert.equal(intent.auditSha256,c.audit.sha256)
+  assert(audit.status==='eligible_for_quarantine'&&audit.errors.length===0)
+  assert.equal(receipt.status,'quarantined_not_cleanup_certified')
+  assert(receipt.historicalCleanupCertified===false&&receipt.oldExecutionMayReplay===false&&receipt.trainingQualificationGranted===false)
+  assert(same(c.failure,profile.failure)&&same(c.failure,receipt.failure))
+  // Recovery proves closure only. Never reuse an old dispatch, qualification or checkpoint.
+  assert.deepEqual(policy,{...prior,schemaVersion:policy.schemaVersion,runId:freshSourceId,predecessorClosure:c,
+    service:{...prior.service,runId:freshSourceId,realRunRoot:policy.service.realRunRoot},programs:policy.programs,
+    comparisonScope:policy.comparisonScope},'fresh execution changed the registered training contract')
+  const adapter=profile.programBindings.find(row=>row.path===recoveryAdapter)
+  assert.deepEqual(policy.programs.find(row=>row.path===recoveryAdapter),adapter)
+  if(['--cpu-prepare','--gpu-qualify','--preflight','--start','--resume'].includes(action)){
+    verified(profile.programBindings.find(row=>row.path==='scripts/lib/ai-painter-owned-worker-recovery-input.mjs'))
+    const {readCurrentExecutionRegistry}=await import('../../src/server/ai-painter-current-execution-registry.mjs')
+    const current=await readCurrentExecutionRegistry(ROOT)
+    assert(current.ok&&current.registry.activeExecution===null,'shared execution registry busy or unverified')
+    assert(!exists(globalGuard+'/active.json'),'owned worker busy')
+  }
+}
 async function deviceTrainingCommand(candidate,action,...args){
   const corrected=candidate===correctedTrainingId||candidate===ownedSamplingId||usesCoreObjective(candidate)
   const output=corrected||candidate===outputTrainingId
@@ -1233,9 +1726,10 @@ async function deviceTrainingCommand(candidate,action,...args){
   if(candidate===ownedSamplingId)verifySamplingSuccessor(policy)
   if(candidate===coreTrainingId)verifyCoreBalanceSuccessor(policy)
   if(candidate===sourceTrainingId||candidate===guideSourceId)verifyTrainSourceSuccessor(policy)
+  if(recordsHost(candidate))await verifyFreshSource(policy,binding,action)
   if(candidate===clockSourceId)verifyClockSourceSuccessor(policy)
   if(streaming||ownedFile||clockCorrected){
-    const old=ref(clockCorrected?fileTrainingPolicy:ownedFile?streamTrainingPolicy:deviceTrainingPolicy)
+    const old=ref(clockCorrected?deviceTrainingPolicies.get(fileTrainingId):ownedFile?deviceTrainingPolicies.get(streamTrainingId):deviceTrainingPolicies.get(deviceTrainingId))
     const predecessor=json(old.path)
     const phase=clockCorrected?'gpu-last24':'gpu-first24'
     const file=qualificationFolder(predecessor,old,phase)+'/terminal.json'
@@ -1250,7 +1744,7 @@ async function deviceTrainingCommand(candidate,action,...args){
     }else assert.equal(reason,ownedFile?'GPU acquisition time is stale or discontinuous':'spawnSync nvidia-smi ETIMEDOUT')
   }
   if(precision){
-    const prior=ref(clockTrainingPolicy),priorPolicy=json(prior.path)
+    const prior=ref(deviceTrainingPolicies.get(clockTrainingId)),priorPolicy=json(prior.path)
     const folder=qualificationFolder(priorPolicy,prior,'gpu-last24')
     const terminal=json(verified(policy.precisionEvidence.failureTerminal,folder+'/terminal.json').path)
     assert.equal(terminal.status,'failed_closed');assert(same(terminal.policy,prior)&&terminal.ownership.cleanupConfirmed&&terminal.ownership.guardReleaseConfirmed)
@@ -1261,7 +1755,7 @@ async function deviceTrainingCommand(candidate,action,...args){
     assert.deepEqual(policy.telemetry,priorPolicy.telemetry)
     if(output){
       const reference=policy.outputPrecisionEvidence
-      const parentRoot=json(verified(reference.parentPolicy,precisionTrainingPolicy).path).service.realRunRoot
+      const parentRoot=json(verified(reference.parentPolicy,deviceTrainingPolicies.get(precisionTrainingId)).path).service.realRunRoot
       const terminal=json(verified(reference.failureTerminal,parentRoot+'/terminal.json').path)
       assert.equal(terminal.runId,precisionTrainingId)
       assert.equal(terminal.status,'failed_closed')
@@ -1273,14 +1767,15 @@ async function deviceTrainingCommand(candidate,action,...args){
       assert(replay.unchangedGenerator&&replay.reachedGeneratorOptimizerPreHook&&replay.privateD===1&&replay.privateG===0)
       assert(replay.p40Calls===5&&replay.p90Calls===5&&initial.p90Calls===5&&initial.calls===5&&initial.proof.passed&&initial.proof.optimizerUpdates===0)
       assert.equal(initial.id,proof.id)
-      assert.deepEqual(policy.trainingNumerics,{profile:outputRule,parameters:[40,90],callsPerParameter:5})
+      if(!usesStemReduction(candidate))assert.deepEqual(policy.trainingNumerics,{profile:outputRule,parameters:[40,90],callsPerParameter:5})
     }else assert.deepEqual(policy.trainingNumerics,{profile:precisionRule,parameterIndex:40,weight:'core.core.terrain.decode_2.layers.0.weight',callsPerPair:5})
   }
   const previous=json(verified(policy.correctionContract,successorPolicy).path)
   for(const key of ['stage','model','geometry','seed','origin','initialState','objective','budget','dataRoles','automaticRetries',
       'privateCheckpointsInherited','stageAdvanceRequiresIndependentReview','finalReadback','review','frozenCorrection',
       ...(corrected?[]:['sourceRelease','sourceOperands','trainMembership','validationMembership','cpuQualificationSample'])])
-    if(!usesCoreObjective(candidate)||!['objective','frozenCorrection'].includes(key))
+    if(!(usesContrast(candidate)&&['model','initialState'].includes(key))&&
+      (!usesCoreObjective(candidate)||!['objective','frozenCorrection'].includes(key)))
       assert.deepEqual(policy[key],previous[key],'changed correction contract: '+key)
   verified(policy.frozenCorrection)
   assert.deepEqual(policy.service.interpreter,previous.service.interpreter)
@@ -1290,6 +1785,7 @@ async function deviceTrainingCommand(candidate,action,...args){
   assert.deepEqual(policy.deviceDiagnostic,diagnostic.gpu.terminal)
   const sourcePackage=json(diagnosticPolicy)
   const admittedAdapters=new Set([paths.host,paths.worker,paths.reviewer,'ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_device.py'])
+  if(recordsHost(candidate))admittedAdapters.add(recoveryAdapter)
   if(usesCoreObjective(candidate))admittedAdapters.add('ml/ai-painter/src/ai_painter/complete_world/native_stage0_training.py')
   if(corrected){
     if(!usesUpdatedSources(candidate)){
@@ -1321,7 +1817,10 @@ async function deviceTrainingCommand(candidate,action,...args){
   if(precision){
     expectedPaths.push(precisionModule)
     const implementation=policy.programs.find(item=>item.path===precisionModule)
-    assert.equal(implementation?.sha256,policy.precisionEvidence.implementationSha256)
+    if(usesContrast(candidate)){
+      assert.equal(implementation?.sha256,policy.changeCandidate.changedPrograms.find(r=>r.path===precisionModule).sha256)
+      for(const file of contrastModelSources)admittedAdapters.add(file)
+    }else assert.equal(implementation?.sha256,policy.precisionEvidence.implementationSha256)
     admittedAdapters.add(precisionModule)
     if(output){
       expectedPaths.push(outputModule)
@@ -1329,6 +1828,11 @@ async function deviceTrainingCommand(candidate,action,...args){
       assert.equal(actual?.sha256,verified(policy.outputPrecisionEvidence.observedImplementation).sha256)
       admittedAdapters.add(outputModule)
     }
+  }
+  if(candidate===heartbeatSourceId||usesContrast(candidate)){
+    expectedPaths.push(sharingProbe)
+    admittedAdapters.add(sharingProbe)
+    assert.equal(policy.programs.at(-1).sha256,'98f9e7117577eef06be9a9e0678d65aae8efa39453172f04e71e7a838a4907ea')
   }
   assert.deepEqual(policy.programs.map(r=>r.path),expectedPaths,'numerical program coverage changed')
   for(const entry of policy.programs)if(!admittedAdapters.has(entry.path))assert(same(entry,inherited.get(entry.path)),'mathematical source changed: '+entry.path)
@@ -1363,10 +1867,16 @@ async function deviceTrainingCommand(candidate,action,...args){
     assert.equal(args.length,0)
     if(action==='--cpu-prepare')return qualifyOnDevice(policy,binding,['cpu'])
     readSuccessorPhase(policy,binding,'cpu')
+    if(clockCheckRuns.has(candidate))observeCardClock()
     return qualifyOnDevice(policy,binding)
   }
   if(action==='--resource-preflight'){assert.equal(args.length,0);return gpu(null,true)}
   assert(['--start','--serve','--resume','--preflight'].includes(action),'unregistered training action')
+  if(candidate===workerEntryId&&action==='--preflight'){
+    const result=await formalService(candidate)(action,...args)
+    result.memory=(await numericalReviewer()).workerEntryForecast(policy.workerEntry,{json,verified},os.freemem())
+    return result
+  }
   return formalService(candidate)(action,...args)
 }
 export async function nativeStage0ServiceCommand(action='--status',...args){

@@ -18,7 +18,7 @@ import {
   assertUnreservedWeatherVersion,
   inspectCapabilityScopeAdmission,
   verifyWorldEvolutionReleaseForLifecycle,
-  assertSupportedCapabilityScope,
+  assertSupportedCapabilityScope, assertNoGenericPainterEvidence, requirePainterReleaseEvidence,
   loadAndValidateReleasedCapabilityBinding,
   sha256Of,
 } from "./ai-painter-autonomous-package-decision-core-v3.mjs";
@@ -63,6 +63,9 @@ export function publishMachineAdjudicatedCapability(draft, {
     const property = Object.getOwnPropertyDescriptor(draft,key);
     assert(!property || Object.hasOwn(property,"value"), "release scope accessors rejected");
   }
+  if (requiredCapabilityScope === "ai_painter") {
+    return requirePainterReleaseEvidence(root, draft, expectedRegistryRevision);
+  }
   const weatherVersion=[WEATHER_VERSION,FIRST_WEATHER_VERSION].find(v=>v===draft.modelCapabilityVersion || v===draft.capabilityReleaseIdentity);
   if (weatherVersion
       && [undefined,"world_evolution"].includes(requiredCapabilityScope)) {
@@ -87,6 +90,7 @@ export function publishMachineAdjudicatedCapability(draft, {
     assertSupportedCapabilityScope(requiredCapabilityScope);
     assertUnreservedWeatherVersion(draft.modelCapabilityVersion,draft.capabilityReleaseIdentity);
     assertNoScopedWeatherBindings(draft.bindings);
+    assertNoGenericPainterEvidence(root, draft);
   }
   for (const key of ["capabilityScope","requiredCapabilityScope"]) {
     if (Object.hasOwn(draft,key)) assertSupportedCapabilityScope(draft[key]);
