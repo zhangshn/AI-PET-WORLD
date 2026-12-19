@@ -35,11 +35,13 @@ export function refreshCurrentExecution() {
       if (!response.ok || !valid(payload)) throw new Error("current_execution_projection_response_invalid")
       if (!request.signal.aborted) emit({ connection: "ready", snapshot: payload, errorCode: payload.reasonCode, observedNowMs: Date.now() })
     } catch (error) {
-      if (listeners.size) emit({ ...state, connection: "failed", errorCode: error instanceof Error ? error.message : "current_execution_request_failed", observedNowMs: Date.now() })
+      if (controller === request && listeners.size) emit({ ...state, connection: "failed", errorCode: error instanceof Error ? error.message : "current_execution_request_failed", observedNowMs: Date.now() })
     } finally {
       clearTimeout(timeout)
-      if (controller === request) controller = null
-      inFlight = null
+      if (controller === request) {
+        controller = null
+        inFlight = null
+      }
     }
   })()
   return inFlight
@@ -58,7 +60,11 @@ function subscribe(listener: () => void) {
     if (listeners.size === 0) {
       if (interval !== null) clearInterval(interval)
       interval = null
-      controller?.abort()
+      // A returning subscriber must not inherit a cancelled observation.
+      const detached = controller
+      controller = null
+      inFlight = null
+      detached?.abort()
     }
   }
 }

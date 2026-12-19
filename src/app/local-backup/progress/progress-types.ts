@@ -35,7 +35,7 @@ export type NativeStage1Parent =
     finalReload:'missing'|'recorded';fixedReview:'missing'|'stage0_quality_passed'|'stage0_quality_rejected'}
 export type NativeStage0Progress = ({kind:'reading'|'unavailable';message:string}|{
  kind:'verified';runId:string;status:string;sourceTime:string;startedAt:string|null;endedAt:string|null;elapsedSeconds:number|null;previousStop?:{endedAt:string;committed:number};waitingResource?:{at:string;ram:number;minRam:number;disk:number;minDisk:number}|null;
- stage1Parent?:NativeStage1Parent;
+ stage1Parent?:NativeStage1Parent;qualification?:{summary:string;state:string;trainingGranted:false};
  reviewBatch?:{key:string;runId:string;label:string};
  admission?:{name:string;status:'completed'|'reserved'|'failed_closed'|null}[];
  committed:number;percentage:number;segments:number;currentSegment:number|null;epoch:number|null;hostPid:number|null;hostAlive:boolean|null;

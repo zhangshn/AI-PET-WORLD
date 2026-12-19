@@ -131,7 +131,7 @@ export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveR
     : "进度来自原生训练服务，只计算已写盘的更新。公共登记及其历史终态单独展示。"
   return {
     ...base, status, reason, training,
-    native: { runId: native.runId, status: native.status, segment: native.currentSegment, startedAt: native.startedAt,
+    native: { reason: text(native.reason), qualification: text(native.qualification?.summary), runId: native.runId, status: native.status, segment: native.currentSegment, startedAt: native.startedAt,
       endedAt: native.endedAt, pendingG: training ? native.pendingG : null, pendingD: training ? native.pendingD : null },
     tone: training ? "active" : /failed|host_not_running|incomplete/.test(native.status) ? "warning" : "neutral",
     activeRunId: active ? native.runId : null, processId: training ? native.workerPid : null,

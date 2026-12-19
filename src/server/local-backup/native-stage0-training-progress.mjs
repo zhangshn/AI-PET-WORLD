@@ -273,7 +273,45 @@ function projectStatus(s,runId,policy,approvedPolicy,links,root){
 const cacheKey=Symbol.for('ai-pet-world.local-backup.native-stage0-status.236')
 const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
 const legacyCache=globalThis[cacheKey]??=emptyCache()
-const correctedCache=globalThis[Symbol.for('ai-pet-world.local-backup.'+currentRun.policyHash)]??=emptyCache()
+const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
+const observerDigest='5619beb26c4d1242544d9348c74d6b3329f2f08646c54365a5b4cbf85a4f523e'
+function verifyObserver(root,spec){
+  const raw=installedBytes(root,observerContract,32*1024)
+  if(hash(raw)!==observerDigest)fail('资格报告程序登记已变化')
+  const pack=JSON.parse(raw)
+  if(pack.base.sha256!==currentRun.policyHash||pack.candidate!==spec.runId)fail('资格候选不符')
+  const hostChange=pack.changes.find(c=>c.before.path===host)
+  const original=spec.programs.find(p=>p.path===host)
+  if(hostChange.before.sha256!==original.sha256||hostChange.after.path!==host)fail('历史报告程序身份不符')
+  // Verify the actual report reader, never attribute its bytes to the historic run.
+  for(const binding of [hostChange.after,...pack.dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
+    const b=installedBytes(root,binding.path,binding.bytes)
+    if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
+  }
+}
+function qualificationView(q){
+  if(!q)return undefined
+  const labels={not_issued:'未签发',issuing:'签发中',unresolved:'事务未确认，禁止重放',issued:'已签发，未消费',running:'执行中',stopping:'停止中',
+    stopped:'已停止',failed_closed:'保护停机',interrupted:'宿主中断',completed:'仅隔离资格通过',unavailable:'无法核验'}
+  const invalid={state:'unavailable',summary:'独立资格无法核验。',trainingGranted:false}
+  if(!Object.hasOwn(labels,q.state)||q.trainingGranted!==false)return invalid
+  let summary='独立资格'+labels[q.state]
+  if(q.id&&q.state!=='unresolved'){
+    if(!/^[a-f0-9-]{36}$/.test(q.id)||![q.added?.D,q.added?.G].every(x=>[0,1,null].includes(x)))return invalid
+    summary+=' · '+(q.phase??'尚未派发')+' · 本次累计 D '+(q.added.D??'未知')+' / G '+(q.added.G??'未知')
+    if(q.stopRequestedAt)summary+=' · 已收到停止请求'
+    if(q.exited)summary+=' · 已退出'
+    summary+=q.cleanup?' · 已确认清场':' · 清场未确认'
+    if(q.restored)summary+=' · 恢复新增 0/0'
+  }
+  if(q.historicalMismatch===true)summary+='。历史资格结果 D/G 为 1/1，末次心跳与结果不一致'
+  if(q.historicalMismatch===null)summary+='。历史资格心跳无法核验'
+  return {state:q.state,id:q.id,phase:q.phase,added:q.added,restored:q.restored,checkpointAccepted:q.checkpointAccepted,
+    stopRequestedAt:q.stopRequestedAt,cleanup:q.cleanup,exited:q.exited,historicalMismatch:q.historicalMismatch,
+    trainingGranted:false,summary:summary+'。不计入正式训练。'}
+}
+
+const correctedCache=globalThis[Symbol.for('ai-pet-world.local-backup.'+currentRun.policyHash+'.'+observerDigest)]??=emptyCache()
 function installedBytes(root,relative,limit){
   const file=path.join(root,relative),st=fs.lstatSync(file)
   if(!st.isFile()||st.nlink!==1||st.size<=0||st.size>limit||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())fail('报告程序文件边界不符')
@@ -316,6 +354,7 @@ async function currentProjection(root,corrected){
     if(result.runId!==currentRun.runId)fail('返回的训练批次与当前登记不符')
     const limits=verifyCorrectedReporter(root)
     const view=projectCorrectedStage0Status(result,root)
+    view.qualification=qualificationView(result.qualification)
     const ticket=result.lastSegmentTicket
     // A guard alone may belong to a final verifier or to an earlier segment.
     view.segmentBound=Boolean(view.status==='active'&&view.workerOwned&&view.workerPid&&view.heartbeatAt&&
@@ -367,10 +406,7 @@ function verifyCorrectedReporter(root){
   if(hash(bytes)!==correctedDigest)fail('修正数据批次的正式合同已变化')
   const spec=JSON.parse(bytes)
   if(spec.runId!==correctedRun||spec.service.runId!==correctedRun)fail('正式训练批次不符')
-  for(const file of [entry,host]){
-    const binding=spec.programs.find(item=>item.path===file)
-    if(!binding||hash(installedBytes(root,file,128*1024))!==binding.sha256)fail('报告程序与本轮登记不符')
-  }
+  verifyObserver(root,spec)
   return spec.service.resourceLimits
 }
 export function readNativeStage0TrainingProgress(projectRoot){
@@ -395,7 +431,7 @@ export function readCurrentNativeTraining(projectRoot){
     workerOwned,workerPid,workerPhase,heartbeatAt,pendingG,pendingD,segmentBound}=view
   return {kind:'verified',source:'local_native_stage0_service',runId,status,sourceTime,startedAt,endedAt,
     committed,segments,currentSegment,epoch,hostPid,hostAlive,workerOwned,workerPid,workerPhase,heartbeatAt,
-    pendingG,pendingD,segmentBound}
+    pendingG,pendingD,segmentBound,reason:view.reason,qualification:view.qualification}
 }
 function pollStage0(projectRoot,corrected,historicalStop){
   const cache=corrected?correctedCache:legacyCache

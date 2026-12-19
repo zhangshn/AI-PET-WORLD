@@ -233,6 +233,8 @@ def qualify_successor_cpu(folder, ticket, *, inputs_only=False):
     import check_stage4_mvp_structured_object_v18_cpu_acceptance as cpu
 
     def guard():
+        from ai_painter.complete_world.native_stage0_qualification import check_live
+        check_live(folder.parent, ticket)
         c.need(os.environ.get("CUDA_VISIBLE_DEVICES") == "" and not torch.cuda.is_initialized(), "CPU only")
         c.need(time.time() < c.timestamp(ticket["deadlineUtc"]), "CPU qualification deadline")
         c.need(psutil.virtual_memory().available >= 10 * 2**30 and shutil.disk_usage(folder).free >= 2 * 2**30, "host/disk")
@@ -313,7 +315,16 @@ def successor_cpu_command():
     c.publish(folder/"result.json", c.encoded(result), folder)
 
 
+qualification_token = ()
+
+
+def qualification_root(run):
+    suffix = "-qualification-independent" if qualification_token else "-qualification"
+    return run.parent / (run.name + suffix)
+
+
 def successor_gpu_command(phase):
+    from ai_painter.complete_world import native_stage0_qualification as qualification
     import random
     import torch
     import numpy as np
@@ -331,23 +342,32 @@ def successor_gpu_command(phase):
     c.need(phase in allowed,"unknown qualification phase")
     policy_ref = c.binding(c.POLICY)
     policy = c.read(c.POLICY)
-    root = c.RUN.parent/(c.RUN_ID+"-qualification")
+    root = qualification_root(c.RUN)
     folder = root/(phase+"-"+policy_ref["sha256"])
     ticket = c.read(folder/"ticket.json")
     c.need(ticket["runId"] == c.RUN_ID and ticket["phase"] == phase and ticket["policy"] == policy_ref,
            "wrong qualification ticket")
     live = c.read(c.ACTIVE)
-    args = ["-I", "-B", str(Path(__file__).resolve()), "--candidate", c.RUN_ID, "--qualify", phase]
+    args = ["-I", "-B", str(Path(__file__).resolve()), "--candidate", c.RUN_ID, "--qualify", phase, *qualification_token]
     c.need(live["commandSha256"] == hashlib.sha256(json.dumps(args,separators=(",", ":")).encode()).hexdigest()
            and live["runnerPid"] == ticket["ownerRunnerPid"] and live["executableSha256"] == c.binding_external_python(),
            "current qualification owner mismatch")
-    for item in policy["programs"]:
-        driver.check_ref(item)
+    if qualification_token:
+        import psutil
+        c.need(psutil.virtual_memory().available >= 13*2**30, "loaded qualification entry memory")
+        qualification.verify_package(policy, policy_ref, root, folder, ticket, qualification_token, driver.check_ref)
+    else:
+        for item in policy["programs"]:
+            driver.check_ref(item)
     if phase=="cpu":
         c.need(0<c.timestamp(ticket["deadlineUtc"])-time.time()<=300,"CPU deadline")
         result=qualify_successor_cpu(folder,ticket,inputs_only=True)
-        result.update(runId=c.RUN_ID,phase=phase,pid=os.getpid(),ticket=c.binding(folder/"ticket.json"))
-        c.publish(folder/"result.json",c.encoded(result),root)
+        qualification.check_live(root, ticket)
+        result.update(runId=c.RUN_ID,phase=phase,pid=os.getpid(),ticket=c.binding(folder/"ticket.json"),
+                      attempt=ticket.get("attempt"), added={"D": 0, "G": 0})
+        receipt = c.publish(folder/"result.json", c.encoded(result), root)
+        if qualification_token:
+            print("stage0-result " + receipt["sha256"], flush=True)
         return
     parent = c.read(c.bound(ticket["previousPhase"], root/(ticket["previousPhaseName"]+"-"+policy_ref["sha256"])/"terminal.json"))
     c.need(parent["runId"] == c.RUN_ID and parent["policy"] == policy_ref and
@@ -405,17 +425,18 @@ def successor_gpu_command(phase):
         trial.lineage.update(scope="native_stage0_support_qualification",pair=c.RUN_ID,runId=c.RUN_ID,
                              policySha256=policy_ref["sha256"],executionDevice="cuda:0")
         driver.bind_training_precision(trial)
-        if phase=="pair":
-            trial.install_cuda(dev);events=[]
-            hooks=[opt.register_step_post_hook(lambda *args,label=label: events.append(label)) for opt,label in ((trial.do,"D"),(trial.go,"G"))]
-            try:
-                row=driver.support_pair(trial,guard.check)
-            finally:
-                for hook in hooks:hook.remove()
-            c.need(events==["D","G"] and row["position"]==position(trial.ids,0),"same-package pair required")
-            checkpoint=c.publish(folder/"recovery.pt",trial.save_bytes(),root,reserve=65536)
-            result.update(counts=trial.counts,updates=events,trainRow=row)
-        else:
+    events = []
+    try:
+        if phase == "pair":
+            trial.install_cuda(dev)
+            row = qualification.paired_steps(trial, guard, folder, ticket, driver.support_pair, events)
+            c.need(events == ["D", "G"] and row["position"] == position(trial.ids, 0),
+                   "same-package pair required")
+            c.need(guard.completed == {"D": 1, "G": 1} and
+                   trial.counts == {"discriminator": 1, "generator": 1}, "qualification count mismatch")
+            checkpoint = c.publish(folder/"recovery.pt", trial.save_bytes(), root, reserve=65536)
+            result.update(counts=trial.counts, updates=events, trainRow=row)
+        elif phase == "restore":
             previous_folder=root/("pair-"+policy_ref["sha256"])
             previous=c.read(c.bound(parent["result"],previous_folder/"result.json"))
             checkpoint=previous["checkpoint"]
@@ -423,15 +444,31 @@ def successor_gpu_command(phase):
             raw=c.bound(checkpoint,previous_folder/"recovery.pt").read_bytes()
             trial.restore(raw,checkpoint["sha256"],1,device=dev)
             result["optimizerUpdates"]=0
-        sample,_=trial.decode(position(trial.ids,0)["sampleId"])
-        states=c.state_digests(trial)
-        rgb,_=entry.paired_observation(trial,sample)
-        c.need(c.state_digests(trial)==states,"observation changed training state")
-        result.update(checkpoint=checkpoint,states=states,rgb=hashlib.sha256(rgb.tobytes()).hexdigest())
-        if phase=="restore":
-            c.need(states==previous["states"] and result["rgb"]==previous["rgb"],"checkpoint/Adam/RNG/pixels differ")
-    guard.check("segment_complete");result["peaks"]=guard.peaks
-    c.publish(folder/"result.json",c.encoded(result),root)
+            c.need(trial.counts == {"generator": 1, "discriminator": 1}, "restore count mismatch")
+            result["restored"] = {"D": 1, "G": 1}
+        if phase in ("pair", "restore"):
+            sample,_=trial.decode(position(trial.ids,0)["sampleId"])
+            states=c.state_digests(trial)
+            rgb,_=entry.paired_observation(trial,sample)
+            c.need(c.state_digests(trial)==states,"observation changed training state")
+            result.update(checkpoint=checkpoint,states=states,rgb=hashlib.sha256(rgb.tobytes()).hexdigest())
+            if phase=="restore":
+                c.need(states==previous["states"] and result["rgb"]==previous["rgb"],"checkpoint/Adam/RNG/pixels differ")
+        qualification.check_live(root, ticket)
+        result.update(added=dict(guard.completed), attempt=ticket.get("attempt"))
+        guard.check("segment_complete");result["peaks"]=guard.peaks
+        receipt = c.publish(folder/"result.json", c.encoded(result), root)
+        if qualification_token:
+            print("stage0-result " + receipt["sha256"], flush=True)
+    except BaseException as exc:
+        if phase == "pair":
+            try:
+                driver.record_failure(folder, root, exc, guard, None, position(trial.ids, 0))
+            except BaseException as secondary:
+                exc.add_note(f"qualification failure capture: {type(secondary).__name__}")
+            exc.add_note(f"qualification pair ticket={result['ticket']['sha256']} pid={os.getpid()} "
+                         f"observed post-hooks={events!r}; unobserved steps unknown")
+        raise
 
 
 def _entry_headroom(root, cpu):
@@ -544,7 +581,12 @@ def main():
 
 def run_registered_worker():
     import subprocess
+    global qualification_token
     received = list(sys.argv[1:])
+    if len(received) == 6 and received[:3] == ["--candidate", "stage0-native-256-support-structure-v30", "--qualify"]:
+        qualification_token = tuple(received[-2:])
+        del sys.argv[-2:]
+        constrain_stage0_job()
     if len(sys.argv) == 6 and sys.argv[3] in ("--heartbeat-continuation", "--heartbeat-continuation=2"):
         c.need(sys.argv[2] == OUTPUT_TRAINING and sys.argv[4] in ("--segment", "--verify-final")
                and sys.argv[5].isdigit() and 5 <= int(sys.argv[5]) <= 48, "invalid continuation command")
@@ -586,7 +628,7 @@ def run_registered_worker():
     run=c.RUN if c.CONTINUATION is not None else ROOT/".runtime/ai-painter/native-stage0-formal-training"/candidate
     policy=c.binding(DEVICE_TRAINING_POLICIES[candidate])
     if sys.argv[3]=="--qualify":
-        folder=run.parent/(candidate+"-qualification")/(sys.argv[4]+"-"+policy["sha256"])
+        folder=qualification_root(run)/(sys.argv[4]+"-"+policy["sha256"])
     else:
         index=int(sys.argv[4])
         c.need(str(index)==sys.argv[4] and 1<=index<=48, "invalid card sampler segment")

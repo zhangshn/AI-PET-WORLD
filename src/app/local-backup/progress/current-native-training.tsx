@@ -54,6 +54,7 @@ export function CurrentNativeTraining({data}:{data:NativeStage0Progress|null|und
  const historical=data.runId==='stage0-native-256-formal-229'
  return <section className={styles.training} aria-label="本地地图模型训练">
   <header><div><small>Painter · Stage0 · 256 × 192</small><h4>原生地图模型训练</h4></div><strong>{labels[data.status]??data.status}</strong></header>
+  {data.qualification&&<p>{data.qualification.summary}</p>}
   {data.admission&&<section aria-label="当前批次准入检查">
    <h5>{batch?.label??'地图模型'} · 准入检查</h5>
    <div className={styles.trainingFacts}>{data.admission.map(step=><span key={step.name}>

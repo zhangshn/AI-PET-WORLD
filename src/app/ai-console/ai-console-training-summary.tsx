@@ -39,6 +39,8 @@ export function TrainingSummaryView({ summary }: { summary: ReturnType<typeof ma
     </dl>
     {summary.native ? <div aria-label="原生训练服务进度">
       <p><strong>{summary.native.runId}</strong>{summary.native.segment != null && <> · 第 {summary.native.segment} / 48 段</>} · 已保存 {summary.optimizerStep} 对更新</p>
+      {summary.native.reason && <p>运行结果　{summary.native.reason}</p>}
+      {summary.native.qualification && <p>{summary.native.qualification}</p>}
       {summary.native.pendingG !== null && <p>本段内存更新 G {summary.native.pendingG} / D {summary.native.pendingD}（未计入已保存） · 心跳 {beijingTime(summary.heartbeatAtUtc)}</p>}
       <p>启动 {beijingTime(summary.native.startedAt)}{summary.native.endedAt && <> · 结束 {beijingTime(summary.native.endedAt)}</>}</p>
     </div> : summary.activeRunId && <WorkerTimingFacts timing={summary.activeTiming} />}
