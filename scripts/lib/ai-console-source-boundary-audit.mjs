@@ -5,6 +5,8 @@ const server = 'src/server/ai-console/'
 const shared = 'src/shared/ai-console/'
 const namespace = '.runtime/ai-painter/'
 const researchRoots = new Map([
+  ['preparationResearchRoot', namespace + 'learning-capacity-experiments/independence-164-v1'],
+  ['independenceResearchRoot', namespace + 'learning-capacity-experiments/independence-164-v2'],
   ['spatialResearchRoot', namespace + 'learning-capacity-experiments/spatial-164-v1'],
   ['researchRoot', namespace + 'learning-capacity-experiments/b09-native-164-v1'],
   ['hdResearchRoot', namespace + 'learning-capacity-experiments/hd-joint-164-v1'],

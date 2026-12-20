@@ -5,11 +5,21 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const preparationResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v1'
+export const independenceResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v2'
 export const spatialResearchRoot='.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1'
 export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const studies=[
+  {root:independenceResearchRoot,imageLimit:48,kinds:{
+    'independence-164-v2':'research',
+    'independence-164-v2-j':'research_arm',
+    'independence-164-v2-f':'research_arm',
+    'independence-164-v2-eval':'research_evaluation',
+    'independence-164-v2-offline':'offline_diagnostic'
+  }},
+  {root:preparationResearchRoot,imageLimit:4,kinds:{'independence-164-v1-offline':'offline_diagnostic'}},
   {root:spatialResearchRoot,imageLimit:96,kinds:{
     'spatial-164-v1':'research',
     'spatial-164-v1-a':'research_arm',
@@ -31,6 +41,16 @@ const studies=[
     'b09-history-164-v1':'historical_failure_review'
   }}
 ]
+// Arm membership is registered, never inferred from a suffix, image name
+// or the legacy package label shared by both spatial arms.
+const registeredArms=new Map([
+  ['independence-164-v2-j',{group:'J',title:'J 组联合学习'}],
+  ['independence-164-v2-f',{group:'F',title:'F 组冻结地形'}],
+  ['spatial-164-v1-a',{group:'A',title:'A 组高清联合基线'}],
+  ['spatial-164-v1-b',{group:'B',title:'B 组二维空间候选'}],
+  ['hd-joint-164-v1-a',{group:'A',title:'A 组低细节对照'}],
+  ['hd-joint-164-v1-b',{group:'B',title:'B 组高清原生局部监督'}]
+])
 export const researchSources=Object.freeze(studies.map(study=>study.root+'/observation.json'))
 export const researchSource=researchRoot+'/observation.json'
 const studyOf=id=>typeof id==='string'?studies.find(study=>Object.hasOwn(study.kinds,id)):undefined
@@ -102,7 +122,7 @@ function reconcileStudy(records,errors,study){
   }
   if(!main?.terminal)return records
   const complete=arms.length===2&&arms.every(arm=>arm.terminal)
-  if(study.root===spatialResearchRoot){
+  if(staged(study)){
     const children=records.filter(row=>row!==main)
     // Only the final controller record seals both arms. A first-stage stop
     // can be 10/20, but a successful comparison cannot mix the two depths.
@@ -116,7 +136,7 @@ function reconcileStudy(records,errors,study){
     if(!complete)return false
     // An interrupted optimizer step has an unknown counter. Do not let
     // an aggregate claim a confirmed total when one of its parts is unknown.
-    if(study.root===spatialResearchRoot&&arms.some(arm=>read(arm)===null))return read(main)!==null
+    if(staged(study)&&arms.some(arm=>read(arm)===null))return read(main)!==null
     if(study.root===hdResearchRoot&&[main,...arms].some(row=>!Number.isSafeInteger(read(row))))return false
     return read(main)!==read(arms[0])+read(arms[1])
   }
@@ -222,8 +242,39 @@ export function researchArtifact(projectRoot,runId,id){
   return {bytes:verifyResearchImage(projectRoot,binding),contentType:'image/png'}
 }
 
+function staged(study){
+  return study.root===spatialResearchRoot||study.root===independenceResearchRoot
+}
+
+export function researchEventIdentity(runId){
+  const study=studyOf(runId)
+  check(study,'identity_conflict')
+  return {
+    armTitle:registeredArms.get(runId)?.title,
+    independent:study.root===independenceResearchRoot,
+    tracksUpdates:staged(study)&&['research','research_arm'].includes(study.kinds[runId])
+  }
+}
+
 function paired(study){
-  return study.root===hdResearchRoot||study.root===spatialResearchRoot
+  return study.root===hdResearchRoot||study.root===preparationResearchRoot||staged(study)
+}
+
+function verifyIndependence(item){
+  const {kind,runId,updates,budget,status,modelVersion,dataIdentity,metrics}=item
+  const arm=kind==='research_arm'
+  const group=arm?registeredArms.get(runId)?.group:'J+F'
+  check(group&&metrics?.实验包==='independence-164-v2'&&metrics.实验组===group&&
+    modelVersion==='spatial_joint_v1'&&dataIdentity==='mvp64-slot164-objects-v5-20261020'&&
+    metrics.父断点==='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c','identity_conflict')
+  check(budget===(arm?20:kind==='research'?40:0),'budget_invalid')
+  // Only an individual arm has a cumulative cursor. The inherited ten
+  // pairs are never added to the controller's total or to a blocked arm.
+  if(arm){
+    const cursor=status==='blocked'||updates===null?null:10+updates
+    check(metrics.累计对数===cursor,'cursor_conflict')
+  }else check(metrics.累计对数==null,'cursor_conflict')
+  if(!budget)check(metrics.D===0&&metrics.G===0,'updates_invalid')
 }
 
 function verifyStudyCounts(item,study){
@@ -235,7 +286,7 @@ function verifyStudyCounts(item,study){
   }
   check(arm?budget>=1&&budget<=25:budget>=2&&budget<=50&&budget%2===0,'budget_invalid')
   const {D,G}=metrics??{}
-  if(study.root===spatialResearchRoot){
+  if(staged(study)){
     const stages=arm?[10,20]:[20,40]
     check(stages.includes(budget),'budget_invalid')
     check(D!==undefined&&G===updates&&(status!=='completed'||(stages.includes(updates)&&D===G&&item.errorCode===null)),'updates_invalid')
@@ -264,6 +315,13 @@ function verifyRecord(root,item,study,observations){
   check([modelVersion,dataIdentity,errorCode].every(value=>value===null||text(value,400)),'metadata_invalid')
   check([updates,budget].every(n=>n===null||Number.isSafeInteger(n)&&n>=0&&n<=200)&&
     (updates===null||budget===null||updates<=budget),'updates_invalid')
+  if(kind==='research_arm')check(registeredArms.has(runId),'identity_conflict')
+  if(researchRoot===independenceResearchRoot)verifyIndependence(item)
+  if(researchRoot===preparationResearchRoot){
+    check(kind==='offline_diagnostic'&&status==='completed'&&modelVersion==='spatial_joint_v1'&&
+      other.metrics?.实验包==='independence-164-v1'&&other.metrics.实验组==='J+F'&&other.metrics.D===0&&other.metrics.G===0,
+      'preparation_conflict')
+  }
   if(paired(study))verifyStudyCounts(item,study)
   let bound=null,evidence=[]
   if(status==='running'){
@@ -298,7 +356,7 @@ function verifyRecord(root,item,study,observations){
     const record=originalRecord(item)
     check(terminal.runId===runId&&terminal.status===status&&terminal.trainingGranted===false&&
       isDeepStrictEqual(terminal.record,record),'controller_terminal_conflict')
-    if(researchRoot===spatialResearchRoot){
+    if(staged(study)){
       const refs=terminal.evidence
       check(Array.isArray(refs)&&refs.length===4&&Object.keys(kinds).filter(id=>id!==runId).every(id=>{
         const child=observations.find(row=>row?.runId===id)?.terminal

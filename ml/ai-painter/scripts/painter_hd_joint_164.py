@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID=="spatial-164-v1":
+    if ID in ("spatial-164-v1","independence-164-v2"):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -402,8 +402,10 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 
 def authenticate():
     p=c.read(POLICY)
+    independent=ID=="independence-164-v2"
     need(p["runId"]==ID and p["taskId"]=="WORLD-BASELINE-001" and p["retries"]==0 and
-         p["budget"]==STEPS*2 and p["observations"]==POINTS and p["arms"]==["A","B"]
+         p["budget"]==(40 if independent else STEPS*2) and p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
+         and p["arms"]==(["F","J"] if independent else ["A","B"])
          and p["seed"]==20260929 and p["target"]==TARGET and p["held"]==HELD
          and p["windows"]=={k:list(v) for k,v in hd.WINDOWS.items()} and p["fit"]==list(hd.FIT)
          and p["formalTraining"] is False and p["publish"] is False,"study identity")
@@ -534,12 +536,19 @@ def run_arm(base,pin,samples,variants,inputs,targets,ticket,monitor,result,reade
 
 
 def main():
+    global ID,RUN,POLICY
     need(__debug__ and len(sys.argv)==3 and sys.flags.isolated and sys.flags.dont_write_bytecode,"isolated worker")
     phase,pin=sys.argv[1:]
     if phase.startswith("spatial-"):
         select_spatial()
         phase=phase.removeprefix("spatial-")
-    stages=["cpu","reload","A","B"]
+    independent=phase.startswith("independence-")
+    if independent:
+        ID="independence-164-v2"
+        RUN=RUN.parent/ID
+        POLICY=POLICY.parent/("ai-painter-"+ID+".json")
+        phase=phase.removeprefix("independence-")
+    stages=["cpu","reload","first","last"] if independent else ["cpu","reload","A","B"]
     cpu=phase in stages[:2]
     need(phase in stages and c.binding(POLICY)["sha256"]==pin,"policy")
     w.RUN=RUN
@@ -578,14 +587,20 @@ def main():
         facts={k:dict(pixels=row["raw"],A=hd.sha(row["A"]),B=hd.sha(row["B"]),
             masks={j:hd.sha(m) for j,m in row["masks"].items()},permit=hd.sha(inputs[k]["permit"])) for k,row in targets.items()}
         if spatial:
-            inputs=spatial.prepare(pkg,ch,profile.parent.validate_sample_ecology(samples[TARGET]),inputs,policy,samples,phase)
+            inputs=spatial.prepare(pkg,ch,profile.parent.validate_sample_ecology(samples[TARGET]),inputs,policy,samples,"reload" if independent else phase)
         result=dict(runId=ID,phase=phase,pid=os.getpid(),ticket=receipt,started=started,loaded=w.host(True),
             inputs={k:gate.sample_facts(s) for k,s in samples.items()},variants=list(variants),channels=ch,
             threads=torch.get_num_threads(),windows=facts)
         need(not torch.cuda.is_initialized() and result["threads"]==2,"early CUDA")
         if phase!="cpu":
             need(prior["windows"]==facts and prior["inputs"]==result["inputs"],"target drift")
-        if cpu:
+        if independent:
+            import painter_independence_164 as study
+            if not cpu:
+                lease=c.read(RUN/"controller-started.json")
+                need(lease["processId"]==active["runnerPid"] and lease["package"]==ticket["package"],"controller lease")
+            study.execute(sys.modules[__name__],policy,base,samples,variants,inputs,targets,ticket,monitor,result)
+        elif cpu:
             rehearsal(base,pin,samples,variants,inputs,targets,ticket,result)
         else:
             run=c.read(RUN/"controller-started.json")

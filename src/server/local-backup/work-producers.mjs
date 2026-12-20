@@ -11,7 +11,10 @@ import { readCurrentExecutionRegistry } from '../ai-painter-current-execution-re
 import { trainingTerminalKind, describeTrainingTerminal } from './training-work-report.mjs'
 import { readSingleMapWorkEvidence } from './single-map-work-evidence.mjs'
 import { createRegistryWorkConsumer } from './work-registry-consumer.mjs'
-import {hdResearchRoot,spatialResearchRoot,researchControllerRoot,researchSources,readResearchObservations,verifyResearchImage} from '../ai-console/controlled-research.mjs'
+import {
+  hdResearchRoot,spatialResearchRoot,independenceResearchRoot,researchEventIdentity,
+  researchControllerRoot,researchSources,readResearchObservations,verifyResearchImage
+} from '../ai-console/controlled-research.mjs'
 import { readTrainingWorkObservation } from './training-work-observation.mjs'
 import { readTwoMapPostReviewWorkEvidence } from './two-map-post-review-work-evidence.mjs'
 import { validateReplayRetentionFitPackage, readReplayRetentionWorkEvidence } from './replay-retention-work-evidence.mjs'
@@ -322,15 +325,17 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
         }else{
           for(const image of row.images)verifyResearchImage(projectRoot,image)
           const result={completed:'succeeded',failed_closed:'failed',stopped:'interrupted',blocked:'blocked'}[status]
-          const spatial=terminal.path.startsWith(spatialResearchRoot+'/')
-          const armTitle=spatial?(runId.endsWith('-a')?'A 组高清联合基线':'B 组二维空间候选'):
-            (runId.endsWith('-a')?'A 组低细节对照':'B 组高清原生局部监督')
+          const {armTitle,independent,tracksUpdates}=researchEventIdentity(runId)
           const title={research:'受控研究实验',offline_diagnostic:'离线诊断',historical_failure_review:'历史故障复核',
             research_arm:armTitle,research_evaluation:'研究实际评价'}[kind]+' · '+runId
           const input=baseEvent(eventId,'ai-painter',source.taskId,runId,'execution_finished',result)
-          const counters=spatial&&(kind==='research'||kind==='research_arm')?
+          const counters=tracksUpdates?
             ' · 确认 D / G '+(row.metrics.D??'未知')+' / '+(row.metrics.G??'未知'):''
-          const text=title+' · '+row.phase+' · '+status+' · 完整更新对 '+(row.updates??'未知')+' / '+(row.budget??'未知')+counters
+          const countLabel=independent?' · 本轮新增完整更新对 ':' · 完整更新对 '
+          const origin=independent?' · 模型 '+row.modelVersion+' · 实验包 '+row.metrics.实验包+
+            ' · 实验组 '+row.metrics.实验组+' · B 第 10 对父断点 '+row.metrics.父断点:''
+          const cursor=independent&&armTitle?' · 含继承的累计对数 '+(row.metrics.累计对数??(status==='blocked'?'未派发':'未知')):''
+          const text=title+' · '+row.phase+' · '+status+countLabel+(row.updates??'未知')+' / '+(row.budget??'未知')+counters+origin+cursor
           Object.assign(input,{title,completedText:text+'。不计入正式训练或独立 GPU 资格。',originalEventAtUtc:row.updatedAtUtc,
             originalStartedAtUtc:row.startedAtUtc,monotonicElapsedMs:row.elapsedSeconds===null?null:row.elapsedSeconds*1000,
             reasonCode:status==='completed'?null:'research_'+status,sourceReference:{kind,originId:runId,revision:null},
@@ -372,7 +377,7 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
       snapshotValue.taskKind==='bounded_train_only_learning_capacity_experiment'){
       if(binding.path===researchRoot+'/cpu/result.json'&&v.phase==='cpu'&&v.status==='research_inputs_verified'&&
         v.prepared===true&&v.cuda===false&&Number.isSafeInteger(v.forwards)&&
-        ([hdResearchRoot,spatialResearchRoot].includes(researchRoot)?v.forwards>=0:v.forwards===0))return null
+        ([hdResearchRoot,spatialResearchRoot,independenceResearchRoot].includes(researchRoot)?v.forwards>=0:v.forwards===0))return null
       if(binding.path===researchRoot+'/terminal.json'&&v.record?.kind==='research'&&v.record.runId===v.runId&&
         v.record.status===v.status&&v.trainingGranted===false&&['completed','failed_closed'].includes(v.status))return null
     }

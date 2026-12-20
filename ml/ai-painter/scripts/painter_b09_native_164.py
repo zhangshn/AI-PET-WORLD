@@ -110,7 +110,7 @@ def observation_inputs(source, control, channels):
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
     need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
-         (ID == "spatial-164-v1" and control.name == "type002"), "unknown control")
+         (ID in ("spatial-164-v1","independence-164-v2") and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -145,7 +145,7 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
         result[key] = control
     need(result.pop("original") is None, "original geometry")
     need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
-         (["type002"] if ID=="spatial-164-v1" else []),"condition variants")
+         (["type002"] if ID in ("spatial-164-v1","independence-164-v2") else []),"condition variants")
     return result
 
 
@@ -161,11 +161,11 @@ def prepare(base,policy,pkg):
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
     extra=[]
-    if ID=="spatial-164-v1":
+    if ID in ("spatial-164-v1","independence-164-v2"):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*10,"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v2" else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -198,7 +198,11 @@ def trial_for(base,pin):
 
 def history(step):
     h=digest(ID.encode())
+    if ID=="independence-164-v2":
+        h=digest(b"spatial-164-v1")
     for i in range(step):
+        if ID=="independence-164-v2" and i==10:
+            h=digest(bytes.fromhex(h)+ID.encode())
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
 
@@ -351,10 +355,15 @@ def finish_update(snapshot,net,opt):
         descentVsDelta=compare(-grad,delta)),delta,decay,moment
 
 
-def fit_step(trial,sample,extra,*,joint=None):
+def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False):
     global step
     from ai_painter.complete_world.native_stage0_training import optimizer_check,modes
     import painter_stage4_decode1_entry_weight_training_profile_v1 as parent
+    if object_only or cpu_fixture:
+        need(ID=="independence-164-v2" and joint is not None,"isolated comparison only")
+    if cpu_fixture:
+        need(not torch.cuda.is_initialized() and not next(trial.g.parameters()).is_cuda and
+             os.environ.get("CUDA_VISIBLE_DEVICES")=="" and not guard.charge,"isolated CPU fixture only")
     need(step<=50 and trial.counts==dict(generator=step-1,discriminator=step-1),"step limit")
     need(sample["split"]=="train" and sample["sampleId"]==TARGET,"train only")
     trial.reader_check()
@@ -382,12 +391,15 @@ def fit_step(trial,sample,extra,*,joint=None):
     try:
         hooks.extend(measure_update(snapshots["D"],trial.d.parameters(),trial.do,"D"))
         hooks.extend(measure_update(snapshots["G"],params,trial.go,"G"))
-        with driver.stage0_objective(profile,trial.g),driver.training_precision(trial.g,guard.check) as mode:
-            hooks.append(trial.go.register_step_pre_hook(lambda *_: (driver.precision_receipt(mode),None)[1]))
+        from contextlib import nullcontext
+        precision=nullcontext() if cpu_fixture else driver.training_precision(trial.g,guard.check)
+        with driver.stage0_objective(profile,trial.g),precision as mode:
+            if not cpu_fixture:
+                hooks.append(trial.go.register_step_pre_hook(lambda *_: (driver.precision_receipt(mode),None)[1]))
             with profile.observe_generator_gradients(observed):
                 row=profile.perform_pair(trial.g,trial.d,sample,trial.channels,trial.go,trial.do,
                     trial.counts,ledger,guard.check,None,update_limit=parent.UPDATE_LIMIT,support_structure_weight=.1)
-        numeric=driver.precision_receipt(mode)
+        numeric={"cpuFixture":True} if cpu_fixture else driver.precision_receipt(mode)
     except BaseException:
         if raw:
             store_failure(raw if joint is None else joint.failure(raw))
@@ -402,9 +414,19 @@ def fit_step(trial,sample,extra,*,joint=None):
         and len(raw)==5 and facts["autogradGradCalls"]==5 and ledger["generator"]==ledger["discriminator"]==1,"original five")
     need(trial.counts==dict(generator=step,discriminator=step) and modes((trial.g,trial.d))==trial.expected_modes,"counts or modes")
     for opt,net in ((trial.go,trial.g),(trial.do,trial.d)):
-        optimizer_check(opt,net,step)
+        if object_only and net is trial.g:
+            from painter_independence_164 import verify_adam
+            verify_adam(opt,net,step)
+        else:
+            optimizer_check(opt,net,step)
     d,_,_,_=finish_update(snapshots["D"],trial.d,trial.do)
     g,delta,decay,moments=finish_update(snapshots["G"],trial.g,trial.go)
+    if object_only:
+        from painter_independence_164 import FIXED
+        offsets=np.cumsum([0]+[p.numel() for p in params])
+        for i in FIXED:
+            decay[offsets[i]:offsets[i+1]]=0
+            need(not np.any(delta[offsets[i]:offsets[i+1]]),"frozen parameter moved")
     trial.go.zero_grad(set_to_none=True);trial.do.zero_grad(set_to_none=True)
     trial.history_hash=history(step)
     trial.reader_check()
@@ -510,6 +532,9 @@ def observation(t,samples,variants,weights,index,*,repeat=False):
 def install_guard(ticket,monitor,start):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
+    if ID=="independence-164-v2":
+        need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
+        spec["segment"]=1 if ticket["phase"]=="first" else 2
     obj=driver.Guard(RUN,folder,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
     update=obj.heartbeat.update
     def research_heartbeat(raw,reserve,*,final=False):

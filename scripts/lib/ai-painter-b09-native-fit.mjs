@@ -187,6 +187,7 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
 
 export async function managedStudy(mode,{processIdentity,write,bind},config){
   const {id,dir,worker,policy,installation,hd}=config
+  const comparison=hd?.independent===true
   const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
   const registry=async()=>{
     const seen=await readCurrentExecutionRegistry(root)
@@ -197,10 +198,12 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
   const cpu=mode===(hd?'hd-prepare':'b09-prepare'),pkg=dir+'/package.json'
+  const cpuBudgetMs=comparison?b.remainingCpuMs:300000
+  assert(Number.isSafeInteger(cpuBudgetMs)&&cpuBudgetMs>0&&cpuBudgetMs<=300000)
   const start={utc:utc(),ms:performance.now()}
-  let failure,phase=cpu?'cpu':hd?'A':'first',timer,heartbeatFailure,registered=false
+  let failure,phase=cpu?'cpu':hd&&!comparison?'A':'first',timer,heartbeatFailure,registered=false
   const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
-    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
+    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 spatial J/F from B10, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
   async function commit(active,evidence,succeeded){
     const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
     write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},
@@ -218,15 +221,15 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     check()
     const location=dir+'/'+name,resources=entryResources(m)
     if(hd?.spatial){
-      const demand=name==='reload'?1024**3:2764365824
+      const demand=!comparison&&name==='reload'?1024**3:2764365824
       const forecast=resources.forecast
       resources.spatialLoad={demand,projectedFree:forecast.availableBytes-demand}
       assert(resources.spatialLoad.projectedFree>=forecast.minimumBytes,'native windows RAM')
     }
     assert(timeout>0&&timeout<=(cpu?300000:840000))
-    const args=['-I','-B',path.resolve(worker),hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
+    const args=['-I','-B',path.resolve(worker),comparison?'independence-'+name:hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
-      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
+      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
     write(location+'/ticket.json',ticket)
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
@@ -245,7 +248,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const result=read(location+'/result.json')
     assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
     assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
-    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(hd?.spatial?(name==='cpu'?26:2):hd?(name==='cpu'?10:1):0))
+    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(comparison?15:hd?.spatial?(name==='cpu'?26:2):hd?(name==='cpu'?10:1):0))
     else if(hd)hd.verify(name,result)
     else{
       const end=name==='first'?25:50
@@ -261,18 +264,18 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   }
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
-    const inputs=conditions(b,{renumber:!!hd,category:!!hd?.spatial})
+    const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
     fs.mkdirSync(dir,{recursive:true})
-    const variants=inputs.map(({key,table,digest,bytes})=>{
+    const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
       publishFileAtomic(file,bytes,{exclusive:true})
       return {key,table,digest,file:ref(file)}
     })
     write(pkg,{policy:pin,runId:id,variants})
     try{
-      await launch('cpu',Math.floor(300000-(performance.now()-start.ms)))
+      await launch('cpu',Math.floor(cpuBudgetMs-(performance.now()-start.ms)))
       if(hd){
-        await launch('reload',Math.floor(300000-(performance.now()-start.ms)))
+        await launch('reload',Math.floor(cpuBudgetMs-(performance.now()-start.ms)))
         hd.prepared(start)
       }
     }catch(error){
@@ -303,7 +306,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const live=()=>hd?hd.live(start,phase):project(write,summarize(b,start,phase,'running'))
     live()
     timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
-    for(phase of (hd?['A','B']:['first','last'])){
+    for(phase of (hd&&!comparison?['A','B']:['first','last'])){
+      if(comparison&&phase==='last'&&!hd.continueStudy(start)){phase='first';break}
       assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
       await launch(phase,840000)
       if(heartbeatFailure)throw heartbeatFailure

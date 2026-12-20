@@ -331,11 +331,17 @@ test('controlled research pins the exact declared roots and the evidence check o
   const result = auditAiConsoleSourceBoundary(file,source)
   assert.deepEqual(result.failures, [])
   assert.deepEqual(result.permissions.map(p=>p.reason), [
-    'controlled_research_root','controlled_research_root','controlled_research_root','controlled_research_root','research_evidence_namespace_check',
+    'controlled_research_root','controlled_research_root','controlled_research_root','controlled_research_root','controlled_research_root','controlled_research_root','research_evidence_namespace_check',
   ])
   const root = "'.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'"
   const spatial = "'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1'"
+  const independence = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v1'"
   for (const altered of [
+    source.replace(independence, independence.replace('v1','v2')),
+    source.replace(independence, spatial),
+    source.replace(independence, 'readFileSync('+independence+')'),
+    source.replace('export const independenceResearchRoot', 'export let independenceResearchRoot'),
+    source+'\nfetch('+independence+')',
     source.replace(spatial, spatial.replace('v1','v2')),
     source.replace(spatial, root),
     source.replace(spatial, 'readFileSync('+spatial+')'),

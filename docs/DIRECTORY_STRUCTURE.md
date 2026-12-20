@@ -313,6 +313,8 @@ original-image-library/<五类并行来源>
 | AI Painter当前治理合同 | `data/ai-painter/system-governance/` | 保存长期业务、职责、自主能力生命周期、机器发布注册表、合法程序入口白名单及历史合同替代索引；入口白名单不保存项目当前任务，历史Owner合同保留原始字节但不得启动新任务。 |
 | AI Painter能力发布文件 | `data/ai-painter/capability-releases/<capabilityReleaseIdentity>/` | 保存由本地系统根据数据、模型、审核、Runtime、条件、测试与程序血缘生成的不可变机器发布文件；全部SHA和生命周期终态复核通过后才可进入正式运行。 |
 | 自然世界纯几何回归 | `scripts/tests/fixtures/southern-dry-path.json` 与 `scripts/tests/helpers/southern-dry-path-sources.mjs` | 无本机资源时仅在独立测试模块内使用有来源摘要的实测聚合值，仍执行真实连通及几何算法。安装环境的 measured 测试另核完整来源、同一输入投影和同一结果。生产程序保留运行目录、物理路径与全部来源检查。 |
+| 冻结地形首版准备 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v1/` | 历史 CPU 准备及重载，只读，不再派发。 |
+| 冻结地形学习对照 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v2/` | 同一学习控制器的独立包、受管收据、原始观察、父断点引用及可恢复的研究子状态。独立复算与盲测留在原工单证据目录。 |
 | 对象空间联合研究 | `.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/` | 原学习控制器的独立研究身份、条件副本、受管票据、冻结断点、观察和终态。工单证据保留研究脚本与审查，均不构成发布模型。 |
 | 对象结构离线诊断 | `.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1/` | 仅保存受控观察、终态、绑定分析及只读预览。CPU 复算、隔离原型和完整报告归原工单 controller-repair-reviews，不作模型来源。 |
 | 高清局部联合研究 | `.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1/` | 原控制器的独立一次性研究包、真实观察、运行收据和只读断点，派生来源与分析保存在原工单证据目录。 |

@@ -230,9 +230,11 @@ trainingPresentation
 
 spatial-164-v1 及 -a、-b、-offline、-eval 沿用 controlledResearch 和受信终态证据。A 为现有高清基线，B 为对象二维空间候选。两组均用相同原生目标。主记录合计，研究臂各按累计已确认的 D/G、更新预算、观察点、误差、原生窗口、保持图、资源、断点及重载投影，不合并计入正式训练。每项最多 96 幅受信原图或预测预览，限原 128×128 或 256×192。无已确认次数保留未知，未派发组阻断。子项签收后核对主终态与四个子项绑定。服务端来源登记只扩展到同名固定研究目录，保留其它语法位置拒绝。
 
-来源静态审计只识别受控研究服务端读取器中四组精确对应名称与路径的模块顶层导出常量，以及终态证据映射内的路径前缀校验。前缀不能作为读取授权。未登记目录、直接使用路径字面量调用、客户端拼接来源与解析失败均拒绝。
+来源静态审计只识别受控研究服务端读取器中六组精确对应名称与路径的模块顶层导出常量，以及终态证据映射内的路径前缀校验。前缀不能作为读取授权。未登记目录、直接使用路径字面量调用、客户端拼接来源与解析失败均拒绝。
 
 #### 受控研究的同源只读观察
+
+研究身份按登记的完整 runId 绑定。历史空间研究的整包字符串保留原样，整包后缀不标识实验组。A 是高清联合基线，B 是二维空间模型。independence-164-v1 只保留 CPU 预演，无 GPU 消费。independence-164-v2 及 -j、-f、-offline、-eval 共用模型 spatial_joint_v1、同一 164 训练身份和 B10 父断点完整摘要。metrics 显式登记实验包、实验组、父断点、D、G。J 为联合更新，F 为冻结地形及共享状态。主项与分组的更新数仅含本次已确认新增次数，子组累计对数另列继承十对。每臂新增上限二十对，首段十对，未执行深度不得补值。每条记录最多 48 张受信预览，最新进度与全程资源统计分开，完成测量不表示取得绘制或生产资格。
 
 current-execution 与 project-progress 的 currentDelivery 在各自响应中提供 controlledResearch，包含 available、reasonCode、source、sourceSha256、taskId 和 records。受控研究 research、离线诊断 offline_diagnostic、历史故障复核 historical_failure_review 各有自己的 runId。每条列出 modelVersion、dataIdentity、startedAtUtc、updatedAtUtc、elapsedSeconds、updates、budget、phase、status、loss、metrics、resources、images、terminal、evidence 和 errorCode。完整更新对与 D、G 各自确认次数分列。未知保持空值，运行中无终态。登记身份、字段、时间、固定路径和摘要均须重新验证。实例图和原件通过现有历史制品读取端按身份与摘要检查，禁止任意路径。保留训练 v1/v2 合同及计时，不从 PID、显存或资格推算训练成功。研究占用当前任务时，最近训练的时间只从 latestTrainingTerminal 独立绑定的终态、包、观测和结果读取，校验失败保持缺失。研究用时不填入训练时钟。
 

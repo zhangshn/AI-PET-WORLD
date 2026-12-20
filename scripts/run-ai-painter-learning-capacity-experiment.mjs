@@ -882,6 +882,11 @@ function stopOwnedWorker(child) {
 
 async function main() {
   const mode = process.argv[2];
+  if (["independence-prepare", "independence-run", "independence-read"].includes(mode)) {
+    assert.equal(process.argv.length, 3);
+    const { independenceStudy } = await import("./lib/ai-painter-independence.mjs");
+    return independenceStudy(mode.replace("independence-", "hd-"), { processIdentity, write, bind });
+  }
   if (["spatial-prepare", "spatial-run", "spatial-read"].includes(mode)) {
     assert.equal(process.argv.length, 3);
     const { spatialProtocol } = await import("./lib/ai-painter-hd-joint.mjs");

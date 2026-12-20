@@ -62,7 +62,9 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
     }else if(path.endsWith('painter_hd_joint_164.py')){
       assert.equal(item.sha256,'2674b9aea46bbf4281f4450a46b8933ee5b683910301c86ea7c406d29096b7a8')
       assert.equal(successor.predecessors[path],item.sha256)
-      assert.equal(digest(bytes),successor.programs.find(row=>row.path===path).sha256)
+      const next=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v2.json'))
+      assert.equal(next.predecessors[path],successor.programs.find(row=>row.path===path).sha256)
+      assert.equal(digest(bytes),next.programs.find(row=>row.path===path).sha256)
     }else assert.equal(digest(bytes),item.sha256)
   }
 })
@@ -122,4 +124,76 @@ test('research failure reports cleanup only with live ownership, an empty job an
   for(const value of [null,{cleanup:true},...Object.keys(r).map(k=>({...r,[k]:null})),
     {...r,protocolError:'lost'},{...r,proof:{...r.proof,activeProcessesAfterCleanup:1}},
     {...r,guard:{...r.guard,error:'bad'}}])assert(!check(value))
+})
+
+test('joint/frozen continuation budgets both phases, failure space and the actual remaining window',async()=>{
+  const {budgetGate}=await import('../lib/ai-painter-independence.mjs')
+  const p=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v2.json'))
+  assert.equal(p.parent.sha256,'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c')
+  assert.equal(p.model,'spatial_joint_v1')
+  assert.deepEqual(p.observations,[10,11,15,20,25,30])
+  assert.deepEqual(p.limits,policy.limits)
+  assert.deepEqual(p.arms,['F','J'])
+  assert.deepEqual(p.orderPerArm,Array(20).fill(policy.target))
+  assert(p.formalTraining===false&&p.publish===false&&p.retries===0&&p.budget===40)
+  const times=[{total:750,withMargin:825},{total:700,withMargin:770}]
+  const storage=[15,42,43,51,78].map(n=>({nominal:n*1e6,peak:n*1e6}))
+  const audit={times,storage}
+  const go=(used,elapsed=0,second=false)=>budgetGate(p.limits,audit,used,elapsed,second).eligible
+  assert(go(0)&&go(42e6,800,true))
+  assert(!go(0,121)&&!go(53e6,800,true)&&!go(42e6,961,true))
+  times[1].withMargin=841
+  assert(!go(0))
+  times[1].withMargin=701
+  assert(!go(0))
+  times[1].withMargin=770
+  storage[3].peak=128*2**20+1
+  assert(!go(0))
+  assert.throws(()=>go(-1))
+})
+
+
+test('both CPU terminals must be registerable before exclusive consumption',async()=>{
+  const {checkPreparationReceipt:check}=await import('../lib/ai-painter-independence.mjs')
+  for(const [phase,arm] of [['cpu','F'],['reload','J']]){
+    const row={prepared:true,checkedReload:true,cuda:false,phase,arm,forwards:15,
+      status:'research_inputs_verified',executionState:'completed'}
+    check(row,phase)
+    for(const k of Object.keys(row))assert.throws(()=>check({...row,[k]:undefined},phase))
+    for(const bad of [{executionState:'failed_closed'},{cuda:true},{phase:'first'},{forwards:14},{checkedReload:1}]){
+      assert.throws(()=>check({...row,...bad},phase))
+    }
+  }
+})
+
+async function exerciseCpuEvidence(legacy,corrected){
+  const {withFixture,createActiveExecution,writeJson,hooks,sha256File}=await import('./helpers/execution-registry-fixture.mjs')
+  const {advanceCurrentExecutionRegistry:advanceRegistry}=await import('../../src/server/ai-painter-current-execution-registry.mjs')
+  const {checkPreparationReceipt:validate}=await import('../lib/ai-painter-independence.mjs')
+  await withFixture(async({root,advance})=>{
+    const executionState='executing'
+    const activeExecution=await createActiveExecution(root,{...advance,executionState})
+    const publish=async receipt=>{
+      const path=advance.terminalEvidencePath
+      await writeJson(root,path,receipt)
+      await writeJson(root,advance.taskCapsulePath,{
+        schemaVersion:'ai-painter-local-task-capsule-v1',integrity:{status:'verified'},
+        evidence:[{kind:'experiment_1',path,sha256:await sha256File(root,path),sha256Verified:true}]
+      })
+      return advanceRegistry({...advance,activeExecution,executionState,lifecycleStage:'isolated_implementation',
+        activity:'experiment_running_not_formal_stage4',queueStatus:'running',nextMachineAction:null,_testHooks:hooks()})
+    }
+    assert.throws(()=>validate(legacy,'cpu'),/CPU terminal cannot be registered/)
+    await assert.rejects(()=>publish(legacy),/advanced_terminal_not_completed/)
+    validate(corrected,'cpu')
+    const registered=await publish(corrected)
+    assert.equal(registered.ok,true)
+    assert.equal(registered.registry.registryRevision,advance.expectedPreviousRegistryRevision+1)
+    assert.deepEqual(registered.registry.activeExecution,activeExecution)
+  })
+}
+
+test('isolated registry rejects the incomplete CPU terminal and accepts completed evidence',async()=>{
+  const legacy={prepared:true,checkedReload:true,cuda:false,phase:'cpu',arm:'F',forwards:15,status:'research_inputs_verified'}
+  await exerciseCpuEvidence(legacy,{...legacy,executionState:'completed'})
 })

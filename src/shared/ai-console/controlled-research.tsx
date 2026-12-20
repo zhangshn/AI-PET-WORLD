@@ -14,7 +14,17 @@ export type ResearchRead = {
   available: boolean; reasonCode: string | null; source: string; sourceSha256?: string; taskId?: string; records: Entry[]
 }
 const kinds: Record<string, string> = { research: "受控研究实验", offline_diagnostic: "离线诊断", historical_failure_review: "历史故障复核" }
+const independenceTitles = {
+  "independence-164-v1-offline": "历史 CPU 准备 · 仅预演，未进入 GPU",
+  "independence-164-v2": "对象独立绘制 · 本轮两组新增总计",
+  "independence-164-v2-j": "J 组 · 联合学习",
+  "independence-164-v2-f": "F 组 · 冻结地形与共享参数",
+  "independence-164-v2-offline": "对象独立绘制 · CPU 预演与恢复",
+  "independence-164-v2-eval": "对象独立绘制 · 同深度评价",
+}
+
 const studyTitles: Record<string, string> = {
+  ...independenceTitles,
   "spatial-164-v1": "二维空间与高清联合学习 · 两组总计",
   "spatial-164-v1-a": "A 组 · 高清联合基线",
   "spatial-164-v1-b": "B 组 · 二维空间候选",
@@ -37,13 +47,46 @@ function FactsList({ title, facts }: { title: string; facts: Facts }) {
   </div>
 }
 
+// Legacy modelVersion names the entire experiment package, including on
+// arm A. Only the registered Run identifies the actual model in this study.
+const bothModels = "A 高清联合基线 / B 二维空间候选"
+const spatialModels: Record<string, [string, string]> = {
+  "spatial-164-v1": ["A+B", bothModels],
+  "spatial-164-v1-a": ["A", "高清联合基线 · hd_joint_local"],
+  "spatial-164-v1-b": ["B", "二维空间候选 · spatial_joint_v1"],
+  "spatial-164-v1-offline": ["A+B", bothModels],
+  "spatial-164-v1-eval": ["A+B", bothModels],
+}
+const identityFields = ["实验包", "实验组", "父断点", "累计对数", "结论"]
+function StudyIdentity({ item }: { item: Entry }) {
+  const legacy = spatialModels[item.runId]
+  if (legacy) return <>
+    <div><dt>实验包</dt><dd>spatial-164-v1</dd></div>
+    <div><dt>实验组</dt><dd>{legacy[0]}</dd></div>
+    <div><dt>模型</dt><dd>{legacy[1]}</dd></div>
+  </>
+  const { 实验包, 实验组, 父断点, 累计对数, 结论 } = item.metrics
+  if (!Object.hasOwn(independenceTitles, item.runId)) return <div><dt>模型版本</dt><dd>{item.modelVersion ?? "未记录"}</dd></div>
+  return <>
+    <div><dt>实验包</dt><dd>{实验包}</dd></div>
+    <div><dt>实验组</dt><dd>{实验组}</dd></div>
+    <div><dt>模型</dt><dd>{item.modelVersion}</dd></div>
+    <div><dt>父断点 · B 第 10 对 · SHA-256</dt><dd>{父断点}</dd></div>
+    {item.kind === "research_arm" && <div><dt>含继承的累计对数</dt><dd>{累计对数 ?? (item.status === "blocked" ? "未派发" : "未知")}</dd></div>}
+    {结论 != null && <div><dt>研究结论</dt><dd>{结论}</dd></div>}
+  </>
+}
+
 const interventions: Record<string, string> = { remove: "删除", move: "移动", size: "调整尺寸", type: "更换类别", renumber: "重新编号" }
 
 function researchImageCaption(runId: string, label: string) {
-  if (!runId.startsWith("spatial-164-v1")) return label
+  if (!spatialModels[runId]) return label
   const frame = /^(cpu)?([AB])-(0|1|5|10|15|20)-(.+)$/.exec(label)
   if (!frame) return label
-  const [, cpu, arm, step, key] = frame
+  const [, cpu, panel, step, key] = frame
+  const group = spatialModels[runId][0]
+  const arm = group === "A+B" ? panel : group
+  if (arm !== panel) return "图像标签与已登记实验组不符"
   if (cpu && arm === "A" && step === "0" && /^high[0-9]{3}$/.test(key))
     return "两组共享高清原图 · 164/" + key.slice(4)
   const prefix = arm + " 组 · " + (cpu ? "CPU 初态" : "第 " + step + " 对") + " · "
@@ -62,6 +105,7 @@ function StudyFacts({ item }: { item: Entry }) {
   const counters = item.kind === "research" || arm
   const labels = arm ? dimensions : []
   const metrics = Object.fromEntries(Object.entries(item.metrics).filter(([key]) =>
+    !(Object.hasOwn(independenceTitles, item.runId) && identityFields.includes(key)) &&
     !labels.includes(key) && !(counters && (key === "D" || key === "G"))))
   return <>
     {counters && <dl className={styles.facts}>
@@ -70,7 +114,7 @@ function StudyFacts({ item }: { item: Entry }) {
     </dl>}
     <FactsList title="Loss" facts={item.loss} />
     <FactsList title={arm ? "对象与画质指标" : "测量指标"} facts={metrics} />
-    <FactsList title="资源使用" facts={arm ? { 清场: null, ...item.resources } : item.resources} />
+    <FactsList title={spatialModels[item.runId] ? "资源使用 · 最近观测" : "资源使用"} facts={arm ? { 清场: null, ...item.resources } : item.resources} />
   </>
 }
 
@@ -81,14 +125,15 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
     <p>研究更新单独计数，不计入正式训练或独立 GPU 资格。运行状态以原程序最近一次观测为准。</p>
     {!data.available && <p role="status" className={styles.warning}>部分研究原件无法核验 · {data.reasonCode}</p>}
     {data.records.map(item => <article key={item.runId} data-run-id={item.runId} data-status={item.status}>
-      <header><h4>{studyTitles[item.runId] ?? kinds[item.kind]} · {item.runId}</h4><strong>{states[item.status]} · {item.phase}</strong></header>
+      <header><h4>{studyTitles[item.runId] ?? kinds[item.kind]} · {item.runId}</h4><strong>{states[item.status]} · {item.runId === "spatial-164-v1" ? "最近阶段 · " : ""}{item.phase}</strong></header>
       {["hd-joint-164-v1", "spatial-164-v1"].includes(item.runId) && <p>总更新对数按 A、B 两组合计。各组的更新次数和预算单独列出。</p>}
       {item.runId === "spatial-164-v1" && <p>两组使用相同的原生高清目标。每组首段 10 对，符合继续条件后最多累计 20 对。</p>}
+      {item.runId === "independence-164-v2" && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
       {item.kind === "research_evaluation" && <p>评价状态只说明测量是否完成。画质改进、跨图保持与训练资格需分别核验。</p>}
       <dl className={styles.facts}>
-        <div><dt>模型版本</dt><dd>{item.modelVersion ?? "未记录"}</dd></div>
+        <StudyIdentity item={item} />
         <div><dt>数据身份</dt><dd>{item.dataIdentity ?? "未记录"}</dd></div>
-        <div><dt>完整 D/G 更新对 / 总预算</dt><dd>{item.updates ?? "未知"} / {item.budget ?? "未知"}</dd></div>
+        <div><dt>{Object.hasOwn(independenceTitles, item.runId) ? "本轮新增 D/G 更新对 / 预算" : "完整 D/G 更新对 / 总预算"}</dt><dd>{item.updates ?? "未知"} / {item.budget ?? "未知"}</dd></div>
         <div><dt>开始时间</dt><dd>{item.startedAtUtc ?? "未记录"}</dd></div>
         <div><dt>实际用时</dt><dd>{item.elapsedSeconds == null ? "未记录" : item.elapsedSeconds + " 秒"}</dd></div>
         <div><dt>最近观测</dt><dd>{item.updatedAtUtc}</dd></div>
@@ -116,6 +161,7 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
         {origin.source} · {origin.sourceSha256 ?? "未核验"} · {origin.available ? "已核验" : origin.reasonCode}
       </p>) ?? <p>{data.source} · {data.sourceSha256 ?? "未核验"}</p>}
       {data.records.map(item => <div key={item.runId}>
+        {spatialModels[item.runId] && <p>{item.runId} · 历史整包标识 · {item.modelVersion ?? "未记录"}</p>}
         {item.terminal && <p>{item.terminal.path} · {item.terminal.sha256}</p>}
         {item.evidence.map((ref, index) => <p key={ref.path + index}>原件引用 · {ref.path} · {ref.sha256}</p>)}
         {item.images.map((image, index) => <p key={image.path + index}>{image.path} · {image.sha256}</p>)}
