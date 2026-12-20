@@ -109,7 +109,7 @@ def observation_inputs(source, control, channels):
     need(not torch.is_grad_enabled() and type(control) is ObservationInput, "read-only geometry required")
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
-    need(control.name in ("remove002", "move002", "size002", "remove036", "remove038"), "unknown control")
+    need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -119,7 +119,7 @@ def observation_inputs(source, control, channels):
     return x, table, season.clone(), ecology.clone()
 
 
-def decode_variants(pkg, sample, channels, continuous):
+def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
     from ai_painter.complete_world.object_feature_aggregation_v26_v2_cpu import validate_bound_object_views
     from PIL import Image
     result = {}
@@ -143,7 +143,7 @@ def decode_variants(pkg, sample, channels, continuous):
             observation_inputs(sample, control, channels)
         result[key] = control
     need(result.pop("original") is None, "original geometry")
-    need(list(result)==["remove002","move002","size002","remove036","remove038"],"condition variants")
+    need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else []),"condition variants")
     return result
 
 
@@ -163,7 +163,7 @@ def prepare(base,policy,pkg):
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
         need(gate.sample_facts(s)==operands[sid]["input"] and s["split"]=="train" and s["sampleId"]==sid, "source")
         samples[sid]=s
-    variants=decode_variants(pkg,samples[TARGET],ch,cont)
+    variants=decode_variants(pkg,samples[TARGET],ch,cont,renumber=policy.get("renumberControl") is True)
     with np.load(checked(policy["inputs"]["masks"]),allow_pickle=False) as data:
         need(np.array_equal(data["target"],samples[TARGET]["image"].numpy()),"target")
         need(np.array_equal(data["conditions"],samples[TARGET]["conditions"].numpy()),"conditions")
@@ -189,7 +189,7 @@ def trial_for(base,pin):
 
 
 def history(step):
-    h=digest(b"b09-native-164-v1")
+    h=digest(ID.encode())
     for i in range(step):
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
@@ -343,7 +343,7 @@ def finish_update(snapshot,net,opt):
         descentVsDelta=compare(-grad,delta)),delta,decay,moment
 
 
-def fit_step(trial,sample,extra):
+def fit_step(trial,sample,extra,*,joint=None):
     global step
     from ai_painter.complete_world.native_stage0_training import optimizer_check,modes
     import painter_stage4_decode1_entry_weight_training_profile_v1 as parent
@@ -364,6 +364,12 @@ def fit_step(trial,sample,extra):
         if event=="complete":
             need(label not in raw,"extra derivative")
             raw[label]=snap(values)
+    commit=parent.commit_generator_step
+    def joint_commit(**kwargs):
+        kwargs["candidate_gradients"]=joint.combine(trial.g,raw,kwargs["candidate_gradients"])
+        return commit(**kwargs)
+    if joint is not None:
+        parent.commit_generator_step=joint_commit
     parent.train_object_support_structure_candidate_objective=collect
     try:
         hooks.extend(measure_update(snapshots["D"],trial.d.parameters(),trial.do,"D"))
@@ -376,9 +382,10 @@ def fit_step(trial,sample,extra):
         numeric=driver.precision_receipt(mode)
     except BaseException:
         if raw:
-            store_failure(raw)
+            store_failure(raw if joint is None else joint.failure(raw))
         raise
     finally:
+        parent.commit_generator_step=commit
         parent.train_object_support_structure_candidate_objective=original
         for h in hooks:
             h.remove()
@@ -401,6 +408,8 @@ def fit_step(trial,sample,extra):
         components=leaves,original=facts["scalarValues"],projection=facts["headDiagnostics"],
         trainingNumerics=numeric,projectionDelta=summary(changes),rawVsProjected=compare(raw_total,projected),
         gradients={k:summary(v) for k,v in vecs.items()},ledger=ledger,roles={})
+    if joint is not None:
+        joint.record(result,projected,delta)
     if extra:
         groups,probes,before,numerics=extra
         offsets=np.cumsum([0]+[p.numel() for p in params])

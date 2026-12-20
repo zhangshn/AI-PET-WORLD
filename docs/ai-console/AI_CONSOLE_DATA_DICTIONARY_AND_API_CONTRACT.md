@@ -220,6 +220,12 @@ trainingPresentation
 
 **接入验收。** CPU验收须用至少两种不同路线名称沿同一公共协议覆盖启动、完成、失败、中断、未知协议、空／坏记录、跨Run、坏SHA、丢块、空指标及敏感字段拒绝；同时验证列表／详情／当前摘要一致、完整分页、图片实际响应、URL刷新与固定链接、GET无写入。自动工作事件另按[LB-WORK-005](../LOCAL_BACKUP_AND_WORK_LEDGER_SPEC.md#lb-work-005-训练终态公共接口与交付水位)验证原始时间、接收时间、重启、重复、历史缺口与实时交付。CPU夹具、真实历史兼容、常驻源码采用和后继真实训练的完整生产交付分别给出证据；不得以组件通过或旧Run的图片可查替代新生产路线验收。
 
+#### 原生局部联合监督的研究观察
+
+服务端只按已核实登记提供研究来源，展示层只核对应运行标志，不自行构造运行目录。子项终态证据只收录已封存的四个子记录，主记录由最终观测单独绑定。旧版本主项自引用位置的空值只在历史复核中说明，不回填原档。来源纠错读取器变更时，旧批次状态报告以独立的只读程序摘要校验其继任依赖，原资格登记和执行授权保持不变。
+
+现有 controlledResearch.records 同时保留单图历史及高清研究，sources 分别标识原件和核验情况。研究根 hd-joint-164-v1 与 -a、-b、-offline、-eval 分别对应 research、research_arm、research_arm、offline_diagnostic、research_evaluation。主记录更新数为两臂合计，不能再叠加子项。各臂单列预算、真实 Loss、阶段、明确分辨率与局部窗口、对象指标、资源清场及图像。原件无观测时保留未知。不可用、阻断与失败独立于历史资格和正式训练，终态与图片沿用原制品接口及绑定验证。
+
 #### 受控研究的同源只读观察
 
 current-execution 与 project-progress 的 currentDelivery 在各自响应中提供 controlledResearch，包含 available、reasonCode、source、sourceSha256、taskId 和 records。受控研究 research、离线诊断 offline_diagnostic、历史故障复核 historical_failure_review 各有自己的 runId。每条列出 modelVersion、dataIdentity、startedAtUtc、updatedAtUtc、elapsedSeconds、updates、budget、phase、status、loss、metrics、resources、images、terminal、evidence 和 errorCode。完整更新对与 D、G 各自确认次数分列。未知保持空值，运行中无终态。登记身份、字段、时间、固定路径和摘要均须重新验证。实例图和原件通过现有历史制品读取端按身份与摘要检查，禁止任意路径。保留训练 v1/v2 合同及计时，不从 PID、显存或资格推算训练成功。研究占用当前任务时，最近训练的时间只从 latestTrainingTerminal 独立绑定的终态、包、观测和结果读取，校验失败保持缺失。研究用时不填入训练时钟。

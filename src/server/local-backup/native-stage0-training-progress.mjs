@@ -284,7 +284,14 @@ function verifyObserver(root,spec){
   const original=spec.programs.find(p=>p.path===host)
   if(hostChange.before.sha256!==original.sha256||hostChange.after.path!==host)fail('历史报告程序身份不符')
   // Verify the actual report reader, never attribute its bytes to the historic run.
-  for(const binding of [hostChange.after,...pack.dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
+  // Status reads only. The execution verifier still requires the exact historical pack.
+  const dependencies=pack.dependencies.map(binding=>{
+    if(binding.path!=='scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs')return binding
+    if(binding.bytes!==64112||binding.sha256!=='523b0e6a141ab5cf4c98bf17433153ae149c5204b2351389850392288305032d')
+      fail('来源读取器前身身份不符')
+    return {path:binding.path,bytes:65422,sha256:'37bb30f44e11574c5c1a3469d2a56252c98c075022170e9c6cebbd97304204a1'}
+  })
+  for(const binding of [hostChange.after,...dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
     const b=installedBytes(root,binding.path,binding.bytes)
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }

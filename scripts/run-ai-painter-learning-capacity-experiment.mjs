@@ -882,6 +882,11 @@ function stopOwnedWorker(child) {
 
 async function main() {
   const mode = process.argv[2];
+  if (["hd-prepare", "hd-run", "hd-read"].includes(mode)) {
+    assert.equal(process.argv.length, 3);
+    const { hdStudy } = await import("./lib/ai-painter-hd-joint.mjs");
+    return hdStudy(mode, { processIdentity, write, bind });
+  }
   if (["b09-prepare", "b09-run", "b09-read", "b09-archive"].includes(mode)) {
     assert.equal(process.argv.length, 3);
     const { nativeFit } = await import("./lib/ai-painter-b09-native-fit.mjs");

@@ -193,6 +193,18 @@ function painterCondition(root, ref) {
   return {order, continuous:definitions.filter(x=>x.type === "continuous").map(x=>x.id)};
 }
 
+// The pinned manifest authenticates old paths and digests.
+// Verify the retained bytes and live readers separately.
+const guideSha = "b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347";
+const guideFiles = "ai-painter/source-correction-publications/47a93bcdcd24e3dd5c29621edd7af0f38fee285ce5ae08a7364bfc77d9e665ce/retained-programs/";
+const guideReaders = new Map([
+  ["scripts/build-ai-assisted-cold-start-dataset-package.mjs", "637568ef68e6536958e5d8980f44be23988d09eacb61f86c73ab535e9e9c5442"],
+  ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "3e353b5e2a39eff261fa8a9762efa13ae709137bff2c1d6e9d633ffff15ac15d"],
+  ["scripts/lib/ai-painter-guide-source-dataset.mjs", "02cb5dda875c77d791ad2c86679224bed0d26306d3f065fc41e267a57d6c96f2"],
+  ["scripts/lib/ai-painter-source-correction-intake-v2.mjs", "4e2d7bb10e667ce3a5208f3ad651b1a2f347ac28e6d83a8dc1a2aaa8e076400d"],
+  ["scripts/lib/ai-painter-corrected-parent-replay.mjs", "5b5a0301e37af8ccc7e8357d823f5ead3c1f7aa9131903a57802f1f6cc003d85"],
+]);
+
 // Recompute the existing corrected-release envelope. Do not traverse dataset assets,
 // run archived programs or count retained verifier bytes as a current execution grant.
 function painterDataset(root, ref, channels) {
@@ -221,7 +233,12 @@ function painterDataset(root, ref, channels) {
     invariant(!programs.has(program.path) && /^(scripts\/[\w/-]+\.mjs|ml\/ai-painter\/(src|scripts)\/[\w/-]+\.py)$/.test(program.path),
       "painter verifier program path");
     programs.add(program.path);
-    readImmutableFile(root, program.path, "painter data verifier", program.sha256);
+    const current = ref.sha256 === guideSha && guideReaders.get(program.path);
+    if (current) {
+      readImmutableFile(path.join(root, ".runtime"), guideFiles+program.sha256+".source",
+        "retained painter data verifier", program.sha256);
+    }
+    readImmutableFile(root, program.path, "painter data verifier", current || program.sha256);
   }
   return programs.size;
 }

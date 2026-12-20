@@ -598,6 +598,14 @@ pair 更新顺序只能为 D 后 G，各一次。动作前持久记录意图，�
 
 第 1、25、50 对之前独立测量五个可见区域导数，保持计算路径、梯度、参数及随机态隔离。留存全部原始训练步损失、实际投影分支、AdamW 前后矩和真实参数位移摘要。只用真实重算验证一阶预测。每个观察点 8 次 G 前向。首段另有单样本零更新探针，第二段重载后对照首段末图，每段保存并严格重载末状态，另测一次。研究只回答当前分辨率的静态受控学习，不能据此获得模型资格或改变 WorldFacts。
 
+##### 训练目标一致性和原生高清局部联合监督
+
+沿用 PLAN-02-003 和 PLAN-02-005。任何实质训练路线变更先对照业务、现有同类实验、最低成本可判别对照、输入身份与预处理损失、可训练输出的采样能力与空间权限、损失和各参数的可达关系、真实更新效果及可分辨收益的指标。先说明可证及不可证的结论，明确哪些信息来自事实，哪些属于合法外观。已有证据不足处保留未知。检查入口须核对实际来源、坐标、条件及实例表、处理顺序、训练与预测形状、有效区域、局部梯度、投影和真实参数变化、实验隔离及双端同源交付。缺失关键证据不得据此提升能力结论。
+
+学习容量控制器可在独立研究身份下对比原生局部目标与同源低通对照。两组原生生成器及判别器从相同已核初始参数和空 AdamW 开始，不继承断点或资格。同一 train 样本的整图学习目标、感受野、局部预测路径、参数、几何、损失系数、观察点、优化器、步数与评价参考固定。保留原整图数值门、头部冲突投影、同步更新次序及梯度容差。局部计算复用现有可训练参数，保留世界坐标、生态状态及上下文，只可将条件输入绘图，不能放大成图代替原生预测。局部输出按合格原件像素直接监督。对照只低通目标。局部梯度和原整图梯度分开取证、在同一优化步骤合并，记录有无局部信号的投影、真实 AdamW 位移与更新后重算。无梯度或信号完全消失不算接通。
+
+分别验证微观细节、可见个体、周围环境和全图。未知归属不作为对象正负例。重叠按世界位置核算，边缘保留上下文，限定有效域。只读反事实须保留稳定对象身份，单测编号等价对照并检查依赖通道。157 号仅作训练集内保持观察。分别报告颜色、轮廓、纹理、条件控制、保持和未验证项。原生局部监督不改变第 18.5、18.6 节的正式阶段顺序、绝对验收、能力发布及恢复合同，不授予新阶段、完整地图高清能力或动态生命演化结论。
+
 #### 9.27.3 原生分段训练到期后的占用隔离
 
 本节补充[审核与存储规格 §11.11.5](REVIEW_AUTOMATION_AND_STORAGE_SPEC.md)。只适用于独立原生 Stage0 训练服务已经按绝对截止时间登记失败、原主机跨内核中断且末段未产生 Job 回执的情况。使用统一恢复入口和 `ai-painter-owned-worker-reboot-recovery-profile-v5`，不得改写 V1 至 V4 的适用范围。已由统一登记接管的训练不可使用本分支。
@@ -1278,7 +1286,7 @@ v3仅登记诊断器设备摘要兼容修正后的同范围独立观测，数学
 | Stage4 V2 64份数据发布合同 | [`ai-painter-stage4-v2-mvp64-dataset-release-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-mvp64-dataset-release-v1.json) | 原64份父数据身份；固定从116条来源索引选择64条、48/8/4/4。单条train纠错后的不可变发布采用来源规格第8.3节，不覆盖本合同，不授予模型、GPU或执行资格 |
 | V7迁移期23通道顺序、类型和缩放快照 | 仓外冷归档，原逻辑路径 `ml/ai-painter/config/complete-world-ai-assisted-cold-start-v7.json` | 已退役未发布实现的历史复核输入；现行条件合同已独立物化，当前程序不得再读取本文件建立条件、训练或运行身份 |
 | Stage4全分辨率类型化语义传输与RGB责任后继合同 | [`stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json`](../../data/ai-painter/system-governance/stage4-full-resolution-typed-semantic-transport-rgb-responsibility-contract-v2.json) | `cpu_supported_inactive`后继能力父合同；以`declared_shared_substrate`登记共享底座和七个隔离责任命名空间，并冻结条件、数据、Loss、审核、基础资产及CPU验收前置门；不表示GPU资格、训练通过或能力发布 |
-| Stage4 V2 现行 CPU 独立验收 | [现行 CPU 登记](../../data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v3.json) | V2 登记保留原字节，只供历史核验。V3 将来源纠错与能力范围检查的现行实现纳入非激活闭包，冻结父合同、编译谱系、样本与精度门不变。保留父能力的 `cpu_supported_inactive` 状态。现行源码以独立身份核验五项前置、父模型 CPU 回归及三个组件各自固定的训练和验证样本。核验按完整文件摘要、配置及实际图像与条件张量读回；旧 V9 统一预览和验证内核 Smoke 已退役。现行登记独立绑定 Trainer Loss、基础资产加载校验程序及派生配置。三个组件的历史样本和数值配置均按原摘要核对，历史执行按原源码身份复核。CPU 验收保持 GPU、训练、发布门关闭。 |
+| Stage4 V2 现行 CPU 独立验收 | [现行 CPU 登记](../../data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v4.json) | V2 与 V3 登记保留原字节，只供历史核验。V4 继承 V3 非激活闭包，只登记按发布摘要读回历史原件的来源纠错实现与配套验收器，冻结父合同、编译谱系、样本与精度门不变。保留父能力的 `cpu_supported_inactive` 状态。现行源码以独立身份核验五项前置、父模型 CPU 回归及三个组件各自固定的训练和验证样本。核验按完整文件摘要、配置及实际图像与条件张量读回；旧 V9 统一预览和验证内核 Smoke 已退役。现行登记独立绑定 Trainer Loss、基础资产加载校验程序及派生配置。三个组件的历史样本和数值配置均按原摘要核对，历史执行按原源码身份复核。CPU 验收保持 GPU、训练、发布门关闭。 |
 | Stage4 V2 Trainer与正式Loss支持合同 | [`stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json`](../../data/ai-painter/system-governance/stage4-semantic-transport-v2-trainer-loss-support-contract-v2.json) | 逐项登记正式V6复合Loss的公式、权重、形状、遮罩、归一化、实现和测试血缘；V2只复用已登记目标，不增加加权Loss，也不把审核阈值或失败像素作为训练目标 |
 | Stage4 V2机器审核阈值合同 | [`ai-painter-stage4-v2-machine-review-threshold-contract-v1.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-machine-review-threshold-contract-v1.json) | 登记专业画面、道路、水文、岸线和四类对象的正式阈值、适用条件、比较符、聚合和失败码；审核边界必须从真实不可变文件与执行包血缘重算，不接受调用方自报身份 |
 | Stage4 V2项目基础Autoencoder谱系合同 | [`ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json`](../../data/ai-painter/system-governance/ai-painter-stage4-v2-project-foundation-autoencoder-lineage-contract-v2.json) | 只把指定项目资产登记为跨候选冻结基础能力；CPU阶段仅校验路径、文件SHA、结构与加载程序，不反序列化权重；未来加载、训练前和训练后必须补齐相同状态SHA及优化器排除证据 |

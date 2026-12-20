@@ -41,6 +41,18 @@ VERIFIER_FILES = (
 )
 
 
+# Previous guide releases share the pre-migration CLI and two readers.
+# Keep whole version sets together. Node checks each archived file by digest
+# while replaying the committed release, never while accepting a new input.
+_GUIDE_PROGRAMS = {
+    "scripts/build-ai-assisted-cold-start-dataset-package.mjs": "d8eb33e0b8ee7aaa3c0c77b25ee100611fc98f45d91b86387b51db1359d37018",
+    "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py": "414b3acab93ed12830d6a6604d7db636822ebc7cc7a831b36d6966cfcc64457e",
+    "scripts/lib/ai-painter-guide-source-dataset.mjs": "fa4b627db8c7881606460d5b567f27a4d015f1c930de4af6a55a4bf3c48325bc",
+    "scripts/lib/ai-painter-source-correction-intake-v2.mjs": "3440108c0526cfb0bc2da7e317c2a8a3166b848e353ef5d7ab99124cf772ba8d",
+    "scripts/lib/ai-painter-corrected-parent-replay.mjs": "e178641726d2e73394131103f0646a97fc12a983857bde83c63623efa14db3e9",
+}
+
+
 # Exact program set retired when replay of a verified ancestry became linear.
 _PRIOR_PROGRAMS = {
     "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py": "f6bab0a1d987f78c0133d84ae9d5db770fad8361dae2158d5f0520bd3eff2478",
@@ -205,8 +217,9 @@ def _assemble(root, request_binding, request, verification, programs, runtime, c
     return manifest, artifacts, rows
 
 
-def _retired_programs(programs):
-    return [{"path": row["path"], "sha256": _PRIOR_PROGRAMS.get(row["path"], row["sha256"])}
+def _retired_programs(programs, *, linear=False):
+    retired = _GUIDE_PROGRAMS if linear else {**_GUIDE_PROGRAMS, **_PRIOR_PROGRAMS}
+    return [{"path": row["path"], "sha256": retired.get(row["path"], row["sha256"])}
             for row in programs]
 
 
@@ -228,7 +241,8 @@ def _rebuild_verified_chain(root, binding, programs, runtime):
             artifacts = {name: read_bound(root, ref) for name, ref in bindings.items()}
             rows = json.loads(artifacts["source-index.json"])["samples"]
             break
-        require(payload["verifierPrograms"] in (programs, _retired_programs(programs)),
+        require(payload["verifierPrograms"] in (programs, _retired_programs(programs),
+                                                _retired_programs(programs, linear=True)),
                 "publication verifier program bytes changed")
         require(payload["nodeRuntime"] == runtime, "publication Node runtime changed")
         chain.append((directory, manifest))
@@ -253,12 +267,12 @@ def reproduce_release(root, manifest):
     require(manifest.get("schemaVersion") == SCHEMA, "corrected release schema differs")
     payload = manifest["identityPayload"]
     manifest_sha = digest(canonical_bytes(manifest) + b"\n")
-    retired = any(ref.get("sha256") == _PRIOR_PROGRAMS.get(ref.get("path"))
-                  and ref.get("path") in _PRIOR_PROGRAMS for ref in payload["verifierPrograms"])
-    if retired or manifest_sha in (HISTORICAL_MANIFEST_SHA, FIRST_GUIDE_MANIFEST_SHA):
-        programs, runtime = _programs(root), _node_runtime()
-        if retired:
-            require(payload["verifierPrograms"] == _retired_programs(programs),
+    fixed = manifest_sha in (HISTORICAL_MANIFEST_SHA, FIRST_GUIDE_MANIFEST_SHA)
+    programs, runtime = _programs(root), _node_runtime()
+    if fixed or payload["verifierPrograms"] != programs:
+        if not fixed:
+            require(payload["verifierPrograms"] in (_retired_programs(programs),
+                                                    _retired_programs(programs, linear=True)),
                     "publication verifier program bytes changed")
         directory = f"{PACKAGE_ROOT}/{manifest['packageId']}"
         binding = {"path": directory + "/manifest.json", "sha256": manifest_sha}

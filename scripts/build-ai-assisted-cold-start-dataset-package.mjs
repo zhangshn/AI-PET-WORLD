@@ -14,7 +14,7 @@ if (correctionFlag >= 0) {
   if (!requestPath || process.argv.length !== 4) throw new Error("usage: --source-correction <explicit-request.json>")
   const request = JSON.parse(fs.readFileSync(requestPath, "utf8"))
   if (request.schemaVersion === "source-correction-dataset-release-request-v1") {
-    const { verifyRegisteredCorrectionRelease } = await import("./lib/ai-painter-guide-source-dataset.mjs")
+    const { verifyRegisteredCorrectionRelease } = await import("./lib/ai-painter-corrected-parent-replay.mjs")
     const { publishSourceCorrectionDataset } = await import("./lib/ai-painter-source-correction-publication-v1.mjs")
     const result = request.operation === "verify"
       ? await verifyRegisteredCorrectionRelease({ root: process.cwd(), request })
@@ -22,7 +22,7 @@ if (correctionFlag >= 0) {
     console.log(JSON.stringify(result, null, 2))
     process.exit(0)
   }
-  const { buildRegisteredCorrectionDraft } = await import("./lib/ai-painter-guide-source-dataset.mjs")
+  const { buildRegisteredCorrectionDraft } = await import("./lib/ai-painter-source-correction-intake-v2.mjs")
   console.log(JSON.stringify(await buildRegisteredCorrectionDraft({ root: process.cwd(), request }), null, 2))
   process.exit(0)
 }

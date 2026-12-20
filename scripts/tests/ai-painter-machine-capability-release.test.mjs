@@ -109,7 +109,17 @@ function painterFixture(t) {
   assert.equal(dataset.sha256, policy.sourceRelease.sha256);
   const manifest = JSON.parse(fs.readFileSync(path.join(f.root,dataset.path)));
   assert.deepEqual(manifest.identityPayload.verifierPrograms.map(x=>x.path),programs);
-  for (const file of programs) copy(file);
+  const retained = [];
+  for (const ref of manifest.identityPayload.verifierPrograms) {
+    const live = copy(ref.path);
+    if (live.sha256 !== ref.sha256) {
+      const source = path.posix.dirname(manifest.identityPayload.verificationRequest.path)
+        + "/retained-programs/" + ref.sha256 + ".source";
+      assert.equal(copy(source).sha256, ref.sha256);
+      retained.push(source);
+    }
+  }
+  assert.equal(retained.length, 5);
   const bindings = {
     conditionContract: {identity:JSON.parse(fs.readFileSync(path.join(f.root,condition.path))).conditionContractIdentity,...condition},
     datasetRelease: {identity:manifest.datasetReleaseIdentity,...dataset},
@@ -117,11 +127,11 @@ function painterFixture(t) {
   const draft = {schemaVersion:"ai-painter-capability-release-draft-v1", capabilityScope:"ai_painter",
     bindings, programLineage:{releaseOrchestrator:writer.sha256}};
   const options = {root:f.root,expectedRegistryRevision:0,requiredCapabilityScope:"ai_painter"};
-  return { f, draft, options, manifest };
+  return { f, draft, options, manifest, retained };
 }
 
 test("Painter reads the pinned condition and dataset verifier bytes without granting a model or reading pixels", t => {
-  const {f, draft, options, manifest} = painterFixture(t);
+  const {f, draft, options, manifest, retained} = painterFixture(t);
   const before = snapshot(f.root);
   const publish = (body, code, opt=options) => assert.throws(() => publishMachineAdjudicatedCapability(body,opt), error => {
     assert.equal(error.code, code);
@@ -150,16 +160,22 @@ test("Painter reads the pinned condition and dataset verifier bytes without gran
     runtimeInterfaceContract:{passed:true}}}, "painter_binding_invalid");
   publish({bindings:draft.bindings}, "painter_explicit_scope_required", {root:f.root,expectedRegistryRevision:0});
   assert.deepEqual(snapshot(f.root),before);
+  for (const source of retained) {
+    const original = fs.readFileSync(path.join(f.root, source));
+    f.write(source, Buffer.from("changed retired program"));
+    publish(draft, "painter_dataset_or_lineage_invalid");
+    f.write(source, original);
+  }
   f.write(manifest.identityPayload.verifierPrograms[0].path, Buffer.from("replaced"));
   publish(draft, "painter_dataset_or_lineage_invalid");
 });
 
 test("Painter CLI returns the same bounded refusal with no write permission", t => {
-  const {f,draft,manifest} = painterFixture(t);
+  const {f,draft,manifest,retained} = painterFixture(t);
   f.write("draft.json",draft);
   const before = snapshot(f.root);
   const inputs = ["draft.json",TRUSTED_RELEASE_REGISTRY_PATH,RUNTIME_AUTONOMY_POLICY_PATH,painterContract,
-    manifestPath,painterWriter,...programs];
+    manifestPath,painterWriter,...programs,...retained];
   const allowed = [...cliSources.map(file=>path.join(sourceRoot,file)),...inputs.map(file=>path.join(f.root,file))];
   assert(allowed.every(file=>!file.includes("*") && fs.statSync(file).isFile()));
   const result = spawnSync(process.execPath, ["--permission",...allowed.map(file=>"--allow-fs-read="+file),

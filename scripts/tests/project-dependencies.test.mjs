@@ -105,6 +105,25 @@ test('duplicate runtime import bindings fail source validation without evaluatin
   assert.deepEqual(auditProjectDependencies({ root }).parseErrors, [])
 })
 
+test('relative ESM query and fragment imports retain edges, cycles and runtime evidence checks', t => {
+  const result = loaderFixture(t, [
+    "export * from './target.mjs#fixture';",
+    "import('./target.mjs?reload#test');",
+    "import('./entry.mjs?again');",
+    "import('./missing.mjs#missing');",
+    "import('../.runtime/proof.mjs?fresh');",
+    "require('./target.mjs?literal');",
+  ].join("\n"))
+  assert.deepEqual(result.graph['src/entry.mjs'].map(({ to, kind }) => [to, kind]), [
+    ['src/target.mjs', 'static'], ['src/target.mjs', 'deferred'], ['src/entry.mjs', 'deferred'],
+  ])
+  assert.deepEqual(result.staticCycles, [])
+  assert.deepEqual(result.includingDeferredCycles, [['src/entry.mjs']])
+  assert.deepEqual(result.runtimeEvidenceImports.map(ref => ref.declaredTarget), ['.runtime/proof.mjs'])
+  assert.deepEqual(result.unresolved.map(ref => ref.specifier),
+    ['./missing.mjs#missing', '../.runtime/proof.mjs?fresh', './target.mjs?literal'])
+})
+
 test('cycle check distinguishes deferred cycles and reports self imports', () => {
   const graph = { a: [{ to: 'b', kind: 'static' }], b: [{ to: 'a', kind: 'deferred' }], self: [{ to: 'self', kind: 'static' }] }
   assert.deepEqual(findDependencyCycles(graph), [['self']])

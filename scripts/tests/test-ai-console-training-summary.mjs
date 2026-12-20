@@ -41,6 +41,21 @@ test('a separately bound research Run never borrows matching telemetry as formal
   assert.equal(map(f).training, true)
 })
 
+test('missing or partial HD observations cannot give formal status to research telemetry', () => {
+  const f = fixture()
+  f.current.snapshot.currentProjectTask.controlledResearchSource = '.runtime/ai-painter/learning-capacity-experiments/active/observation.json'
+  for (const records of [[], [{ kind: 'research_arm', runId: 'active-a' }], [{ kind: 'research', runId: 'b09-native-164-v1' }]]) {
+    f.current.snapshot.controlledResearch = { records }
+    const result = map(f)
+    assert.equal(result.training, false)
+    assert.equal(result.targetOptimizerSteps, null)
+    assert.equal(result.loss, null)
+    assert.equal(result.metricReasonCode, 'separate_research_observation')
+    assert.match(result.reason, /更新次数未知/u)
+    assert.equal(result.latestRunId, 'previous')
+  }
+})
+
 function nativeFixture() {
   const f = fixture()
   Object.assign(f.current.snapshot, {

@@ -170,16 +170,17 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     && telemetry?.runId === activeRunId && telemetry.processId === pid
     && fresh(telemetry.heartbeatAtUtc, now, 15_000) && fresh(telemetry.reportedAtUtc, now, 15_000)
   const readOnly = /readonly|read_only/i.test(task?.taskKind ?? "")
-  const research = !!activeRunId && task?.runId === activeRunId
-    && task.taskKind === "bounded_train_only_learning_capacity_experiment"
-    && registry?.controlledResearch?.records.some(row => row.kind === "research" && row.runId === activeRunId)
-  const presentation = registryFresh && registry?.trainingPresentation?.availability === "available"
+  const study = task?.taskKind === "bounded_train_only_learning_capacity_experiment" && task.runId
+    ? registry?.controlledResearch?.records.find(row => row.kind === "research" && row.runId === task.runId) : null
+  const studySource = task?.taskKind === "bounded_train_only_learning_capacity_experiment" && !!task.runId
+    && task.controlledResearchSource?.endsWith(`/${task.runId}/observation.json`) === true
+  const research = !!activeRunId && task?.runId === activeRunId && (!!study || studySource)
+  const presentation = registryFresh && !research && registry?.trainingPresentation?.availability === "available"
     && registry.trainingPresentation.runId === (activeRunId ?? registry.latestTrainingTerminal?.runId)
     ? registry.trainingPresentation : null
   const latest = registryFresh ? registry?.latestTrainingTerminal : null
-  const separateStudy = registryFresh && !active && task?.taskKind === "bounded_train_only_learning_capacity_experiment"
-    && !!task.runId && task.runId !== latest?.runId
-    && registry?.controlledResearch?.records.some(row => row.kind === "research" && row.runId === task.runId && row.terminal)
+  const separateStudy = registryFresh && !!task?.runId && task.runId !== latest?.runId
+    && (studySource || !!study?.terminal)
   const review = registryFresh && !active && task?.taskKind === "readonly_post_training_visual_review"
     && text(task.runId) && registry?.machineReview?.availability === "available"
     && registry.machineReview.integrityStatus === "verified" && registry.machineReview.runId === task.runId
@@ -295,7 +296,7 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     }
   } else if (research) {
     status = "受控研究实验已登记"
-    reason = "更新对与预算见研究实验与诊断。研究结果不计入正式训练。"
+    reason = study ? "更新对与预算见研究实验与诊断。研究结果不计入正式训练。" : "本次研究观测尚不可用，更新次数未知。"
   } else if (activeRunId) {
     const progressStatus = metricPhase === "preparing" ? "加载／零更新检查中（尚未开始训练）" : metricPhase === "validating" ? "验证中（非训练）"
       : metricPhase === "completed" ? "训练已完成（非训练）"

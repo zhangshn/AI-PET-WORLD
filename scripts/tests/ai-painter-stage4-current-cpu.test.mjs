@@ -8,12 +8,11 @@ import test from "node:test";
 import { verifyCurrentCpu } from "../lib/ai-painter-stage4-current-cpu.mjs";
 
 const entry = path.resolve("scripts/check-ai-painter-stage4-current-cpu.mjs");
-const file = "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v3.json";
+const file = "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v4.json";
 const current = JSON.parse(readFileSync(file));
 const previous = JSON.parse(readFileSync(current.predecessor.path));
 const changes = [
   "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py",
-  "scripts/lib/ai-painter-capability-scope-admission.mjs",
   "scripts/lib/ai-painter-stage4-current-cpu.mjs",
 ];
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -33,11 +32,27 @@ function fixture(t) {
   return root;
 }
 
-test("inactive CPU revision retains the entire V2 contract except reviewed program identities", () => {
+test("frozen V3 still differs from V2 only in the three previously reviewed identities", () => {
+  const bytes = readFileSync(previous.predecessor.path);
+  assert.equal(digest(bytes), previous.predecessor.sha256);
+  const expected = JSON.parse(bytes);
+  expected.schemaVersion = "stage4-v2-current-cpu-acceptance-v3";
+  expected.predecessor = previous.predecessor;
+  const revised = [...changes, "scripts/lib/ai-painter-capability-scope-admission.mjs"];
+  for (const binding of expected.programBindings) {
+    if (!revised.includes(binding.path)) continue;
+    const prior = previous.programBindings.find(ref => ref.path === binding.path);
+    assert.notEqual(prior.sha256, binding.sha256);
+    binding.sha256 = prior.sha256;
+  }
+  assert.deepEqual(previous, expected);
+});
+
+test("inactive CPU revision retains the entire V3 contract except reviewed program identities", () => {
   assert.equal(digest(readFileSync(current.predecessor.path)), current.predecessor.sha256);
   assert.equal(current.programBindings.length, 82);
   const expected = structuredClone(previous);
-  expected.schemaVersion = "stage4-v2-current-cpu-acceptance-v3";
+  expected.schemaVersion = "stage4-v2-current-cpu-acceptance-v4";
   expected.predecessor = current.predecessor;
   for (const item of expected.programBindings) {
     const actual = digest(readFileSync(item.path));

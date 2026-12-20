@@ -7,7 +7,7 @@ import {Session} from "node:inspector"
 import {syncBuiltinESMExports} from "node:module"
 import {createHash} from "node:crypto"
 import {fileURLToPath} from "node:url"
-import {verifyPublishedCorrectionParent} from "../lib/ai-painter-corrected-parent-replay.mjs"
+import {verifyPublishedCorrectionParent, verifyRegisteredCorrectionRelease} from "../lib/ai-painter-corrected-parent-replay.mjs"
 import {verifyAiPainterProgramEventCommitted} from "../lib/ai-painter-program-event-store.mjs"
 import {verifyGuideOnlySourceCorrection} from "../lib/ai-painter-source-correction-intake-v2.mjs"
 
@@ -138,6 +138,39 @@ test("committed multi-correction ancestry requires the exact three retired reade
   for (const ref of readers) {
     target = fs.realpathSync(archiveRoot + ref.sha256 + ".source")
     await assert.rejects(verifyPublishedCorrectionParent({root, binding: latest}), /SHA mismatch/)
+  }
+})
+
+const migrated = {
+  path: "data/world-samples/ai-assisted-cold-start-dataset-packages/stage4-src64-825f98d31dc8744d3b55fa4a5aa2c37d9b43289176a4ac3d792fdb6c26a8963d/manifest.json",
+  sha256: "b20cb95d28f8d147188fbfe8344de87c7b90a953cf95bd02f8333332c77b7347",
+}
+
+test("only committed ancestry can use retained programs and policies", async t => {
+  const original = read(migrated.path), payload = original.identityPayload
+  const result = await verifyPublishedCorrectionParent({root, binding:migrated})
+  assert.deepEqual(result, {manifest:original, source:read(original.sourceIndex.path)})
+  assert.equal(result.manifest.qualification.trainingAllowed, false)
+
+  const verification = read(payload.verificationRequest.path)
+  const record = read(payload.verification.replacementRecord.path)
+  const request = read(record.sourceCorrection.intakeRequest.path)
+  const forged = {root, reader: {}, parent:result, historical:true, approved:true,
+    verifyPublishedCorrectionParent: () => result, openReader: () => {throw Error("injected reader")}}
+  // A live request must use today's policy, even with a real historical receipt.
+  await assert.rejects(verifyGuideOnlySourceCorrection({...forged, request}), /SHA mismatch: docs/)
+  await assert.rejects(verifyRegisteredCorrectionRelease({...forged, request:verification}), /SHA mismatch: docs/)
+
+  const archiveRoot = path.posix.dirname(payload.verificationRequest.path) + "/retained-programs/"
+  const retired = [...payload.verifierPrograms, ...payload.verification.inputBindings.filter(ref => ref.path.startsWith("docs/"))]
+    .filter(ref => sha(fs.readFileSync(ref.path)) !== ref.sha256)
+  assert.equal(retired.length, 7)
+  const readBytes = fs.readFileSync.bind(fs)
+  let target
+  t.mock.method(fs, "readFileSync", (file,...args) => file === target ? Buffer.from("changed retained evidence") : readBytes(file,...args))
+  for (const ref of retired) {
+    target = fs.realpathSync(archiveRoot + ref.sha256 + ".source")
+    await assert.rejects(verifyPublishedCorrectionParent({root, binding:migrated}), /SHA mismatch/)
   }
 })
 

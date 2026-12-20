@@ -13,4 +13,7 @@
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .gallery { margin: 12px 0; }
 .gallery a { display: grid; align-content: start; gap: 4px; }
-.gallery img { display: block; width: 100%; max-width: 300px; height: auto; }
+.gallery img { display: block; width: auto; max-width: 100%; height: auto; }
+.panel article[data-status="failed_closed"] strong,
+.panel article[data-status="blocked"] strong,
+.panel article[data-status="stopped"] strong { color: #944018; }

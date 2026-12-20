@@ -4,8 +4,33 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
-export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
+const experiments='.runtime/ai-painter/learning-capacity-experiments/'
+const taskId='WORLD-BASELINE-001'
+export const hdResearchRoot=experiments+'hd-joint-164-v1'
+export const researchRoot=experiments+'b09-native-164-v1'
+const studies=[
+  {root:hdResearchRoot,imageLimit:64,kinds:{
+    'hd-joint-164-v1':'research',
+    'hd-joint-164-v1-a':'research_arm',
+    'hd-joint-164-v1-b':'research_arm',
+    'hd-joint-164-v1-eval':'research_evaluation',
+    'hd-joint-164-v1-offline':'offline_diagnostic'
+  }},
+  {root:researchRoot,imageLimit:9,kinds:{
+    'b09-native-164-v1':'research',
+    'b09-offline-164-v1':'offline_diagnostic',
+    'b09-history-164-v1':'historical_failure_review'
+  }}
+]
+export const researchSources=Object.freeze(studies.map(study=>study.root+'/observation.json'))
 export const researchSource=researchRoot+'/observation.json'
+const studyOf=id=>typeof id==='string'?studies.find(study=>Object.hasOwn(study.kinds,id)):undefined
+export const isResearchRun=id=>!!studyOf(id)
+export const researchControllerRoot=id=>{
+  const study=studyOf(id)
+  return study&&study.kinds[id]==='research'?study.root:null
+}
+
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 const equalPath=(a,b)=>path.relative(a,b)===''
@@ -25,7 +50,7 @@ function runtimeRoot(projectRoot){
 // Only a fixed observation and its own named artifacts. No URL supplies a path.
 // Bind both the opened descriptor and the final name to the same physical file.
 function read(root,logical,limit,expected){
-  check(typeof logical==='string'&&logical.length<=512&&logical.startsWith(researchRoot+'/')&&
+  check(typeof logical==='string'&&logical.length<=512&&studies.some(study=>logical.startsWith(study.root+'/'))&&
     logical.split('/').slice(1).every(p=>/^[a-z0-9][a-z0-9_.-]*$/i.test(p)),'path_invalid')
   const locate=()=>{
     let file=root
@@ -55,38 +80,76 @@ function read(root,logical,limit,expected){
   })
 }
 
-function observation(root){
-  const result=read(root,researchSource,1024*1024)
-  const doc=JSON.parse(result.bytes)
-  check(doc.schema==='ai-painter-research-observation-v1'&&doc.taskId==='WORLD-BASELINE-001'&&
-    Array.isArray(doc.records)&&doc.records.length<=3,'source_invalid')
-  return {...result,doc}
+// A running arm may be the only observation. Only reconcile immutable
+// counts, and never infer a missing arm's results from a combined total.
+function reconcileStudy(records,errors){
+  const main=records.find(row=>row.kind==='research')
+  const arms=records.filter(row=>row.kind==='research_arm')
+  const budgets=new Set(arms.map(row=>row.budget))
+  if(main)budgets.add(main.budget/2)
+  if(budgets.size>1){
+    errors.push('research_budget_conflict')
+    return records.filter(row=>row!==main&&!arms.includes(row))
+  }
+  if(!main?.terminal)return records
+  const complete=arms.length===2&&arms.every(arm=>arm.terminal)
+  const mismatch=read=>complete&&[main,...arms].every(row=>Number.isSafeInteger(read(row)))&&
+    read(main)!==read(arms[0])+read(arms[1])
+  if(main.status==='completed'&&(!complete||arms.some(arm=>arm.status!=='completed'))||
+    mismatch(row=>row.updates)||mismatch(row=>row.metrics.D)||mismatch(row=>row.metrics.G)){
+    errors.push('research_arm_conflict')
+    return records.filter(row=>row!==main)
+  }
+  return records
 }
 
-export function readResearchObservations(projectRoot){
-  let root,source
+function readStudy(projectRoot,study){
+  let root,doc,sourceSha256
+  const source=study.root+'/observation.json'
   try{
     root=runtimeRoot(projectRoot)
-    source=observation(root)
+    const result=read(root,source,1024*1024)
+    sourceSha256=result.sha256
+    doc=JSON.parse(result.bytes)
+    check(doc.schema==='ai-painter-research-observation-v1'&&doc.taskId===taskId&&
+      Array.isArray(doc.records)&&doc.records.length<=Object.keys(study.kinds).length,'source_invalid')
   }catch(error){
     if(error.code==='ENOENT')return null
-    return {available:false,source:researchSource,reasonCode:'research_source_unverified',records:[]}
+    return {available:false,source,sourceSha256,reasonCode:'research_source_unverified',records:[]}
   }
   const records=[],errors=[]
-  for(const item of source.doc.records){
+  for(const item of doc.records){
     try{
-      check(source.doc.records.filter(r=>r?.runId===item?.runId).length===1,'duplicate_run')
-      records.push(verifyRecord(root,item))
+      check(doc.records.filter(r=>r?.runId===item?.runId).length===1,'duplicate_run')
+      records.push(verifyRecord(root,item,study))
     }catch(error){
       errors.push(/^research_[a-z_]+$/.test(error.message)?error.message:'research_artifact_unavailable')
     }
   }
-  return {available:errors.length===0,reasonCode:errors[0]??null,source:researchSource,
-    sourceSha256:source.sha256,taskId:source.doc.taskId,records}
+  const verified=study.root===hdResearchRoot?reconcileStudy(records,errors):records
+  const order=Object.keys(study.kinds)
+  verified.sort((a,b)=>order.indexOf(a.runId)-order.indexOf(b.runId))
+  return {available:errors.length===0,reasonCode:errors[0]??null,source,sourceSha256,records:verified}
+}
+
+export function readResearchObservations(projectRoot){
+  const sources=[],records=[]
+  for(const study of studies){
+    const result=readStudy(projectRoot,study)
+    if(!result)continue
+    const {records:rows,...origin}=result
+    sources.push({...origin,runIds:rows.map(row=>row.runId)})
+    records.push(...rows)
+  }
+  if(!sources.length)return null
+  const {source,sourceSha256}=sources[0]
+  const reasonCode=sources.find(item=>!item.available)?.reasonCode??null
+  return {available:!reasonCode,reasonCode,source,sourceSha256,taskId,sources,records}
 }
 
 const text=(v,max=120)=>typeof v==='string'&&v.length>0&&v.length<=max&&!/[\x00-\x1f\\<>]/.test(v)
-const utc=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?(?:Z|\+00:00)$/.test(v)&&Number.isFinite(Date.parse(v))
+const utc=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?(?:Z|\+00:00)$/.test(v)&&Number.isFinite(Date.parse(v))&&
+  new Date(v).toISOString().slice(0,19)===v.slice(0,19)
 function facts(input){
   if(input==null)return {}
   check(typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length<=64,'metrics_invalid')
@@ -97,6 +160,7 @@ function facts(input){
   return input
 }
 function bind(runId,item,kind){
+  const {root:researchRoot}=studyOf(runId)
   check(item?.path?.startsWith(researchRoot+'/')&&item.path.length<=512&&
     item.path.slice(researchRoot.length+1).split('/').every(part=>/^[a-z0-9][a-z0-9_.-]*$/i.test(part))&&
     item.path.endsWith(kind)&&digest(item.sha256),'binding_invalid')
@@ -106,10 +170,13 @@ function bind(runId,item,kind){
 
 export function verifyResearchImage(projectRoot,image){
   const root=runtimeRoot(projectRoot)
+  const study=studies.find(study=>study.root+'/images'===path.posix.dirname(image.path))
+  check(study,'image_invalid')
   const {bytes}=read(root,image.path,1024*1024,image.sha256)
   check(bytes.length>=45&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&
     bytes.readUInt32BE(8)===13&&bytes.toString('ascii',12,16)==='IHDR'&&
-    bytes.readUInt32BE(16)===256&&bytes.readUInt32BE(20)===192&&
+    ((bytes.readUInt32BE(16)===256&&bytes.readUInt32BE(20)===192)||
+      (study.root===hdResearchRoot&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
     bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')),'image_invalid')
   return bytes
 }
@@ -117,34 +184,47 @@ export function verifyResearchImage(projectRoot,image){
 // Artifact requests use the existing guarded handler. Never trust an old URL
 // or a client-supplied file name as the authority for a new source revision.
 export function researchArtifact(projectRoot,runId,id){
-  const source=readResearchObservations(projectRoot)
+  const study=studyOf(runId)
+  if(!study)return null
+  const source=readStudy(projectRoot,study)
   const row=source?.records.find(r=>r.runId===runId)
   if(!row)return null
   if(row.terminal?.href.endsWith('/'+id)){
-    return {json:{taskId:source.taskId,source:source.source,sourceSha256:source.sourceSha256,record:row}}
+    return {json:{taskId,source:source.source,sourceSha256:source.sourceSha256,record:row}}
   }
   const binding=row.images.find(item=>item.href.endsWith('/'+id))
   if(!binding)return null
   return {bytes:verifyResearchImage(projectRoot,binding),contentType:'image/png'}
 }
 
-const kinds={
-  'b09-native-164-v1':'research',
-  'b09-offline-164-v1':'offline_diagnostic',
-  'b09-history-164-v1':'historical_failure_review'
+function verifyStudyCounts(item){
+  const {kind,budget,updates,status,metrics}=item
+  const arm=kind==='research_arm'
+  if(!arm&&kind!=='research'){
+    check(budget===0&&updates===0,'updates_invalid')
+    return
+  }
+  check(arm?budget>=1&&budget<=25:budget>=2&&budget<=50&&budget%2===0,'budget_invalid')
+  const {D,G}=metrics??{}
+  const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=budget
+  check([D,G].every(n=>n==null||count(n))&&
+    (D==null||G==null||D>=G&&D<=G+1)&&
+    (G==null||updates==null||G===updates)&&
+    (status!=='blocked'||[D,G,updates].every(n=>n==null||n===0)),'updates_invalid')
 }
-export const isResearchRun=id=>typeof id==='string'&&Object.hasOwn(kinds,id)
 
-function verifyRecord(root,item){
+function verifyRecord(root,item,study){
+  const {root:researchRoot,kinds,imageLimit}=study
   const {runId,kind,status,updatedAtUtc,phase,modelVersion,dataIdentity,startedAtUtc,
     elapsedSeconds,updates,budget,errorCode,terminal,...other}=item
-  check(isResearchRun(runId)&&kind===kinds[runId],'identity_conflict')
+  check(studyOf(runId)===study&&kind===kinds[runId],'identity_conflict')
   check(['running','completed','failed_closed','stopped','blocked'].includes(status)&&text(phase),'status_invalid')
   check(utc(updatedAtUtc)&&(startedAtUtc===null||utc(startedAtUtc)&&Date.parse(startedAtUtc)<=Date.parse(updatedAtUtc))&&
     (elapsedSeconds===null||Number.isFinite(elapsedSeconds)&&elapsedSeconds>=0),'timing_invalid')
   check([modelVersion,dataIdentity,errorCode].every(value=>value===null||text(value,400)),'metadata_invalid')
   check([updates,budget].every(n=>n===null||Number.isSafeInteger(n)&&n>=0&&n<=200)&&
     (updates===null||budget===null||updates<=budget),'updates_invalid')
+  if(researchRoot===hdResearchRoot)verifyStudyCounts(item)
   let bound=null,evidence=[]
   if(status==='running'){
     check(terminal===null,'running_terminal_conflict')
@@ -154,7 +234,7 @@ function verifyRecord(root,item){
     const original=JSON.parse(read(root,bound.path,1024*1024,bound.sha256).bytes)
     const record={...item}
     delete record.terminal
-    check(original.schema==='ai-painter-research-record-v1'&&original.taskId==='WORLD-BASELINE-001'&&
+    check(original.schema==='ai-painter-research-record-v1'&&original.taskId===taskId&&
       isDeepStrictEqual(original.record,record),'terminal_conflict')
     check(Array.isArray(original.evidence)&&original.evidence.length<=128,'evidence_invalid')
     evidence=original.evidence.map(ref=>{
@@ -172,7 +252,7 @@ function verifyRecord(root,item){
     check(terminal.runId===runId&&terminal.status===status&&terminal.trainingGranted===false&&
       isDeepStrictEqual(terminal.record,record),'controller_terminal_conflict')
   }
-  check(Array.isArray(other.images)&&other.images.length<=9,'images_invalid')
+  check(Array.isArray(other.images)&&other.images.length<=imageLimit,'images_invalid')
   const images=other.images.map(image=>{
     check(text(image?.label)&&image.path?.startsWith(researchRoot+'/images/')&&
       !image.path.slice(researchRoot.length+8).includes('/'),'image_invalid')

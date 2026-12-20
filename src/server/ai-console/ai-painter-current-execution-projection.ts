@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { readObservationRecord } from "./training-observation-history.mjs"
 import { publicObservationTiming } from "./training-observation-contract.mjs"
-import { readResearchObservations } from "./controlled-research.mjs"
+import { readResearchObservations, researchControllerRoot } from "./controlled-research.mjs"
 import { readBoundTrainingPresentation } from "./bound-training-presentation.mjs"
 import { readBoundIndependentTrainingReview, readCompletionTrainingObservation } from "./training-history-detail-adapters.mjs"
 import { bytes as readHistoryBytes } from "./training-history-safe-bytes.mjs"
@@ -80,6 +80,7 @@ export type AiPainterCurrentExecutionSnapshot = {
   currentProjectTask: {
     taskId: string | null
     taskKind: string | null
+    controlledResearchSource?: string
     taskGoal: string | null
     priority: number | null
     queueStatus: string | null
@@ -144,8 +145,10 @@ export async function readAiPainterCurrentExecutionSnapshot(
       terminalBinding,
     )
     const controlledResearch = readResearchObservations(projectRoot)
+    // A new or broken observation must not turn the registry's research
+    // controller into an ordinary telemetry-driven training run.
     const separateResearch = registry.taskKind === "bounded_train_only_learning_capacity_experiment"
-      && controlledResearch?.records.some(row => row.kind === "research" && row.runId === runId)
+      ? researchControllerRoot(runId) : null
     const sourceWorkerTiming = reviewedTiming ?? (separateResearch && latestBinding && latestBinding.source.runId !== runId
       ? await readSeparateTrainingClock(projectRoot, latestBinding) : null)
     // The reporter imports asynchronous review code. Load it here so the server
@@ -180,6 +183,7 @@ export async function readAiPainterCurrentExecutionSnapshot(
       currentProjectTask: {
         taskId,
         taskKind: stringOrNull(registry.taskKind),
+        ...(separateResearch ? { controlledResearchSource: separateResearch + "/observation.json" } : {}),
         taskGoal: stringOrNull(registry.taskGoal),
         priority: integerOrNull(registry.priority),
         queueStatus: stringOrNull(registry.queueStatus),

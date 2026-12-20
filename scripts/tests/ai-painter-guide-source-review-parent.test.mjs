@@ -36,7 +36,12 @@ async function exercise(){
  const verifierProgram="scripts/lib/ai-painter-guide-source-review-parent.mjs"
  write(verifierProgram,fs.readFileSync(path.join(project,verifierProgram)))
  const rulesPath="docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md"
- const rulesRef=write(rulesPath,fs.readFileSync(path.join(project,rulesPath)))
+ // This legacy review and its child share the exact rules of their release.
+ const frozenRules="6b3d3eb0c1385d8e0bede9053aa4a8bed0819613bab477f3995562175f3fa408"
+ const archive=".runtime/ai-painter/source-correction-publications/47a93bcdcd24e3dd5c29621edd7af0f38fee285ce5ae08a7364bfc77d9e665ce/retained-programs/"
+ const ruleBytes=fs.readFileSync(path.join(project,archive,frozenRules+".source"))
+ assert.equal(digest(ruleBytes),frozenRules)
+ const rulesRef=write(rulesPath,ruleBytes)
  const rules={path:rulesPath,sha256:rulesRef.sha256}
  write(THRESHOLD.path,fs.readFileSync(path.join(project,THRESHOLD.path)))
  const threshold=JSON.parse(fs.readFileSync(THRESHOLD.path))
@@ -86,6 +91,10 @@ async function exercise(){
  assert.throws(()=>verify(unverified.ref),/legacy reviewer/)
  const fakeIdentity=make(payload,{reviewId:"source-guide-review-"+"a".repeat(64)});assert.throws(()=>verify(fakeIdentity.ref))
  const good=make(payload);assert.deepEqual(good,first)
+ // A different rule document at the same logical path must still be rejected.
+ write(rulesPath,Buffer.concat([ruleBytes,Buffer.from("changed")]))
+ await assert.rejects(reviewGuideSource({recordId:id,parentReview:first.ref}),/SHA mismatch/)
+ write(rulesPath,ruleBytes)
  const firstBytes=fs.readFileSync(first.ref.path),child=await reviewGuideSource({recordId:id,parentReview:first.ref})
  assert.equal(child.parentReviewId,first.report.reviewId);assert.deepEqual(child.identityPayload.parentReview,{path:first.ref.path,sha256:first.ref.sha256,reviewId:first.report.reviewId})
  assert.notEqual(child.reviewId,first.report.reviewId);assert.equal(child.status,"review_failed")

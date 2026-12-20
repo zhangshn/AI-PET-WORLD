@@ -11,7 +11,7 @@ import { fixture, runIntake } from "./helpers/original-image-source-fixture.mjs"
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const programs = ["scripts/intake-original-image.mjs", "scripts/lib/original-image-library-contract.mjs",
   "scripts/lib/ai-painter-source-correction-intake-v2.mjs", "scripts/lib/ai-painter-corrected-parent-replay.mjs",
-  "scripts/lib/ai-painter-stage4-dataset-audit.mjs"]
+  "scripts/lib/ai-painter-stage4-dataset-audit.mjs", "scripts/lib/ai-painter-guide-source-dataset.mjs"]
 
 // The parent replay has its own real-byte integration test. This private process
 // isolates the downstream CLI and never modifies the project library.
@@ -68,7 +68,8 @@ test("guide-only CLI accepts one isolated source and repeats idempotently withou
  assert.equal(index.records.length,1)
  const record=JSON.parse(fs.readFileSync(path.join(f.root,index.records[0].recordPath)))
  const proof=JSON.parse(fs.readFileSync(path.join(f.root,record.sourceCorrection.intakeEvidence.path)))
- assert.equal(proof.schemaVersion,"source-correction-intake-evidence-v2");assert.equal(proof.programBindings.length,5)
+ assert.equal(proof.schemaVersion,"source-correction-intake-evidence-v2");assert.equal(proof.programBindings.length,6)
+ assert.deepEqual(proof.programBindings.map(ref=>ref.path).sort(),[...programs].sort())
  assert.equal(record.status,"ai_assisted_cold_start_intake");assert.equal(proof.trainingQualified,false);assert.equal(record.independentTrainingEligible,false)
  const b=cli(r);assert.equal(b.status,0,b.stderr);assert.equal(JSON.parse(b.stdout).status,"already_intaked")
 })

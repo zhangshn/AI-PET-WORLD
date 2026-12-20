@@ -130,7 +130,12 @@ export function auditProjectDependencies({ root = process.cwd(), roots = ['src',
           computedImports.push({ ...location(spec), expression: spec.getText(source), reason: 'createRequire_base_not_current_source' })
         }
         else if (spec.text.startsWith('.') || spec.text.startsWith('@/') || aliasTargets(spec.text) !== null) {
-          const resolved = ts.resolveModuleName(spec.text, absolute, parsed.options, ts.sys).resolvedModule?.resolvedFileName
+          // Relative ESM URLs may use query strings or fragments to request
+          // a separate module instance. The dependency is still the same file.
+          // CommonJS require and package aliases (including #...) are literal.
+          const esm = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || kind === 'deferred'
+          const target = esm && spec.text.startsWith('.') ? spec.text.replace(/[?#].*$/su, '') : spec.text
+          const resolved = ts.resolveModuleName(target, absolute, parsed.options, ts.sys).resolvedModule?.resolvedFileName
           let to = resolved && relative(resolved)
           const sameName = to && foldedFiles.get(to.toLowerCase())
           if (to && !Object.hasOwn(graph, to) && sameName
@@ -140,9 +145,9 @@ export function auditProjectDependencies({ root = process.cwd(), roots = ['src',
             if (type) typeOnly.push({ file, ...edge })
             else if (!graph[file].some(e => e.to === to && e.kind === kind)) graph[file].push(edge)
           } else {
-            const asset = existingAsset(spec.text, absolute)
+            const asset = existingAsset(target, absolute)
             const row = { ...location(spec), specifier: spec.text, resolved: to ?? (asset ? relative(asset) : null) }
-            const declaredTarget = localCandidates(spec.text, absolute).map(relative).find(p => p.startsWith('.runtime/'))
+            const declaredTarget = localCandidates(target, absolute).map(relative).find(p => p.startsWith('.runtime/'))
             if (to?.startsWith('.runtime/') || declaredTarget) runtimeEvidenceImports.push({ ...row, declaredTarget: declaredTarget ?? to })
             if (asset) assetImports.push(row)
             else if (to) {

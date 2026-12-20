@@ -66,3 +66,54 @@ class NativeStudyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.vector([], [1])
 
+
+class NativeWindowTests(unittest.TestCase):
+    """Exercise the real sampler, validity gate and derivative on CPU, with no model update."""
+
+    def fixture(self):
+        from ai_painter.complete_world import hd_joint_local as hd
+        import torch
+        labels = {}
+        for key,(x,y) in hd.WINDOWS.items():
+            raw = np.zeros((768,1024),bool)
+            raw[y+30:y+56,x+50:x+67] = True
+            labels[key] = raw
+            for kind in ("background","shadow","other"):
+                labels[key+"_"+kind] = np.zeros_like(raw)
+            labels[key+"_background"][y+60:y+64,x+45:x+73] = True
+        class Masks(dict):
+            @property
+            def files(self):
+                return self.keys()
+        pixels = (torch.arange(1024,dtype=torch.uint8)%2*255).expand(3,768,-1)
+        signal = torch.ones((128,128),dtype=torch.bool)
+        return hd,pixels,Masks(labels),{"002":{"permit":signal,"native":~signal}}
+
+    def test_source_grid_and_high_frequency_gradient(self):
+        import torch
+        hd,rgb,labels,inputs = self.fixture()
+        rows = hd.targets(rgb,labels,inputs)
+        row = rows["002"]
+        self.assertEqual(row["B"].shape,(3,128,128))
+        self.assertTrue(torch.equal(row["B"],rgb[:,60:188,144:272].float()/255))
+        self.assertTrue(torch.all(row["A"]==0.5))
+        x = torch.full_like(row["A"],.5,requires_grad=True)
+        g = [torch.autograd.grad(hd.objective(x,row,k)[0],x)[0] for k in "AB"]
+        self.assertEqual(int(g[0].count_nonzero()),0)
+        self.assertGreater(int(g[1].count_nonzero()),0)
+        self.assertEqual(int(g[1][:,~row["masks"]["valid"]].count_nonzero()),0)
+        with self.assertRaises(ValueError):
+            hd.objective(x.detach(),row,"B")
+        with self.assertRaises(ValueError):
+            hd.objective(x,row,"C")
+
+    def test_no_proxy_resolution_clipping_or_duplicate_fit(self):
+        hd,rgb,labels,inputs = self.fixture()
+        with self.assertRaisesRegex(ValueError,"release pixels"):
+            hd.targets(rgb[:,::4,::4],labels,inputs)
+        with patch.dict(hd.WINDOWS,{"036":hd.WINDOWS["002"]}):
+            with self.assertRaises(ValueError):
+                hd.targets(rgb,labels,inputs)
+        labels["002"][61,145] = True
+        with self.assertRaisesRegex(ValueError,"visible crop"):
+            hd.targets(rgb,labels,inputs)

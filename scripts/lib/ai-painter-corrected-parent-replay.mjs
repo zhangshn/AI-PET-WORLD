@@ -8,6 +8,7 @@ import {createReader, sha256, SPLIT_COUNTS} from "./ai-painter-stage4-dataset-au
 import {extractStyleFeatures, auditStyleFeatures} from "./ai-assisted-style-fingerprint.mjs"
 import {auditAiAssistedConditionAlignment} from "./ai-assisted-condition-alignment.mjs"
 import {auditCompleteMapWorldFrameIntegrity} from "./complete-map-world-frame-integrity.mjs"
+import { verifySourceCorrectionPublication } from "./ai-painter-source-correction-publication-v1.mjs"
 import { retainedGuidePath } from "./ai-painter-guide-source-review-parent.mjs"
 import { openStorageCatalog } from "./ai-pet-world-storage-catalog.mjs"
 import { verifyAiPainterProgramEventCommitted } from "./ai-painter-program-event-store.mjs"
@@ -46,6 +47,74 @@ const guideSnapshots = new Map([
   ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "86fdb716fabc209db4b58e8694ae611391174c9d677c7cfdaca39ca9b8cb63a1"],
 ])
 
+// These seven immutable evidence files belong to the last release before
+// separating the intake and dataset readers. Their contents are never executed.
+const retainedDirectory = ".runtime/ai-painter/source-correction-publications/47a93bcdcd24e3dd5c29621edd7af0f38fee285ce5ae08a7364bfc77d9e665ce/retained-programs/"
+const retainedFiles = new Map([
+  [entry, "d8eb33e0b8ee7aaa3c0c77b25ee100611fc98f45d91b86387b51db1359d37018"],
+  ["ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py", "414b3acab93ed12830d6a6604d7db636822ebc7cc7a831b36d6966cfcc64457e"],
+  ["scripts/lib/ai-painter-guide-source-dataset.mjs", "fa4b627db8c7881606460d5b567f27a4d015f1c930de4af6a55a4bf3c48325bc"],
+  ["scripts/lib/ai-painter-source-correction-intake-v2.mjs", "3440108c0526cfb0bc2da7e317c2a8a3166b848e353ef5d7ab99124cf772ba8d"],
+  [replayProgram, "e178641726d2e73394131103f0646a97fc12a983857bde83c63623efa14db3e9"],
+  ["docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md", "6b3d3eb0c1385d8e0bede9053aa4a8bed0819613bab477f3995562175f3fa408"],
+  [dataPolicy, "3a98a62e719a793ed55173688434cbb655ff12b9bc077fab5eac8ace2fd5a93e"],
+])
+const datasetProgram = "scripts/lib/ai-painter-guide-source-dataset.mjs"
+const intakeProgram = "scripts/lib/ai-painter-source-correction-intake-v2.mjs"
+const reviewPolicy = "docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md"
+
+// Keep original receipt paths when reconstructing a committed verification.
+// The underlying reader verifies the physical retained bytes again on close.
+// Only the intake and dataset programs and the two policy documents require
+// logical projection. Parent readers retain their explicit dual bindings.
+function publicationReader(root) {
+  const reader = createReader(root)
+  const logicalNames = new Map()
+  return {
+    ...reader,
+    bytes(logical, expected) {
+      if (![datasetProgram, intakeProgram, dataPolicy, reviewPolicy].includes(logical)) {
+        return reader.bytes(logical, expected)
+      }
+      const digest = retainedFiles.get(logical)
+      if (expected !== undefined) assert.equal(expected, digest, "unrecognized retained evidence SHA")
+      const physical = retainedDirectory + digest + ".source"
+      logicalNames.set(physical, logical)
+      return reader.bytes(physical, digest)
+    },
+    receipts() {
+      return reader.receipts().map(ref => ({ ...ref, path: logicalNames.get(ref.path) ?? ref.path }))
+        .sort((a,b) => a.path.localeCompare(b.path))
+    },
+  }
+}
+
+export function verifyRegisteredCorrectionRelease({ root, request }) {
+  return verifyRelease(root, request, createReader)
+}
+
+async function verifyRelease(root, request, openReader) {
+  assert.equal(path.resolve(root), process.cwd())
+  assert.equal(request.schemaVersion, "source-correction-dataset-release-request-v1")
+  assert.equal(request.operation, "verify")
+  const { readCorrectionRecord, beginGuideInspection, prepareCorrection, measureGuideRelease,
+    intakePrograms, originalIntakePrograms } = await import("./ai-painter-guide-source-dataset.mjs")
+  const reader = openReader(root)
+  const candidate = reader.bound(request.candidateManifest)
+  const input = readCorrectionRecord(reader, candidate.replacementRecord)
+  if (!input) return verifySourceCorrectionPublication({ root, request })
+  const programs = openReader === publicationReader ? originalIntakePrograms : intakePrograms
+  const inspect = beginGuideInspection(openReader(root), input.intake, programs)
+  const parent = await verifyPublishedCorrectionParent({ root, binding: input.intake.sourceCorrection.parentDataset })
+  const verified = await inspect(parent)
+  const prepared = prepareCorrection(reader, candidate.replacementRecord, input.record, verified)
+  const { manifest, image, inputBindings } = await measureGuideRelease(reader, request, candidate, prepared)
+  return { schemaVersion: "source-correction-publication-verification-v1", candidateManifest: manifest,
+    sourceReview: request.sourceReview, replacementRecord: candidate.replacementRecord,
+    parentDataset: prepared.parentBinding, parentSampleId: prepared.previous.sampleId, imageSha256: image.sha256,
+    inputBindings, reviewScope: "retained_mvp_source_components_only", omittedAuditsClaimedPassed: false }
+}
+
 function committedArtifact(reader, id, ref) {
   const row = openStorageCatalog().prepare("SELECT run_id, artifact_type, sha256, byte_size, physical_uri FROM artifacts WHERE logical_path=?").get(ref.path)
   assert(row && row.run_id === id && row.artifact_type === "dataset_release", "dataset artifact is not registered to this release")
@@ -59,7 +128,10 @@ function committedArtifact(reader, id, ref) {
 
 function retainedInput(reader, ref) {
   const archived = guideSnapshots.get(ref.path) === ref.sha256
-  const bytes = reader.bytes(archived ? guideArchive + ref.sha256 + ".source" : retainedGuidePath(ref), ref.sha256)
+  const physical = archived ? guideArchive + ref.sha256 + ".source"
+    : retainedFiles.get(ref.path) === ref.sha256 ? retainedDirectory + ref.sha256 + ".source"
+    : retainedGuidePath(ref)
+  const bytes = reader.bytes(physical, ref.sha256)
   if (ref.bytes !== undefined) assert.equal(bytes.length, ref.bytes)
 }
 
@@ -84,7 +156,20 @@ async function replayGuideRelease(root, binding, id) {
   assert.deepEqual(payload.verifierPrograms.map(ref => ref.path), [...firstPrograms,
     "scripts/lib/ai-painter-guide-source-dataset.mjs", "scripts/lib/ai-painter-source-correction-intake-v2.mjs",
     replayProgram, "scripts/lib/ai-painter-guide-source-review.mjs", "scripts/lib/ai-painter-guide-source-review-parent.mjs"])
-  for (const ref of payload.verifierPrograms) retainedInput(reader, ref)
+  const original = payload.verifierPrograms.some(ref =>
+    ref.path === datasetProgram && ref.sha256 === retainedFiles.get(datasetProgram))
+  for (const ref of payload.verifierPrograms) {
+    if (!original) {
+      reader.bytes(ref.path, ref.sha256)
+      continue
+    }
+    if ([entry, intakeProgram].includes(ref.path)) {
+      assert.equal(ref.sha256, retainedFiles.get(ref.path), "mixed publication verifier versions")
+    }
+    retainedInput(reader, ref)
+    // Bind the current verifier separately while replaying historical evidence.
+    reader.bytes(ref.path)
+  }
 
   const request = reader.bound(payload.verificationRequest)
   assert.deepEqual(request, {schemaVersion:"source-correction-dataset-release-request-v1", operation:"verify",
@@ -97,11 +182,10 @@ async function replayGuideRelease(root, binding, id) {
   assert.deepEqual(intake.sourceCorrection.parentDataset, payload.parentDatasetRelease)
   // This also verifies the direct parent, original source pixels, registered
   // review and all six draft artifacts. The active ancestry is shared by the recursion.
-  const {verifyRegisteredCorrectionRelease} = await import("./ai-painter-guide-source-dataset.mjs")
-  const actual = await verifyRegisteredCorrectionRelease({root, request})
+  const actual = await verifyRelease(root, request, original ? publicationReader : createReader)
   const expected = structuredClone(payload.verification)
   for (const ref of expected.inputBindings) retainedInput(reader, ref)
-  const oldReader = expected.inputBindings.find(ref => ref.path === replayProgram && ref.sha256 === previousReplay)
+  const oldReader = expected.inputBindings.find(ref => ref.path === replayProgram && [previousReplay, retainedFiles.get(replayProgram)].includes(ref.sha256))
   if (oldReader) {
     const bytes = reader.bytes(replayProgram)
     assert.equal(sha256(bytes), sha256(fs.readFileSync(fileURLToPath(import.meta.url))))

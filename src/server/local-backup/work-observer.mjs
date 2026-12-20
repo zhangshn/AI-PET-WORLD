@@ -51,7 +51,8 @@ export function createWorkObserver(context) {
   let busy=false,pending=false,closed=false,watcher=null,scheduled=null,ready
   const startedAtUtc=new Date().toISOString()
   const qualification=watchFixedSource(context.qualificationWatchTarget,context.observeNativeQualification,context.qualificationFailure)
-  const research=watchFixedSource(context.researchWatchTarget,context.observeResearch,context.researchFailure)
+  const research=(context.researchWatchTargets??[]).map(target=>
+    watchFixedSource(target,context.observeResearch,context.researchFailure))
   function schedule() {
     pending=true
     if(closed||busy||scheduled!==null)return
@@ -77,7 +78,7 @@ export function createWorkObserver(context) {
       // Acceptance failure cannot repeat or change the original business.
       if(!closed&&context.consumeMvpAcceptance)try{await context.consumeMvpAcceptance({business})}catch(error){try{context.failure('mvp-acceptance-v1',error)}catch{/* A secondary acceptance receipt failure never changes the business lane. */}}
       context.saveState?.('ai-painter-registry-v1',{observerRuntime:{implementationVersion,
-        processId:process.pid,startedAtUtc,observedAtUtc:new Date().toISOString(),mode:'existing_node_filesystem_watch',contextImplementationVersion:context.implementationVersion??null,acceptanceImplementation:context.mvpImplementationIdentity??null}})
+        researchSourceCount:research.length,processId:process.pid,startedAtUtc,observedAtUtc:new Date().toISOString(),mode:'existing_node_filesystem_watch',contextImplementationVersion:context.implementationVersion??null,acceptanceImplementation:context.mvpImplementationIdentity??null}})
     }
     catch(error){context.failure('ai-painter-registry-v1',error)}
     finally{busy=false;if(pending&&!closed)schedule()}
@@ -93,11 +94,17 @@ export function createWorkObserver(context) {
     watcher.on('error',error=>{context.failure('ai-painter-registry-v1',error);watcher?.close();watcher=null})
     ready=consume()
   }catch(error){context.failure('ai-painter-registry-v1',error);ready=Promise.resolve()}
-  return {implementationVersion,nativeQualification:!!qualification,controlledResearch:!!research,
-    ready:Promise.all([ready,qualification?.ready,research?.ready]),
-    dispose(){qualification?.dispose();research?.dispose();closed=true;pending=false;if(scheduled!==null)clearImmediate(scheduled);scheduled=null;watcher?.close();watcher=null},get active(){return watcher!==null&&!closed}}
+  return {implementationVersion,nativeQualification:!!qualification,controlledResearch:research.length>0,researchSourceCount:research.length,
+    ready:Promise.all([ready,qualification?.ready,...research.map(watch=>watch.ready)]),
+    dispose(){qualification?.dispose();for(const watch of research)watch.dispose();closed=true;pending=false;if(scheduled!==null)clearImmediate(scheduled);scheduled=null;watcher?.close();watcher=null},get active(){return watcher!==null&&!closed}}
 }
 export function startWorkObserver() {
-  if(globalThis[observerKey]?.implementationVersion!==implementationVersion||!globalThis[observerKey].nativeQualification||!globalThis[observerKey].controlledResearch){globalThis[observerKey]?.dispose();globalThis[observerKey]=createWorkObserver(getWorkRecordingContext())}
+  const context=getWorkRecordingContext()
+  const previous=globalThis[observerKey]
+  if(previous?.implementationVersion!==implementationVersion||!previous.nativeQualification||
+    previous.researchSourceCount!==context.researchWatchTargets.length){
+    previous?.dispose()
+    globalThis[observerKey]=createWorkObserver(context)
+  }
   return globalThis[observerKey]
 }

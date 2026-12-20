@@ -215,6 +215,26 @@ class SourceCorrectionReleaseTests(unittest.TestCase):
                 correction.reproduce_release(self.root, manifest)
             node.assert_not_called()
 
+    def test_pre_migration_verifiers_cannot_be_combined_with_live_or_other_retired_programs(self):
+        programs = [{"path": p, "sha256": "0" * 64} for p in correction.VERIFIER_FILES]
+        linear = correction._retired_programs(programs, linear=True)
+        prior = correction._retired_programs(programs)
+        self.assertEqual(sum(a != b for a, b in zip(programs, linear)), 5)
+        self.assertEqual(sum(a != b for a, b in zip(prior, linear)), 3)
+        with patch.object(correction, "_programs", return_value=programs), \
+                patch.object(correction, "_node_runtime", return_value=self.runtime), \
+                patch.object(correction.subprocess, "run") as node:
+            for alternative in (programs, prior):
+                for i, ref in enumerate(alternative):
+                    if ref == linear[i]:
+                        continue
+                    mix = deepcopy(linear)
+                    mix[i] = ref
+                    manifest = {"schemaVersion": correction.SCHEMA, "identityPayload": {"verifierPrograms": mix}}
+                    with self.subTest(file=ref["path"]), self.assertRaisesRegex(ValueError, "program bytes changed"):
+                        correction.reproduce_release(self.root, manifest)
+            node.assert_not_called()
+
     def test_draft_still_cannot_be_loaded_as_training_release(self):
         with self.assertRaisesRegex(ValueError, "schema mismatch"):
             release.load_package(self.root, self.request["candidateManifest"])

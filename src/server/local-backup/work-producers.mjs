@@ -11,7 +11,7 @@ import { readCurrentExecutionRegistry } from '../ai-painter-current-execution-re
 import { trainingTerminalKind, describeTrainingTerminal } from './training-work-report.mjs'
 import { readSingleMapWorkEvidence } from './single-map-work-evidence.mjs'
 import { createRegistryWorkConsumer } from './work-registry-consumer.mjs'
-import {researchRoot,researchSource,readResearchObservations,verifyResearchImage} from '../ai-console/controlled-research.mjs'
+import {hdResearchRoot,researchControllerRoot,researchSources,readResearchObservations,verifyResearchImage} from '../ai-console/controlled-research.mjs'
 import { readTrainingWorkObservation } from './training-work-observation.mjs'
 import { readTwoMapPostReviewWorkEvidence } from './two-map-post-review-work-evidence.mjs'
 import { validateReplayRetentionFitPackage, readReplayRetentionWorkEvidence } from './replay-retention-work-evidence.mjs'
@@ -219,7 +219,7 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
     return {directory:target,next}
   }
   const qualificationWatchTarget=()=>fixedWatchTarget(attemptFile)
-  const researchWatchTarget=()=>fixedWatchTarget(researchSource)
+  const researchWatchTargets=researchSources.map(source=>()=>fixedWatchTarget(source))
   function qualificationTerminal() {
     if(absent(path.join(runtime,attemptFile.slice(9)))){
       // A missing database after issuance, even before the first delivery,
@@ -322,7 +322,8 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
         }else{
           for(const image of row.images)verifyResearchImage(projectRoot,image)
           const result={completed:'succeeded',failed_closed:'failed',stopped:'interrupted',blocked:'blocked'}[status]
-          const title={research:'受控研究实验',offline_diagnostic:'离线诊断',historical_failure_review:'历史故障复核'}[kind]+' · '+runId
+          const title={research:'受控研究实验',offline_diagnostic:'离线诊断',historical_failure_review:'历史故障复核',
+            research_arm:runId.endsWith('-a')?'A 组低细节对照':'B 组高清原生局部监督',research_evaluation:'研究实际评价'}[kind]+' · '+runId
           const input=baseEvent(eventId,'ai-painter',source.taskId,runId,'execution_finished',result)
           const text=title+' · '+row.phase+' · '+status+' · 完整更新对 '+(row.updates??'未知')+' / '+(row.budget??'未知')
           Object.assign(input,{title,completedText:text+'。不计入正式训练或独立 GPU 资格。',originalEventAtUtc:row.updatedAtUtc,
@@ -361,10 +362,12 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
     const original=read(binding.path,binding.sha256),v=original.value,schema=v.schema??v.schemaVersion
     // These two controller artifacts are registry markers. The fixed
     // observation delivers the immutable program event (including its Run).
-    if(snapshotValue.runId==='b09-native-164-v1'&&v.runId===snapshotValue.runId&&
+    const researchRoot=researchControllerRoot(snapshotValue.runId)
+    if(researchRoot&&v.runId===snapshotValue.runId&&
       snapshotValue.taskKind==='bounded_train_only_learning_capacity_experiment'){
       if(binding.path===researchRoot+'/cpu/result.json'&&v.phase==='cpu'&&v.status==='research_inputs_verified'&&
-        v.prepared===true&&v.cuda===false&&v.forwards===0)return null
+        v.prepared===true&&v.cuda===false&&Number.isSafeInteger(v.forwards)&&
+        (researchRoot===hdResearchRoot?v.forwards>=0:v.forwards===0))return null
       if(binding.path===researchRoot+'/terminal.json'&&v.record?.kind==='research'&&v.record.runId===v.runId&&
         v.record.status===v.status&&v.trainingGranted===false&&['completed','failed_closed'].includes(v.status))return null
     }
@@ -595,13 +598,13 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
       input.workReport={title:input.title,objective:'按LB-PROGRESS-003核验明确的历史外部独立报告，形成对应组件检查点的兼容事实。',reason:'外部来源、工作执行与机器完整验收分开；该验证不运行模型或重做原业务。',actions:['核对固定路径、实际不可变摘要、适配语义及适用检查点。','原事务追加事实后再物化48项派生索引和独立水位。'],changes:[],checks:[{command:null,status:'passed',description:'冻结报告实际字节及组件适用范围核对；不是原任务机器验收或完整MVP通过。'}],results:['原来源Codex外部独立报告，原核验者 '+fact.origin.verifierId,'组件兼容结果 '+fact.outcome+'；机器验证和验收仍unknown。'],issues:['未注册生产验收协议的检查点保持未验证。'],nextSteps:['后继生产协议须提供自身适用真实证据；本记录不启动研发或训练。'],planComparison:'唯一计划模块9/LB-PROGRESS-003；48项分母不变。'}
       return ledger.appendProduced(mvpProducer,input)
     }})
-  return {implementationVersion,projectRoot,runtime,moduleRoot,stateRoot,ledger,ledgerForStore:queryStore=>createWorkLedger(queryStore,allProducers,{readCoverage}),readCoverage,getState,saveState,failure,observeCommittedRegistry,qualificationWatchTarget,qualificationFailure,observeNativeQualification,researchWatchTarget,researchFailure,observeResearch,recordGitOperation,recordBackupRun,recordCodex,planReference,readMvpAcceptance:mvpConsumer.query,consumeMvpAcceptance:mvpConsumer.consume,mvpImplementationIdentity:{version:MVP_CONSUMER_VERSION,sha256:mvpVerifier.implementationSha256,files:mvpVerifier.implementationManifest}}
+  return {implementationVersion,projectRoot,runtime,moduleRoot,stateRoot,ledger,ledgerForStore:queryStore=>createWorkLedger(queryStore,allProducers,{readCoverage}),readCoverage,getState,saveState,failure,observeCommittedRegistry,qualificationWatchTarget,qualificationFailure,observeNativeQualification,researchWatchTargets,researchFailure,observeResearch,recordGitOperation,recordBackupRun,recordCodex,planReference,readMvpAcceptance:mvpConsumer.query,consumeMvpAcceptance:mvpConsumer.consume,mvpImplementationIdentity:{version:MVP_CONSUMER_VERSION,sha256:mvpVerifier.implementationSha256,files:mvpVerifier.implementationManifest}}
 }
 export function createWorkProducers({projectRoot=runtimeWorkingDirectory(),store}={}) {return buildContext(projectRoot,store,null,false)}
 export function createWorkProducersForIsolatedTests({projectRoot,store,readRegistry,readQualification}={}) {return buildContext(fixtureScope(projectRoot),store,readRegistry,true,readQualification)}
 export function getWorkRecordingContext() {
   const scope=globalThis
-  if(scope[contextKey]?.implementationVersion!==implementationVersion||!scope[contextKey].observeNativeQualification||!scope[contextKey].observeResearch)scope[contextKey]=createWorkProducers()
+  if(scope[contextKey]?.implementationVersion!==implementationVersion||!scope[contextKey].observeNativeQualification||!scope[contextKey].observeResearch||!scope[contextKey].researchWatchTargets)scope[contextKey]=createWorkProducers()
   return scope[contextKey]
 }
 export async function recordGitOperation(operationBinding) {

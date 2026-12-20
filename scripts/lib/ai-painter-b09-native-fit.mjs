@@ -45,10 +45,20 @@ export function installation(){
   assert.equal(b.held,held)
   assert.equal(b.retries,0)
   assert.deepEqual(b.order,Array(50).fill(target))
+  return checkLineage(b)
+}
+
+export function checkLineage(b,readers=[]){
   const v=json(b.programBase),m=json(v.base)
   assert.equal(v.base.sha256,'a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d')
   assert.equal(v.candidate,m.runId)
-  for(const x of [...m.programs.map(t=>v.changes.find(y=>y.before.path===t.path)?.after??t),...v.dependencies,
+  const files=[...m.programs.map(t=>v.changes.find(y=>y.before.path===t.path)?.after??t),...v.dependencies]
+  for(const {before,after} of readers){
+    const row=files.find(x=>x.path===before.path)
+    assert(row&&row.sha256===before.sha256&&before.path===after.path,'reader predecessor')
+    files[files.indexOf(row)]=after
+  }
+  for(const x of [...files,
     m.service.interpreter,m.sourceRelease,m.sourceOperands,m.trainMembership,...b.programs,...Object.values(b.inputs)])verify(x)
   assert.equal(ref(process.execPath).sha256,b.nodeSha256)
   const slots=json(m.trainMembership).sampleIds
@@ -60,7 +70,7 @@ export function installation(){
 
 // Only the compiler's original rasterization and distance operators run. No publication,
 // world mutation or channel patching. Both the source digest and 23 reconstructed planes must match.
-export function conditions(b){
+export function conditions(b,{renumber=false}={}){
   const identity=json(b.inputs.conditions)
   const geo=json(identity.blueprint).geometry
   const task=json(identity.task)
@@ -78,9 +88,10 @@ export function conditions(b){
     "binaryMasks.set('moisture_proximity',proximityChannel(binaryMasks.get('terrain_water'),width,height,160))\n"+
     'Buffer.concat(order.map(k=>binaryMasks.get(k)))')
   const source=json(identity.pack).objectInstanceTable
-  return ['original','remove002','move002','size002','remove036','remove038'].map(key=>{
+  return ['original','remove002','move002','size002','remove036','remove038',...(renumber?['renumber']:[])].map(key=>{
     const g=structuredClone(geo)
-    if(key!=='original'){
+    if(key==='renumber')g.objectFootprints.reverse()
+    else if(key!=='original'){
       const i=Number(key.slice(-3))-1,o=g.objectFootprints[i],cid=o.objectId+'-collision'
       assert(o.objectId.endsWith(':'+key.slice(-3))&&o.blocksMovement)
       const collisions=g.collisionRegions.filter(r=>r.sourceId===cid)
@@ -168,6 +179,11 @@ function archive(write){
 export async function nativeFit(mode,{processIdentity,write,bind}){
   if(mode==='b09-read'){console.log(JSON.stringify(read(observation)));return}
   if(mode==='b09-archive'){archive(write);return}
+  return managedStudy(mode,{processIdentity,write,bind},{id,dir,worker,policy,installation})
+}
+
+export async function managedStudy(mode,{processIdentity,write,bind},config){
+  const {id,dir,worker,policy,installation,hd}=config
   const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
   const registry=async()=>{
     const seen=await readCurrentExecutionRegistry(root)
@@ -177,11 +193,11 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
   const previous=await registry()
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
-  const cpu=mode==='b09-prepare',pkg=dir+'/package.json'
+  const cpu=mode===(hd?'hd-prepare':'b09-prepare'),pkg=dir+'/package.json'
   const start={utc:utc(),ms:performance.now()}
-  let failure,phase=cpu?'cpu':'first',timer,heartbeatFailure,registered=false
+  let failure,phase=cpu?'cpu':hd?'A':'first',timer,heartbeatFailure,registered=false
   const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
-    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
+    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
   async function commit(active,evidence,succeeded){
     const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
     write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},
@@ -201,7 +217,7 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
     assert(timeout>0&&timeout<=(cpu?300000:840000))
     const args=['-I','-B',path.resolve(worker),name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
-      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(name==='first'?'cpu':'first')+'/sealed.json')}
+      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
     write(location+'/ticket.json',ticket)
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
@@ -220,7 +236,8 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
     const result=read(location+'/result.json')
     assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
     assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
-    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===0)
+    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(hd?(name==='cpu'?10:1):0))
+    else if(hd)hd.verify(name,result)
     else{
       const end=name==='first'?25:50
       assert.deepEqual(resultCounts(),{D:end,G:end})
@@ -235,7 +252,7 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
   }
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
-    const inputs=conditions(b)
+    const inputs=conditions(b,{renumber:!!hd})
     fs.mkdirSync(dir,{recursive:true})
     const variants=inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
@@ -244,10 +261,15 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
     })
     write(pkg,{policy:pin,runId:id,variants})
     await launch('cpu',Math.floor(300000-(performance.now()-start.ms)))
+    if(hd){
+      await launch('reload',Math.floor(300000-(performance.now()-start.ms)))
+      hd.prepared(start)
+    }
     console.log(JSON.stringify(read(cpuPath)))
     return
   }
-  assert.equal(mode,'b09-run')
+  assert.equal(mode,hd?'hd-run':'b09-run')
+  if(hd)hd.admit()
   const prep=read(dir+'/cpu/sealed.json')
   assert.deepEqual(prep.result,ref(cpuPath));verify(prep.receipt)
   assert.deepEqual(read(cpuPath).ticket,ref(dir+'/cpu/ticket.json'))
@@ -264,15 +286,18 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
     beat()
     await commit({schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'executing',programLineage:{controller:bind(controller),worker:bind(worker)},lock:bind(lock),heartbeat:{path:hb,ttlSeconds:120}},cpuPath)
     registered=true
-    const live=()=>project(write,summarize(b,start,phase,'running'))
+    const live=()=>hd?hd.live(start,phase):project(write,summarize(b,start,phase,'running'))
     live()
     timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
-    for(phase of ['first','last']){
+    for(phase of (hd?['A','B']:['first','last'])){
       assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
       await launch(phase,840000)
+      if(heartbeatFailure)throw heartbeatFailure
+      if(hd)hd.seal(phase)
     }
   }catch(e){failure=e}finally{clearInterval(timer)}
   const terminal=dir+'/terminal.json',status=failure?'failed_closed':'completed'
+  if(hd)return hd.close(start,phase,failure,registered?commit:null)
   const record=summarize(b,start,phase,status)
   write(terminal,{runId:id,status,executionState:status,record,package:ref(pkg),error:failure?.message??null,trainingGranted:false,
     evidence:['cpu','first','last'].flatMap(k=>['sealed','error','failure'].map(f=>dir+'/'+k+'/'+f+'.json')).filter(f=>fs.existsSync(f)).map(ref)})

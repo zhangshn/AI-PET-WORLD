@@ -20,17 +20,16 @@ const prerequisiteFields = {
 };
 
 const predecessor = {
-  path: "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v2.json",
-  sha256: "c019d94bf2da165c4c30e0ca88ec15444713734c76fb1c6d61255435a6e4ce90",
+  path: "data/ai-painter/system-governance/stage4-v2-current-cpu-acceptance-v3.json",
+  sha256: "d4b9d3c7019bd6b3a6d4ca6429dd2e7ed3f74c40edb86eeca7e4ba0d88431584",
 };
 
 // The CLI pins the entire new registration. Also constrain the revision itself:
-// only the two reviewed readers and this evaluator have new program identities.
+// only the source correction reader and this evaluator have new program identities.
 function verifyRevision(reader, registration) {
   const previous = reader.bound(predecessor);
   const revised = new Set([
     "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py",
-    "scripts/lib/ai-painter-capability-scope-admission.mjs",
     "scripts/lib/ai-painter-stage4-current-cpu.mjs",
   ]);
   for (const binding of previous.programBindings) {
@@ -43,7 +42,7 @@ function verifyRevision(reader, registration) {
   assert.equal(revised.size, 0);
   assert.deepEqual(registration, {
     ...previous,
-    schemaVersion: "stage4-v2-current-cpu-acceptance-v3",
+    schemaVersion: "stage4-v2-current-cpu-acceptance-v4",
     predecessor,
   }, "CPU revision must preserve frozen inputs and match reviewed program bytes");
 }
