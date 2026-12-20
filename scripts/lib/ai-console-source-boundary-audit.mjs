@@ -4,6 +4,11 @@ const app = 'src/app/ai-console/'
 const server = 'src/server/ai-console/'
 const shared = 'src/shared/ai-console/'
 const namespace = '.runtime/ai-painter/'
+const researchRoots = new Map([
+  ['researchRoot', namespace + 'learning-capacity-experiments/b09-native-164-v1'],
+  ['hdResearchRoot', namespace + 'learning-capacity-experiments/hd-joint-164-v1'],
+  ['structureRoot', namespace + 'learning-capacity-experiments/object-structure-164-v1'],
+])
 const registry = `${namespace}current-execution-registry/current.json`
 const packageSchema = 'ai-painter-current-training-package-v1'
 const progressSchema = 'ai-painter-current-training-progress-v1'
@@ -63,6 +68,24 @@ function property(node, name) {
 // A permitted path used as fetch/readFile/import input is still inspected.
 function permittedLiteral(node, filePath, file) {
   const value = node.text
+  if (filePath === server + 'controlled-research.mjs') {
+    // Only an exact exported constant at module scope, never a directory prefix or call argument.
+    const declaration = node.parent
+    if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)
+      && variable(node, declaration.name.text) && researchRoots.get(declaration.name.text) === value) {
+      const list = declaration.parent, statement = list.parent
+      if (ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) && list.declarations.length === 1
+        && ts.isVariableStatement(statement) && statement.parent === file
+        && statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) return 'controlled_research_root'
+    }
+    if (value === namespace && startsWith(node, ['ref?.path'], file)) {
+      const fn = ts.findAncestor(node, ts.isFunctionLike)
+      const owner = fn && ts.findAncestor(fn.parent, ts.isFunctionLike)
+      if (fn && ts.isArrowFunction(fn) && ts.isCallExpression(fn.parent)
+        && fn.parent.expression.getText(file) === 'original.evidence.map'
+        && owner && ts.isFunctionDeclaration(owner) && owner.name?.text === 'verifyRecord') return 'research_evidence_namespace_check'
+    }
+  }
   if (value === namespace && startsWith(node, prefixReceivers.get(filePath) ?? [], file)) return 'observation_namespace_check'
   if (filePath === `${app}ai-console-current-execution-store.ts` && value === registry
     && equalRight(node, ['v.sourcePath'], file)) return 'registry_provenance_check'

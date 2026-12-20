@@ -267,7 +267,7 @@ const observationReaders = [
   'src/app/ai-console/ai-console-current-execution-status.tsx',
   'src/app/ai-console/ai-console-current-execution-store.ts',
   'src/shared/ai-console/ai-console-training-summary-model.ts',
-  ...['bound-training-presentation', 'single-map-training-history', 'training-history-store',
+  ...['controlled-research', 'bound-training-presentation', 'single-map-training-history', 'training-history-store',
     'training-history-independent-review', 'training-history-completion-observation',
     'training-history-system-interruption', 'training-history-managed-detail', 'training-history-dry-lifecycle', 'training-preview-history-v1', 'training-observation-contract',
     'training-history-evidence-index'].map(name => `src/server/ai-console/${name}.mjs`),
@@ -323,6 +323,27 @@ test('historical compatibility descriptors reject new paths and active calls', (
   const indexSource = fs.readFileSync(indexFile, 'utf8')
   assert.ok(auditAiConsoleSourceBoundary(indexFile, indexSource.replace("'cold/runs'", "'cold/other'"))
     .failures.includes('legacy_runtime_source'))
+})
+
+test('controlled research pins the exact declared roots and the evidence check only', () => {
+  const file = 'src/server/ai-console/controlled-research.mjs'
+  const source = fs.readFileSync(file,'utf8')
+  const result = auditAiConsoleSourceBoundary(file,source)
+  assert.deepEqual(result.failures, [])
+  assert.deepEqual(result.permissions.map(p=>p.reason), [
+    'controlled_research_root','controlled_research_root','controlled_research_root','research_evidence_namespace_check',
+  ])
+  const root = "'.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'"
+  for (const altered of [
+    source.replace(root, root.replace('v1','v2')),
+    source.replace(root, 'readFileSync('+root+')'),
+    source.replace(root, root+" + '/other'"),
+    source.replace('export const hdResearchRoot', 'export let hdResearchRoot'),
+    source.replace('ref?.path?.startsWith','query.path.startsWith'),
+    source+"\nref?.path?.startsWith('.runtime/ai-painter/')",
+    source+'\nfetch('+root+')',
+  ]) assert.ok(auditAiConsoleSourceBoundary(file,altered).failures.includes('legacy_runtime_source'))
+  assert.ok(auditAiConsoleSourceBoundary('src/server/ai-console/other.mjs',source).failures.includes('legacy_runtime_source'))
 })
 
 test('syntax failures cannot silently pass the source boundary check', () => {

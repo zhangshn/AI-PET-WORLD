@@ -432,6 +432,45 @@ async function researchFixture(f){
   return {research,offline,history,publish,read,store,image,imagePath,researchSource}
 }
 
+test('frozen CPU diagnostic requires a bound report, immutable identity and no updates', async t=>{
+  const f=fixture(),ctx=f.make()
+  t.diagnostic('retained private fixture: '+f.root)
+  const {structureRoot:root,readResearchObservations,researchArtifact}=await import('../../src/server/ai-console/controlled-research.mjs')
+  const taskId='WORLD-BASELINE-001',runId='object-structure-164-v1'
+  const {offline}=await researchFixture(f)
+  const {terminal,...fields}=offline
+  assert(terminal)
+  const record={...fields,runId,updates:0,budget:0,resources:{device:'cpu'},metrics:{D:0,G:0}}
+  const publish=(row=record,override={})=>{
+    const states=['init','A10','B10'].map(id=>({id,sha256:hash(id)}))
+    const analysis=f.write(root+'/analysis.json',{schema:'ai-painter-object-structure-v1',
+      taskId,runId,trainingGranted:false,states,record:row,...override})
+    const terminal=f.write(root+'/'+runId+'.json',{schema:'ai-painter-research-record-v1',
+      taskId,record:row,evidence:[analysis]})
+    f.write(root+'/observation.json',{schema:'ai-painter-research-observation-v1',taskId,records:[{...row,terminal}]})
+  }
+  const read=()=>readResearchObservations(f.root)
+  for(const changed of [{budget:1},{updates:1},{metrics:{G:1,D:1}},{resources:{device:'gpu'}},{runId:'unregistered'}]){
+    publish({...record,...changed})
+    assert.deepEqual(read().records,[])
+  }
+  for(const changed of [{trainingGranted:true},{record:{...record,phase:'other'}},{states:[]}]){
+    publish(record,changed)
+    assert.deepEqual(read().records,[])
+  }
+  publish()
+  const row=read().records[0]
+  assert.equal(row.runId,runId)
+  assert.equal(ctx.observeResearch().recorded,true)
+  assert.equal(ctx.observeResearch().replayed,true)
+  assert.equal(f.rows(ctx).length,1)
+  const id=row.terminal.href.split('/').at(-1)
+  assert.equal(researchArtifact(f.root,runId,id).json.record.updates,0)
+  f.write(root+'/analysis.json',{unbound:true})
+  assert.equal(read().reasonCode,'research_hash_conflict')
+  assert.equal(researchArtifact(f.root,runId,id),null)
+})
+
 for(const offlineStart of [false,true])test('research terminal delivery '+(offlineStart?'offline':'live')+' remains independent and idempotent after restart',async t=>{
   const f=fixture(),ctx=f.make()
   t.diagnostic('retained private fixture: '+f.root)
@@ -629,7 +668,7 @@ for(const failed of [false,true])test('HD research watcher covers partial runs, 
   q.publish([q.research,q.offline,q.history])
   const observer=start(t,ctx)
   await observer.ready
-  assert.equal(observer.researchSourceCount,2)
+  assert.equal(observer.researchSourceCount,3)
   assert.equal(f.rows(ctx).length,3)
   const hd=await hdResearchFixture(f,{failed})
   const active={...hd.a,status:'running',terminal:null,phase:'局部梯度'}
@@ -648,7 +687,7 @@ for(const failed of [false,true])test('HD research watcher covers partial runs, 
   observer.dispose()
   const state=ctx.getState(SOURCE),rows=f.rows(ctx)
   assert.equal(state.researchDelivery.reasonCode,null)
-  assert.equal(state.observerRuntime.researchSourceCount,2)
+  assert.equal(state.observerRuntime.researchSourceCount,3)
   assert.equal(Object.keys(state.researchDelivery.receipts).length,8)
   assert.equal(state.qualificationDelivery,undefined)
   for(const record of hd.all){

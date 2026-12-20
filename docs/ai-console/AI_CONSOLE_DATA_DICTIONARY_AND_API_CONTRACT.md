@@ -226,6 +226,10 @@ trainingPresentation
 
 现有 controlledResearch.records 同时保留单图历史及高清研究，sources 分别标识原件和核验情况。研究根 hd-joint-164-v1 与 -a、-b、-offline、-eval 分别对应 research、research_arm、research_arm、offline_diagnostic、research_evaluation。主记录更新数为两臂合计，不能再叠加子项。各臂单列预算、真实 Loss、阶段、明确分辨率与局部窗口、对象指标、资源清场及图像。原件无观测时保留未知。不可用、阻断与失败独立于历史资格和正式训练，终态与图片沿用原制品接口及绑定验证。
 
+对象结构研究 object-structure-164-v1 沿用 offline_diagnostic 和受信制品读取。只接受 CPU、更新与预算及 D、G 均为零的已完成终态。唯一证据 analysis.json 以摘要绑定同一工单、运行、完整投影字段、无训练权及有序的初态和两端点摘要。原件缺失、错配或改写时拒绝该项。原生窗口预览限九幅 128×128，整图沿用 256×192。
+
+来源静态审计只识别受控研究服务端读取器中三组精确对应名称与路径的模块顶层导出常量，以及终态证据映射内的路径前缀校验。前缀不能作为读取授权。未登记目录、直接使用路径字面量调用、客户端拼接来源与解析失败均拒绝。
+
 #### 受控研究的同源只读观察
 
 current-execution 与 project-progress 的 currentDelivery 在各自响应中提供 controlledResearch，包含 available、reasonCode、source、sourceSha256、taskId 和 records。受控研究 research、离线诊断 offline_diagnostic、历史故障复核 historical_failure_review 各有自己的 runId。每条列出 modelVersion、dataIdentity、startedAtUtc、updatedAtUtc、elapsedSeconds、updates、budget、phase、status、loss、metrics、resources、images、terminal、evidence 和 errorCode。完整更新对与 D、G 各自确认次数分列。未知保持空值，运行中无终态。登记身份、字段、时间、固定路径和摘要均须重新验证。实例图和原件通过现有历史制品读取端按身份与摘要检查，禁止任意路径。保留训练 v1/v2 合同及计时，不从 PID、显存或资格推算训练成功。研究占用当前任务时，最近训练的时间只从 latestTrainingTerminal 独立绑定的终态、包、观测和结果读取，校验失败保持缺失。研究用时不填入训练时钟。

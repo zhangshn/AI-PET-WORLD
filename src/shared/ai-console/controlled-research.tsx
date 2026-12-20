@@ -15,6 +15,7 @@ export type ResearchRead = {
 }
 const kinds: Record<string, string> = { research: "受控研究实验", offline_diagnostic: "离线诊断", historical_failure_review: "历史故障复核" }
 const studyTitles: Record<string, string> = {
+  "object-structure-164-v1": "对象结构与高清表达 · 冻结参数 CPU 诊断",
   "hd-joint-164-v1": "高清联合研究 · 两组总计",
   "hd-joint-164-v1-a": "A 组 · 低细节对照",
   "hd-joint-164-v1-b": "B 组 · 高清原生局部监督",

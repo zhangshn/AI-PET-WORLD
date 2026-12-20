@@ -4,11 +4,12 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
-const experiments='.runtime/ai-painter/learning-capacity-experiments/'
 const taskId='WORLD-BASELINE-001'
-export const hdResearchRoot=experiments+'hd-joint-164-v1'
-export const researchRoot=experiments+'b09-native-164-v1'
+export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'
+export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
+export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const studies=[
+  {root:structureRoot,imageLimit:9,kinds:{'object-structure-164-v1':'offline_diagnostic'}},
   {root:hdResearchRoot,imageLimit:64,kinds:{
     'hd-joint-164-v1':'research',
     'hd-joint-164-v1-a':'research_arm',
@@ -176,7 +177,7 @@ export function verifyResearchImage(projectRoot,image){
   check(bytes.length>=45&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&
     bytes.readUInt32BE(8)===13&&bytes.toString('ascii',12,16)==='IHDR'&&
     ((bytes.readUInt32BE(16)===256&&bytes.readUInt32BE(20)===192)||
-      (study.root===hdResearchRoot&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
+      ((study.root===hdResearchRoot||study.root===structureRoot)&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
     bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')),'image_invalid')
   return bytes
 }
@@ -213,6 +214,12 @@ function verifyStudyCounts(item){
     (status!=='blocked'||[D,G,updates].every(n=>n==null||n===0)),'updates_invalid')
 }
 
+function originalRecord(item){
+  const record={...item}
+  delete record.terminal
+  return record
+}
+
 function verifyRecord(root,item,study){
   const {root:researchRoot,kinds,imageLimit}=study
   const {runId,kind,status,updatedAtUtc,phase,modelVersion,dataIdentity,startedAtUtc,
@@ -232,8 +239,7 @@ function verifyRecord(root,item,study){
     check(terminal?.path===researchRoot+'/'+runId+'.json','terminal_invalid')
     bound=bind(runId,terminal,'.json')
     const original=JSON.parse(read(root,bound.path,1024*1024,bound.sha256).bytes)
-    const record={...item}
-    delete record.terminal
+    const record=originalRecord(item)
     check(original.schema==='ai-painter-research-record-v1'&&original.taskId===taskId&&
       isDeepStrictEqual(original.record,record),'terminal_conflict')
     check(Array.isArray(original.evidence)&&original.evidence.length<=128,'evidence_invalid')
@@ -243,12 +249,20 @@ function verifyRecord(root,item,study){
       return {path:ref.path,sha256:ref.sha256}
     })
   }
+  if(researchRoot===structureRoot){
+    check(bound&&status==='completed'&&updates===0&&budget===0&&other.metrics?.D===0&&other.metrics?.G===0&&
+      other.resources?.device==='cpu'&&evidence.length===1&&evidence[0].path===researchRoot+'/analysis.json','diagnostic_invalid')
+    const analysis=JSON.parse(read(root,evidence[0].path,1024*1024,evidence[0].sha256).bytes)
+    check(analysis.schema==='ai-painter-object-structure-v1'&&analysis.runId===runId&&analysis.taskId===taskId&&
+      analysis.trainingGranted===false&&isDeepStrictEqual(analysis.record,originalRecord(item))&&
+      Array.isArray(analysis.states)&&analysis.states.length===3&&analysis.states.every((state,i)=>
+        state.id===['init','A10','B10'][i]&&digest(state.sha256)),'diagnostic_conflict')
+  }
   if(bound&&kind==='research'){
     const raw=evidence.filter(b=>b.path===researchRoot+'/terminal.json')
     check(raw.length===1,'controller_terminal_missing')
     const terminal=JSON.parse(read(root,raw[0].path,1024*1024,raw[0].sha256).bytes)
-    const record={...item}
-    delete record.terminal
+    const record=originalRecord(item)
     check(terminal.runId===runId&&terminal.status===status&&terminal.trainingGranted===false&&
       isDeepStrictEqual(terminal.record,record),'controller_terminal_conflict')
   }
