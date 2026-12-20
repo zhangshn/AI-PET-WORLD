@@ -6,6 +6,7 @@ import io
 import json
 import time
 import zlib
+from contextlib import nullcontext
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "ml/ai-painter" / x) for x in ("scripts","src",".venv/Lib/site-packages")]
@@ -19,8 +20,32 @@ STEPS = 10
 POINTS = [0,1,5,10]
 
 
+spatial = None
+
+
+def select_spatial():
+    global ID,RUN,POLICY
+    ID="spatial-164-v1"
+    RUN=RUN.parent/ID
+    POLICY=POLICY.parent/("ai-painter-"+ID+".json")
+
+
+def scope(model,arm):
+    if spatial and arm=="B":
+        return spatial.model.candidate(model)
+    return nullcontext()
+
+
+def renderer(inputs,arm):
+    if spatial:
+        return (spatial.model.render if arm=="B" else hd.render),inputs[arm]
+    return hd.render,inputs
+
+
 def modules():
-    global np,torch,gate,entry,profile,driver,hd,jp
+    global np,torch,gate,entry,profile,driver,hd,jp,spatial
+    if ID=="spatial-164-v1":
+        import painter_spatial_164 as spatial
     import numpy as np
     import torch
     import prepare_native_stage0_gate as gate
@@ -87,12 +112,13 @@ class Joint:
         self.grad=[None]*len(params)
         self.names=[name for name,_ in g.named_parameters()]
         self.meta={"loss":0.,"arm":arm,"terms":{},"bodies":{},"prediction":{}}
+        render,windows=renderer(inputs,arm)
         probes={}
         for k in hd.FIT:
             check()
             with profile.parent.generator_fp32_scope(params[0].device):
-                pred=hd.render(g,inputs[k])[0]
-                loss,terms=hd.objective(pred,targets[k],arm)
+                pred=render(g,windows[k])[0]
+                loss,terms=hd.objective(pred,targets[k],"B" if spatial else arm)
                 y=targets[k]["B"].to(pred.device)
                 body=targets[k]["masks"]["body"].to(pred.device)
                 err=(pred-y).abs()[:,body].mean()
@@ -165,7 +191,9 @@ def geometry_audit(s,variants,ch):
             fields=[[k for k,v in other.items() if ref[k][j]!=v[j]] for j in range(4)]
             removed=sorted(set(ref)-set(other))
             groups[key]=dict(channels=changed,removed=removed,renumbered=fields[0],features=fields[1],cores=fields[2],footprints=fields[3])
-            if key=="renumber":
+            if key=="type002" and spatial:
+                spatial.category(t,s,changed,fields,removed)
+            elif key=="renumber":
                 need(set(changed)=={"object_instance"} and fields[0] and not any(fields[1:]) and not removed,"reindex confound")
             else:
                 need({"collision","signed_distance_object_ground","object_footprints"}<=set(changed)
@@ -194,7 +222,11 @@ def observe(trial,samples,variants,inputs,targets,arm,k,check,*,repeat=False):
     metrics={}
     effects={}
     arrays={}
-    with observation_scope(trial.g,trial.d):
+    which=arm[-1] if spatial else arm
+    render,windows=renderer(inputs,which)
+    native={}
+    values={}
+    with scope(trial.g,which),observation_scope(trial.g,trial.d):
         trial.g.eval()
         fit,ev=forward(source)
         if not repeat:
@@ -203,6 +235,8 @@ def observe(trial,samples,variants,inputs,targets,arm,k,check,*,repeat=False):
             terrain=ev["terrainRgb"][0].cpu().numpy()
             metrics.update(mapMAE=float(np.abs(fit-source["image"].numpy()).mean()),
                            heldMAE=float(np.abs(held-samples[HELD]["image"].numpy()).mean()))
+            if spatial:
+                spatial.transfer(inputs,samples,forward,metrics,save if store else None)
             if store:
                 save("map",fit)
                 if k in (0,STEPS):
@@ -210,7 +244,7 @@ def observe(trial,samples,variants,inputs,targets,arm,k,check,*,repeat=False):
                 arrays.update(fit=fit)
                 if k in (0,STEPS):
                     arrays.update(held=held,terrain=terrain)
-            elif arm=="cpu":
+            elif arm.startswith("cpu"):
                 save("map",fit)
                 save("held",held)
             yy,xx=np.indices(fit.shape[1:])
@@ -244,8 +278,9 @@ def observe(trial,samples,variants,inputs,targets,arm,k,check,*,repeat=False):
         for i in hd.WINDOWS if not repeat else ("002",):
             check()
             with profile.parent.generator_fp32_scope(dev):
-                pred,ground,typed,base=hd.render(trial.g,inputs[i])
+                pred,ground,typed,base=render(trial.g,windows[i])
             x=pred.cpu().numpy()
+            values[i]=x
             local[i]=digest(x.tobytes())
             row=targets[i]
             if not repeat:
@@ -259,12 +294,22 @@ def observe(trial,samples,variants,inputs,targets,arm,k,check,*,repeat=False):
                         arrays[i]=x
                     if i in hd.FIT:
                         arrays["ground"+i]=ground.cpu().numpy()[:,body]
-                if arm=="cpu":
+                        if spatial and k in (0,STEPS):
+                            for label,tensor in [("terrain",ground),("typed",typed),("base",base)]:
+                                arrays[label+i]=tensor.cpu().numpy()
+                if arm.startswith("cpu"):
                     save(i,x)
-                    save("low"+i,row["A"].numpy())
-                    save("high"+i,row["B"].numpy())
+                    if not spatial:
+                        save("low"+i,row["A"].numpy())
+                    if arm!="cpuB":
+                        save("high"+i,row["B"].numpy())
+        if spatial and not repeat and k in (0,STEPS):
+            native=spatial.compare_windows(trial.g,inputs,which,render,values,check,save if store else None,
+                                           profile.parent.generator_fp32_scope)
     need(c.state_digests(trial)==before,"observation mutated state")
     result=dict(step=k,rgb=digest(fit.tobytes()),local=local,metrics=metrics,images=images,controls=effects)
+    if spatial:
+        result["nativeControls"]=native
     if store:
         buf=io.BytesIO()
         np.savez_compressed(buf,**arrays)
@@ -295,23 +340,46 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
     if phase=="cpu":
         (RUN/"images").mkdir()
         result["controls"]=geometry_audit(samples[TARGET],variants,trial.channels)
-        result["frames"]=observe(trial,samples,variants,inputs,targets,phase,0,check)
-        raw={}
-        def event(stage,kind,grads):
-            if stage=="complete" and kind=="generator":
-                raw[jp.COMPONENTS_IN_ORDER[len(raw)]]=snap(grads)
-        with driver.stage0_objective(profile,trial.g):
-            proof=profile.zero_update_probe(trial.g,trial.d,samples[TARGET],trial.channels,check,event=event)
-        need(proof["passed"] and proof["optimizerUpdates"]==0,"CPU zero probe")
-        result["probe"]=proof
-        candidate,_=project(trial.g,raw)
-        for arm in ("A","B"):
-            joint=Joint(trial.g,inputs,targets,arm,check)
-            joint.combine(trial.g,raw.copy(),candidate)
-            result[arm]=joint.meta
-        need(result["A"]["prediction"]==result["B"]["prediction"] and
-             result["A"]["projected"]!=result["B"]["projected"],"no isolated detail signal")
-        result.update(checkpoint=put(w.folder/"untrained.pt",cpu_checkpoint(trial)),forwards=10,localForwards=13)
+        if spatial:
+            frames={}
+            for arm in ("A","B"):
+                frame=observe(trial,samples,variants,inputs,targets,"cpu"+arm,0,check)
+                frames[arm]=frame
+                raw={}
+                def event(stage,kind,grads):
+                    if stage=="complete" and kind=="generator":
+                        raw[jp.COMPONENTS_IN_ORDER[len(raw)]]=snap(grads)
+                with scope(trial.g,arm),driver.stage0_objective(profile,trial.g):
+                    proof=profile.zero_update_probe(trial.g,trial.d,samples[TARGET],trial.channels,check,event=event)
+                    need(proof["passed"] and proof["optimizerUpdates"]==0,"spatial zero probe")
+                    candidate,_=project(trial.g,raw)
+                    joint=Joint(trial.g,inputs,targets,arm,check)
+                    joint.combine(trial.g,raw,candidate)
+                need(all(joint.meta["prediction"][key]==frame["local"][key] for key in hd.FIT),"local replay")
+                result[arm]=dict(joint.meta,probe=proof)
+                del joint,raw,candidate
+            need(result["A"]["prediction"]!=result["B"]["prediction"] and
+                 result["A"]["projected"]!=result["B"]["projected"],"inactive architecture")
+            result.update(frames=frames["B"],baseline=frames["A"],
+                          checkpoint=put(w.folder/"untrained.pt",cpu_checkpoint(trial)),forwards=26,localForwards=31)
+        else:
+            result["frames"]=observe(trial,samples,variants,inputs,targets,phase,0,check)
+            raw={}
+            def event(stage,kind,grads):
+                if stage=="complete" and kind=="generator":
+                    raw[jp.COMPONENTS_IN_ORDER[len(raw)]]=snap(grads)
+            with driver.stage0_objective(profile,trial.g):
+                proof=profile.zero_update_probe(trial.g,trial.d,samples[TARGET],trial.channels,check,event=event)
+            need(proof["passed"] and proof["optimizerUpdates"]==0,"CPU zero probe")
+            result["probe"]=proof
+            candidate,_=project(trial.g,raw)
+            for arm in ("A","B"):
+                joint=Joint(trial.g,inputs,targets,arm,check)
+                joint.combine(trial.g,raw.copy(),candidate)
+                result[arm]=joint.meta
+            need(result["A"]["prediction"]==result["B"]["prediction"] and
+                 result["A"]["projected"]!=result["B"]["projected"],"no isolated detail signal")
+            result.update(checkpoint=put(w.folder/"untrained.pt",cpu_checkpoint(trial)),forwards=10,localForwards=13)
     else:
         prev=read(read(ticket["previous"])["result"])
         need(prev["pid"]!=os.getpid() and initial==prev["initial"],"CPU process/initial")
@@ -323,9 +391,11 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
             opt.load_state_dict(data["optimizers"][i])
             st.optimizer_check(opt,n,0)
         st.restore_rng(data["rng"])
-        repeat=observe(trial,samples,variants,inputs,targets,phase,0,check,repeat=True)
-        need(repeat["rgb"]==prev["frames"]["rgb"] and repeat["local"]["002"]==prev["frames"]["local"]["002"],"CPU reload output")
-        result.update(forwards=1,localForwards=1,checkedReload=True)
+        cases=[("cpuA","baseline"),("cpuB","frames")] if spatial else [(phase,"frames")]
+        for arm,slot in cases:
+            repeat=observe(trial,samples,variants,inputs,targets,arm,0,check,repeat=True)
+            need(repeat["rgb"]==prev[slot]["rgb"] and repeat["local"]["002"]==prev[slot]["local"]["002"],"CPU reload output")
+        result.update(forwards=len(cases),localForwards=len(cases),checkedReload=True)
     need(initial==c.state_digests(trial) and not torch.cuda.is_initialized(),"CPU state")
     result.update(initial=initial,prepared=True,cuda=False,status="research_inputs_verified",executionState="completed")
 
@@ -376,7 +446,7 @@ def run_arm(base,pin,samples,variants,inputs,targets,ticket,monitor,result,reade
         if stage=="complete" and kind=="generator":
             raw[jp.COMPONENTS_IN_ORDER[len(raw)]]=snap(grads)
     try:
-        with driver.stage0_objective(profile,g),driver.training_precision(g,guard.check) as mode:
+        with scope(g,arm),driver.stage0_objective(profile,g),driver.training_precision(g,guard.check) as mode:
             proof=profile.zero_update_probe(g,d,samples[TARGET],result["channels"],guard.check,
                                             event=event,failure_evidence=failure)
         proof["trainingNumerics"]=driver.precision_receipt(mode)
@@ -404,23 +474,32 @@ def run_arm(base,pin,samples,variants,inputs,targets,ticket,monitor,result,reade
             w.calls[key]+=1
             need(w.calls[key]<=limit,"excess "+key)
         return tick
-    limits={"G":STEPS*2+9*len(POINTS),"D":3*STEPS}
+    limits={"G":STEPS*2+(12 if spatial else 9)*len(POINTS),"D":3*STEPS}
     handles=[trial.g.register_forward_pre_hook(counter("G",limits["G"])),
              trial.d.register_forward_pre_hook(counter("D",limits["D"]))]
     frame=observe(trial,samples,variants,inputs,targets,arm,0,guard.check)
     if arm=="B":
         first=c.read(RUN/"A/obs-0.json")
-        need(first["rgb"]==frame["rgb"] and first["local"]==frame["local"],"initial prediction mismatch")
+        if spatial:
+            need(first["rgb"]!=frame["rgb"] and first["local"]!=frame["local"],"inactive candidate")
+        else:
+            need(first["rgb"]==frame["rgb"] and first["local"]==frame["local"],"initial prediction mismatch")
     last=None
     for w.step in range(1,STEPS+1):
         guard.check("before_pair")
+        if spatial:
+            # Six full G derivatives plus two AdamW moments for both networks,
+            # their serialization and the pair receipts. Keep the original guard too.
+            c.room(RUN,reserve=72*c.MIB)
         put(w.folder/"current.json",dict(step=w.step,started=c.now(),calls=w.calls),replace=True)
-        joint=Joint(trial.g,inputs,targets,arm,guard.check)
+        with scope(trial.g,arm):
+            joint=Joint(trial.g,inputs,targets,arm,guard.check)
         if last is not None:
             last["after"]=joint.meta["bodies"]
             put(w.folder/f"step-{w.step-1}.json",last)
         try:
-            row=w.fit_step(trial,samples[TARGET],joint.extra,joint=joint)
+            with scope(trial.g,arm):
+                row=w.fit_step(trial,samples[TARGET],joint.extra,joint=joint)
         except BaseException:
             from ai_painter.complete_world.native_stage0_training import _cpu_state,serialize_checkpoint
             state=serialize_checkpoint(dict(counts=trial.counts,optimizers=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)]))
@@ -457,6 +536,9 @@ def run_arm(base,pin,samples,variants,inputs,targets,ticket,monitor,result,reade
 def main():
     need(__debug__ and len(sys.argv)==3 and sys.flags.isolated and sys.flags.dont_write_bytecode,"isolated worker")
     phase,pin=sys.argv[1:]
+    if phase.startswith("spatial-"):
+        select_spatial()
+        phase=phase.removeprefix("spatial-")
     stages=["cpu","reload","A","B"]
     cpu=phase in stages[:2]
     need(phase in stages and c.binding(POLICY)["sha256"]==pin,"policy")
@@ -466,7 +548,7 @@ def main():
     ticket=c.read(folder/"ticket.json")
     w.receipt=receipt=c.binding(folder/"ticket.json")
     active=c.read(c.ACTIVE)
-    args=["-I","-B",str(Path(__file__).resolve()),phase,pin]
+    args=["-I","-B",str(Path(__file__).resolve()),sys.argv[1],pin]
     need(active["commandSha256"]==digest(json.dumps(args,separators=(",",":")).encode()) and
          active["executableSha256"]==c.binding_external_python() and ticket["ownerRunnerPid"]==active["runnerPid"],"unowned")
     w.deadline=c.timestamp(ticket["deadlineUtc"])
@@ -495,6 +577,8 @@ def main():
         inputs,targets=prepare_windows(pkg,ch,samples[TARGET],policy)
         facts={k:dict(pixels=row["raw"],A=hd.sha(row["A"]),B=hd.sha(row["B"]),
             masks={j:hd.sha(m) for j,m in row["masks"].items()},permit=hd.sha(inputs[k]["permit"])) for k,row in targets.items()}
+        if spatial:
+            inputs=spatial.prepare(pkg,ch,profile.parent.validate_sample_ecology(samples[TARGET]),inputs,policy,samples,phase)
         result=dict(runId=ID,phase=phase,pid=os.getpid(),ticket=receipt,started=started,loaded=w.host(True),
             inputs={k:gate.sample_facts(s) for k,s in samples.items()},variants=list(variants),channels=ch,
             threads=torch.get_num_threads(),windows=facts)
@@ -522,4 +606,3 @@ def main():
 
 if __name__=="__main__":
     main()
-

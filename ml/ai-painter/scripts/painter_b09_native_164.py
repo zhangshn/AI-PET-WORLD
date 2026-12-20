@@ -109,7 +109,8 @@ def observation_inputs(source, control, channels):
     need(not torch.is_grad_enabled() and type(control) is ObservationInput, "read-only geometry required")
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
-    need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber"), "unknown control")
+    need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
+         (ID == "spatial-164-v1" and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -143,7 +144,8 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
             observation_inputs(sample, control, channels)
         result[key] = control
     need(result.pop("original") is None, "original geometry")
-    need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else []),"condition variants")
+    need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
+         (["type002"] if ID=="spatial-164-v1" else []),"condition variants")
     return result
 
 
@@ -158,7 +160,13 @@ def prepare(base,policy,pkg):
     need(len(ch)==23 and len(set(train))==48 and set(train)==set(operands)==set(order), "training release")
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
-    for sid in [TARGET,HELD]:
+    extra=[]
+    if ID=="spatial-164-v1":
+        evidence=read(policy["inputs"]["transfer"])
+        extra=[row["sampleId"] for row in evidence["observations"]]
+        need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*10,"observer isolation")
+    for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
         need(gate.sample_facts(s)==operands[sid]["input"] and s["split"]=="train" and s["sampleId"]==sid, "source")
@@ -669,4 +677,3 @@ def main():
 
 if __name__=="__main__":
     main()
-

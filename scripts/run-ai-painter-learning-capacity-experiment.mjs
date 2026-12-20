@@ -882,6 +882,11 @@ function stopOwnedWorker(child) {
 
 async function main() {
   const mode = process.argv[2];
+  if (["spatial-prepare", "spatial-run", "spatial-read"].includes(mode)) {
+    assert.equal(process.argv.length, 3);
+    const { spatialProtocol } = await import("./lib/ai-painter-hd-joint.mjs");
+    return spatialProtocol.hdStudy(mode.replace("spatial-", "hd-"), { processIdentity, write, bind });
+  }
   if (["hd-prepare", "hd-run", "hd-read"].includes(mode)) {
     assert.equal(process.argv.length, 3);
     const { hdStudy } = await import("./lib/ai-painter-hd-joint.mjs");

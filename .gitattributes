@@ -102,3 +102,9 @@ scripts/lib/world-initialized-evolution.mjs text eol=crlf
 
 # The native qualification order binds the verified plan document as read.
 docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md text eol=crlf
+
+# The spatial study binds these four existing Windows dependencies byte for byte.
+scripts/lib/ai-painter-mixed-train-rehearsal-v1.mjs text eol=crlf
+scripts/lib/ai-painter-stem-pair-comparison-v1.mjs text eol=crlf
+scripts/lib/ai-painter-support-weight1-causal-probe-v1.mjs text eol=crlf
+scripts/lib/ai-painter-two-map-post-review-v1.mjs text eol=crlf

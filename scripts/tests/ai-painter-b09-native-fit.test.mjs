@@ -30,6 +30,7 @@ test('count extra probes, controls, cross map and measurements within both Jobs'
 test('HD study preserves the old single attempt, fixes equal arms and binds its own training programs',async()=>{
   const {id:study,hdStudy}=await import('../lib/ai-painter-hd-joint.mjs')
   const {createHash}=await import('node:crypto')
+  const successor=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-spatial-164-v1.json'))
   const plan=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-hd-joint-164-v1.json'))
   assert.notEqual(study,id)
   assert.equal(plan.runId,study)
@@ -56,7 +57,12 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
     if(path.endsWith('.mjs')){
       // The one-shot controller was sealed before the self-reference fix.
       assert.equal(item.sha256,'2a7a3b9bfd68cc3cce5806a6d4bbc8068327bc0586a8e296f45a0f0a897aed1a')
-      assert.equal(digest(bytes),'6bfb197744d922a05417a78614cc30d94bb0dc7fe17c5b3a01b5b00d4f99cf7e')
+      assert.equal(successor.predecessors[path],'6bfb197744d922a05417a78614cc30d94bb0dc7fe17c5b3a01b5b00d4f99cf7e')
+      assert.equal(digest(bytes),successor.programs.find(row=>row.path===path).sha256)
+    }else if(path.endsWith('painter_hd_joint_164.py')){
+      assert.equal(item.sha256,'2674b9aea46bbf4281f4450a46b8933ee5b683910301c86ea7c406d29096b7a8')
+      assert.equal(successor.predecessors[path],item.sha256)
+      assert.equal(digest(bytes),successor.programs.find(row=>row.path===path).sha256)
     }else assert.equal(digest(bytes),item.sha256)
   }
 })
@@ -70,4 +76,50 @@ test('HD terminal binds exactly its four children and cannot reference itself',a
   assert.throws(()=>childTerminals([...rows,rows[0]]))
   rows[1].terminal=null
   assert.throws(()=>childTerminals(rows))
+})
+
+test('spatial protocol binds the released targets, unique observers and four exact child identities',async()=>{
+  const {spatialProtocol:study}=await import('../lib/ai-painter-hd-joint.mjs')
+  const p=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-spatial-164-v1.json'))
+  assert.equal(study.id,'spatial-164-v1')
+  assert.equal(study.id,p.runId)
+  assert.equal(p.stage2.authorizationCeiling,40)
+  assert.equal(p.budget,20)
+  assert.equal(p.reference,'B')
+  assert.deepEqual(p.orderPerArm,Array(10).fill(policy.target))
+  assert.equal(new Set([policy.target,policy.held,...p.transfer]).size,4)
+  assert.deepEqual(p.variants,[...policy.variants,'renumber','type002'])
+  assert.deepEqual(p.limits,policy.limits)
+  const rows=['-offline','-a','-b','-eval'].map(s=>({runId:p.runId+s,terminal:{
+    path:'.runtime/ai-painter/learning-capacity-experiments/'+p.runId+'/'+p.runId+s+'.json'}}))
+  assert.equal(study.childTerminals(rows).length,4)
+  assert.throws(()=>study.childTerminals([...rows.slice(0,3),{...rows[3],runId:id+'-eval'}]))
+  assert.throws(()=>study.childTerminals(rows.map(r=>({...r,terminal:rows[0].terminal}))))
+})
+
+test('continuation requires two reloadable arms, evidence, headroom and two remaining Jobs',async()=>{
+  const {continuationFacts:decide}=await import('../lib/ai-painter-hd-joint.mjs')
+  const row={sealed:true,reload:true,identity:true,D:10,G:10,numeric:true,changes:[-.01,0,0,0,0,0,0],checkpointBytes:30107229}
+  const limits=policy.limits, both=[row,row], hypothetical={...limits,jobs:4}
+  const actual=decide(limits,2*row.checkpointBytes+10059457,750,both)
+  assert(!actual.eligible&&!actual.gates.reserve&&!actual.gates.jobs&&!actual.gates.time)
+  assert(decide(hypothetical,0,10,both).eligible)
+  for(const delta of [{sealed:false},{identity:false},{D:null},{G:9},{reload:false},{numeric:false},
+    {changes:[]},{changes:[NaN,0,0,0,0,0,0]},{changes:[0,0,0,0,.02,0,0]},{changes:[0,.04,0,0,0,0,0]}]){
+    assert.equal(decide(hypothetical,0,10,[row,{...row,...delta}]).eligible,false)
+  }
+  assert(!decide(hypothetical,0,10,both.map(r=>({...r,changes:Array(7).fill(0)}))).eligible)
+  assert(!decide(hypothetical,0,10,[row]).eligible)
+  assert(!decide(hypothetical,65*2**20,10,both).eligible)
+})
+
+test('research failure reports cleanup only with live ownership, an empty job and released guard',async()=>{
+  const {confirmedResearchCleanup:check}=await import('../lib/ai-painter-hd-joint.mjs')
+  const r={ownerClosed:true,liveOwnerCleanupConfirmed:true,cleanupConfirmed:true,
+    cleanupState:'confirmed_empty_job',guardReleaseConfirmed:true,guard:{state:'released_after_confirmed_cleanup'},
+    proof:{assignedBeforeResume:true,activeProcessesAfterCleanup:0,exitCode:1}}
+  assert(check(r))
+  for(const value of [null,{cleanup:true},...Object.keys(r).map(k=>({...r,[k]:null})),
+    {...r,protocolError:'lost'},{...r,proof:{...r.proof,activeProcessesAfterCleanup:1}},
+    {...r,guard:{...r.guard,error:'bad'}}])assert(!check(value))
 })

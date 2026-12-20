@@ -70,7 +70,7 @@ export function checkLineage(b,readers=[]){
 
 // Only the compiler's original rasterization and distance operators run. No publication,
 // world mutation or channel patching. Both the source digest and 23 reconstructed planes must match.
-export function conditions(b,{renumber=false}={}){
+export function conditions(b,{renumber=false,category=false}={}){
   const identity=json(b.inputs.conditions)
   const geo=json(identity.blueprint).geometry
   const task=json(identity.task)
@@ -88,7 +88,7 @@ export function conditions(b,{renumber=false}={}){
     "binaryMasks.set('moisture_proximity',proximityChannel(binaryMasks.get('terrain_water'),width,height,160))\n"+
     'Buffer.concat(order.map(k=>binaryMasks.get(k)))')
   const source=json(identity.pack).objectInstanceTable
-  return ['original','remove002','move002','size002','remove036','remove038',...(renumber?['renumber']:[])].map(key=>{
+  return ['original','remove002','move002','size002','remove036','remove038',...(renumber?['renumber']:[]),...(category?['type002']:[])].map(key=>{
     const g=structuredClone(geo)
     if(key==='renumber')g.objectFootprints.reverse()
     else if(key!=='original'){
@@ -96,7 +96,10 @@ export function conditions(b,{renumber=false}={}){
       assert(o.objectId.endsWith(':'+key.slice(-3))&&o.blocksMovement)
       const collisions=g.collisionRegions.filter(r=>r.sourceId===cid)
       assert.equal(collisions.length,1)
-      if(key.startsWith('remove')){
+      if(key==='type002'){
+        assert(category&&o.kind==='tree'&&g.objectFootprints.some(x=>x.kind==='rock'&&x.blocksMovement))
+        o.kind='rock'
+      }else if(key.startsWith('remove')){
         g.objectFootprints.splice(i,1)
         g.collisionRegions=g.collisionRegions.filter(r=>r.sourceId!==cid)
       }else{
@@ -214,8 +217,14 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   async function launch(name,timeout){
     check()
     const location=dir+'/'+name,resources=entryResources(m)
+    if(hd?.spatial){
+      const demand=name==='reload'?1024**3:2764365824
+      const forecast=resources.forecast
+      resources.spatialLoad={demand,projectedFree:forecast.availableBytes-demand}
+      assert(resources.spatialLoad.projectedFree>=forecast.minimumBytes,'native windows RAM')
+    }
     assert(timeout>0&&timeout<=(cpu?300000:840000))
-    const args=['-I','-B',path.resolve(worker),name,pin.sha256],cmd=sha(JSON.stringify(args))
+    const args=['-I','-B',path.resolve(worker),hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
       deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
     write(location+'/ticket.json',ticket)
@@ -236,7 +245,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const result=read(location+'/result.json')
     assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
     assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
-    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(hd?(name==='cpu'?10:1):0))
+    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(hd?.spatial?(name==='cpu'?26:2):hd?(name==='cpu'?10:1):0))
     else if(hd)hd.verify(name,result)
     else{
       const end=name==='first'?25:50
@@ -252,7 +261,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   }
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
-    const inputs=conditions(b,{renumber:!!hd})
+    const inputs=conditions(b,{renumber:!!hd,category:!!hd?.spatial})
     fs.mkdirSync(dir,{recursive:true})
     const variants=inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
@@ -260,10 +269,15 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       return {key,table,digest,file:ref(file)}
     })
     write(pkg,{policy:pin,runId:id,variants})
-    await launch('cpu',Math.floor(300000-(performance.now()-start.ms)))
-    if(hd){
-      await launch('reload',Math.floor(300000-(performance.now()-start.ms)))
-      hd.prepared(start)
+    try{
+      await launch('cpu',Math.floor(300000-(performance.now()-start.ms)))
+      if(hd){
+        await launch('reload',Math.floor(300000-(performance.now()-start.ms)))
+        hd.prepared(start)
+      }
+    }catch(error){
+      if(hd?.spatial)hd.preparationFailed(start)
+      throw error
     }
     console.log(JSON.stringify(read(cpuPath)))
     return

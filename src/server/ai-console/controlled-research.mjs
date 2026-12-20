@@ -5,10 +5,18 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const spatialResearchRoot='.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1'
 export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const studies=[
+  {root:spatialResearchRoot,imageLimit:96,kinds:{
+    'spatial-164-v1':'research',
+    'spatial-164-v1-a':'research_arm',
+    'spatial-164-v1-b':'research_arm',
+    'spatial-164-v1-eval':'research_evaluation',
+    'spatial-164-v1-offline':'offline_diagnostic'
+  }},
   {root:structureRoot,imageLimit:9,kinds:{'object-structure-164-v1':'offline_diagnostic'}},
   {root:hdResearchRoot,imageLimit:64,kinds:{
     'hd-joint-164-v1':'research',
@@ -83,7 +91,7 @@ function read(root,logical,limit,expected){
 
 // A running arm may be the only observation. Only reconcile immutable
 // counts, and never infer a missing arm's results from a combined total.
-function reconcileStudy(records,errors){
+function reconcileStudy(records,errors,study){
   const main=records.find(row=>row.kind==='research')
   const arms=records.filter(row=>row.kind==='research_arm')
   const budgets=new Set(arms.map(row=>row.budget))
@@ -94,8 +102,24 @@ function reconcileStudy(records,errors){
   }
   if(!main?.terminal)return records
   const complete=arms.length===2&&arms.every(arm=>arm.terminal)
-  const mismatch=read=>complete&&[main,...arms].every(row=>Number.isSafeInteger(read(row)))&&
-    read(main)!==read(arms[0])+read(arms[1])
+  if(study.root===spatialResearchRoot){
+    const children=records.filter(row=>row!==main)
+    // Only the final controller record seals both arms. A first-stage stop
+    // can be 10/20, but a successful comparison cannot mix the two depths.
+    if(!complete||children.length!==4||!children.every(row=>row.terminal)||
+      (main.status==='completed'&&(children.some(row=>row.status!=='completed')||arms[0].updates!==arms[1].updates))){
+      errors.push('research_child_conflict')
+      return children
+    }
+  }
+  const mismatch=read=>{
+    if(!complete)return false
+    // An interrupted optimizer step has an unknown counter. Do not let
+    // an aggregate claim a confirmed total when one of its parts is unknown.
+    if(study.root===spatialResearchRoot&&arms.some(arm=>read(arm)===null))return read(main)!==null
+    if(study.root===hdResearchRoot&&[main,...arms].some(row=>!Number.isSafeInteger(read(row))))return false
+    return read(main)!==read(arms[0])+read(arms[1])
+  }
   if(main.status==='completed'&&(!complete||arms.some(arm=>arm.status!=='completed'))||
     mismatch(row=>row.updates)||mismatch(row=>row.metrics.D)||mismatch(row=>row.metrics.G)){
     errors.push('research_arm_conflict')
@@ -122,12 +146,12 @@ function readStudy(projectRoot,study){
   for(const item of doc.records){
     try{
       check(doc.records.filter(r=>r?.runId===item?.runId).length===1,'duplicate_run')
-      records.push(verifyRecord(root,item,study))
+      records.push(verifyRecord(root,item,study,doc.records))
     }catch(error){
       errors.push(/^research_[a-z_]+$/.test(error.message)?error.message:'research_artifact_unavailable')
     }
   }
-  const verified=study.root===hdResearchRoot?reconcileStudy(records,errors):records
+  const verified=paired(study)?reconcileStudy(records,errors,study):records
   const order=Object.keys(study.kinds)
   verified.sort((a,b)=>order.indexOf(a.runId)-order.indexOf(b.runId))
   return {available:errors.length===0,reasonCode:errors[0]??null,source,sourceSha256,records:verified}
@@ -177,7 +201,7 @@ export function verifyResearchImage(projectRoot,image){
   check(bytes.length>=45&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&
     bytes.readUInt32BE(8)===13&&bytes.toString('ascii',12,16)==='IHDR'&&
     ((bytes.readUInt32BE(16)===256&&bytes.readUInt32BE(20)===192)||
-      ((study.root===hdResearchRoot||study.root===structureRoot)&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
+      ((paired(study)||study.root===structureRoot)&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
     bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')),'image_invalid')
   return bytes
 }
@@ -198,7 +222,11 @@ export function researchArtifact(projectRoot,runId,id){
   return {bytes:verifyResearchImage(projectRoot,binding),contentType:'image/png'}
 }
 
-function verifyStudyCounts(item){
+function paired(study){
+  return study.root===hdResearchRoot||study.root===spatialResearchRoot
+}
+
+function verifyStudyCounts(item,study){
   const {kind,budget,updates,status,metrics}=item
   const arm=kind==='research_arm'
   if(!arm&&kind!=='research'){
@@ -207,6 +235,11 @@ function verifyStudyCounts(item){
   }
   check(arm?budget>=1&&budget<=25:budget>=2&&budget<=50&&budget%2===0,'budget_invalid')
   const {D,G}=metrics??{}
+  if(study.root===spatialResearchRoot){
+    const stages=arm?[10,20]:[20,40]
+    check(stages.includes(budget),'budget_invalid')
+    check(D!==undefined&&G===updates&&(status!=='completed'||(stages.includes(updates)&&D===G&&item.errorCode===null)),'updates_invalid')
+  }
   const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=budget
   check([D,G].every(n=>n==null||count(n))&&
     (D==null||G==null||D>=G&&D<=G+1)&&
@@ -220,7 +253,7 @@ function originalRecord(item){
   return record
 }
 
-function verifyRecord(root,item,study){
+function verifyRecord(root,item,study,observations){
   const {root:researchRoot,kinds,imageLimit}=study
   const {runId,kind,status,updatedAtUtc,phase,modelVersion,dataIdentity,startedAtUtc,
     elapsedSeconds,updates,budget,errorCode,terminal,...other}=item
@@ -231,7 +264,7 @@ function verifyRecord(root,item,study){
   check([modelVersion,dataIdentity,errorCode].every(value=>value===null||text(value,400)),'metadata_invalid')
   check([updates,budget].every(n=>n===null||Number.isSafeInteger(n)&&n>=0&&n<=200)&&
     (updates===null||budget===null||updates<=budget),'updates_invalid')
-  if(researchRoot===hdResearchRoot)verifyStudyCounts(item)
+  if(paired(study))verifyStudyCounts(item,study)
   let bound=null,evidence=[]
   if(status==='running'){
     check(terminal===null,'running_terminal_conflict')
@@ -265,6 +298,13 @@ function verifyRecord(root,item,study){
     const record=originalRecord(item)
     check(terminal.runId===runId&&terminal.status===status&&terminal.trainingGranted===false&&
       isDeepStrictEqual(terminal.record,record),'controller_terminal_conflict')
+    if(researchRoot===spatialResearchRoot){
+      const refs=terminal.evidence
+      check(Array.isArray(refs)&&refs.length===4&&Object.keys(kinds).filter(id=>id!==runId).every(id=>{
+        const child=observations.find(row=>row?.runId===id)?.terminal
+        return child&&refs.some(ref=>ref?.path===child.path&&ref.sha256===child.sha256)
+      }),'child_binding_conflict')
+    }
   }
   check(Array.isArray(other.images)&&other.images.length<=imageLimit,'images_invalid')
   const images=other.images.map(image=>{

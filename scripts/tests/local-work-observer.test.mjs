@@ -571,12 +571,15 @@ test('research snapshots and controlled artifact lookup validate Run, content an
   assert.deepEqual(f.rows(f.make()),[])
 })
 
-for(const includeHD of [false,true])test('same research records reach both current projections without changing formal training or qualification, HD='+includeHD,async t=>{
+for(const study of ['b09','hd','spatial'])test('same research records reach both current projections without changing formal training or qualification, '+study,async t=>{
   const f=fixture(),q=await researchFixture(f)
   t.diagnostic('retained private fixture: '+f.root)
   q.publish([q.research,q.offline,q.history])
-  const hd=includeHD?await hdResearchFixture(f):null
-  if(hd)hd.publish(hd.all)
+  const studies=[]
+  if(study==='spatial')studies.push(await hdResearchFixture(f,{spatial:true}))
+  if(study!=='b09')studies.push(await hdResearchFixture(f))
+  for(const hd of studies)hd.publish(hd.all)
+  const [latest]=studies
   const {loadCurrentExecutionProjectionForCpu}=await import('./helpers/current-execution-projection-cpu.mjs')
   const {WORK_PLAN_GUIDE,readProjectWorkPlan}=await import('../../src/server/local-backup/project-progress-work-plan.mjs')
   const guide=fs.readFileSync(WORK_PLAN_GUIDE)
@@ -584,8 +587,8 @@ for(const includeHD of [false,true])test('same research records reach both curre
   const registry={registryRevision:1,taskId:'fixture',runId:'formal-original',lifecycleStage:'isolated_implementation',
     executionState:'completed',terminalEvidence:{path:'terminal.json',sha256:'1'.repeat(64),status:'experiment_completed'},
     activeExecution:null,selectedHistoricalRun:null,latestTrainingTerminal:null}
-  if(hd)Object.assign(registry,{taskKind:'bounded_train_only_learning_capacity_experiment',runId:hd.main.runId,
-    terminalEvidence:{...hd.controller,status:'completed'}})
+  if(latest)Object.assign(registry,{taskKind:'bounded_train_only_learning_capacity_experiment',runId:latest.main.runId,
+    terminalEvidence:{...latest.controller,status:'completed'}})
   const binding=f.write(REG+'/current.json',registry)
   const api=loadCurrentExecutionProjectionForCpu(process.cwd(),{CURRENT_EXECUTION_REGISTRY_PATH:binding.path,
     readCurrentExecutionRegistry:async()=>({ok:true,registry,registrySha256:binding.sha256})})
@@ -599,32 +602,38 @@ for(const includeHD of [false,true])test('same research records reach both curre
   const work=plan.currentDelivery
   assert.deepEqual(work.controlledResearch,ai.controlledResearch)
   assert.deepEqual(work.controlledResearch,q.read())
-  assert.equal(work.controlledResearch.records.length,hd?8:3)
-  if(hd){
-    assert.equal(ai.currentProjectTask.controlledResearchSource,hd.source)
-    assert.deepEqual(work.controlledResearch.sources.map(s=>s.source),[hd.source,q.researchSource])
-    assert.equal(work.controlledResearch.sources[0].sourceSha256,hash(fs.readFileSync(f.file(hd.source))))
-    assert.equal(work.controlledResearch.sources[1].sourceSha256,hash(fs.readFileSync(f.file(q.researchSource))))
-  }
+  const recordCount=3+5*studies.length
+  assert.equal(work.controlledResearch.available,true,work.controlledResearch.reasonCode)
+  assert.equal(work.controlledResearch.records.length,recordCount)
+  if(latest)assert.equal(ai.currentProjectTask.controlledResearchSource,latest.source)
+  assert.deepEqual(work.controlledResearch.sources.map(s=>s.source),[...studies.map(s=>s.source),q.researchSource])
+  for(const {source,sourceSha256} of work.controlledResearch.sources)
+    assert.equal(sourceSha256,hash(fs.readFileSync(f.file(source))))
   assert.equal(work.nativeTraining,null)
   const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
   const ui=uiHarness('src/app/local-backup/progress/current-delivery.tsx','CurrentDelivery',{props:{plan,compact:true}})
   try{
     for(const row of ai.controlledResearch.records)assert(ui.text().includes(row.runId))
-    if(hd){
+    if(latest){
       for(const value of ['低细节对照','高清原生局部监督','实际评价','B09 历史','128×128','256×192','清场','002 颜色误差','0.0345','确认更新 D / G'])
         assert(ui.text().includes(value),value)
-      assert.equal(ui.nodes().filter(n=>n.type==='article'&&n.props['data-run-id']).length,8)
+      assert.equal(ui.nodes().filter(n=>n.type==='article'&&n.props['data-run-id']).length,recordCount)
+      if(study==='spatial')for(const value of ['高清联合基线','二维空间候选','每组首段 10 对','GPU','检查点','恢复','train-164',
+        '两组共享高清原图 · 164/002','B 组 · CPU 初态 · 164/002 局部预测','A 组 · 第 10 对 · 164/002 局部预测',
+        '原生窗口条件 · 删除002','原生窗口条件 · 移动002','166 保持观察','177 保持观察','cpuA-0-high002.png'])
+        assert(ui.text().includes(value),value)
     }
   }finally{ui.unmount()}
   assert.deepEqual(f.rows(f.make()),[])
   t.diagnostic(JSON.stringify({isolated:true,sameSource:ai.controlledResearch.sourceSha256,records:work.controlledResearch.records.length,readOnly:true}))
 })
 
-async function hdResearchFixture(f,{failed=false}={}){
-  const {hdResearchRoot:root,readResearchObservations}=await import('../../src/server/ai-console/controlled-research.mjs')
+async function hdResearchFixture(f,{failed=false,spatial=false,depth=10,budget=depth}={}){
+  const {hdResearchRoot,spatialResearchRoot,readResearchObservations}=await import('../../src/server/ai-console/controlled-research.mjs')
   const {default:sharp}=await import('sharp')
-  const taskId='WORLD-BASELINE-001',runId='hd-joint-164-v1',source=root+'/observation.json'
+  const root=spatial?spatialResearchRoot:hdResearchRoot
+  const taskId='WORLD-BASELINE-001',runId=spatial?'spatial-164-v1':'hd-joint-164-v1',source=root+'/observation.json'
+  const step=spatial?depth:3,cap=spatial?budget:3,children=new Map()
   const publish=records=>f.write(source,{schema:'ai-painter-research-observation-v1',taskId,records})
   const read=()=>readResearchObservations(f.root)
   const raw=record=>{const copy={...record};delete copy.terminal;return copy}
@@ -634,48 +643,57 @@ async function hdResearchFixture(f,{failed=false}={}){
     fs.writeFileSync(f.file(file),bytes)
     return {path:file,label,sha256:hash(bytes)}
   }
-  const allImages=[await image('A-target',128,128),await image('A-fit',128,128),await image('A-map',256,192)]
+  const last=failed?1:step
+  const allImages=spatial?
+    [await image('A-'+last+'-002',128,128),await image('A-0-native-move002',128,128),await image('A-'+last+'-map',256,192)]:
+    [await image('A-target',128,128),await image('A-fit',128,128),await image('A-map',256,192)]
   const proof=f.write(root+'/summary.json',{scope:'isolated_cpu_fixture'})
   let controller
   const store=row=>{
     const record=raw(row),evidence=[proof]
     if(record.kind==='research'){
-      controller=f.write(root+'/terminal.json',{runId,status:record.status,trainingGranted:false,record})
+      controller=f.write(root+'/terminal.json',{runId,status:record.status,trainingGranted:false,record,
+        ...spatial?{evidence:[...children.values()]}:{}})
       evidence.push(controller)
     }
     const terminal=f.write(root+'/'+record.runId+'.json',{schema:'ai-painter-research-record-v1',taskId,record,evidence})
+    if(record.kind!=='research')children.set(record.runId,terminal)
     return {...record,terminal}
   }
   const common={runId,modelVersion:'hd-fixture',dataIdentity:'train-164',startedAtUtc:'2026-12-19T15:59:59Z',
     updatedAtUtc:'2026-12-19T16:00:04Z',elapsedSeconds:4.2,phase:'清场',status:failed?'failed_closed':'completed',
-    errorCode:failed?'fixture_failure':null,budget:6,updates:failed?1:6,loss:{D:0.5,G:0.8},metrics:failed?{D:2,G:1}:{D:6,G:6},
-    resources:{清场:'confirmed_empty_job'},images:[]}
-  const main=store({...common,kind:'research'})
-  const arm={...common,kind:'research_arm',updates:failed?1:3,budget:3,metrics:{D:failed?2:3,G:failed?1:3,
+    errorCode:failed?'fixture_failure':null,budget:2*cap,updates:failed?1:2*step,loss:{D:0.5,G:0.8},
+    metrics:failed?{D:2,G:1}:{D:2*step,G:2*step},
+    resources:{清场:'confirmed_empty_job',...spatial?{GPU:'fixture',检查点:failed?'未核验':'step-'+step,恢复:'fixture'}:{}},images:[]}
+  const arm={...common,kind:'research_arm',updates:failed?1:step,budget:cap,metrics:{D:failed?2:step,G:failed?1:step,
     整图目标:'256×192',整图预测:'256×192',局部目标:'128×128',局部预测:'128×128',局部窗口:'128×128','002 颜色误差':0.0345}}
   const a=store({...arm,runId:runId+'-a',images:allImages})
   const b=store({...arm,runId:runId+'-b',...failed?{status:'blocked',startedAtUtc:null,elapsedSeconds:null,
-    errorCode:'prior_arm_failed',updates:0,metrics:{D:0,G:0},loss:{},resources:{}}:{images:[await image('B-fit',128,128)]}})
+    errorCode:'prior_arm_failed',updates:0,metrics:{D:0,G:0},loss:{},resources:{}}:{images:spatial?
+      [await image('B-0-native-remove002',128,128),await image('B-0-held166',256,192),await image('B-0-held177',256,192)]:
+      [await image('B-fit',128,128)]}})
   const noUpdates={...common,metrics:{},updates:0,budget:0,loss:{},errorCode:null,status:'completed'}
-  const offline=store({...noUpdates,kind:'offline_diagnostic',runId:runId+'-offline',phase:'离线诊断'})
+  const offline=store({...noUpdates,kind:'offline_diagnostic',runId:runId+'-offline',phase:'离线诊断',
+    images:spatial?[await image('cpuA-0-high002',128,128),await image('cpuB-0-002',128,128)]:[]})
   const evaluation=store({...noUpdates,kind:'research_evaluation',runId:runId+'-eval',phase:'实际评价',status:failed?'blocked':'completed'})
+  const main=store({...common,kind:'research'})
   return {read,store,publish,source,controller,root,image,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline]}
 }
 
-for(const failed of [false,true])test('HD research watcher covers partial runs, automatic delivery and independent restart, failed='+failed,async t=>{
+for(const spatial of [false,true])for(const failed of [false,true])test((spatial?'spatial':'HD')+' research watcher covers partial runs, automatic delivery and independent restart, failed='+failed,async t=>{
   const f=fixture(),q=await researchFixture(f),ctx=f.make()
   t.diagnostic('retained private fixture: '+f.root)
   q.publish([q.research,q.offline,q.history])
   const observer=start(t,ctx)
   await observer.ready
-  assert.equal(observer.researchSourceCount,3)
+  assert.equal(observer.researchSourceCount,4)
   assert.equal(f.rows(ctx).length,3)
-  const hd=await hdResearchFixture(f,{failed})
+  const hd=await hdResearchFixture(f,{failed,spatial})
   const active={...hd.a,status:'running',terminal:null,phase:'局部梯度'}
   hd.publish([active])
   assert.equal(hd.read().available,true)
   assert.equal(ctx.observeResearch().eventIds.length,3)
-  const cpu=f.write(hd.root+'/cpu/result.json',{runId:hd.main.runId,phase:'cpu',status:'research_inputs_verified',prepared:true,cuda:false,forwards:17})
+  const cpu=f.write(hd.root+'/cpu/result.json',{runId:hd.main.runId,phase:'cpu',status:'research_inputs_verified',prepared:true,cuda:false,forwards:spatial?26:17})
   f.commit(1,{research:{runId:hd.main.runId,evidence:cpu}})
   await until(()=>ctx.getState(SOURCE).liveCursor===1)
   assert.equal(f.rows(ctx).length,3)
@@ -687,7 +705,7 @@ for(const failed of [false,true])test('HD research watcher covers partial runs, 
   observer.dispose()
   const state=ctx.getState(SOURCE),rows=f.rows(ctx)
   assert.equal(state.researchDelivery.reasonCode,null)
-  assert.equal(state.observerRuntime.researchSourceCount,3)
+  assert.equal(state.observerRuntime.researchSourceCount,4)
   assert.equal(Object.keys(state.researchDelivery.receipts).length,8)
   assert.equal(state.qualificationDelivery,undefined)
   for(const record of hd.all){
@@ -698,6 +716,11 @@ for(const failed of [false,true])test('HD research watcher covers partial runs, 
     assert.equal(row.originalEventAtUtc,record.updatedAtUtc)
     assert.equal(row.acceptanceStatus,'unknown')
     assert(!row.title.includes('undefined'))
+    if(spatial&&record===hd.a){
+      assert.match(row.title,/A 组高清联合基线/)
+      assert(row.completedText.includes('确认 D / G '+(failed?'2 / 1':'10 / 10')))
+    }
+    if(spatial&&record===hd.b)assert.match(row.title,/B 组二维空间候选/)
   }
   const readback=spawnSync(process.execPath,['--input-type=module','-e',`
     const {createWorkProducersForIsolatedTests}=await import(process.argv[1])
@@ -754,5 +777,111 @@ test('HD research binds source, arm, PNG dimensions and D/G counts without maski
     assert.equal(view.reasonCode,'research_'+reason)
     assert.equal(view.records.filter(r=>r.runId.startsWith('b09-')).length,3)
   }
+  assert.deepEqual(f.rows(f.make()),[])
+})
+
+test('spatial observes a live step, then catches up exactly once after a shutdown, including a failed G update',async t=>{
+  const f=fixture(),x=await hdResearchFixture(f,{spatial:true,failed:true})
+  t.diagnostic('retained private fixture: '+f.root)
+  const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
+  const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
+  const active={...x.a,status:'running',phase:'生成器更新',terminal:null,errorCode:null}
+  x.publish([active])
+  const ctx=f.make(),live=start(t,ctx)
+  await live.ready
+  const ui=uiHarness('src/shared/ai-console/controlled-research.tsx','ControlledResearch',{props:{data:x.read()}})
+  t.after(()=>ui.unmount())
+  assert.match(ui.text(),/运行中（最近观测） · 生成器更新/)
+  assert(ui.text().includes('确认更新 D / G2 / 1'))
+  assert.match(ui.text(),/尚无可核验终态/)
+  assert.deepEqual(f.rows(ctx),[])
+  live.dispose()
+  // G's intent exists but its confirmation did not survive. Do not infer a
+  // completed pair from D or invent a known zero after a restart.
+  const uncertain=row=>x.store({...row,updates:null,metrics:{...row.metrics,G:null}})
+  const a=uncertain(x.a),main=uncertain(x.main)
+  x.publish([main,a,x.b,x.evaluation,x.offline])
+  assert.deepEqual(f.rows(ctx),[])
+  const reopened=f.make(),restart=start(t,reopened)
+  await restart.ready
+  const delivered=f.rows(reopened),view=x.read()
+  assert.equal(view.available,true,view.reasonCode)
+  assert.equal(delivered.length,5)
+  assert.equal(reopened.getState(SOURCE).researchDelivery.reasonCode,null)
+  assert.equal(delivered.find(r=>r.runId===main.runId).executionResult,'failed')
+  assert.equal(delivered.find(r=>r.runId===a.runId).executionResult,'failed')
+  assert(delivered.find(r=>r.runId===a.runId).completedText.includes('确认 D / G 2 / 未知'))
+  assert.equal(delivered.find(r=>r.runId===x.b.runId).executionResult,'blocked')
+  assert.equal(reopened.observeResearch().replayed,true)
+  assert.deepEqual(f.rows(reopened),delivered)
+  ui.setProps({data:view})
+  assert(ui.text().includes('确认更新 D / G2 / 未知'))
+  assert.match(ui.text(),/失败关闭/)
+  assert.match(ui.text(),/异常记录 · fixture_failure/)
+  assert.match(ui.text(),/已阻断/)
+  assert.deepEqual(ui.nodes().filter(n=>n.type==='article').map(n=>n.props['data-status']),
+    ['failed_closed','failed_closed','blocked','blocked','completed'])
+  const read=(id,link)=>readTrainingArtifact(id,link.href.split('/').at(-1),{root:f.root})
+  for(const row of view.records){
+    const {json}=await read(row.runId,row.terminal)
+    assert.equal(json.sourceSha256,view.sourceSha256)
+    assert.equal(json.record.status,row.status)
+    for(const image of row.images)assert.deepEqual((await read(row.runId,image)).bytes,fs.readFileSync(f.file(image.path)))
+  }
+  const pic=view.records.find(row=>row.runId===a.runId).images[0]
+  await assert.rejects(read(x.b.runId,pic),/research_artifact_not_found/)
+  restart.dispose()
+  x.publish([x.store(x.main),a,x.b,x.evaluation,x.offline])
+  assert.equal(x.read().reasonCode,'research_arm_conflict')
+  assert.deepEqual(f.rows(reopened),delivered)
+  t.diagnostic(JSON.stringify({isolated:true,offline:true,replay:true,confirmed:a.metrics.D,uncertain:a.metrics.G,
+    runs:delivered.map(r=>[r.runId,r.executionResult])}))
+})
+
+test('spatial verifies both phase ceilings, terminal identities, source-local image limits and historical access',async t=>{
+  const f=fixture(),hd=await hdResearchFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  hd.publish(hd.all)
+  const first=await hdResearchFixture(f,{spatial:true,budget:20})
+  first.publish(first.all)
+  assert.equal(first.read().available,true)
+  const x=await hdResearchFixture(f,{spatial:true,depth:20})
+  x.publish(x.all)
+  assert.equal(x.read().available,true)
+  assert.deepEqual(x.read().records.slice(0,5).map(r=>[r.updates,r.budget]),[[40,40],[20,20],[20,20],[0,0],[0,0]])
+  const reject=(records,reason)=>{
+    x.publish(records)
+    const view=x.read()
+    assert.equal(view.available,false)
+    assert.equal(view.reasonCode,'research_'+reason)
+    assert.equal(view.records.filter(row=>row.runId.startsWith('hd-joint-')).length,5)
+  }
+  reject(x.all.slice(0,4),'child_binding_conflict')
+  reject([x.main,{...x.a,terminal:first.a.terminal},x.b,x.evaluation,x.offline],'child_binding_conflict')
+  reject([x.store(first.main),x.a,x.b,x.evaluation,x.offline],'arm_conflict')
+  const partial=x.store(first.a)
+  reject([x.store(x.main),partial,x.b,x.evaluation,x.offline],'child_conflict')
+  const blocked=x.store({...x.evaluation,status:'blocked'})
+  const b=x.store(first.b)
+  reject([x.store(first.main),partial,b,blocked,x.offline],'child_conflict')
+  const active={...x.a,status:'running',terminal:null}
+  const images=Array.from({length:96},(_,i)=>({...x.a.images[0],label:'image-'+i}))
+  x.publish([{...active,images}])
+  assert.equal(x.read().available,true)
+  for(const [changes,reason] of [
+    [{images:[...images,x.a.images[1]]},'images_invalid'],
+    [{images:hd.a.images},'image_invalid'],
+    [{images:[{...images[0],path:x.root+'/images/../forged.png'}]},'image_invalid'],
+    [{updates:10,budget:11,metrics:{D:10,G:10}},'budget_invalid'],
+    [{budget:21},'budget_invalid'],
+    [{updates:21},'updates_invalid'],
+    [{updates:10,metrics:{D:12,G:10}},'updates_invalid'],
+    [{updates:10,metrics:{D:10,G:null}},'updates_invalid'],
+    [{status:'completed',updates:17,metrics:{D:17,G:17}},'updates_invalid'],
+    [{status:'completed',errorCode:'fixture_failure'},'updates_invalid'],
+    [{status:'completed',updates:null,metrics:{D:20,G:null}},'updates_invalid'],
+    [{status:'blocked'},'updates_invalid'],
+    [{terminal:x.a.terminal},'running_terminal_conflict']
+  ])reject([{...active,...changes}],reason)
   assert.deepEqual(f.rows(f.make()),[])
 })
