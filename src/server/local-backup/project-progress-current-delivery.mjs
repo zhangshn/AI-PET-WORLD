@@ -4,6 +4,7 @@ import {extractDiagrams} from './diagram-extract.mjs'
 import {readCurrentWorldBaseline} from './natural-world-baseline-reader.mjs'
 import {readBaselineAndCurrentHead} from '../../../scripts/lib/natural-world-current-head-baseline.mjs'
 import {readWorldEvolutionProgress} from './world-evolution-progress-reader.mjs'
+import {readResearchObservations} from '../ai-console/controlled-research.mjs'
 import {readNativeStage0TrainingProgress} from './native-stage0-training-progress.mjs'
 
 const GUIDE='docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md'
@@ -27,5 +28,5 @@ export function projectCurrentDelivery(plan,{projectRoot=process.cwd(),guideBody
  const matching=diagrams.filter(d=>d.type==='mermaid'&&d.section===delivery.diagram.section)
  need(matching.length===1,'current_delivery_diagram_missing_or_ambiguous',409)
  const worldBaseline=readBaselineAndCurrentHead({projectRoot,read,readFresh,readAtUtc,deliveryId:delivery.id},readCurrentWorldBaseline)
- return {...delivery,nativeTraining:readNativeStage0TrainingProgress(projectRoot),steps:delivery.steps.map(step=>({...step,planItems:step.planItemIds.map(id=>plan.items.find(item=>item.id===id))})),documents:delivery.documents.map(d=>({...d,documentId:registration(d.path).documentId,href:'/local-backup/documents?id='+encodeURIComponent(registration(d.path).documentId)})),diagram:{...delivery.diagram,documentId:document.documentId,diagramId:matching[0].diagramId,sourceDocumentSha256:guideSha256,href:'/local-backup/diagrams?documentId='+encodeURIComponent(document.documentId)+'&q='+encodeURIComponent(delivery.diagram.section)+'&id='+encodeURIComponent(matching[0].diagramId)},planSource:{path:GUIDE,sha256:guideSha256,version:plan.version,readAtUtc},worldBaseline,worldEvolution:readWorldEvolutionProgress({worldBaseline,read,readFresh,readAtUtc,deliveryId:delivery.id})}
+ return {...delivery,controlledResearch:readResearchObservations(projectRoot),nativeTraining:readNativeStage0TrainingProgress(projectRoot),steps:delivery.steps.map(step=>({...step,planItems:step.planItemIds.map(id=>plan.items.find(item=>item.id===id))})),documents:delivery.documents.map(d=>({...d,documentId:registration(d.path).documentId,href:'/local-backup/documents?id='+encodeURIComponent(registration(d.path).documentId)})),diagram:{...delivery.diagram,documentId:document.documentId,diagramId:matching[0].diagramId,sourceDocumentSha256:guideSha256,href:'/local-backup/diagrams?documentId='+encodeURIComponent(document.documentId)+'&q='+encodeURIComponent(delivery.diagram.section)+'&id='+encodeURIComponent(matching[0].diagramId)},planSource:{path:GUIDE,sha256:guideSha256,version:plan.version,readAtUtc},worldBaseline,worldEvolution:readWorldEvolutionProgress({worldBaseline,read,readFresh,readAtUtc,deliveryId:delivery.id})}
 }

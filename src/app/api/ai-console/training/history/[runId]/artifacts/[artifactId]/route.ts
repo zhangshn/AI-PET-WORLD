@@ -7,7 +7,10 @@ export async function GET(request: Request, context: { params: Promise<{ runId: 
   try {
     const { runId, artifactId } = await context.params
     const result = await readTrainingArtifact(runId, artifactId)
-    if (result.bytes) return new Response(new Uint8Array(result.bytes), { headers: { ...historyHeaders, 'Content-Type': result.contentType } })
+    if (result.bytes) {
+      if (!result.contentType) throw new Error('history_artifact_media_type_missing')
+      return new Response(new Uint8Array(result.bytes), { headers: { ...historyHeaders, 'Content-Type': result.contentType } })
+    }
     return Response.json(result.json, { headers: historyHeaders })
   } catch (error) { return historyFailure(error) }
 }

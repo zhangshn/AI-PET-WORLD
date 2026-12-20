@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "measured-geometry-test-input-v1",
+  "contract": {
+    "path": "data/ai-painter/system-governance/ai-painter-natural-world-bootstrap-contract-v2.json",
+    "sha256": "ec419bcd0adf167fdfed2004a44a6d6ae300e18829e547423708b12681887206"
+  },
+  "assignment": {
+    "measurementWindowId": "sakaerat-measurement-window-r05-c01-v3",
+    "fingerprints": {
+      "direct": "9284ba55cf0c31447df410ca0c2b8ebc0e29043124cc36b8f8ef593232663615"
+    },
+    "metrics": {
+      "elevationMetres": {
+        "minimum": 349.24475098,
+        "maximum": 696.46539307,
+        "mean": 493.74180735,
+        "count": 6510
+      },
+      "relativeElevation": 0.4901801,
+      "relativeRelief": 0.64146428,
+      "normalizedSlope": {
+        "minimum": 0,
+        "maximum": 0.70802015,
+        "mean": 0.26611822,
+        "count": 391
+      },
+      "drainageLikelihoodRatio": 1,
+      "reconstructedLandCoverRatio": {
+        "treeCover": 0.98801843,
+        "shrubland": 0,
+        "grassland": 0.01198157,
+        "bareOrSparse": 0
+      },
+      "humanRemovalRatio": 0.00998464
+    },
+    "monsoonSeason": "wet_season",
+    "regionalLandscapeType": "forested-low-mountain"
+  },
+  "sourcePackageIdentity": "natural-source-7ac4e85d6b8346318c4adfcfaa300a28808a4d772a3857afc2bfa3585f96e1fb",
+  "newSourcePackage": {
+    "packageId": "natural-source-7ac4e85d6b8346318c4adfcfaa300a28808a4d772a3857afc2bfa3585f96e1fb",
+    "scope": "natural_world_runtime_v1",
+    "identity": {
+      "countryOrTerritory": "Thailand",
+      "realEarthRegionId": "earth:thailand:sakaerat-wang-nam-khiao:mvp-v1"
+    },
+    "measurement": {
+      "classHistogram": {
+        "10": 6432,
+        "30": 78
+      }
+    }
+  },
+  "routeNaturalnessProfile": {
+    "profileId": "natural-world-measured-route-profile-v1",
+    "status": "aggregate_public_route_naturalness_profile_ready",
+    "anonymousGenerationEnvelope": {
+      "minimumSinuosity": 1.05,
+      "targetSinuosity": 1.129179,
+      "maximumSinuosity": 1.608232,
+      "minimumCenterlinePointCount": 33,
+      "maximumCenterlineSegmentPixels": 32,
+      "maximumInteriorTurnDegrees": 22,
+      "minimumCumulativeTurnDegrees": 36,
+      "curveConstruction": "multi_frequency_anonymous_anchors_plus_catmull_rom_resampling_v1",
+      "widthConstruction": "slowly_varying_anonymous_route_half_width_profile_v1"
+    }
+  }
+}

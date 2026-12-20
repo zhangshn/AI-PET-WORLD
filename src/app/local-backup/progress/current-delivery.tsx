@@ -4,6 +4,7 @@ import styles from './current-delivery.module.css'
 import {CommittedWeatherDays} from './current-delivery-weather'
 import {WorldEvolutionVisual} from './world-evolution-visual'
 import {RelatedWorkRecords} from '../work/related-work-records'
+import {ControlledResearch} from '../../../shared/ai-console/controlled-research'
 import {CurrentNativeTraining} from './current-native-training'
 
 const componentLabels={completed:'组件交付已核验',not_completed:'组件条件未满足',unverified:'组件证据待核验'}
@@ -25,6 +26,7 @@ export function CurrentDelivery({plan,compact=false}:{plan?:WorkPlanProjection;c
  {head&&<CommittedWeatherDays head={head}/>}
  {delivery.worldBaseline.proofRef&&<details><summary>查看本轮机器证据绑定</summary><p>运行：{delivery.worldBaseline.runId}</p><p>{delivery.worldBaseline.proofRef.path}</p><p>SHA-256：{delivery.worldBaseline.proofRef.sha256}</p><p>平台读取：{delivery.worldBaseline.readAtUtc}</p>{head&&<><h5>当前服务器存档（{head.tick>1?'滚动天气演化后':head.kind==='evolution'?'首次天气演化后':'天气初始化后'}）</h5><p>世界步数 {head.tick} · 状态版本 {head.stateVersion} · 事件游标 {head.eventCursor}</p><p>逻辑时间：{head.logicalEndUtc}</p><p>当前存档 SHA-256：{head.fileSha256}</p><p>{head.kind==='evolution'?'演化':'维护'}事件 SHA-256：{head.eventSha256}</p><p>事务业务键：{head.businessKey}</p><p>提交回执 SHA-256：{head.receiptSha256}</p><p>事务日志 SHA-256：{head.journalSha256}</p></>}</details>}</div>
  <CurrentNativeTraining data={delivery.nativeTraining}/>
+ <ControlledResearch data={delivery.controlledResearch}/>
  {!compact&&<RelatedWorkRecords/>}
  <WorldEvolutionVisual data={delivery.worldEvolution} compact={compact}/>
  {compact?<><ol className={styles.outline}>{delivery.steps.map(step=><li key={step.id}>{step.title}</li>)}</ol><nav className={styles.links}><Link href="/local-backup/work#current-delivery">查看四步骤详细计划 ↗</Link><Link href={delivery.diagram.href}>查看同一世界关系图 ↗</Link></nav></>:<>

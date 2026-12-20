@@ -29,6 +29,18 @@ function fixture() {
   }
 }
 function map(f) { return model.mapTrainingSummary(f.current, f.live, now) }
+test('a separately bound research Run never borrows matching telemetry as formal training', () => {
+  const f = fixture()
+  f.current.snapshot.controlledResearch = { records: [{ kind: 'research', runId: 'active' }] }
+  const result = map(f)
+  assert.equal(result.training, false)
+  assert.equal(result.optimizerStep, null)
+  assert.match(result.status, /受控研究实验已登记/u)
+  assert.equal(result.metricReasonCode, 'separate_research_observation')
+  f.current.snapshot.controlledResearch.records[0].runId = 'another'
+  assert.equal(map(f).training, true)
+})
+
 function nativeFixture() {
   const f = fixture()
   Object.assign(f.current.snapshot, {
@@ -756,7 +768,9 @@ test('real current GET clock matches immutable file bytes and renders on the rec
   const snapshot = await response.json()
   assert.equal(snapshot.ok, true); assert.equal(snapshot.activeExecution, null)
   const review = snapshot.currentProjectTask.taskKind === 'readonly_post_training_visual_review'
-  const clock = review ? snapshot.latestTrainingTerminal.workerExecutionTiming : snapshot.trainingPresentation.workerExecutionTiming
+  const study = snapshot.currentProjectTask.taskKind === 'bounded_train_only_learning_capacity_experiment'
+    && snapshot.controlledResearch?.records.find(row => row.kind === 'research' && row.runId === snapshot.currentProjectTask.runId)
+  const clock = review || study ? snapshot.latestTrainingTerminal.workerExecutionTiming : snapshot.trainingPresentation.workerExecutionTiming
   if (review) {
     assert.equal(snapshot.machineReview.integrityStatus, 'verified')
     assert.equal(snapshot.machineReview.runId, snapshot.currentProjectTask.runId)
@@ -773,6 +787,16 @@ test('real current GET clock matches immutable file bytes and renders on the rec
       assert.equal(event.runId ?? event.reviewId, snapshot.machineReview.runId)
       for (const key of ['startedAtUtc','endedAtUtc','elapsedSeconds']) assert.equal(timing[key], event[key] ?? null)
     }
+  } else if (study) {
+    assert.equal(snapshot.controlledResearch.available, true)
+    assert.notEqual(study.runId, snapshot.latestTrainingTerminal.runId)
+    assert.equal(study.status, snapshot.currentProjectTask.executionState)
+    assert.equal(snapshot.trainingPresentation.availability, 'unavailable')
+    assert.equal(snapshot.trainingPresentation.workerExecutionTiming ?? null, null)
+    assert.equal(snapshot.trainingPresentation.runId, study.runId)
+    const terminal = readFileSync(new URL(`../../${study.terminal.path}`, import.meta.url))
+    assert.equal(createHash('sha256').update(terminal).digest('hex'), study.terminal.sha256)
+    assert.equal(JSON.parse(terminal).record.updates, study.updates)
   } else assert.equal(snapshot.trainingPresentation.runId, snapshot.latestTrainingTerminal.runId)
   assert.equal(clock?.availability, 'available')
   assert.match(clock.sourcePath, /^\.runtime\/ai-painter\/[a-zA-Z0-9/_.-]+$/u)
@@ -780,7 +804,7 @@ test('real current GET clock matches immutable file bytes and renders on the rec
   const bytes = readFileSync(new URL(`../../${clock.sourcePath}`, import.meta.url))
   assert.equal(createHash('sha256').update(bytes).digest('hex'), clock.sourceSha256)
   const original = JSON.parse(bytes)
-  if (review) {
+  if (review || study) {
     assert.equal(original.schemaVersion, 'ai-painter-training-observation-v1')
     assert.equal(original.runId, snapshot.latestTrainingTerminal.runId)
     assert.equal(original.executionState, 'completed')

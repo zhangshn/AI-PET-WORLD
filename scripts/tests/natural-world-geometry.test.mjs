@@ -1,11 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import ts from 'typescript'
 import * as geometry from '../lib/natural-world-geometry.mjs'
 import { createNaturalWorldHydrology } from '../lib/natural-world-hydrology.mjs'
 import { createNaturalWorldComposition } from '../lib/natural-world-composition.mjs'
-import { buildEarthGeospatialCompleteMapConditions, buildVariableWidthCorridorPolygons, NATURAL_WORLD_PRODUCER_FILES } from '../lib/natural-world-geospatial-generator.mjs'
+import { buildVariableWidthCorridorPolygons, NATURAL_WORLD_PRODUCER_FILES } from '../lib/natural-world-geospatial-generator.mjs'
+import { readNaturalWorldBinding } from '../lib/real-earth-region-governance.mjs'
+import { assertMeasuredResult, measuredInput, naturalWorldInput, qualifyNaturalWorldSources } from './helpers/southern-dry-path-sources.mjs'
 
 test('composition places measured objects outside forbidden regions and fails when no space is available', () => {
   const unused = () => { throw Error('unexpected composition dependency') }
@@ -118,13 +123,21 @@ test('seeded sampling preserves the established sequence and consumes exactly on
 })
 
 test('the measured southern dry path covers its declared port in both native gameplay layers', async () => {
-  const naturalWorldInput = {
-    schemaVersion: 'natural-world-bootstrap-input-v1',
-    ownerId: 'mvp-natural-owner-001', playerId: 'mvp-natural-player-001', worldId: 'mvp-natural-world-001',
-    worldSeed: 'mvp-natural-world-001-seed-v1', regionId: 'mvp-natural-region-001',
-    worldProfileId: 'mainland-southeast-asia-tropical-monsoon-natural-home-v1', createdAtUtc: '2026-10-29T07:11:53.915Z'
-  }
-  const { geometry: map, connectivity } = await buildEarthGeospatialCompleteMapConditions({ naturalWorldInput })
+  const url = new URL('../lib/natural-world-geospatial-generator.mjs?measured-path', import.meta.url)
+  const provider = new URL('./helpers/southern-dry-path-sources.mjs', import.meta.url)
+  let substitutions = 0
+  const hook = registerHooks({ resolve(id, ctx, next) {
+    if (ctx.parentURL === url.href && id === './real-earth-region-governance.mjs') {
+      substitutions++
+      return next(provider.href, ctx)
+    }
+    return next(id, ctx)
+  } })
+  let generator
+  try { generator = await import(url.href) } finally { hook.deregister() }
+  assert.equal(substitutions, 1)
+  const { geometry: map, connectivity } = await generator.buildEarthGeospatialCompleteMapConditions({ naturalWorldInput })
+  assertMeasuredResult({ geometry: map, connectivity })
   const ports = connectivity.edgePorts.filter(port => port.regionId === naturalWorldInput.regionId && port.kind === 'path')
   assert.equal(ports.length, 1)
   assert.deepEqual(ports[0].boundaryPosition, { x: 524, y: 768 })
@@ -135,4 +148,35 @@ test('the measured southern dry path covers its declared port in both native gam
   assert(map.terrainRegions.some(region => region.kind === 'path_ground' && contains(region)))
   assert(map.walkableRegions.some(contains))
   assert.equal(map.collisionRegions.some(contains), false)
+})
+
+test('measured inputs reject tampering and the production reader confines external runtime files', t => {
+  const base = fs.realpathSync(tmpdir())
+  const dir = fs.mkdtempSync(path.join(base, 'measured-path-'))
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(dir)), base)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const root = path.join(dir, 'checkout'), data = path.join(dir, 'measurements'), outside = path.join(dir, 'outside')
+  const target = path.join(root, measuredInput.path)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.mkdirSync(data)
+  fs.mkdirSync(outside)
+  const bytes = fs.readFileSync(measuredInput.path)
+  fs.writeFileSync(target, bytes)
+  for (const folder of [data, outside]) fs.writeFileSync(path.join(folder, 'sample.json'), bytes)
+  const link = (from, to) => fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir')
+  link(data, path.join(root, '.runtime'))
+  link(outside, path.join(data, 'redirect'))
+  link(outside, path.join(root, 'redirect'))
+  const read = name => readNaturalWorldBinding(root, { ...measuredInput, path: name })
+  assert.deepEqual(read(measuredInput.path), bytes)
+  assert.deepEqual(read('.runtime/sample.json'), bytes)
+  for (const name of ['redirect/sample.json', '.runtime/redirect/sample.json']) {
+    assert.throws(() => read(name), /natural source physical escape/u)
+  }
+  assert.throws(() => read('../outside/sample.json'), /natural source path invalid/u)
+  fs.appendFileSync(target, ' ')
+  assert.throws(() => read(measuredInput.path), /natural source SHA mismatch/u)
+  assert.throws(() => qualifyNaturalWorldSources({ root, input: naturalWorldInput }), /geometry test input SHA mismatch/u)
 })

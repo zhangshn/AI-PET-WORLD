@@ -1,0 +1,283 @@
+// Fixed single-map study within the learning capacity controller. No Stage0 lease or model promotion.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import {deflateSync} from 'node:zlib'
+import {createHash} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
+import os from 'node:os'
+import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
+import {checkedOwner} from './native-stage0-qualification.mjs'
+import {workerEntryForecast} from './native-stage0-formal-review.mjs'
+import {readCurrentExecutionRegistry,advanceCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs'
+import {publishFileAtomic} from './atomic-file-publication.mjs'
+
+export const id='b09-native-164-v1'
+const controller='scripts/run-ai-painter-learning-capacity-experiment.mjs'
+const worker='ml/ai-painter/scripts/painter_b09_native_164.py'
+const policy='data/ai-painter/system-governance/ai-painter-b09-native-164-v1.json'
+const target='mvp64-slot164-objects-v5-20261020',held='ai-cold-start-v7-v7-capacity-slot-157-grassland-forest-transition-v2'
+const gpu='GPU-48ef1a4c-5905-0ab2-bc2d-1f8ea9b1bbcd'
+const dir='.runtime/ai-painter/learning-capacity-experiments/'+id,root=process.cwd()
+const read=p=>JSON.parse(fs.readFileSync(p))
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const utc=()=>new Date().toISOString()
+function ref(p){
+  const s=fs.lstatSync(p)
+  assert(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1,p)
+  return {path:p,sha256:sha(fs.readFileSync(p)),bytes:s.size}
+}
+function verify(b){
+  const x=ref(b.path)
+  assert(x.sha256===b.sha256&&(b.bytes===undefined||b.bytes===x.bytes),'changed binding '+b.path)
+  return b
+}
+const json=p=>read(typeof p==='string'?p:verify(p).path)
+
+export function installation(){
+  const b=read(policy)
+  assert.equal(b.runId,id)
+  assert.equal(b.taskId,'WORLD-BASELINE-001')
+  assert.equal(b.budget,50)
+  assert.deepEqual(b.observations,[0,1,5,10,25,50])
+  assert.equal(b.target,target)
+  assert.equal(b.held,held)
+  assert.equal(b.retries,0)
+  assert.deepEqual(b.order,Array(50).fill(target))
+  const v=json(b.programBase),m=json(v.base)
+  assert.equal(v.base.sha256,'a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d')
+  assert.equal(v.candidate,m.runId)
+  for(const x of [...m.programs.map(t=>v.changes.find(y=>y.before.path===t.path)?.after??t),...v.dependencies,
+    m.service.interpreter,m.sourceRelease,m.sourceOperands,m.trainMembership,...b.programs,...Object.values(b.inputs)])verify(x)
+  assert.equal(ref(process.execPath).sha256,b.nodeSha256)
+  const slots=json(m.trainMembership).sampleIds
+  assert(slots.length===48&&new Set(slots).size===48&&slots.includes(target)&&slots.includes(held))
+  const entry=read('data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json')
+  assert(entry.currentEntrypoints.some(e=>e.entryFile===controller))
+  return {b,m}
+}
+
+// Only the compiler's original rasterization and distance operators run. No publication,
+// world mutation or channel patching. Both the source digest and 23 reconstructed planes must match.
+export function conditions(b){
+  const identity=json(b.inputs.conditions)
+  const geo=json(identity.blueprint).geometry
+  const task=json(identity.task)
+  for(const [key,val] of Object.entries(task.spatialLayers))assert.deepEqual(geo[key],val)
+  const order=json(identity.pack).channels.map(x=>x.id)
+  const compiler=fs.readFileSync(verify(identity.compiler).path,'utf8').split(/\r?\n/)
+  const section=(i,j)=>compiler.slice(i-1,j).join('\n')+'\n'
+  const render=new vm.Script(section(475,587)+section(609,616)+section(641,644)+
+    'const width=1024,height=768, {terrainRegions,walkableRegions,objectFootprints,collisionRegions}=geo\n'+
+    section(168,187)+section(231,237)+
+    "binaryMasks.set('focal_area',Buffer.alloc(width*height))\n"+
+    "binaryMasks.set('object_instance',rasterizeInstances(objectFootprints,width,height))\n"+
+    "for(const a of ['x','y'])binaryMasks.set('coordinate_'+a,coordinateChannel(width,height,a))\n"+
+    "for(const [id,m] of distanceSources)binaryMasks.set(id,signedDistanceChannel(m,width,height,96))\n"+
+    "binaryMasks.set('moisture_proximity',proximityChannel(binaryMasks.get('terrain_water'),width,height,160))\n"+
+    'Buffer.concat(order.map(k=>binaryMasks.get(k)))')
+  const source=json(identity.pack).objectInstanceTable
+  return ['original','remove002','move002','size002','remove036','remove038'].map(key=>{
+    const g=structuredClone(geo)
+    if(key!=='original'){
+      const i=Number(key.slice(-3))-1,o=g.objectFootprints[i],cid=o.objectId+'-collision'
+      assert(o.objectId.endsWith(':'+key.slice(-3))&&o.blocksMovement)
+      const collisions=g.collisionRegions.filter(r=>r.sourceId===cid)
+      assert.equal(collisions.length,1)
+      if(key.startsWith('remove')){
+        g.objectFootprints.splice(i,1)
+        g.collisionRegions=g.collisionRegions.filter(r=>r.sourceId!==cid)
+      }else{
+        if(key==='move002')o.footprint.x+=40
+        else Object.assign(o.footprint,{x:199,y:152,width:23,height:14})
+        const {x,y,width:w,height:h}=o.footprint
+        assert(x>=0&&x+w<=1024&&y>=0&&y+h<=768&&g.objectFootprints.every(({footprint:f},k)=>
+          k===i||f.x+f.width<=x||x+w<=f.x||f.y+f.height<=y||y+h<=f.y))
+        collisions[0].polygon=[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]
+      }
+    }
+    const table=g.objectFootprints.map(({objectId,kind,footprint,blocksMovement},i)=>({value:i+1,objectId,kind,footprint,blocksMovement}))
+    const raw=render.runInNewContext({geo:g,order,Buffer},{timeout:30000})
+    assert.equal(raw.length,23*1024*768)
+    if(key==='original'){assert.deepEqual(table,source);assert.equal(sha(raw),identity.fullA)}
+    if(key==='remove002')assert.equal(sha(raw),identity.fullB)
+    return {key,table,digest:sha(raw),bytes:deflateSync(raw)}
+  })
+}
+
+export function entryResources(m){
+  const forecast=workerEntryForecast(m.workerEntry,{json,verified:verify},os.freemem())
+  const disk=fs.statfsSync(root)
+  const query=arg=>execFileSync('nvidia-smi.exe',['--id='+gpu,arg,'--format=csv,noheader,nounits'],{timeout:6000,windowsHide:true,encoding:'utf8'}).trim()
+  const card=query('--query-gpu=uuid,memory.total,memory.used,memory.free,temperature.gpu').split(',').map(x=>x.trim())
+  const other=query('--query-compute-apps=pid,process_name,used_gpu_memory')
+  assert(!forecast.projectedShortfallBytes&&disk.bavail*disk.bsize>=2**31,'forecast/disk')
+  assert(card[0]===gpu&&(+card[2]+3072)*10<=7*card[1]&&+card[3]>=5120&&+card[2]+Number(card[3])<=Number(card[1])+1&&+card[4]<85,'card')
+  assert(!/(python|torchrun|training)/i.test(other),'another accelerator worker')
+  for(const key of ['active.json','reboot-recovery.claim.json'])assert(!fs.existsSync('.runtime/ai-painter/owned-worker-guards/'+key),'occupied')
+  return {forecast,diskFreeBytes:disk.bavail*disk.bsize,ram:os.totalmem(),card,other,at:utc()}
+}
+function resultCounts(){
+  const counts={D:0,G:0},unknown=[]
+  for(let step=1;step<=50;step++)for(const key of ['D','G']){
+    const p=dir+'/'+(step<=25?'first':'last')+'/'+step+'-'+key
+    if(fs.existsSync(p+'-confirmed.json')){
+      const row=read(p+'-confirmed.json')
+      assert.deepEqual(row.intent,ref(p+'-intent.json'))
+      assert(row.step===step&&row.key===key&&row.runId===id&&step===counts[key]+1)
+      counts[key]++
+    }else if(fs.existsSync(p+'-intent.json'))unknown.push(key)
+  }
+  for(const k of unknown)counts[k]=null
+  return counts
+}
+const observation=dir+'/observation.json'
+function project(write,record,evidence){
+  const source=fs.existsSync(observation)?read(observation):{schema:'ai-painter-research-observation-v1',taskId:'WORLD-BASELINE-001',records:[]}
+  const rows=source.records.filter(r=>r.kind!==record.kind)
+  let terminal=null
+  if(evidence){
+    const p=dir+'/'+record.runId+'.json'
+    const doc={schema:'ai-painter-research-record-v1',taskId:source.taskId,record,evidence:evidence.map(p=>ref(p)).map(({path,sha256})=>({path,sha256}))}
+    if(!fs.existsSync(p))write(p,doc)
+    assert.deepEqual(read(p),doc)
+    terminal={path:p,sha256:ref(p).sha256}
+  }
+  write(observation,{...source,records:[...rows,{...record,terminal}]},true)
+}
+function summarize(b,start,phase,status){
+  const data=dir+'/progress.json',p=fs.existsSync(data)?read(data):{},counts=resultCounts()
+  const images=b.observations.map(k=>[k,dir+'/images/fit-'+k+'.png']).filter(([,v])=>fs.existsSync(v)).map(([k,path])=>({path,sha256:ref(path).sha256,label:'164 · '+k}))
+  return {kind:'research',runId:id,modelVersion:b.model,dataIdentity:target,startedAtUtc:start.utc,
+    elapsedSeconds:(performance.now()-start.ms)/1000,updatedAtUtc:utc(),updates:counts.G,budget:b.budget,phase,status,
+    loss:p.loss??{},metrics:{...p.metrics,...counts},resources:p.resources??{},images,errorCode:status==='failed_closed'?'B09_FAILED_CLOSED':null}
+}
+function archive(write){
+  for(const [kind,runId] of [['offline_diagnostic','b09-offline-164-v1'],['historical_failure_review','b09-history-164-v1']]){
+    const prefix='.runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/b09-learning-20261220-093615/'
+    const file=prefix+runId+'.json',data=read(file),record=data.record
+    assert(record.kind===kind&&record.runId===runId&&record.updates===0&&record.budget===0&&data.evidence.length>0)
+    for(const b of data.evidence){
+      assert(b.path.startsWith(prefix)&&!b.path.includes('..')&&!b.path.includes('\\'))
+      verify(b)
+    }
+    project(write,record,[file,...data.evidence.map(x=>x.path)])
+  }
+}
+export async function nativeFit(mode,{processIdentity,write,bind}){
+  if(mode==='b09-read'){console.log(JSON.stringify(read(observation)));return}
+  if(mode==='b09-archive'){archive(write);return}
+  const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
+  const registry=async()=>{
+    const seen=await readCurrentExecutionRegistry(root)
+    assert(seen.ok,seen.errorCode)
+    return seen
+  }
+  const previous=await registry()
+  assert.equal(previous.registry.activeExecution,null)
+  assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
+  const cpu=mode==='b09-prepare',pkg=dir+'/package.json'
+  const start={utc:utc(),ms:performance.now()}
+  let failure,phase=cpu?'cpu':'first',timer,heartbeatFailure,registered=false
+  const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
+    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
+  async function commit(active,evidence,succeeded){
+    const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
+    write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},
+      evidence:[pkg,cpuPath,...(active?[]:[evidence])].map((p,i)=>({...bind(p),kind:'experiment_'+i,sha256Verified:true}))})
+    const prev=active?previous:await registry()
+    if(!active)assert.equal(prev.registry.runId,id)
+    const state=active?'running':succeeded?'completed':'failed_closed'
+    const out=await advanceCurrentExecutionRegistry({...task,queueStatus:state,executionState:active?'executing':state,
+      activity:active?'experiment_running_not_formal_stage4':'experiment_'+state,taskCapsulePath:file,terminalEvidencePath:evidence,
+      activeExecution:active,expectedPreviousRegistryRevision:prev.registry.registryRevision,expectedPreviousRegistrySha256:prev.registrySha256})
+    assert(out.ok,'registry '+out.errorCode)
+  }
+  const check=()=>{assert.deepEqual(ref(policy),pin);installation()}
+  async function launch(name,timeout){
+    check()
+    const location=dir+'/'+name,resources=entryResources(m)
+    assert(timeout>0&&timeout<=(cpu?300000:840000))
+    const args=['-I','-B',path.resolve(worker),name,pin.sha256],cmd=sha(JSON.stringify(args))
+    const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
+      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(name==='first'?'cpu':'first')+'/sealed.json')}
+    write(location+'/ticket.json',ticket)
+    const env={...process.env,CUDA_VISIBLE_DEVICES:cpu?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
+      MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
+    delete env.PYTORCH_CUDA_ALLOC_CONF
+    let out
+    try{
+      out=await runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
+        abortReason:()=>heartbeatFailure||fs.existsSync(dir+'/cancel')?'stop':null})
+    }catch(error){
+      write(location+'/error.json',{message:error.message,receipt:error.ownedReceipt??null,stderr:error.stderr??null,stdout:error.stdout??null})
+      throw error
+    }
+    write(location+'/ownership.json',out)
+    const owned=checkedOwner(out.ownedReceipt,cmd,exe.sha256,process.pid)
+    assert.equal(owned.exitCode,0)
+    const result=read(location+'/result.json')
+    assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
+    assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
+    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===0)
+    else{
+      const end=name==='first'?25:50
+      assert.deepEqual(resultCounts(),{D:end,G:end})
+      assert.deepEqual(result.counts,{generator:end,discriminator:end})
+      assert.deepEqual(read(location+'/heartbeat.json').completedInMemory,resultCounts())
+      assert(result.checkedReload&&result.calls.G>0&&result.calls.D>=75)
+      verify(result.checkpoint)
+      if(name==='first')assert(result.probe.passed&&result.probe.optimizerUpdates===0)
+    }
+    check()
+    write(location+'/sealed.json',{runId:id,name,owned,receipt:ref(location+'/ownership.json'),result:ref(location+'/result.json')})
+  }
+  if(cpu){
+    assert(!fs.existsSync(dir),'dedicated directory occupied')
+    const inputs=conditions(b)
+    fs.mkdirSync(dir,{recursive:true})
+    const variants=inputs.map(({key,table,digest,bytes})=>{
+      const file=dir+'/'+key+'.deflate'
+      publishFileAtomic(file,bytes,{exclusive:true})
+      return {key,table,digest,file:ref(file)}
+    })
+    write(pkg,{policy:pin,runId:id,variants})
+    await launch('cpu',Math.floor(300000-(performance.now()-start.ms)))
+    console.log(JSON.stringify(read(cpuPath)))
+    return
+  }
+  assert.equal(mode,'b09-run')
+  const prep=read(dir+'/cpu/sealed.json')
+  assert.deepEqual(prep.result,ref(cpuPath));verify(prep.receipt)
+  assert.deepEqual(read(cpuPath).ticket,ref(dir+'/cpu/ticket.json'))
+  assert.deepEqual(read(dir+'/cpu/ticket.json').package,ref(pkg))
+  assert.deepEqual(read(pkg).policy,pin)
+  const initial=entryResources(m)
+  assert(!fs.existsSync(dir+'/cancel'),'experiment stopped')
+  const identity={capabilityVersion:id,packageId:id,runId:id,processId:process.pid,processStartIdentity:processIdentity()}
+  const lock=dir+'/execution-lock.json',hb=dir+'/heartbeat.json'
+  write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial})
+  const beat=()=>write(hb,{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'executing',heartbeatAtUtc:utc(),ttlSeconds:120},true)
+  try{
+    write(lock,{schemaVersion:'ai-painter-current-active-execution-lock-v1',...identity})
+    beat()
+    await commit({schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'executing',programLineage:{controller:bind(controller),worker:bind(worker)},lock:bind(lock),heartbeat:{path:hb,ttlSeconds:120}},cpuPath)
+    registered=true
+    const live=()=>project(write,summarize(b,start,phase,'running'))
+    live()
+    timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
+    for(phase of ['first','last']){
+      assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
+      await launch(phase,840000)
+    }
+  }catch(e){failure=e}finally{clearInterval(timer)}
+  const terminal=dir+'/terminal.json',status=failure?'failed_closed':'completed'
+  const record=summarize(b,start,phase,status)
+  write(terminal,{runId:id,status,executionState:status,record,package:ref(pkg),error:failure?.message??null,trainingGranted:false,
+    evidence:['cpu','first','last'].flatMap(k=>['sealed','error','failure'].map(f=>dir+'/'+k+'/'+f+'.json')).filter(f=>fs.existsSync(f)).map(ref)})
+  if(registered)await commit(null,terminal,!failure)
+  project(write,record,[terminal,pkg,cpuPath])
+  console.log(JSON.stringify(record))
+  if(failure)throw failure
+}

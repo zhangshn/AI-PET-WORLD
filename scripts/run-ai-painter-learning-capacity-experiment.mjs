@@ -882,6 +882,11 @@ function stopOwnedWorker(child) {
 
 async function main() {
   const mode = process.argv[2];
+  if (["b09-prepare", "b09-run", "b09-read", "b09-archive"].includes(mode)) {
+    assert.equal(process.argv.length, 3);
+    const { nativeFit } = await import("./lib/ai-painter-b09-native-fit.mjs");
+    return nativeFit(mode, { processIdentity, write, bind });
+  }
   if (mode === "run-replay-retention-comparison") {
     assert.equal(process.argv.length, 3);
     const { runReplayRetentionComparison } = await import("./lib/ai-painter-replay-retention-sequence-v1.mjs");

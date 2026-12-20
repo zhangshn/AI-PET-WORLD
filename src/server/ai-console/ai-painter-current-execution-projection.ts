@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { readObservationRecord } from "./training-observation-history.mjs"
+import { publicObservationTiming } from "./training-observation-contract.mjs"
+import { readResearchObservations } from "./controlled-research.mjs"
 import { readBoundTrainingPresentation } from "./bound-training-presentation.mjs"
 import { readBoundIndependentTrainingReview, readCompletionTrainingObservation } from "./training-history-detail-adapters.mjs"
 import { bytes as readHistoryBytes } from "./training-history-safe-bytes.mjs"
@@ -103,6 +106,7 @@ export type AiPainterCurrentExecutionSnapshot = {
   selectedHistoricalRun: JsonRecord | null
   machineReview: AiPainterMachineReviewSummary
   trainingPresentation: TrainingPresentation | null
+  controlledResearch?: ReturnType<typeof readResearchObservations>
   nativeTraining?: ReturnType<typeof import("../local-backup/native-stage0-training-progress.mjs").readCurrentNativeTraining>
   recordedAtUtc: string | null
   recordedAtAsiaShanghai: string | null
@@ -132,13 +136,18 @@ export async function readAiPainterCurrentExecutionSnapshot(
     const completion = presentation.availability === "available"
       ? await readCompletionTrainingObservation(projectRoot, read.currentTaskTerminal, { ...read, presentation }) : null
     const trainingPresentation = completion ? { ...presentation, ...completion } : presentation
-    const { sourceWorkerTiming, ...machineReview } = await readBoundMachineReview(
+    const { sourceWorkerTiming: reviewedTiming, ...machineReview } = await readBoundMachineReview(
       projectRoot,
       latestBinding,
       isRecord(read.currentTaskTerminal) ? read.currentTaskTerminal : null,
       runId,
       terminalBinding,
     )
+    const controlledResearch = readResearchObservations(projectRoot)
+    const separateResearch = registry.taskKind === "bounded_train_only_learning_capacity_experiment"
+      && controlledResearch?.records.some(row => row.kind === "research" && row.runId === runId)
+    const sourceWorkerTiming = reviewedTiming ?? (separateResearch && latestBinding && latestBinding.source.runId !== runId
+      ? await readSeparateTrainingClock(projectRoot, latestBinding) : null)
     // The reporter imports asynchronous review code. Load it here so the server
     // component's workspace projection stays synchronously importable.
     const { readCurrentNativeTraining } = await import("../local-backup/native-stage0-training-progress.mjs")
@@ -199,6 +208,7 @@ export async function readAiPainterCurrentExecutionSnapshot(
       trainingPresentation,
       // Separate provenance. This never writes to or fills in the lifecycle registry.
       nativeTraining,
+      controlledResearch,
       recordedAtUtc: stringOrNull(registry.recordedAtUtc),
       recordedAtAsiaShanghai: stringOrNull(registry.recordedAtAsiaShanghai),
       observedAtUtc,
@@ -398,6 +408,30 @@ function staleProjection(snapshot: AiPainterCurrentExecutionSnapshot): AiConsole
     reasonCode: snapshot.reasonCode ?? "current_execution_registry_unavailable",
     evidenceReferences: [snapshot.sourcePath],
   })
+}
+
+// A research terminal has no training clock. Follow the prior training's own
+// terminal -> package -> observation -> result bindings, independent of the study.
+async function readSeparateTrainingClock(
+  root: string, latest: NonNullable<ReturnType<typeof optionalLatestTrainingTerminal>>,
+): Promise<WorkerExecutionTiming | null> {
+  try {
+    const runId = requiredString(latest.source.runId, "latest_run_missing")
+    const readJson = async (ref: { path: string; sha256: string }, limit: number) => {
+      const bound = requiredBinding(ref, "training_clock")
+      const bytes = await readHistoryBytes(root, bound.path, limit, bound.sha256)
+      return JSON.parse(bytes.value.toString("utf8"))
+    }
+    const terminal = await readJson(latest, 1024 * 1024)
+    if (terminal.runId !== runId || terminal.status !== latest.source.status) return null
+    const packageBinding = terminal.executionPackage
+    const pkg = await readJson(packageBinding, 4 * 1024 * 1024)
+    if (latest.path !== pkg.outputRoot + "/terminal.json" || packageBinding.path !== pkg.outputRoot + "/package.json") return null
+    const { value } = await readObservationRecord({ pkg, packageBinding, runId, terminal, readJson })
+    return publicObservationTiming(value, terminal.trainingObservation)
+  } catch {
+    return null
+  }
 }
 
 async function readBoundMachineReview(

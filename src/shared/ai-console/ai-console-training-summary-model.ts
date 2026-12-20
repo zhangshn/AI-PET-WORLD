@@ -170,10 +170,16 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     && telemetry?.runId === activeRunId && telemetry.processId === pid
     && fresh(telemetry.heartbeatAtUtc, now, 15_000) && fresh(telemetry.reportedAtUtc, now, 15_000)
   const readOnly = /readonly|read_only/i.test(task?.taskKind ?? "")
+  const research = !!activeRunId && task?.runId === activeRunId
+    && task.taskKind === "bounded_train_only_learning_capacity_experiment"
+    && registry?.controlledResearch?.records.some(row => row.kind === "research" && row.runId === activeRunId)
   const presentation = registryFresh && registry?.trainingPresentation?.availability === "available"
     && registry.trainingPresentation.runId === (activeRunId ?? registry.latestTrainingTerminal?.runId)
     ? registry.trainingPresentation : null
   const latest = registryFresh ? registry?.latestTrainingTerminal : null
+  const separateStudy = registryFresh && !active && task?.taskKind === "bounded_train_only_learning_capacity_experiment"
+    && !!task.runId && task.runId !== latest?.runId
+    && registry?.controlledResearch?.records.some(row => row.kind === "research" && row.runId === task.runId && row.terminal)
   const review = registryFresh && !active && task?.taskKind === "readonly_post_training_visual_review"
     && text(task.runId) && registry?.machineReview?.availability === "available"
     && registry.machineReview.integrityStatus === "verified" && registry.machineReview.runId === task.runId
@@ -197,6 +203,7 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
   let metricReasonCode: string | null = null
   if (!registryFresh) metricReasonCode = current.errorCode ?? registry?.reasonCode ?? "current_execution_registry_stale"
   else if (!activeRunId) metricReasonCode = "active_execution_not_registered"
+  else if (research) metricReasonCode = "separate_research_observation"
   else if (readOnly) metricReasonCode = "readonly_execution_has_no_training_metrics"
   else if (phase !== "executing" && !Object.prototype.hasOwnProperty.call(phases, phase)) metricReasonCode = "training_execution_phase_invalid"
   else if (hasBoundMetrics) {
@@ -286,6 +293,9 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
       status += ` · ${phases[task.executionState!]}`
       reason = "当前任务阶段来自已核验登记；无活动执行，不代表训练仍在运行"
     }
+  } else if (research) {
+    status = "受控研究实验已登记"
+    reason = "更新对与预算见研究实验与诊断。研究结果不计入正式训练。"
   } else if (activeRunId) {
     const progressStatus = metricPhase === "preparing" ? "加载／零更新检查中（尚未开始训练）" : metricPhase === "validating" ? "验证中（非训练）"
       : metricPhase === "completed" ? "训练已完成（非训练）"
@@ -313,7 +323,7 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
   const currentFailure = registryFresh && ["failed_closed", "blocked_policy_boundary"].includes(active ? phase : task?.executionState ?? "")
   return {
     status, reason, training, registryFresh, metricSource, metricReasonCode, metricPhase,
-    tone: training ? "active" : !registryFresh || !!activeRunId && !matched && !expectedProgressMissing && !nonTrainingStage
+    tone: training ? "active" : !registryFresh || !!activeRunId && !matched && !expectedProgressMissing && !nonTrainingStage && !research
       || metricPhase === "failed_closed" || currentFailure ? "warning" : "neutral",
     activeRunId, processId: pid,
     epoch: training ? count(metrics?.epoch) : null,
@@ -343,7 +353,7 @@ function mapRegistryTraining(current: CurrentSummaryReadState, live: LiveReadSta
     activeTiming: mapWorkerTiming(activeRunId && presentation?.runId === activeRunId ? presentation.workerExecutionTiming : null),
     reviewTiming,
     latestTiming: mapWorkerTiming(latest?.runId && presentation?.runId === latest.runId ? presentation.workerExecutionTiming
-      : latest?.runId && review?.sourceRunId === latest.runId && review.runId !== latest.runId ? latest.workerExecutionTiming : null),
+      : latest?.runId && (separateStudy || (review?.sourceRunId === latest.runId && review.runId !== latest.runId)) ? latest.workerExecutionTiming : null),
     latestExperimentTiming: latest?.runId && presentation?.runId === latest.runId ? presentation.experimentTiming ?? null : null,
     terminalEpochs: !active && presentation ? count(presentation.completedEpochs) : null,
     terminalGeneratorSteps: !active && presentation ? count(presentation.actualOptimizerSteps?.generator) : null,

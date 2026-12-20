@@ -1,3 +1,4 @@
+import {isResearchRun,researchArtifact} from './controlled-research.mjs'
 import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -956,6 +957,13 @@ export async function readTrainingRunSection(runId, { root = historyRoot(), sect
 }
 export async function readTrainingArtifact(runId, artifactId, options = {}) {
   requireFact(typeof artifactId === 'string' && SHA.test(artifactId), 'history_artifact_id_invalid', 400)
+  if(isResearchRun(runId)){
+    let result
+    try{result=researchArtifact(options.root??historyRoot(),runId,artifactId)}
+    catch{throw new HistoryError('research_artifact_conflict')}
+    if(!result)throw new HistoryError('research_artifact_not_found',404)
+    return result.bytes ? {bytes:result.bytes,contentType:'image/png'} : {json:result.json}
+  }
   // Preview metadata is pageable; before returning a preview's actual bytes,
   // recheck its own complete provenance and source/image bytes within the same
   // original per-request bounds, rather than eagerly opening every epoch.

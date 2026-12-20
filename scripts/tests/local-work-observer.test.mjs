@@ -400,3 +400,167 @@ test('qualification source mismatch cannot append, override an earlier event, or
   await assert.rejects(trusted.observeNativeQualification(),/qualification_terminal_missing/)
   assert.deepEqual(f.rows(ctx),earlier)
 })
+
+// All fixtures stay in the local-work test root. No registry or model writes.
+async function researchFixture(f){
+  const {researchRoot, researchSource, readResearchObservations}=await import('../../src/server/ai-console/controlled-research.mjs')
+  const {default:sharp}=await import('sharp')
+  const imagePath=researchRoot+'/images/step-1.png'
+  const image=await sharp({create:{width:256,height:192,channels:3,background:'#134567'}}).png().toBuffer()
+  fs.mkdirSync(path.dirname(f.file(imagePath)),{recursive:true})
+  fs.writeFileSync(f.file(imagePath),image)
+  const taskId='WORLD-BASELINE-001'
+  const common={modelVersion:'fixture-native',dataIdentity:'train-164',startedAtUtc:'2026-12-19T15:59:59Z',
+    updatedAtUtc:'2026-12-19T16:00:04Z',elapsedSeconds:3.75,errorCode:null,phase:'pair',status:'completed',updates:1,budget:200,
+    loss:{G:0.78,D:0.2},metrics:{D:1,G:1,error:0.13},resources:{peakVRAMMiB:4321},
+    images:[{label:'隔离样例',path:imagePath,sha256:hash(image)}]}
+  const store=record=>{
+    const evidence=record.kind==='research'?[f.write(researchRoot+'/terminal.json',{runId:record.runId,status:record.status,record,trainingGranted:false})]:
+      [{path:researchRoot+'/summary.json',sha256:hash('reference')}]
+    const terminal=f.write(researchRoot+'/'+record.runId+'.json',{schema:'ai-painter-research-record-v1',taskId,
+      record,evidence})
+    return {...record,terminal}
+  }
+  const research=store({...common,kind:'research',runId:'b09-native-164-v1'})
+  const diagnostic={...common,images:[],phase:'diagnostic',updates:null,budget:null,elapsedSeconds:null,loss:{},metrics:{},resources:{}}
+  const offline=store({...diagnostic,kind:'offline_diagnostic',runId:'b09-offline-164-v1'})
+  const history=store({...diagnostic,kind:'historical_failure_review',runId:'b09-history-164-v1',status:'failed_closed',errorCode:'fixture_failure'})
+  const publish=records=>f.write(researchSource,{schema:'ai-painter-research-observation-v1',taskId,records})
+  const read=()=>readResearchObservations(f.root)
+  return {research,offline,history,publish,read,store,image,imagePath,researchSource}
+}
+
+for(const offlineStart of [false,true])test('research terminal delivery '+(offlineStart?'offline':'live')+' remains independent and idempotent after restart',async t=>{
+  const f=fixture(),ctx=f.make()
+  t.diagnostic('retained private fixture: '+f.root)
+  const initial=offlineStart?null:start(t,ctx)
+  await initial?.ready
+  const q=await researchFixture(f)
+  const {research,offline,history}=q
+  q.publish([{...research,terminal:null,status:'running',phase:'training'}])
+  assert.deepEqual(ctx.observeResearch().eventIds,[])
+  assert.equal(q.read().records[0].status,'running')
+  assert.deepEqual(f.rows(ctx),[])
+  q.publish([research,offline,history])
+  const observer=initial??start(t,ctx)
+  await observer.ready
+  await until(()=>f.rows(ctx).length===3)
+  observer.dispose()
+  const rows=f.rows(ctx)
+  for(const original of [research,offline,history]){
+    const event=rows.find(row=>row.runId===original.runId)
+    assert.equal(event.taskId,'WORLD-BASELINE-001')
+    assert.equal(event.sourceCategory,'local_program')
+    assert.equal(event.sourceReference.kind,original.kind)
+    assert.equal(event.executionResult,original.status==='completed'?'succeeded':'failed')
+    assert.equal(event.acceptanceStatus,'unknown')
+    assert.equal(event.validationStatus,'unknown')
+    assert.equal(event.originalEventAtUtc,original.updatedAtUtc)
+    assert.equal(event.originalFinishedAtUtc,null)
+    assert.equal(event.monotonicElapsedMs,original.elapsedSeconds===null?null:3750)
+    assert.equal(event.evidenceReferences[0].sha256,original.terminal.sha256)
+    assert.deepEqual(fs.readFileSync(f.file(event.evidenceReferences[0].logicalPath)),fs.readFileSync(f.file(original.terminal.path)))
+  }
+  const next=f.make(),restart=start(t,next)
+  await restart.ready
+  assert.equal(next.observeResearch().replayed,true)
+  assert.deepEqual(f.rows(next),rows)
+  assert.equal(next.getState(SOURCE).qualificationDelivery,undefined)
+  assert.equal(next.getState(SOURCE).liveCursor,null)
+  restart.dispose()
+  t.diagnostic(JSON.stringify({isolated:true,offlineStart,events:rows.map(row=>[row.runId,row.executionResult,row.evidenceReferences[0].sha256])}))
+})
+
+test('research terminal conflict and missing image preserve other program results without changing earlier work',async t=>{
+  const f=fixture(),ctx=f.make(),q=await researchFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  const {research,offline,history}=q
+  q.publish([{...research,updates:10},offline,history])
+  assert.equal(q.read().reasonCode,'research_terminal_conflict')
+  assert.equal(ctx.observeResearch().eventIds.length,2)
+  q.publish([research,offline,history])
+  fs.renameSync(f.file(q.imagePath),f.file(q.imagePath+'.missing'))
+  assert.equal(ctx.observeResearch().eventIds.length,2)
+  fs.renameSync(f.file(q.imagePath+'.missing'),f.file(q.imagePath))
+  assert.equal(ctx.observeResearch().eventIds.length,3)
+  const saved=f.rows(ctx)
+  const changed={...research,updates:10}
+  delete changed.terminal
+  q.publish([q.store(changed),offline,history])
+  assert.equal(ctx.observeResearch().reasonCode,'research_terminal_conflict')
+  assert.deepEqual(f.rows(ctx),saved)
+  q.publish([offline,history])
+  assert.equal(ctx.observeResearch().reasonCode,'research_terminal_missing')
+  assert.deepEqual(f.rows(ctx),saved)
+  q.publish([offline,offline,history])
+  assert.equal(q.read().records.length,1)
+  assert.equal(q.read().reasonCode,'research_duplicate_run')
+})
+
+test('research snapshots and controlled artifact lookup validate Run, content and boundaries on every read',async t=>{
+  const f=fixture(),q=await researchFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
+  const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
+  q.publish([q.research,q.offline,q.history])
+  const projected=q.read()
+  assert.equal(projected.available,true)
+  const [row]=projected.records
+  const read=(link,id=row.runId)=>readTrainingArtifact(id,link.href.split('/').at(-1),{root:f.root})
+  assert.deepEqual((await read(row.images[0])).bytes,q.image)
+  assert.deepEqual((await read(row.terminal)).json.record,row)
+  await assert.rejects(read(row.images[0],q.offline.runId),/research_artifact_not_found/)
+  const ui=uiHarness('src/shared/ai-console/controlled-research.tsx','ControlledResearch',{props:{data:projected}})
+  try{
+    const text=ui.text()
+    for(const field of ['受控研究实验','离线诊断','历史故障复核','fixture-native','train-164','3.75 秒','1 / 200','0.78','0.13','4321','fixture_failure',q.researchSource])assert(text.includes(field),field)
+    assert(!text.includes('V31'))
+    assert(ui.nodes().some(n=>n.type==='img'&&n.props.src===row.images[0].href))
+  }finally{ui.unmount()}
+  fs.appendFileSync(f.file(q.imagePath),'changed')
+  await assert.rejects(read(row.images[0]),/research_artifact_conflict/)
+  const base={...q.research}
+  delete base.terminal
+  for(const invalid of [{path:'../outside.png'},{path:q.imagePath.replace('/images/','/images/../')},{path:q.imagePath.replace('.png','.json')}]){
+    q.publish([q.store({...base,images:[{...q.research.images[0],...invalid}]})])
+    assert.equal(q.read().available,false)
+  }
+  q.publish([q.store({...base,updates:201})])
+  assert.equal(q.read().reasonCode,'research_updates_invalid')
+  assert.deepEqual(f.rows(f.make()),[])
+})
+
+test('same research records reach both current projections without changing formal training or qualification',async t=>{
+  const f=fixture(),q=await researchFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  q.publish([q.research,q.offline,q.history])
+  const {loadCurrentExecutionProjectionForCpu}=await import('./helpers/current-execution-projection-cpu.mjs')
+  const {WORK_PLAN_GUIDE,readProjectWorkPlan}=await import('../../src/server/local-backup/project-progress-work-plan.mjs')
+  const guide=fs.readFileSync(WORK_PLAN_GUIDE)
+  fs.writeFileSync(f.file(WORK_PLAN_GUIDE),guide)
+  const registry={registryRevision:1,taskId:'fixture',runId:'formal-original',lifecycleStage:'isolated_implementation',
+    executionState:'completed',terminalEvidence:{path:'terminal.json',sha256:'1'.repeat(64),status:'experiment_completed'},
+    activeExecution:null,selectedHistoricalRun:null,latestTrainingTerminal:null}
+  const binding=f.write(REG+'/current.json',registry)
+  const api=loadCurrentExecutionProjectionForCpu(process.cwd(),{CURRENT_EXECUTION_REGISTRY_PATH:binding.path,
+    readCurrentExecutionRegistry:async()=>({ok:true,registry,registrySha256:binding.sha256})})
+  const ai=await api.readAiPainterCurrentExecutionSnapshot(f.root)
+  assert.equal(ai.ok,true,ai.reasonCode)
+  assert.equal(ai.activeExecution,null)
+  assert.equal(ai.latestTrainingTerminal,null)
+  assert.equal(ai.nativeTraining,null)
+  const plan=readProjectWorkPlan({projectRoot:f.root,runtimeRoot:f.file('.runtime'),planSha256:hash(guide),
+    specificationSha256:'a'.repeat(64),modules:Array.from({length:9},(_,i)=>({id:String(i+1),title:'模块'+(i+1)}))})
+  const work=plan.currentDelivery
+  assert.deepEqual(work.controlledResearch,ai.controlledResearch)
+  assert.deepEqual(work.controlledResearch,q.read())
+  assert.equal(work.controlledResearch.records.length,3)
+  assert.equal(work.nativeTraining,null)
+  const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
+  const ui=uiHarness('src/app/local-backup/progress/current-delivery.tsx','CurrentDelivery',{props:{plan,compact:true}})
+  try{
+    for(const row of ai.controlledResearch.records)assert(ui.text().includes(row.runId))
+  }finally{ui.unmount()}
+  assert.deepEqual(f.rows(f.make()),[])
+  t.diagnostic(JSON.stringify({isolated:true,sameSource:ai.controlledResearch.sourceSha256,records:work.controlledResearch.records.length,readOnly:true}))
+})

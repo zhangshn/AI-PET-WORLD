@@ -220,6 +220,10 @@ trainingPresentation
 
 **接入验收。** CPU验收须用至少两种不同路线名称沿同一公共协议覆盖启动、完成、失败、中断、未知协议、空／坏记录、跨Run、坏SHA、丢块、空指标及敏感字段拒绝；同时验证列表／详情／当前摘要一致、完整分页、图片实际响应、URL刷新与固定链接、GET无写入。自动工作事件另按[LB-WORK-005](../LOCAL_BACKUP_AND_WORK_LEDGER_SPEC.md#lb-work-005-训练终态公共接口与交付水位)验证原始时间、接收时间、重启、重复、历史缺口与实时交付。CPU夹具、真实历史兼容、常驻源码采用和后继真实训练的完整生产交付分别给出证据；不得以组件通过或旧Run的图片可查替代新生产路线验收。
 
+#### 受控研究的同源只读观察
+
+current-execution 与 project-progress 的 currentDelivery 在各自响应中提供 controlledResearch，包含 available、reasonCode、source、sourceSha256、taskId 和 records。受控研究 research、离线诊断 offline_diagnostic、历史故障复核 historical_failure_review 各有自己的 runId。每条列出 modelVersion、dataIdentity、startedAtUtc、updatedAtUtc、elapsedSeconds、updates、budget、phase、status、loss、metrics、resources、images、terminal、evidence 和 errorCode。完整更新对与 D、G 各自确认次数分列。未知保持空值，运行中无终态。登记身份、字段、时间、固定路径和摘要均须重新验证。实例图和原件通过现有历史制品读取端按身份与摘要检查，禁止任意路径。保留训练 v1/v2 合同及计时，不从 PID、显存或资格推算训练成功。研究占用当前任务时，最近训练的时间只从 latestTrainingTerminal 独立绑定的终态、包、观测和结果读取，校验失败保持缺失。研究用时不填入训练时钟。
+
 #### 原生 Stage0 资格观察
 
 现有 current-execution 的 nativeTraining 与工作台原生进度共享受信报告读取。保留正式运行首错 reason，另列 qualification，包括独立尝试身份、阶段、状态、D/G 已确认次数或未知、停止与清场信息及历史计数矛盾。无新尝试、读取失败和未确认不能显示为通过。缺少资格数据时保留已验证的正式历史。资格不写训练历史，不累计正式进度。观察接口没有执行权限。

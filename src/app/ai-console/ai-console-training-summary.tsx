@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { ControlledResearch } from "../../shared/ai-console/controlled-research"
 import { useAiConsoleCurrentExecution } from "./ai-console-current-execution-store"
 import { useAiConsoleLiveObservability } from "./ai-console-live-observability"
 import { mapTrainingSummary } from "./ai-console-training-summary-model"
@@ -83,5 +84,7 @@ export function TrainingSummaryView({ summary }: { summary: ReturnType<typeof ma
 export function AiConsoleTrainingSummary() {
   const current = useAiConsoleCurrentExecution()
   const live = useAiConsoleLiveObservability()
-  return <TrainingSummaryView summary={mapTrainingSummary(current, live)} />
+  const summary = mapTrainingSummary(current, live)
+  return <><TrainingSummaryView summary={summary} />
+    <ControlledResearch data={summary.registryFresh ? current.snapshot?.controlledResearch : null} /></>
 }

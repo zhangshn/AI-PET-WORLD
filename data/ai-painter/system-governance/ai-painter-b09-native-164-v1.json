@@ -1,0 +1,644 @@
+{
+  "taskId": "WORLD-BASELINE-001",
+  "plan": [
+    "PLAN-02-003",
+    "PLAN-02-005"
+  ],
+  "runId": "b09-native-164-v1",
+  "model": "terrain_ecology_native_terrain_contrast_v1",
+  "precision": "stage0_paired_terrain_conv_fp64_v1",
+  "programBase": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json",
+    "sha256": "3ecb3b2d13ea02ceb38b4e32be7c0d71e89cf8fd65d3b79b8a9a563e5c916f78",
+    "bytes": 11125
+  },
+  "programs": [
+    {
+      "path": "data/ai-painter/system-governance/ai-painter-current-entrypoint-registry-v1.json",
+      "sha256": "a2ac4c8b83e2f6089b3e0c5b2b2b426ed7e3cdaaf860012aae62e096018d4c00",
+      "bytes": 25642
+    },
+    {
+      "path": "ml/ai-painter/scripts/painter_b09_native_164.py",
+      "sha256": "1eaff4a57f3eeba1b0490ceaa8e0e4743fd57a1fe7fb5b429b9af35de4ff5043",
+      "bytes": 30504
+    },
+    {
+      "path": "scripts/lib/ai-assisted-condition-alignment.mjs",
+      "sha256": "c01ea4efba9835e488e42c7ed44d2aef434ee3db21b06e84e70379722bcc145e",
+      "bytes": 39246
+    },
+    {
+      "path": "scripts/lib/ai-assisted-style-fingerprint.mjs",
+      "sha256": "924f7db154c15c84df1b9e50b40dd57cc20c22d1b9b0ce72741bfd8835888d15",
+      "bytes": 14553
+    },
+    {
+      "path": "scripts/lib/ai-painter-active-training-telemetry-v1.mjs",
+      "sha256": "3b813df12d7aa800ce93132f98fd35684a859e652bfb3faa4dc659abf04a2fe8",
+      "bytes": 5973
+    },
+    {
+      "path": "scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs",
+      "sha256": "523b0e6a141ab5cf4c98bf17433153ae149c5204b2351389850392288305032d",
+      "bytes": 64112
+    },
+    {
+      "path": "scripts/lib/ai-painter-autonomous-package-validation-v1.mjs",
+      "sha256": "ea2cbd4328636bc2a471aa24e170ac2bec0041a55516e925fee545f6359c1152",
+      "bytes": 8563
+    },
+    {
+      "path": "scripts/lib/ai-painter-b09-native-fit.mjs",
+      "sha256": "1d769602bc397e2c65c91971cadc5921fde6b6c81b7d7821a41a8bb7abdd9d83",
+      "bytes": 16658
+    },
+    {
+      "path": "scripts/lib/ai-painter-capability-scope-admission.mjs",
+      "sha256": "e833669e8bc59c25b77e93eb8378674cb7ffa1c67007e5065f9b50aff987b918",
+      "bytes": 15119
+    },
+    {
+      "path": "scripts/lib/ai-painter-mixed-train-rehearsal-v1.mjs",
+      "sha256": "de4a50fee00c2ec9241c7369337bfa73cfbd6d9b9c302e4de25f381e90bc30f3",
+      "bytes": 3865
+    },
+    {
+      "path": "scripts/lib/ai-painter-mvp-detail-sufficiency-v1.mjs",
+      "sha256": "453deeb345e308a03a174a73fbeaf1bf996f493754d5fd1acb5a4b93cde86aff",
+      "bytes": 4026
+    },
+    {
+      "path": "scripts/lib/ai-painter-mvp256-dry-review-decision-v1.mjs",
+      "sha256": "3e984c39dfae696c20d79e96dfd986f096684d1154d1488f4a73a6f947753d13",
+      "bytes": 3147
+    },
+    {
+      "path": "scripts/lib/ai-painter-owned-worker-native-v1.mjs",
+      "sha256": "bce9ab526a10e64ea34e8880230fad79458a78ac7b6b9d7bc2582a78629b1068",
+      "bytes": 5726
+    },
+    {
+      "path": "scripts/lib/ai-painter-owned-worker-recovery-input.mjs",
+      "sha256": "046673d3e394e0af0806028b6ec2e42935bf98b0bcdea01ba5d79d6237c4a417",
+      "bytes": 61949
+    },
+    {
+      "path": "scripts/lib/ai-painter-owned-worker-v1.mjs",
+      "sha256": "0e15284e320123e361b49d8b28731559b31f45e3057ac8a6deac99d951672af6",
+      "bytes": 10271
+    },
+    {
+      "path": "scripts/lib/ai-painter-post-review-delivery-v1.mjs",
+      "sha256": "115d0a310e4473cac41a9a955faa8fa597c6d326e790418df21cf906bce030bf",
+      "bytes": 1355
+    },
+    {
+      "path": "scripts/lib/ai-painter-program-event-store.mjs",
+      "sha256": "ab0f342fe89f3bf21f37651e5b3cd60499f145d06b1df9aabd4935e3ce8a87e3",
+      "bytes": 26922
+    },
+    {
+      "path": "scripts/lib/ai-painter-replay-retention-fit-v1.mjs",
+      "sha256": "892ea2ed31b7be4397eba28bcd01c7cec2a7ec462d53cf3a46f8885f10ae2ef4",
+      "bytes": 10679
+    },
+    {
+      "path": "scripts/lib/ai-painter-replay-retention-review-v1.mjs",
+      "sha256": "d68c6e140ae76751fc4ebd9dd96c81d96890df4ace92a91b37bede7f0971402b",
+      "bytes": 44164
+    },
+    {
+      "path": "scripts/lib/ai-painter-replay-retention-sequence-v1.mjs",
+      "sha256": "415ee7d8eac8510d498f0e9fc12bcf4240bb02cf2d9b3261d3bd47b13fe5520e",
+      "bytes": 6968
+    },
+    {
+      "path": "scripts/lib/ai-painter-road-attribution-probe-v1.mjs",
+      "sha256": "874a1c6b75df348bde506747eb8c15ee0a610e6a1909935d6a71e707cb65df49",
+      "bytes": 11743
+    },
+    {
+      "path": "scripts/lib/ai-painter-rock-background-probe-v1.mjs",
+      "sha256": "438f8c8d6e3eb3b4f333bb7df72d869b98994a44dfd15a1da0c8d1b531aa37e3",
+      "bytes": 1369
+    },
+    {
+      "path": "scripts/lib/ai-painter-single149-terrain-ecology-fit-v1.mjs",
+      "sha256": "d2ef100bf119f04059ce51f62175960f2df33eb1dd1b430c08dd8e7d06ece4eb",
+      "bytes": 1902
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-mvp-v17-responsibility-artifact.mjs",
+      "sha256": "22d5f63ec4b356f120e504dea8e4f22320dabb014e26fe6685b6e0bada4c5ae3",
+      "bytes": 5605
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-v2-machine-review-execution-v1.mjs",
+      "sha256": "7e0332c4320f714383e0c3f6031e36db9972d6e19dedb8cfc0dd52b0069e016a",
+      "bytes": 29645
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs",
+      "sha256": "42163477e8da9bea48416c0833231fe329efb8adae5258240c0c77934698cabf",
+      "bytes": 58146
+    },
+    {
+      "path": "scripts/lib/ai-painter-stem-pair-comparison-v1.mjs",
+      "sha256": "3978ca7c4d718660199e78e922f8164054b3e511543832ea40535bc19035f135",
+      "bytes": 6877
+    },
+    {
+      "path": "scripts/lib/ai-painter-support-weight1-causal-probe-v1.mjs",
+      "sha256": "2c7489a3fa7e0ac2665ee7dba2f56df0094002cb2fbb0a602d9645a716fe8f3e",
+      "bytes": 1780
+    },
+    {
+      "path": "scripts/lib/ai-painter-terrain-routing-comparison-v1.mjs",
+      "sha256": "8dbf97b85806e05fa7cf4d67b4bf1dfacd6d409c4818bced8507a3e01fd84f6e",
+      "bytes": 4358
+    },
+    {
+      "path": "scripts/lib/ai-painter-training-ledger-event-analysis.mjs",
+      "sha256": "09c5941065419416f9cb251ab6215fe26cfaa8f99783236dfa14fca3d632479f",
+      "bytes": 8314
+    },
+    {
+      "path": "scripts/lib/ai-painter-two-map-experiment-v1.mjs",
+      "sha256": "b447b54277a49de74b6b29d1ab4d58399edba9ae4d8d6551ffdb793212b256e6",
+      "bytes": 1758
+    },
+    {
+      "path": "scripts/lib/ai-painter-two-map-post-review-v1.mjs",
+      "sha256": "1abfe74cfbba7eafb0ee972b01f32809938cce0d646383092d64c3b3dc61393e",
+      "bytes": 20186
+    },
+    {
+      "path": "scripts/lib/ai-pet-world-storage-catalog.mjs",
+      "sha256": "2278e8378375c76e9f00e91d72e67e98553089afb741e90ab07635b66e93d193",
+      "bytes": 9495
+    },
+    {
+      "path": "scripts/lib/ai-pet-world-storage.mjs",
+      "sha256": "7acada0001da844124e3f43d101d0a4eb4e656e457c7eb2ee791a2c8c0a5fde9",
+      "bytes": 2097
+    },
+    {
+      "path": "scripts/lib/anonymous-route-naturalness.mjs",
+      "sha256": "041dd2664ab81c7ab61e7f43e3c4ac01e6dc4bf0afedda041fb6807f8cbecce7",
+      "bytes": 16473
+    },
+    {
+      "path": "scripts/lib/anonymous-water-naturalness.mjs",
+      "sha256": "4028ab67228f6df22abe3f4d4050bd2b39bf5456b0f142cbde7079e9e9e3040c",
+      "bytes": 21786
+    },
+    {
+      "path": "scripts/lib/atomic-file-publication.mjs",
+      "sha256": "22df241c81be73a22bae3c0a9b69dcb8b8b03cdb3ca6f643c7e669723f061da7",
+      "bytes": 2494
+    },
+    {
+      "path": "scripts/lib/exclusive-evidence-write.mjs",
+      "sha256": "135c4e4079c9871ec96358d1386de43be777f579a4dad63b400ec34752d0d927",
+      "bytes": 768
+    },
+    {
+      "path": "scripts/lib/measurement-derived-coarse-hydrology.mjs",
+      "sha256": "b052ec95998fa09fe983b17336cf4dabf44becdaebb634f2c1be87d717bc0216",
+      "bytes": 60178
+    },
+    {
+      "path": "scripts/lib/measurement-driven-anonymous-topology.mjs",
+      "sha256": "7483186fc5230815953a81b86bddcfdd73362c28ce5a0321930890bf4389362c",
+      "bytes": 32509
+    },
+    {
+      "path": "scripts/lib/native-stage0-formal-review.mjs",
+      "sha256": "044a6880cfcd82ddfdee4ed18bc30a440c8fdc05875fce773406dd06020f17d1",
+      "bytes": 40892
+    },
+    {
+      "path": "scripts/lib/native-stage0-qualification-order.mjs",
+      "sha256": "15dcb1ce9455d9f2da7c398114b64ed1d76c72384f4709545e2e6347543295f3",
+      "bytes": 7819
+    },
+    {
+      "path": "scripts/lib/native-stage0-qualification.mjs",
+      "sha256": "15a6cbadd1dde756b93e97d35ab8c04fa41a80140eaf5bbd4d4786d8cd82c3d5",
+      "bytes": 27324
+    },
+    {
+      "path": "scripts/lib/natural-world-baseline-proof.mjs",
+      "sha256": "e858fbe83946d51cac94bd0f17a4332c10ba7ba89db391c29969c7427ae1b604",
+      "bytes": 25886
+    },
+    {
+      "path": "scripts/lib/natural-world-composition.mjs",
+      "sha256": "2a49d2fdf7013d2feecc75213be48eac7ae4bde529d166b912eabb2a76f8dc61",
+      "bytes": 23307
+    },
+    {
+      "path": "scripts/lib/natural-world-condition-compiler.mjs",
+      "sha256": "0fd140bc8b439952d2ea0a33061504c329a2a504621786cef3537870138df73a",
+      "bytes": 35704
+    },
+    {
+      "path": "scripts/lib/natural-world-evolution-input.mjs",
+      "sha256": "61f040a7e332d6159a03155a6eaf6057cb306d342386b0e894d926559af40666",
+      "bytes": 11495
+    },
+    {
+      "path": "scripts/lib/natural-world-geometry.mjs",
+      "sha256": "91067ee9ccf31ddd8ae17fa2c5e327f58b9baa12e95b2e658aa5e48a6589b006",
+      "bytes": 9542
+    },
+    {
+      "path": "scripts/lib/natural-world-geospatial-generator.mjs",
+      "sha256": "8628f1a377ae033fd7b8ac3530de8d5bf4bc9f740aca5bcb99e8967326826186",
+      "bytes": 69689
+    },
+    {
+      "path": "scripts/lib/natural-world-hydrology.mjs",
+      "sha256": "f3615994321e8cbffe297eee9e3b4ea3505419cb6b9344b2966aad1b7f9c13f6",
+      "bytes": 20224
+    },
+    {
+      "path": "scripts/lib/natural-world-producer-files.mjs",
+      "sha256": "ee4913647a7cff9a8f096c5e5d3d5e596cae916c276d172fc53515f8ea0ae1eb",
+      "bytes": 1305
+    },
+    {
+      "path": "scripts/lib/natural-world-temporal-data.mjs",
+      "sha256": "d43bd95b50f190545d28229a6e0ff5e8e1fb4c57f7fc43f2fdceb120c35acd49",
+      "bytes": 15231
+    },
+    {
+      "path": "scripts/lib/natural-world-visual-manifest.mjs",
+      "sha256": "2b5ea8993193b5339c5de62df29746b2767fba0ca08c1061467952f90bf9d840",
+      "bytes": 2601
+    },
+    {
+      "path": "scripts/lib/natural-world-visual-task.mjs",
+      "sha256": "2bafb4a6fe9d0281118a68f570b032213ca1bf7d869b4c2d54b29e90716f7c48",
+      "bytes": 8393
+    },
+    {
+      "path": "scripts/lib/real-earth-region-governance.mjs",
+      "sha256": "239c25a1e31dc4b793fa883bf9b1d1b001b0acf49fdcc5c2fa95c02d08455c9b",
+      "bytes": 49340
+    },
+    {
+      "path": "scripts/lib/runtime-working-directory.mjs",
+      "sha256": "53ed290d3bf7fddbece751051594c3ec5a94a6f371f909f7415aa4a65a2a7599",
+      "bytes": 557
+    },
+    {
+      "path": "scripts/lib/streamed-file-sha256.mjs",
+      "sha256": "eb322b461f0c9b9008786366ae3820c751598de517fb2fb1d733503b6cfd8785",
+      "bytes": 1388
+    },
+    {
+      "path": "scripts/lib/training-heartbeat-publication.mjs",
+      "sha256": "8fdb7e1ed86ddf3ca89f973ce4e47875d569af03e8939878eaf4fdf9d3418113",
+      "bytes": 4366
+    },
+    {
+      "path": "scripts/lib/world-environment-evidence.mjs",
+      "sha256": "0ab6285d945a934ce79b1c16403904c009b5e4eec25926bc695f60a86597e7d1",
+      "bytes": 20275
+    },
+    {
+      "path": "scripts/lib/world-environment-qualification.mjs",
+      "sha256": "2f09b766b02a5a4b81b4f36a6ac39619eb70139890e3093e724e2e02f3841e40",
+      "bytes": 23771
+    },
+    {
+      "path": "scripts/lib/world-evolution-runtime-loader.mjs",
+      "sha256": "eccf6227881e9efc288330ee4cedfea1a2dcf3486297d8d09583e894987778e0",
+      "bytes": 2044
+    },
+    {
+      "path": "scripts/lib/world-initialized-evolution.mjs",
+      "sha256": "1adc3cf1b55e0446746273266351f6cd19dd98ab3173cf9442a8b9ebf2bd63a0",
+      "bytes": 25735
+    },
+    {
+      "path": "scripts/lib/world-timestamps.mjs",
+      "sha256": "41ea3deb1e8a2099017040f33a7b9f2345e942590b04a227330257b363f995a8",
+      "bytes": 554
+    },
+    {
+      "path": "scripts/lib/world-visual-dictionary-contract.mjs",
+      "sha256": "b3fc284fe38540b7c2b5241a05e31008696aa50be00c8bc390b0f7f015e52ea7",
+      "bytes": 6728
+    },
+    {
+      "path": "scripts/lib/world-weather-dataset-release.mjs",
+      "sha256": "68cd029c57fa463e9338f2745e9ea14ea5e00650fc0e05fc3785b5533aa036ac",
+      "bytes": 10395
+    },
+    {
+      "path": "scripts/lib/world-weather-field-domain.mjs",
+      "sha256": "9b2a1ef03f714bc74a7e556cc9714e68528d6ab8d2267bfb9f841653cf07d908",
+      "bytes": 4515
+    },
+    {
+      "path": "scripts/lib/world-weather-release-policy-reader.mjs",
+      "sha256": "1a2989b1185194d45a9dac8b1ffac6c7d12a559834667951dfb375e11a8bbbc7",
+      "bytes": 9808
+    },
+    {
+      "path": "scripts/run-ai-painter-learning-capacity-experiment.mjs",
+      "sha256": "94758399ea87eaa414e7f7cee8ea529de452cf88d2ee894084c1fda936ee706e",
+      "bytes": 106146
+    },
+    {
+      "path": "src/server/ai-console/controlled-research.mjs",
+      "sha256": "cf6adc8ea58f0cc2b039bd7ce39566386bc638366e557e6abd8815a861060d34",
+      "bytes": 9039
+    },
+    {
+      "path": "src/server/ai-console/training-observation-contract.mjs",
+      "sha256": "083910f56853d03c5763fd65c7cde48f1c720b2238a5a1084f2565e0120bd61a",
+      "bytes": 11151
+    },
+    {
+      "path": "src/server/ai-console/training-preview-history-v1.mjs",
+      "sha256": "9364dc0f7843e9362f12e9740387c1a291500b70d5cc9b20a18a791fbd12ff0c",
+      "bytes": 32910
+    },
+    {
+      "path": "src/server/ai-painter-current-execution-registry.mjs",
+      "sha256": "b695b10e20ef3bd7993e6baf16043d523ba64e93bab4255a2ed5112da10ccaf2",
+      "bytes": 141663
+    },
+    {
+      "path": "src/server/local-backup/contracts.mjs",
+      "sha256": "bc333485b68fe49802ecdbf81aa0aed78f70e59e5be19f69bccaf26acd4bfb1a",
+      "bytes": 3310
+    },
+    {
+      "path": "src/server/local-backup/mvp-acceptance-consumer.mjs",
+      "sha256": "d82c2cf6fab90b43372cdcfedd8c54e6f165fdcd082db5142069541583407e9d",
+      "bytes": 5882
+    },
+    {
+      "path": "src/server/local-backup/mvp-acceptance-contracts.mjs",
+      "sha256": "d47deac53e2dd8445c799042f7418e6567e9d3e786e387f66e8489863a12e40b",
+      "bytes": 5209
+    },
+    {
+      "path": "src/server/local-backup/mvp-acceptance-reducer.mjs",
+      "sha256": "96f1352667faeec5bcd96639a120da1334b2ed9c7321073f0ca717038cc4d9cf",
+      "bytes": 3129
+    },
+    {
+      "path": "src/server/local-backup/mvp-acceptance-verifier.mjs",
+      "sha256": "7265b19a626445d6026262f0c5235489ffecfa16e43fd9de97cb2e624d1f81e0",
+      "bytes": 6248
+    },
+    {
+      "path": "src/server/local-backup/native-stage0-development-review.mjs",
+      "sha256": "b5c7291f46879e7b309d7cbea363949435ac163f50f3a95112c80f77eb35df20",
+      "bytes": 11541
+    },
+    {
+      "path": "src/server/local-backup/native-stage0-history.mjs",
+      "sha256": "26bf17a269287b9629f2978884f5d09bfe97cc278d80646df649960fc339e680",
+      "bytes": 12153
+    },
+    {
+      "path": "src/server/local-backup/native-stage0-training-progress.mjs",
+      "sha256": "e35953f7e31bf49df0d4fd5c5fc447a128c572c1bdc372bcc4fcd97a23bd1849",
+      "bytes": 36010
+    },
+    {
+      "path": "src/server/local-backup/project-progress-catalog.mjs",
+      "sha256": "a3b15e98cc3d5845881eac8673cd0a840095dde04122f6be11eb975d9f47e0ef",
+      "bytes": 4617
+    },
+    {
+      "path": "src/server/local-backup/project-progress-mvp.mjs",
+      "sha256": "78bd16e47a7c01041af11ad53c48ef105ee20c522553d03d4aec3ccd22137a0a",
+      "bytes": 9270
+    },
+    {
+      "path": "src/server/local-backup/replay-retention-work-evidence.mjs",
+      "sha256": "a5126dcb973ca4453e95fdf5b40ee0ee6b8b40b8426a2eecfc1b8425cdec13fd",
+      "bytes": 28269
+    },
+    {
+      "path": "src/server/local-backup/single-map-work-evidence.mjs",
+      "sha256": "96b993d3ac4a780455dfe178daab4efa6377cb7ffc9dce56a7c4cec1182aa829",
+      "bytes": 3368
+    },
+    {
+      "path": "src/server/local-backup/store.mjs",
+      "sha256": "1108423d754b6c5e646359120cf108d67f8b3662aac19bf5e60bf17108a39633",
+      "bytes": 10869
+    },
+    {
+      "path": "src/server/local-backup/training-work-observation.mjs",
+      "sha256": "b0a7f9d29c74f67fef05f895424400faa7d309562207bf0d7c4d621054255565",
+      "bytes": 2633
+    },
+    {
+      "path": "src/server/local-backup/training-work-report.mjs",
+      "sha256": "cfe8a6d9cd36014b8e7668d34303022d9285d6c701ec60568ece717d36d62295",
+      "bytes": 7141
+    },
+    {
+      "path": "src/server/local-backup/two-map-post-review-work-evidence.mjs",
+      "sha256": "3ea03c6620939ee8591c140b5093262efde15ede500a91385aab890fc71b4191",
+      "bytes": 4245
+    },
+    {
+      "path": "src/server/local-backup/work-ledger.mjs",
+      "sha256": "199c0b171a2227c60a715dd62f1e1af67e31c05519d3cfa425bfff54522b0038",
+      "bytes": 16208
+    },
+    {
+      "path": "src/server/local-backup/work-producers.mjs",
+      "sha256": "a0a78b2485bf47aceb45abd10213ca480a0f11019d7f779d479753443bed80a4",
+      "bytes": 54698
+    },
+    {
+      "path": "src/server/local-backup/work-registry-consumer.mjs",
+      "sha256": "ce95120d9521e83c156c2df42846300c90ddfd4d3f31422155e49fba33127298",
+      "bytes": 11060
+    },
+    {
+      "path": "src/server/read-handle.mjs",
+      "sha256": "a4759d30efdae3af4444fd7c4796a63d06dacd0ff9740c9280003518fbf5b6ca",
+      "bytes": 507
+    }
+  ],
+  "nodeSha256": "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088",
+  "inputs": {
+    "conditions": {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/b06-b07-20261219-153940/conditions.json",
+      "sha256": "eb7907215f27e1755c0b36894df49773dfdeb749bd9e7cbf8d9a63bf8b4aee6b",
+      "bytes": 32476
+    },
+    "masks": {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/b08-20261219-171447/data.npz",
+      "sha256": "8392d2f7fe13791dfaab1458628ddbefb17053757a569a1534af1756ea8d81ff",
+      "bytes": 243409
+    },
+    "visible": {
+      "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/b09-learning-20261220-093615/scale/visible.npz",
+      "sha256": "56570ea1154060d3f43aa63c4a20627dab45f7ac15be9a1da678ea3d520641a4",
+      "bytes": 3927
+    }
+  },
+  "question": "Cold-start native G/D on 164. Measure actual AdamW correction of rock and bamboo, retention on train 157 and condition controls.",
+  "seed": 20260929,
+  "parent": null,
+  "trainable": "all 109 G and 14 D tensors",
+  "optimizer": {
+    "kind": "AdamW",
+    "lr": 0.0001,
+    "weight_decay": 0.01,
+    "betas": [
+      0.9,
+      0.999
+    ],
+    "eps": 1e-8,
+    "foreach": false,
+    "fused": false,
+    "initial": "empty"
+  },
+  "objective": "original native four terms with rock background and 0.1 support. No extra training loss. Original five VJPs and projected heads.",
+  "target": "mvp64-slot164-objects-v5-20261020",
+  "held": "ai-cold-start-v7-v7-capacity-slot-157-grassland-forest-transition-v2",
+  "order": [
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020",
+    "mvp64-slot164-objects-v5-20261020"
+  ],
+  "budget": 50,
+  "observations": [
+    0,
+    1,
+    5,
+    10,
+    25,
+    50
+  ],
+  "measure": [
+    1,
+    25,
+    50
+  ],
+  "variants": [
+    "remove002",
+    "move002",
+    "size002",
+    "remove036",
+    "remove038"
+  ],
+  "counterfactual": "only immutable geometry copies, same compiler, no new category on a bound ecology role",
+  "retries": 0,
+  "limits": {
+    "cpuSeconds": 300,
+    "trainSeconds": 1800,
+    "jobSeconds": 840,
+    "jobs": 2,
+    "jobGiB": 8,
+    "hostEntryGiB": 13,
+    "hostRunGiB": 10,
+    "cardFraction": 0.7,
+    "freeMiB": 2048,
+    "entryMiB": 3072,
+    "tempBelowC": 85,
+    "diskGiB": 2,
+    "cores": 2,
+    "artifactMiB": 128,
+    "failureMiB": 64
+  },
+  "calls": {
+    "first": {
+      "zeroG": 1,
+      "zeroD": 3,
+      "zeroGeneratorVJP": 5,
+      "zeroDGradient": 1
+    },
+    "perPair": {
+      "G": 2,
+      "D": 3,
+      "generatorVJP": 5
+    },
+    "perMeasurement": {
+      "G": 1,
+      "extraVJP": 5
+    },
+    "perObservation": {
+      "G": 8
+    },
+    "handoffReadback": 1,
+    "reloadReadbackPerJob": 1,
+    "trainingAndObservedGPerJob": [
+      92,
+      60
+    ],
+    "maxTrainingDPerJob": 75
+  },
+  "criteria": {
+    "units": "continuous RGB 0..1",
+    "object": "MAE decrease > 1/255 in agreed pixels. No whole-instance labels for bamboo. 011 / 037 visible UNKNOWN.",
+    "structure": "spatial correspondence and local contrast retained separately; correlation only >=16 nonconstant pixels. Clarity requires semantic evidence, never inferred from MAE.",
+    "control": "mean abs per pixel > 1/255, movement old/new vs unchanged and removal vs unrelated, no background truth",
+    "retention": "held map increase > 1/255 is degradation on that map only",
+    "stopping": "Any identity, numeric, budget, resource, mode, permission, recovery or execution fault closes attempt. No restart or promotion."
+  },
+  "formalTraining": false,
+  "publish": false
+}
