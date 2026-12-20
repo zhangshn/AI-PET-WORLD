@@ -51,6 +51,9 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Module 7's historical player re-entry copies use mkdtemp("m7p-").
+    // Only Next's generated output is excluded. Keep checking copied sources.
+    "tmp/m7p-??????/.next/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

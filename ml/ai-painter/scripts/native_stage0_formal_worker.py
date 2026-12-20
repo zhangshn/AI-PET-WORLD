@@ -323,7 +323,43 @@ def qualification_root(run):
     return run.parent / (run.name + suffix)
 
 
+def _qualification_sample(root, *, torch=None):
+    import psutil
+    proc = psutil.Process()
+    sample = _entry_headroom(root, torch is not None)
+    sample.update(atUtc=c.now(), workingSetBytes=proc.memory_info().rss, processThreads=proc.num_threads())
+    if torch is not None:
+        sample.update(torchThreads=torch.get_num_threads(), torchInteropThreads=torch.get_num_interop_threads())
+    return sample
+
+
+def _qualification_observe(folder, point, sample):
+    # Preserve the sample that rejected admission, including failures before CUDA initialization.
+    c.publish(folder / f"worker-{point}.json", c.encoded(sample), folder.parent,
+              reserve=65*c.MIB+65536)
+    _verify_headroom(sample)
+    if point == "finished":
+        c.need(sample["torchThreads"] == sample["torchInteropThreads"] == 2, "qualification thread limit")
+
+
+def _qualification_before_pair(driver, trial, pos, folder, result):
+    states = c.state_digests(trial)
+    c.publish(folder / "pair-before-states.json", c.encoded(states), folder.parent, reserve=65*c.MIB+65536)
+    result["beforeStates"] = states
+    # The failure path may no longer be allowed to touch the device.
+    before = driver.pre_pair_capture(trial, pos)
+    c.need(0 < len(before) <= 63*c.MIB, "qualification pre-pair capture exceeds reserve")
+    return before
+
+
+def _qualification_changed(before, after):
+    for key in ("networks", "adamw"):
+        c.need(before[key] != after[key], "qualification unchanged " + key)
+
+
 def successor_gpu_command(phase):
+    if qualification_token:
+        started = _qualification_sample(qualification_root(c.RUN))
     from ai_painter.complete_world import native_stage0_qualification as qualification
     import random
     import torch
@@ -353,9 +389,10 @@ def successor_gpu_command(phase):
            and live["runnerPid"] == ticket["ownerRunnerPid"] and live["executableSha256"] == c.binding_external_python(),
            "current qualification owner mismatch")
     if qualification_token:
-        import psutil
-        c.need(psutil.virtual_memory().available >= 13*2**30, "loaded qualification entry memory")
         qualification.verify_package(policy, policy_ref, root, folder, ticket, qualification_token, driver.check_ref)
+        entry_samples = {"started": started, "loaded": _qualification_sample(root)}
+        for point, sample in entry_samples.items():
+            _qualification_observe(folder, point, sample)
     else:
         for item in policy["programs"]:
             driver.check_ref(item)
@@ -365,6 +402,10 @@ def successor_gpu_command(phase):
         qualification.check_live(root, ticket)
         result.update(runId=c.RUN_ID,phase=phase,pid=os.getpid(),ticket=c.binding(folder/"ticket.json"),
                       attempt=ticket.get("attempt"), added={"D": 0, "G": 0})
+        if qualification_token:
+            entry_samples["finished"] = _qualification_sample(root, torch=torch)
+            _qualification_observe(folder, "finished", entry_samples["finished"])
+            result["workerEntry"] = entry_samples
         receipt = c.publish(folder/"result.json", c.encoded(result), root)
         if qualification_token:
             print("stage0-result " + receipt["sha256"], flush=True)
@@ -426,9 +467,13 @@ def successor_gpu_command(phase):
                              policySha256=policy_ref["sha256"],executionDevice="cuda:0")
         driver.bind_training_precision(trial)
     events = []
+    before = None
     try:
         if phase == "pair":
             trial.install_cuda(dev)
+            if qualification_token:
+                guard.check("before_pair_snapshot")
+                before = _qualification_before_pair(driver, trial, position(trial.ids, 0), folder, result)
             row = qualification.paired_steps(trial, guard, folder, ticket, driver.support_pair, events)
             c.need(events == ["D", "G"] and row["position"] == position(trial.ids, 0),
                    "same-package pair required")
@@ -449,6 +494,8 @@ def successor_gpu_command(phase):
         if phase in ("pair", "restore"):
             sample,_=trial.decode(position(trial.ids,0)["sampleId"])
             states=c.state_digests(trial)
+            if qualification_token and phase == "pair":
+                _qualification_changed(result["beforeStates"], states)
             rgb,_=entry.paired_observation(trial,sample)
             c.need(c.state_digests(trial)==states,"observation changed training state")
             result.update(checkpoint=checkpoint,states=states,rgb=hashlib.sha256(rgb.tobytes()).hexdigest())
@@ -457,13 +504,17 @@ def successor_gpu_command(phase):
         qualification.check_live(root, ticket)
         result.update(added=dict(guard.completed), attempt=ticket.get("attempt"))
         guard.check("segment_complete");result["peaks"]=guard.peaks
+        if qualification_token:
+            entry_samples["finished"] = _qualification_sample(root, torch=torch)
+            _qualification_observe(folder, "finished", entry_samples["finished"])
+            result["workerEntry"] = entry_samples
         receipt = c.publish(folder/"result.json", c.encoded(result), root)
         if qualification_token:
             print("stage0-result " + receipt["sha256"], flush=True)
     except BaseException as exc:
         if phase == "pair":
             try:
-                driver.record_failure(folder, root, exc, guard, None, position(trial.ids, 0))
+                driver.record_failure(folder, root, exc, guard, before, position(trial.ids, 0))
             except BaseException as secondary:
                 exc.add_note(f"qualification failure capture: {type(secondary).__name__}")
             exc.add_note(f"qualification pair ticket={result['ticket']['sha256']} pid={os.getpid()} "

@@ -230,6 +230,10 @@ data/world-samples/world-connectivity/
    └─ blueprint.json
 ```
 
+首个地理区 `sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1` 的参数字典随源码精确提供 `observation-extent.json`、`region-contract.json`、`sources/regional-water-acquisition-v1.json`。干净检出必须核实观测范围、地区合同和水文来源索引的绑定。观测窗不定义游戏像素比例，原始水文栅格、大图和运行证据继续留在本机。三份元数据通过不能证明原始来源已经安装。
+
+隔离测试优先使用系统临时目录的独占子目录，正常和异常退出均在 finally 释放自有进程、句柄和可再生文件。中断后先核实创建者、链接与证据引用再处理。历史 tmp/m7p- 六字符工作副本仅框架 .next 生成物排除 ESLint，源码和正式证据不适用该规则。未确认归属的副本保留。
+
 真实地理测量与自然化派生和视觉原图库分开保存，固定目录为：
 
 ```text

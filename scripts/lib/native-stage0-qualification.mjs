@@ -2,7 +2,10 @@
 import assert from 'node:assert/strict'
 import {createHash, randomUUID, sign, verify} from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
+import {keyRoot,orderPath,verifyTaskOrder} from './native-stage0-qualification-order.mjs'
+import {publishFileAtomic} from './atomic-file-publication.mjs'
 import {ROOT,safe} from './world-initialized-evolution.mjs'
 import {ensureStage4V2MachineTicketIssuer} from './ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
 import {queryNativeHost} from './ai-painter-owned-worker-recovery-input.mjs'
@@ -10,12 +13,13 @@ import {queryNativeHost} from './ai-painter-owned-worker-recovery-input.mjs'
 export const candidate='stage0-native-256-support-structure-v30'
 export const root='.runtime/ai-painter/native-stage0-formal-training/'+candidate+'-qualification-independent'
 export const historicalManifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
-export const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
+export const previousManifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
+export const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
 export const phases=['cpu','gpu-first24','gpu-last24','pair','restore']
-const keyRoot='.runtime/ai-painter/machine-keys/native-stage0-qualification-v1'
+export {orderPath}
 // Keep the original slot, namespace and replay key across program and work-order revisions.
 const anchor=keyRoot+'/independent-issue.json'
-export const orderPath=keyRoot+'/work-order.json'
+const preflightPath=root+'-preflight.json'
 const dbName=root+'/attempt.sqlite'
 const scope='WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1'
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -114,7 +118,12 @@ export function resolveWindow(order,key,installed){
 export function bindOrder(installed){
   assert(file(orderPath),'verified qualification work order unavailable')
   const data=raw(orderPath),key=raw(keyRoot+'/public-key.pem')
-  const window=resolveWindow(JSON.parse(data),key,installed)
+  const order=JSON.parse(data)
+  const window=resolveWindow(order,key,installed)
+  if(installed.package.path===manifest){
+    assert(data.equals(bytes({body:order.body,signature:order.signature})),'noncanonical work order')
+    verifyTaskOrder(installed,order.body,key)
+  }
   return {...installed,request,orderSha256:digest(data),issuerSha256:digest(key),window}
 }
 export function checkWindow(window,now){
@@ -145,9 +154,11 @@ export function checkResources({free,disk,used,now,deadline,drift,entry}){
 export function assertIssuerReady(){
   // The generic issuer can provision a key on first use. This route may only
   // open an existing protected key, and cannot repair a partial publication.
-  assert(!file(keyRoot+'.staging'),'unresolved issuer publication')
+  assert(!file(keyRoot+'.staging')&&!file(keyRoot+'.deploy'),'unresolved issuer publication')
   const issuer=JSON.parse(raw(keyRoot+'/issuer.json'))
   assert.equal(issuer.status,'active_os_machine_protected')
+  assert.equal(issuer.protectedPrivateKey.protectionScheme,'windows_dpapi_local_machine_v1')
+  assert.equal(issuer.protectedPrivateKey.plaintextPersistenceAllowed,false)
   for(const [binding,name] of [[issuer.publicKey,'public-key.pem'],[issuer.protectedPrivateKey,'private-key.pkcs8.dpapi']]){
     assert.equal(binding.path,keyRoot+'/'+name)
     assert.equal(binding.sha256,digest(raw(binding.path)))
@@ -168,7 +179,8 @@ export function assertUnoccupied(){
 }
 
 // Reuse only the OS-protected key facility. Action, key namespace and signatures are Stage0-only.
-export function issue(pack,issuer=existingIssuer){
+export function issue(pack,issuer=existingIssuer,admission){
+  if(pack.package.path===manifest)assert(issuer===existingIssuer&&admission,'missing native issuer or observation')
   recheckOrder(pack)
   const {window}=pack
   checkWindow(window,Date.now())
@@ -195,7 +207,7 @@ export function issue(pack,issuer=existingIssuer){
     recheckOrder(pack)
     checkWindow(window,issued)
     const id=randomUUID()
-    const payload=bytes({scope,id,candidate,pack,phases,issued,lastStart:window.lastStart,
+    const payload=bytes({scope,id,candidate,pack,phases,issued,admission,lastStart:window.lastStart,
       deadline:window.deadline,key:digest(raw(keyRoot+'/public-key.pem'))})
     const signature=sign(null,payload,privateKey).toString('base64')
     assert(verify(null,payload,raw(keyRoot+'/public-key.pem'),Buffer.from(signature,'base64')),'issuer changed')
@@ -210,7 +222,8 @@ export function issue(pack,issuer=existingIssuer){
   })
 }
 
-export function consume(id,pack,owner){
+export function consume(id,pack,owner,admission){
+  if(pack.package.path===manifest)assert(admission,'missing consumption observation')
   return transaction(true,db=>{
     const r=read(db,id)
     assert.deepEqual(r.issue.pack,pack)
@@ -222,7 +235,7 @@ export function consume(id,pack,owner){
     assert(now<=r.issue.lastStart&&r.issue.deadline-now>=3000000,'insufficient dispatch window')
     assert(!file(root+'/cancel')&&!file(root+'/claim.json'),'already claimed or stopped')
     assertUnoccupied()
-    const claim={id,owner,orderSha256:pack.orderSha256,issue:digest(bytes(r.issue)),at:new Date(now).toISOString()}
+    const claim={id,owner,admission,orderSha256:pack.orderSha256,issue:digest(bytes(r.issue)),at:new Date(now).toISOString()}
     fs.writeFileSync(safe(root+'/claim.json'),bytes(claim),{flag:'wx',flush:true})
     db.prepare("UPDATE attempt SET state='running',owner=? WHERE slot=1").run(JSON.stringify(owner))
     append(db,'consumed',claim)
@@ -469,14 +482,54 @@ function pendingWindow(){
   }catch{return 'unavailable'}
 }
 
+// Observation only. It is outside the one-shot attempt, never an input to admission.
+export function recordPreflight(installed,resources,order){
+  const value={at:timestamp(),resources,order,package:installed.package}
+  publishFileAtomic(safe(preflightPath),bytes(value))
+}
+function latestPreflight(){
+  try{
+    const {at,resources,order,package:pkg}=JSON.parse(raw(preflightPath))
+    if(pkg.path===manifest&&digest(raw(manifest))===pkg.sha256&&Number.isFinite(Date.parse(at))&&
+       ['passed','blocked'].includes(resources)&&['verified','blocked','unknown'].includes(order))
+      return {at,resources,order}
+  }catch{/* No verified observation for this package. */}
+  return undefined
+}
+
+function liveWorker(r){
+  if(!['running','stopping'].includes(r.state)||!r.phase||!r.owner)return
+  try{
+    const guard=JSON.parse(raw('.runtime/ai-painter/owned-worker-guards/active.json'))
+    const owner=JSON.parse(r.owner)
+    const {ticket}=JSON.parse(r.events.find(e=>e.kind==='launched:'+r.phase).body)
+    const expected=['-I','-B',path.join(ROOT,'ml/ai-painter/scripts/native_stage0_formal_worker.py'),
+      '--candidate',candidate,'--qualify',r.phase,r.id,ticket.sha256]
+    assert.equal(guard.commandSha256,digest(bytes(expected)))
+    assert.equal(guard.runnerPid,owner.pid)
+    const host=queryNativeHost()
+    assert(host.ProcessQueryComplete&&host.MachineIdentitySha256===owner.machine)
+    assert(host.Processes.some(p=>p.Pid===owner.pid&&p.CreationUtc===owner.created))
+    const workers=host.Processes.filter(p=>p.ExecutablePath?.toLowerCase()===guard.executable.toLowerCase()&&
+      p.CommandLine?.includes(r.id)&&p.CommandLine.includes(ticket.sha256)&&Date.parse(p.CreationUtc)>=Date.parse(guard.recordedAtUtc))
+    assert.equal(workers.length,1)
+    const {Pid:pid,CreationUtc}=workers[0]
+    const heartbeatPath=root+'/'+r.phase+'-'+r.issue.pack.base.sha256+'/heartbeat.json'
+    const hb=file(heartbeatPath)?JSON.parse(raw(heartbeatPath)):null
+    const heartbeatAt=hb?.workerPid===pid&&hb.runId===candidate&&Date.parse(hb.utc)>=Date.parse(CreationUtc)?hb.utc:null
+    return {pid,startedAt:new Date(CreationUtc).toISOString(),heartbeatAt,phase:r.phase,owned:true}
+  }catch{return undefined}
+}
+
 export function control(action,args,validate){
+  const observation={taskId:request.taskId,requestId:request.scope,preflight:latestPreflight()}
   const status=action==='--qualification-status'
   assert.equal(args.length,status?0:1)
   const id=args[0]
   if(!status)assert.match(id,/^[a-f0-9-]{36}$/)
   if(status&&!file(dbName)){
     if(file(anchor)||file(root)&&fs.readdirSync(safe(root)).length)return {state:'unresolved',trainingGranted:false}
-    return {state:'not_issued',windowState:pendingWindow(),trainingGranted:false}
+    return {...observation,state:'not_issued',windowState:pendingWindow(),trainingGranted:false}
   }
   if(action==='--qualification-stop')stop(id)
   else if(action==='--qualification-recover')recover(id)
@@ -500,7 +553,8 @@ export function control(action,args,validate){
   const accepted=verifyAccepted(r,validate)
   const updated=counts(r)
   const confirmed=r.phase&&r.phase===phases[accepted-1]
-  return {id:r.id,state:r.state,phase:r.phase,consumed:Boolean(r.owner),added:updated,
+  return {...observation,id:r.id,state:r.state,phase:r.phase,consumed:Boolean(r.owner),added:updated,
+    worker:liveWorker(r),terminalAt:last?.utc??null,terminalSha256:last?digest(Buffer.from(last.body)):null,
     windowState:r.state==='issued'?windowState(r.issue.pack.window,Date.now()):undefined,
     restored:accepted===5?{D:1,G:1}:null,checkpointAccepted:accepted>=4,accepted,
     stopRequestedAt:r.stop,exited:confirmed?true:end?.exited??null,cleanup:confirmed?true:end?.cleanup??null,

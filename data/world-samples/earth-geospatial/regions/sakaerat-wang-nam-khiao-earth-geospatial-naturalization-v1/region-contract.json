@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "earth-geospatial-naturalization-region-contract-v1",
+  "contractId": "sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1",
+  "status": "naturalized_world_facts_compiled_complete_map_conditions_pending",
+  "updatedAtUtc": "2026-07-28T20:07:32.194Z",
+  "updatedAtAsiaShanghai": "2026-07-29T04:07:32+08:00",
+  "ownerAuthorizationRef": "owner-approved-real-geography-naturalization-route-20260724",
+  "worldProfileId": "mainland-southeast-asia-tropical-monsoon-natural-home-v1",
+  "referenceId": "sakaerat-wang-nam-khiao-mvp-reference-v1",
+  "referenceCoordinate": {
+    "latitude": 14.5078,
+    "longitude": 101.895
+  },
+  "observationArea": {
+    "status": "compiled",
+    "extentId": "sakaerat-wang-nam-khiao-owner-authorized-eleven-by-eleven-observation-envelope-v3",
+    "extentPath": "data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/observation-extent.json",
+    "bounds": {
+      "west": 101.82061173565957,
+      "south": 14.453787785235152,
+      "east": 101.96938826434042,
+      "north": 14.561812214764847
+    },
+    "runtimeMetresPerPixelDefined": false,
+    "exactRealWorldGeometryDisplayAllowed": false
+  },
+  "inputs": [
+    {
+      "sourceId": "copernicus-dem-glo30-2021-n14e101",
+      "role": "terrain_elevation_measurement",
+      "acquisitionStatus": "acquired_window_source_cached_and_hashed"
+    },
+    {
+      "sourceId": "esa-worldcover-2021-v200-n12e099",
+      "role": "land_cover_and_human_footprint_screening",
+      "acquisitionStatus": "acquired_window_source_cached_and_hashed"
+    },
+    {
+      "sourceId": "nasa-power-climatology-sakaerat-point-v1",
+      "role": "regional_climate_and_monsoon_context",
+      "acquisitionStatus": "acquired_and_hashed"
+    },
+    {
+      "sourceId": "isric-soilgrids-v2-0",
+      "role": "soil_property_context",
+      "acquisitionStatus": "wcs_measurement_window_acquired_and_hashed"
+    },
+    {
+      "sourceId": "openstreetmap-overpass-engineered-feature-removal-v1",
+      "role": "engineered_feature_removal_evidence",
+      "acquisitionStatus": "overpass_query_acquired_rasterized_and_hashed"
+    }
+  ],
+  "naturalizationPipeline": [
+    "verify_source_identity_version_license_and_hash",
+    "acquire_elevation_land_cover_climate_and_soil_measurements",
+    "screen_out_built_up_and_cropland_classes",
+    "reject_or_reconstruct_artificial_linear_and_parcel_geometry",
+    "derive_natural_relief_drainage_soil_moisture_and_ecological_zones",
+    "normalize_derived_facts_into_game_world_coordinates",
+    "build_world_facts_and_world_director_output",
+    "compile_complete_map_level_23_channels",
+    "run_complete_map_scope_and_novelty_gates"
+  ],
+  "humanRemovalRules": {
+    "remove": [
+      "buildings",
+      "settlements",
+      "urban_surface",
+      "engineered_roads",
+      "cropland_geometry",
+      "parcel_boundaries",
+      "artificial_reservoir_geometry"
+    ],
+    "preserve": [
+      "terrain_relief",
+      "natural_drainage_tendency",
+      "natural_waterbody_evidence",
+      "soil_and_moisture_context",
+      "natural_ecosystem_evidence"
+    ],
+    "reconstructionRule": "Removed human land must be reconstructed from adjacent natural terrain, drainage, soil, and ecosystem facts before any WorldFact or 23-channel output is eligible.",
+    "evidence": {
+      "sourceId": "openstreetmap-overpass-engineered-feature-removal-v1",
+      "exactSourceGeometryOnly": true,
+      "bufferApplied": false,
+      "classifiedRemovalMaskCount": 7,
+      "allEngineeredMaskPath": ".runtime/ai-painter/earth-geospatial-engineered-removal-runs/earth-geospatial-engineered-removal-2026-07-28T20-07-18-804Z/removal-masks/all-engineered-u8.bin.gz",
+      "finalWorldGeometryMustBeReconstructed": true
+    }
+  },
+  "outputBoundary": {
+    "rawMeasurementIsWorldFact": false,
+    "derivedNaturalFactRequiresAudit": false,
+    "imageGenerationAuthorized": false,
+    "gpuTrainingAuthorized": false,
+    "formalCandidateEligible": false,
+    "runtimeFrameEligible": false,
+    "canEnterWorld": false,
+    "naturalizedWorldFactsCompiled": true,
+    "completeMap23ChannelsCreated": false
+  },
+  "blockers": [
+    "complete_map_23_channels_missing"
+  ],
+  "measurementEvidence": {
+    "soilHydrologyRunId": "earth-geospatial-soil-hydrology-2026-07-28T20-07-07-498Z",
+    "latestPath": ".runtime/ai-painter/earth-geospatial-soil-hydrology-runs/latest.json",
+    "naturalHydrologyFinalWorldFactEligible": false,
+    "engineeredRemovalRunId": "earth-geospatial-engineered-removal-2026-07-28T20-07-18-804Z",
+    "engineeredRemovalLatestPath": ".runtime/ai-painter/earth-geospatial-engineered-removal-runs/latest.json",
+    "engineeredRemovalEvidenceCompiled": true,
+    "naturalizedWorldFactRunId": "earth-geospatial-naturalized-world-facts-2026-07-28T20-07-32-194Z",
+    "naturalizedWorldFactLatestPath": ".runtime/ai-painter/earth-geospatial-naturalized-world-fact-runs/latest.json",
+    "naturalizedWorldFactsCompiled": true,
+    "exactRealWorldGeometryCarriedForward": false
+  }
+}

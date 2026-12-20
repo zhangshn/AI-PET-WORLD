@@ -1,4 +1,5 @@
 import * as q from './native-stage0-qualification.mjs'
+import {initializeTaskIssuer,registerTaskOrder,taskSource} from './native-stage0-qualification-order.mjs'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
@@ -643,6 +644,11 @@ async function runOne(a,n,opening){
   assert(!exists(globalGuard+'/active.json'),'original Job unavailable')
   const initial=resource(a,true,true);repeat(a)
   if(admission)initial.hostAdmission=admission
+  if(!a.cpu&&name===workerEntryId){
+    const forecast=(await numericalReviewer()).workerEntryForecast(json(policyFile).workerEntry,{json,verified},os.freemem())
+    q.checkLoadRisk(forecast,os.freemem())
+    initial.workerEntryForecast=forecast
+  }
   let previous=null
   if(n>1){
     const latest=json(seal(a,n-1));verified(latest.checkpoint,segment(a,n-1)+'/recovery.pt')
@@ -917,12 +923,14 @@ function verifyPrecisionReceipt(id,receipt){
   if(id===outputTrainingId||id===correctedTrainingId||id===ownedSamplingId||usesCoreObjective(id))assert.deepEqual(receipt,{profile:outputRule,terrainCalls:5,outputCalls:5})
 }
 const qualificationPhases=['gpu-first24','gpu-last24','pair','restore']
-const qualificationPin='59722345e4c96dcb974fcf515c90facad7342f1399d7a1623f52162fd9d9edd8'
+const qualificationPin='9d4545b93cdf96ae57756e8bb30dc2446b8460ecdecb2aedb1130a5b2292c90c'
 
 function installedQualification(policy,binding){
   const pack=json(q.manifest)
   assert.equal(policy.runId,q.candidate)
-  assert.equal(pack.schemaVersion,'ai-painter-native-stage0-qualification-v2')
+  assert.equal(pack.schemaVersion,'ai-painter-native-stage0-qualification-v3')
+  assert.equal(pack.node.sha256,createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex'))
+  assert.equal(pack.node.version,process.version)
   assert.deepEqual(pack.request,q.request)
   assert.equal(pack.orderPath,q.orderPath)
   assert.deepEqual(pack.base,binding)
@@ -954,7 +962,9 @@ function installedQualification(policy,binding){
   assert.deepEqual([...prepared.gateOrder].sort(),[...ids].sort())
   for(const x of prepared.inputs)verified(x.image)
   assert.equal(createHash('sha256').update(fs.readFileSync(pack.interpreter.path)).digest('hex'),pack.interpreter.sha256)
-  return {base:binding,package:ref(q.manifest)}
+  const installed={base:binding,package:ref(q.manifest)}
+  taskSource(installed)
+  return installed
 }
 
 function qualificationResources(entry,deadline,clock){
@@ -965,7 +975,9 @@ function qualificationResources(entry,deadline,clock){
 
 function acceptedPhase(policy,binding,phase,t){
   const historical=t.package.path===q.historicalManifest
-  const registered=ref(historical?q.historicalManifest:q.manifest)
+  const previous=t.package.path===q.previousManifest
+  const registered=ref(historical?q.historicalManifest:previous?q.previousManifest:q.manifest)
+  if(previous)assert.equal(registered.sha256,'c904e279a558f527a02cf20b65854c08aefa200541afe66b493f7a7334113a20')
   if(historical)assert.equal(registered.sha256,'5619beb26c4d1242544d9348c74d6b3329f2f08646c54365a5b4cbf85a4f523e')
   assert.deepEqual(t.package,registered)
   readSuccessorPhase(policy,binding,phase,{id:t.attempt,pack:{package:t.package}},t)
@@ -988,7 +1000,8 @@ async function independentQualification(policy,binding,action,args){
   if(['--qualification-status','--qualification-stop','--qualification-recover'].includes(action))
     return q.control(action,args,validate)
   const run=action==='--qualification-run'
-  assert(run||action==='--qualification-issue'||action==='--qualification-check','invalid qualification action')
+  const setup=action==='--qualification-initialize',register=action==='--qualification-order'
+  assert(run||setup||register||action==='--qualification-issue'||action==='--qualification-check','invalid qualification action')
   assert.equal(args.length,run?1:0)
   const installed=installedQualification(policy,binding)
   const prior=status()
@@ -1003,26 +1016,47 @@ async function independentQualification(policy,binding,action,args){
   assert.equal(json(terminal).status,event.status)
   assert.equal(prior.state,run?'issued':'not_issued','unresolved or already reserved qualification')
   const owner=run?q.ownerIdentity():null
-  const resources=await qualificationEntry(policy,clock)
-  q.checkLoadRisk(resources.forecast,os.freemem())
+  let resources
+  try{
+    resources=await qualificationEntry(policy,clock)
+    q.checkLoadRisk(resources.forecast,os.freemem())
+    q.assertUnoccupied()
+  }catch(error){
+    if(action==='--qualification-check')q.recordPreflight(installed,'blocked','unknown')
+    throw error
+  }
+  // Deployment and the local task producer are separate from ticket issue/consume.
+  if(setup)return initializeTaskIssuer(installed)
+  if(register){
+    q.assertIssuerReady()
+    return registerTaskOrder(installed)
+  }
   let pack
   try{
     pack=q.bindOrder(installed)
     q.assertIssuerReady()
     q.checkWindow(pack.window,cardWallTime())
   }catch(error){
-    if(action==='--qualification-check')throw Error(error.message+'; package and entry resources only: '+JSON.stringify({installed,resources}))
+    if(action==='--qualification-check'){
+      q.recordPreflight(installed,'passed','blocked')
+      throw Error(error.message+'; package and entry resources only: '+JSON.stringify({installed,resources}))
+    }
     throw error
   }
   q.assertUnoccupied()
   qualificationResources(true,pack.window.lastStart+1,clock)
-  if(action==='--qualification-check')return {...prior,pack,resources,preflight:'package_and_host_only'}
+  if(action==='--qualification-check'){
+    q.recordPreflight(installed,'passed','verified')
+    return {...prior,windowState:'open',pack,resources,preflight:'package_and_host_only'}
+  }
+  q.checkLoadRisk(resources.forecast,os.freemem())
+  const admission={atUtc:iso(),...resources}
   if(!run){
-    q.issue(pack)
+    q.issue(pack,undefined,admission)
     return status()
   }
   const id=args[0],attempt={id,owner,pack,clock}
-  if(!q.consume(id,pack,owner))return status()
+  if(!q.consume(id,pack,owner,admission))return status()
   try{
     await qualifyOnDevice(policy,binding,q.phases,attempt)
   }catch(error){
@@ -1050,6 +1084,27 @@ function checkAttemptPhase(policy,binding,phase,attempt,t,result,owned,ticket,ar
   const dir=qualificationFolder(policy,binding,phase,attempt)
   const heartbeat=phase==='cpu'?null:json(verified(t.heartbeat,dir+'/heartbeat.json').path)
   q.checkCounts(state,result,heartbeat)
+  if(t.package.path===q.manifest){
+    q.checkLoadRisk(ticket.admission.forecast,ticket.admission.availableBytes)
+    for(const point of ['started','loaded','finished']){
+      const sample=result.workerEntry[point]
+      assert.deepEqual(json(dir+'/worker-'+point+'.json'),sample)
+      const min=(point==='finished'?10:13)*GiB
+      assert(sample.hostMinimumBytes===min&&sample.hostFreeBytes>=min)
+      assert(sample.diskMinimumBytes===2*GiB&&sample.diskFreeBytes>=sample.diskMinimumBytes)
+      assert(sample.processThreads>0&&sample.workingSetBytes>0)
+      assert(Date.parse(sample.atUtc)>=start&&Date.parse(sample.atUtc)<end)
+    }
+    const {finished}=result.workerEntry
+    assert(finished.torchThreads===2&&finished.torchInteropThreads===2)
+    if(phase==='pair'){
+      assert.deepEqual(json(dir+'/pair-before-states.json'),result.beforeStates)
+      assert.deepEqual(Object.keys(result.beforeStates).sort(),Object.keys(result.states).sort())
+      assert(Object.values(result.beforeStates).every(hx))
+      assert.notEqual(result.beforeStates.networks,result.states.networks)
+      assert.notEqual(result.beforeStates.adamw,result.states.adamw)
+    }
+  }
   if(phase==='cpu'){
     assert(result.resources.cpuAffinityCount===2&&result.resources.maxCommittedBytes===8*GiB)
     assert(result.resources.peakCommittedBytes>0&&result.resources.peakCommittedBytes<=8*GiB)
@@ -1178,10 +1233,12 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
     const begin=json(beginPath);assert(same(begin.policy,binding))
     const deadline=Math.min(Date.parse(begin.deadlineUtc),Date.now()+(cpu?300000:840000),
       attempt?attempt.pack.window.deadline-600000:Infinity)
+    let admission
     if(attempt){
       assert(!exists(root+'/cancel'))
-      const {forecast}=await qualificationEntry(policy,attempt.clock)
-      q.checkLoadRisk(forecast,os.freemem())
+      const {card,forecast}=await qualificationEntry(policy,attempt.clock)
+      admission={atUtc:iso(),card,forecast,availableBytes:os.freemem()}
+      q.checkLoadRisk(forecast,admission.availableBytes)
       qualificationResources(true,deadline,attempt.clock)
       attempt.exit={cleanup:null}
     }
@@ -1191,7 +1248,7 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
     const previousPhaseName=phase==='gpu163'||earlier===0?'cpu':qualificationPhases[earlier-1]
     const previousPhase=cpu?null:ref(qualificationFolder(policy,binding,previousPhaseName,attempt)+'/terminal.json')
     const ticket=save(dir+'/ticket.json',{runId:policy.runId,phase,
-      ...(attempt?{attempt:attempt.id,package:attempt.pack.package,orderSha256:attempt.pack.orderSha256}:{}),ownerRunnerPid:process.pid,policy:binding,previousPhaseName,previousPhase,
+      ...(attempt?{attempt:attempt.id,package:attempt.pack.package,orderSha256:attempt.pack.orderSha256,admission}:{}),ownerRunnerPid:process.pid,policy:binding,previousPhaseName,previousPhase,
       issuedAtUtc:iso(),deadlineUtc:new Date(deadline).toISOString()})
     let owned,commandHash
     try{
@@ -1203,6 +1260,7 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
       const args=['-I','-B',path.join(ROOT,paths.worker),'--candidate',policy.runId,'--qualify',phase]
       if(attempt){
         qualificationResources(true,deadline,attempt.clock)
+        q.checkLoadRisk(admission.forecast,os.freemem())
         args.push(attempt.id,ticket.sha256)
       }
       commandHash=createHash('sha256').update(JSON.stringify(args)).digest('hex')
@@ -1929,7 +1987,7 @@ async function verifyFreshSource(policy,binding,action){
     comparisonScope:policy.comparisonScope},'fresh execution changed the registered training contract')
   const adapter=profile.programBindings.find(row=>row.path===recoveryAdapter)
   assert.deepEqual(policy.programs.find(row=>row.path===recoveryAdapter),adapter)
-  if(['--cpu-prepare','--gpu-qualify','--preflight','--start','--resume','--qualification-check','--qualification-issue','--qualification-run'].includes(action)){
+  if(['--cpu-prepare','--gpu-qualify','--preflight','--start','--resume','--qualification-initialize','--qualification-order','--qualification-check','--qualification-issue','--qualification-run'].includes(action)){
     verified(profile.programBindings.find(row=>row.path==='scripts/lib/ai-painter-owned-worker-recovery-input.mjs'))
     const {readCurrentExecutionRegistry}=await import('../../src/server/ai-painter-current-execution-registry.mjs')
     const current=await readCurrentExecutionRegistry(ROOT)

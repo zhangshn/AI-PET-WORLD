@@ -4,11 +4,53 @@ import { getWorkRecordingContext } from './work-producers.mjs'
 
 const observerKey=Symbol.for('ai-pet-world.local-work-recording.observer.v1')
 const implementationVersion='mvp-acceptance-observer-136-v1'
-// One subscription in the existing Node runtime. No interval, directory scan,
-// HTTP-triggered startup, native child or dependency on the training executor.
+// The one-shot qualification source is independent of the training registry.
+// Subscribe only to the fixed path, moving down when missing directories appear.
+// Recheck after subscribing so a commit between startup and watch is not lost.
+function watchNativeQualification(context){
+  if(!context.qualificationWatchTarget)return null
+  let watcher=null,watched=null,busy=false,pending=false,closed=false,scheduled=null
+  const failed=error=>{try{context.qualificationFailure(error)}catch{/* Isolate storage failures. */}}
+  function schedule(){
+    if(closed)return
+    pending=true
+    if(busy||scheduled!==null)return
+    scheduled=setImmediate(()=>{scheduled=null;void consume()})
+  }
+  function subscribe(){
+    const target=context.qualificationWatchTarget()
+    if(!target||watched===target.directory)return
+    watcher?.close()
+    const active=fs.watch(target.directory,{persistent:false},(_event,filename)=>{
+      const name=filename?.toString()
+      if(name===undefined||name===target.next||(target.next==='attempt.sqlite'&&
+        ['attempt.sqlite-journal','attempt.sqlite-wal'].includes(name)))schedule()
+    })
+    watcher=active
+    watched=target.directory
+    active.on('error',error=>{
+      active.close()
+      if(active===watcher&&!closed){watched=null;watcher=null;failed(error)}
+    })
+    if(target.directory!==context.qualificationWatchTarget()?.directory)schedule()
+  }
+  async function consume(){
+    if(closed)return
+    busy=true
+    pending=false
+    try{
+      try{subscribe()}catch(error){failed(error)}
+      await context.observeNativeQualification()
+    }catch(error){failed(error)}
+    finally{busy=false;if(pending)schedule()}
+  }
+  return {ready:consume(),dispose(){closed=true;watcher?.close();if(scheduled!==null)clearImmediate(scheduled)}}
+}
+
 export function createWorkObserver(context) {
   let busy=false,pending=false,closed=false,watcher=null,scheduled=null,ready
   const startedAtUtc=new Date().toISOString()
+  const qualification=watchNativeQualification(context)
   function schedule() {
     pending=true
     if(closed||busy||scheduled!==null)return
@@ -50,9 +92,9 @@ export function createWorkObserver(context) {
     watcher.on('error',error=>{context.failure('ai-painter-registry-v1',error);watcher?.close();watcher=null})
     ready=consume()
   }catch(error){context.failure('ai-painter-registry-v1',error);ready=Promise.resolve()}
-  return {implementationVersion,ready,dispose(){closed=true;pending=false;if(scheduled!==null)clearImmediate(scheduled);scheduled=null;watcher?.close();watcher=null},get active(){return watcher!==null&&!closed}}
+  return {implementationVersion,nativeQualification:!!qualification,ready:Promise.all([ready,qualification?.ready]),dispose(){qualification?.dispose();closed=true;pending=false;if(scheduled!==null)clearImmediate(scheduled);scheduled=null;watcher?.close();watcher=null},get active(){return watcher!==null&&!closed}}
 }
 export function startWorkObserver() {
-  if(globalThis[observerKey]?.implementationVersion!==implementationVersion){globalThis[observerKey]?.dispose();globalThis[observerKey]=createWorkObserver(getWorkRecordingContext())}
+  if(globalThis[observerKey]?.implementationVersion!==implementationVersion||!globalThis[observerKey].nativeQualification){globalThis[observerKey]?.dispose();globalThis[observerKey]=createWorkObserver(getWorkRecordingContext())}
   return globalThis[observerKey]
 }

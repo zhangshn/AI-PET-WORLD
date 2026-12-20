@@ -224,6 +224,8 @@ trainingPresentation
 
 现有 current-execution 的 nativeTraining 与工作台原生进度共享受信报告读取。保留正式运行首错 reason，另列 qualification，包括独立尝试身份、阶段、状态、D/G 已确认次数或未知、停止与清场信息及历史计数矛盾。无新尝试、读取失败和未确认不能显示为通过。缺少资格数据时保留已验证的正式历史。资格不写训练历史，不累计正式进度。观察接口没有执行权限。
 
+资格的 taskId 和 requestId 分别为原工单和原逻辑动作范围。最近一次同包预检 preflight 只提供 at、resources（passed、blocked、unknown）及 order（verified、blocked、unknown）。没有可核实的观察时不展示通过。预检和已签发均不等于运行。仅核实受管命令、持有人、PID 和进程创建时间后提供 worker，心跳未知则保留空值。断点已验证和跨进程已恢复分别展示。终态原始时间 terminalAt 和内容摘要 terminalSha256 供工作观察器独立核验。页面不得从旧预检覆盖后续真实终态。身份部署和机器申请分别走原生服务的 --qualification-initialize 与 --qualification-order，页面 GET 无权触发。
+
 未签发与已签发可另列 windowState。unavailable 表示缺少可核验时限，not_open、open、expired 分别表示未开窗、在派发窗内与已过派发窗。时间允许不代表资源或派发已通过。独立成功展示须核实五段、消费、D/G 各一次、恢复累计 1/1、退出与清场，恢复新增 0/0。
 
 控制仍使用本机原受管入口的 --candidate 和候选标识。--qualification-check 只预检，--qualification-issue 签发，--qualification-run、--qualification-stop、--qualification-recover 必须带原尝试标识，--qualification-status 只读。重复提交不得重新执行，恢复只允许封闭中断，无补算或自行清锁。

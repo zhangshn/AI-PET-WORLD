@@ -94,6 +94,14 @@ data/world-visual-candidates/**
 !data/world-samples/
 data/world-samples/**
 !data/world-samples/README.md
+# First-region dictionary references only. Raw acquisitions and derived assets remain local.
+!data/world-samples/earth-geospatial/
+!data/world-samples/earth-geospatial/regions/
+!data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/
+!data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/observation-extent.json
+!data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/region-contract.json
+!data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/sources/
+!data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/sources/regional-water-acquisition-v1.json
 !data/world-samples/world-connectivity/
 data/world-samples/world-connectivity/**
 !data/world-samples/world-connectivity/world-connectivity-contract-v1.json

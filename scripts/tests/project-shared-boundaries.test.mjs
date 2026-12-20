@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
 import { ESLint } from 'eslint'
@@ -9,6 +11,11 @@ import { createRequire } from 'node:module'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import { readAiConsoleControlSource } from '../lib/ai-console-control-source-reader.mjs'
+import {
+  REGIONAL_WATER_ACQUISITION_PATH,
+  readRegionalInitialization,
+  readRegionalSoilWaterReference,
+} from '../check-earth-geospatial-naturalization-contract.mjs'
 
 const root = process.cwd()
 
@@ -178,6 +185,46 @@ test('natural-world dictionary retains policy bindings and keeps unbound definit
   assert.equal(soil.canonicalName, null)
   const region = JSON.parse(fs.readFileSync(path.join(root, soil.regionalReference.path), 'utf8'))
   assert(Object.keys(region.era5.originals).some(key => key.startsWith('volumetric_soil_water_layer_4-')))
+  assert.equal(soil.regionalReference.path, REGIONAL_WATER_ACQUISITION_PATH)
+  assert.equal(region.scope, 'development_regional_reference')
+  const references = new Set(catalog.records.flatMap(row => row.regionalReference ? [row.regionalReference.path] : []))
+  assert.deepEqual(references, new Set([area.regionalReference.path, region.regionContract.path, REGIONAL_WATER_ACQUISITION_PATH]))
+  const bytes = fs.readFileSync(path.join(root, region.regionContract.path))
+  assert.equal(bytes.length, region.regionContract.bytes)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), region.regionContract.sha256)
+  const contract = JSON.parse(bytes)
+  assert.equal(contract.contractId, region.contractId)
+  assert.equal(contract.observationArea.extentPath, area.regionalReference.path)
+  assert.equal(contract.observationArea.extentId, extent.extentId)
+  assert.deepEqual(contract.observationArea.bounds, extent.bounds)
+  assert.equal(contract.observationArea.runtimeMetresPerPixelDefined, false)
+  assert.equal(contract.outputBoundary.rawMeasurementIsWorldFact, false)
+  assert.equal(contract.outputBoundary.gpuTrainingAuthorized, false)
+})
+
+test('dictionary metadata alone does not install regional measurements or bypass acquisition integrity', t => {
+  const base = fs.realpathSync(tmpdir())
+  const copy = fs.mkdtempSync(path.join(base, 'regional-dictionary-'))
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(copy)), base)
+    fs.rmSync(copy, { recursive: true, force: true })
+  })
+  const target = path.join(copy, REGIONAL_WATER_ACQUISITION_PATH)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.copyFileSync(REGIONAL_WATER_ACQUISITION_PATH, target, fs.constants.COPYFILE_EXCL)
+  const readers = [readRegionalInitialization, readRegionalSoilWaterReference]
+  for (const read of readers) assert.deepEqual(read(copy), { status: 'reference_not_installed' })
+  fs.appendFileSync(target, ' ')
+  for (const read of readers) assert.throws(() => read(copy), /evidence hash mismatch/u)
+})
+
+test('legacy player copies exclude only generated Next output from ESLint', async () => {
+  const eslint = new ESLint()
+  assert.equal(await eslint.isPathIgnored('tmp/m7p-aB12xy/.next/dev/server/page.js'), true)
+  for (const file of [
+    'tmp/m7p-aB12xy/src/app/page.tsx', 'tmp/m7p-aB12xy/scripts/check.mjs',
+    'tmp/other/.next/dev/server/page.js', 'src/app/page.tsx',
+  ]) assert.equal(await eslint.isPathIgnored(file), false, file)
 })
 
 test('ESLint rejects server/API catalog imports from pages and shared imports from pages', async () => {

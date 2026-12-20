@@ -908,7 +908,10 @@ async function frameWorker() {
 async function restartSuite(t) {
   const { spawn, spawnSync } = await import("node:child_process")
   const f = fixture(t)
-  const args = ["--v8-pool-size=1", "--input-type=module", "--eval", "await (" + frameWorker.toString() + ")()"]
+  // A single V8 worker can abort in libuv during the intentional Windows process.exit.
+  // Keep the abrupt exits and their exact codes at the transaction boundaries.
+  const pool = process.platform === "win32" ? 2 : 1
+  const args = ["--v8-pool-size=" + pool, "--input-type=module", "--eval", "await (" + frameWorker.toString() + ")()"]
   const options = (mode, runtimeFrame) => ({
     cwd:process.cwd(), windowsHide:true, timeout:15000, maxBuffer:131072, encoding:"utf8",
     env:{...process.env, FRAME_PRIVATE_INPUT:JSON.stringify({ mode, outputRoot:f.outputRoot, runtimeFrame })},

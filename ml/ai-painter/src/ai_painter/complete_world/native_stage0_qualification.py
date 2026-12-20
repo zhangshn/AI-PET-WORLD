@@ -50,9 +50,9 @@ def verify_window(ticket, issue, claim):
 def verify_package(policy, binding, root, folder, ticket, token, check_ref):
     c.need(ticket["attempt"] == token[0] and c.binding(folder / "ticket.json")["sha256"] == token[1],
            "qualification command binding")
-    manifest = c.ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json"
+    manifest = c.ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json"
     pack = c.read(c.bound(ticket["package"], manifest))
-    c.need(pack["schemaVersion"] == "ai-painter-native-stage0-qualification-v2"
+    c.need(pack["schemaVersion"] == "ai-painter-native-stage0-qualification-v3"
            and pack["request"]["candidate"] == c.RUN_ID and pack["request"]["plan"] == "PLAN-02-005"
            and pack["request"]["action"] == "independent-qualification", "qualification request")
     c.need(pack["base"] == binding and pack["candidate"] == c.RUN_ID and

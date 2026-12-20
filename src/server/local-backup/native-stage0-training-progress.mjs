@@ -273,8 +273,8 @@ function projectStatus(s,runId,policy,approvedPolicy,links,root){
 const cacheKey=Symbol.for('ai-pet-world.local-backup.native-stage0-status.236')
 const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
 const legacyCache=globalThis[cacheKey]??=emptyCache()
-const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
-const observerDigest='c904e279a558f527a02cf20b65854c08aefa200541afe66b493f7a7334113a20'
+const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
+const observerDigest='3ecb3b2d13ea02ceb38b4e32be7c0d71e89cf8fd65d3b79b8a9a563e5c916f78'
 function verifyObserver(root,spec){
   const raw=installedBytes(root,observerContract,32*1024)
   if(hash(raw)!==observerDigest)fail('资格报告程序登记已变化')
@@ -289,29 +289,65 @@ function verifyObserver(root,spec){
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }
 }
+export const qualificationTask='WORLD-BASELINE-001'
+export const qualificationRequest=qualificationTask+'/PLAN-02-005/native-stage0-qualification-v1'
 export function qualificationView(q){
   if(!q)return undefined
-  const labels={not_issued:'未签发',issuing:'签发中',unresolved:'事务未确认，禁止重放',issued:'已签发，未消费',running:'执行中',stopping:'停止中',
-    stopped:'已停止',failed_closed:'保护停机',interrupted:'宿主中断',completed:'仅隔离资格通过',unavailable:'无法核验'}
+  const labels={not_issued:'未签发，等待资格，GPU 未启动',issuing:'签发中，GPU 未启动',unresolved:'事务未确认，禁止重放',issued:'已签发，未消费，GPU 未启动',running:'执行中',stopping:'停止中',
+    stopped:'已停止（中止）',failed_closed:'保护停机（失败）',interrupted:'宿主中断',completed:'仅隔离资格通过',unavailable:'无法核验'}
   const invalid={state:'unavailable',summary:'独立资格无法核验。',trainingGranted:false}
-  if(!Object.hasOwn(labels,q.state)||q.trainingGranted!==false)return invalid
+  if(!Object.hasOwn(labels,q.state)||q.trainingGranted!==false||
+    (q.taskId!=null&&q.taskId!==qualificationTask)||(q.requestId!=null&&q.requestId!==qualificationRequest))return invalid
   if(q.state==='completed'&&(!q.id||q.accepted!==5||q.consumed!==true||q.cleanup!==true||q.exited!==true||
-    q.added?.D!==1||q.added?.G!==1||q.restored?.D!==1||q.restored?.G!==1))return invalid
+    q.added?.D!==1||q.added?.G!==1||q.restored?.D!==1||q.restored?.G!==1||q.checkpointAccepted===false))return invalid
+  if(q.id!=null&&!/^[a-f0-9-]{36}$/.test(q.id))return invalid
+  if(q.phase!=null&&!admissionSteps.includes(q.phase))return invalid
+  if(['issued','running','stopping','stopped','failed_closed','interrupted'].includes(q.state)&&!q.id)return invalid
+  if((q.state==='issued'&&q.consumed!==false)||(q.state==='running'&&q.consumed!==true))return invalid
+  if(['not_issued','issuing','issued'].includes(q.state)&&(q.phase!=null||q.consumed===true||q.worker!=null))return invalid
+  if(q.checkpointAccepted===true&&(!integer(q.accepted,4,5)||q.added?.D!==1||q.added?.G!==1))return invalid
+  if(q.restored!=null&&(q.accepted!==5||q.restored.D!==1||q.restored.G!==1))return invalid
+  if(q.cleanup===true&&q.exited!==true)return invalid
   let summary='独立资格'+labels[q.state]
+  if(q.taskId)summary+=' · '+q.taskId
   const windowLabels={expired:'派发窗口已过期',not_open:'派发窗口尚未开放',unavailable:'缺少可核验的任务窗口',open:'派发窗口内'}
   if(['issued','not_issued'].includes(q.state)&&Object.hasOwn(windowLabels,q.windowState))
     summary+=' · '+windowLabels[q.windowState]
+  let preflight=null,worker=null
+  if(q.preflight!=null){
+    const {at,resources,order}=q.preflight
+    const resourceLabels={passed:'资源通过',blocked:'资源阻断',unknown:'资源未核验'}
+    const orderLabels={verified:'工单已核验',blocked:'工单阻断',unknown:'工单未核验'}
+    if(date(at)&&Object.hasOwn(resourceLabels,resources)&&Object.hasOwn(orderLabels,order)){
+      preflight={at,resources,order}
+      summary+=' · 上次资格预检 '+at+'，'+resourceLabels[resources]+'，'+orderLabels[order]
+    }else summary+=' · 资格预检无法核验'
+  }
   if(q.id&&q.state!=='unresolved'){
-    if(!/^[a-f0-9-]{36}$/.test(q.id)||![q.added?.D,q.added?.G].every(x=>[0,1,null].includes(x)))return invalid
-    summary+=' · '+(q.phase??'尚未派发')+' · 本次累计 D '+(q.added.D??'未知')+' / G '+(q.added.G??'未知')
+    if(![q.added?.D,q.added?.G].every(x=>[0,1,null].includes(x)))return invalid
+    if(q.consumed===true)summary+=' · 已消费'
+    if(q.consumed===false&&q.state!=='issued')summary+=' · 未消费，GPU 未启动'
+    summary+=' · '+(q.phase??'尚未派发')
+    const w=q.worker
+    if(['running','stopping'].includes(q.state)&&q.consumed===true){
+      if(w?.owned===true&&integer(w.pid,1,2**31-1)&&date(w.startedAt)&&w.phase===q.phase&&admissionSteps.includes(w.phase)){
+        const heartbeatAt=date(w.heartbeatAt)&&Date.parse(w.heartbeatAt)>=Date.parse(w.startedAt)?w.heartbeatAt:null
+        worker={pid:w.pid,startedAt:w.startedAt,phase:w.phase,owned:true,heartbeatAt}
+        summary+=' · 工作进程 PID '+w.pid+' 已启动 '+w.startedAt+(heartbeatAt?'，运行心跳 '+heartbeatAt:'，运行心跳未确认')
+      }else summary+=' · 工作进程运行未确认'
+    }
+    summary+=' · 本次累计 D '+(q.added.D??'未知')+' / G '+(q.added.G??'未知')
+    if(q.checkpointAccepted===true)summary+=' · 断点保存已核验'
+    if(q.restored?.D===1&&q.restored?.G===1&&q.accepted===5)summary+=' · 断点恢复 D/G 1/1，恢复新增 0/0'
     if(q.stopRequestedAt)summary+=' · 已收到停止请求'
-    if(q.exited)summary+=' · 已退出'
-    summary+=q.cleanup?' · 已确认清场':' · 清场未确认'
-    if(q.restored)summary+=' · 恢复新增 0/0'
+    if(q.firstError)summary+=' · 原件含首错记录'
+    if(q.exited===true)summary+=' · 已退出'
+    summary+=q.cleanup===true?' · 已确认清场':' · 清场未确认'
   }
   if(q.historicalMismatch===true)summary+='。历史资格结果 D/G 为 1/1，末次心跳与结果不一致'
   if(q.historicalMismatch===null)summary+='。历史资格心跳无法核验'
-  return {state:q.state,windowState:q.windowState,id:q.id,phase:q.phase,added:q.added,restored:q.restored,checkpointAccepted:q.checkpointAccepted,
+  return {state:q.state,windowState:q.windowState,id:q.id,taskId:q.taskId,requestId:q.requestId,preflight,worker,
+    consumed:q.consumed,phase:q.phase,added:q.added,accepted:q.accepted,restored:q.restored,checkpointAccepted:q.checkpointAccepted,
     stopRequestedAt:q.stopRequestedAt,cleanup:q.cleanup,exited:q.exited,historicalMismatch:q.historicalMismatch,
     trainingGranted:false,summary:summary+'。不计入正式训练。'}
 }
@@ -349,9 +385,15 @@ export function projectStage0Continuation(base,s){
       {at:s.waiting.observedAtUtc,ram:s.waiting.hostFreeBytes,minRam:s.waiting.minHostFreeBytes,disk:s.waiting.diskFreeBytes,minDisk:s.waiting.minDiskFreeBytes}:null,
     links:[...base.links,{label:'首次停机与原始断点',href:'/local-backup/work/codex-bb7cd694064788f4c02c05fac82973eb49f6c7c054961370a279e12fe497dbe8'}]}
 }
-function report(root,file,args=[]){
-  return new Promise((resolve,reject)=>execFile(process.execPath,[path.join(root,file),...args,'--status'],{cwd:root,encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:2*1024*1024},
+function report(root,file,args=[],action='--status'){
+  return new Promise((resolve,reject)=>execFile(process.execPath,[path.join(root,file),...args,action],{cwd:root,encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:2*1024*1024},
     (err,stdout)=>{try{if(err)throw Error('本地程序读取失败，请查看运行原件');resolve(JSON.parse(stdout))}catch(e){reject(e)}}))
+}
+export async function readNativeQualificationForWork(root){
+  verifyCorrectedReporter(root)
+  const raw=await report(root,entry,['--candidate',currentRun.runId],'--qualification-status')
+  verifyCorrectedReporter(root)
+  return raw
 }
 async function currentProjection(root,corrected){
   if(corrected){

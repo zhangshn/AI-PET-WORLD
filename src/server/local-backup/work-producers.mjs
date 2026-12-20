@@ -45,7 +45,7 @@ function fixtureScope(root) {
   need(fs.readFileSync(path.join(real,'.local-work-private-fixture'),'utf8')==='local-work-test-only','work_fixture_marker_required',409)
   return real
 }
-function buildContext(projectRoot, providedStore, testReader, privateFixture) {
+function buildContext(projectRoot, providedStore, testReader, privateFixture, testQualification) {
   projectRoot=fs.realpathSync(projectRoot)
   const runtime=fs.realpathSync(path.join(projectRoot,'.runtime'))
   if(!privateFixture) {
@@ -201,6 +201,89 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture) {
     input.workReport??=describeSource(input)
     const result=ledger.appendProduced(producer,input)
     return {recorded:true,replayed:result.replayed,eventIds:[input.eventId]}
+  }
+  // One immutable slot. Only the original program can verify its signature,
+  // phase receipts and owner. The read-only join binds its status to this event.
+  const qualificationRoot='.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent'
+  const attemptFile=qualificationRoot+'/attempt.sqlite'
+  function qualificationWatchTarget() {
+    let directory=qualificationRoot,next='attempt.sqlite'
+    while(absent(path.join(runtime,directory.slice(9)))) {
+      if(directory==='.runtime/ai-painter')return null
+      next=path.posix.basename(directory)
+      directory=path.posix.dirname(directory)
+    }
+    const target=physical(directory)
+    need(fs.lstatSync(target).isDirectory(),'qualification_watch_boundary',409)
+    return {directory:target,next}
+  }
+  function qualificationTerminal() {
+    if(absent(path.join(runtime,attemptFile.slice(9)))){
+      // A missing database after issuance, even before the first delivery,
+      // must never be mistaken for a clean preflight with no attempt.
+      for(const marker of [qualificationRoot+'/issue.json',qualificationRoot+'/claim.json',
+        '.runtime/ai-painter/machine-keys/native-stage0-qualification-v1/independent-issue.json']){
+        need(absent(path.join(runtime,marker.slice(9))),'qualification_terminal_missing',409)
+      }
+      return null
+    }
+    for(const suffix of ['-journal','-wal','-shm']){
+      if(!absent(path.join(runtime,attemptFile.slice(9)+suffix)))physical(attemptFile+suffix)
+    }
+    const db=new DatabaseSync(physical(attemptFile),{readOnly:true})
+    try{
+      db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF')
+      if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attempt'").get())return null
+      const rows=db.prepare("SELECT a.id,a.state,e.utc,substr(e.body,1,1048577) body FROM attempt a LEFT JOIN events e ON e.kind='terminal' WHERE a.slot=1 LIMIT 2").all()
+      if(!rows.length)return null
+      const [r]=rows
+      need(rows.length===1,'qualification_ambiguous_source',409)
+      if(!r.body&&['issued','running','stopping'].includes(r.state))return null
+      need(r.body&&Buffer.byteLength(r.body)<=MAX_JSON&&JSON.parse(r.body).state===r.state,'qualification_terminal_unavailable',409)
+      return {id:r.id,state:r.state,at:workTimestamp(r.utc),sha256:hash(r.body)}
+    }finally{db.close()}
+  }
+  function qualificationFailure(error){
+    const reasonCode=knownReason(error)
+    try{
+      const prior=getState('ai-painter-registry-v1').qualificationDelivery
+      if(prior?.reasonCode!==reasonCode)saveState('ai-painter-registry-v1',{qualificationDelivery:{eventId:prior?.eventId??null,reasonCode}})
+    }catch{/* This optional receipt must not mark the registry or its other sources stale. */}
+    return {recorded:false,eventIds:[],reasonCode}
+  }
+  async function observeNativeQualification(){
+    const source=qualificationTerminal()
+    const prior=getState('ai-painter-registry-v1').qualificationDelivery
+    if(!source){
+      need(!prior?.eventId,'qualification_terminal_missing',409)
+      return null
+    }
+    const {qualificationView,qualificationTask,qualificationRequest,readNativeQualificationForWork}=await import('./native-stage0-training-progress.mjs')
+    const raw=await (privateFixture?testQualification:readNativeQualificationForWork)(projectRoot)
+    need(raw?.taskId===qualificationTask&&raw.requestId===qualificationRequest&&raw.id===source.id&&
+      raw.state===source.state&&raw.terminalAt===source.at&&raw.terminalSha256===source.sha256&&
+      hash(qualificationTerminal())===hash(source),'qualification_source_conflict',409)
+    // Preflight, current worker, historical heartbeat and window are volatile.
+    const q=qualificationView({...raw,preflight:null,worker:null,historicalMismatch:undefined,windowState:undefined})
+    const outcome={completed:'succeeded',failed_closed:'failed',stopped:'interrupted',interrupted:'interrupted'}
+    need(q&&Object.hasOwn(outcome,q.state),'qualification_terminal_refused',409)
+    const eventId='program-native-qualification-'+hash([q.taskId,q.requestId,q.id])
+    need(!prior?.eventId||prior.eventId===eventId,'qualification_attempt_conflict',409)
+    const {taskId,requestId,id,state,phase,added,consumed,checkpointAccepted,accepted,restored,stopRequestedAt,cleanup,exited,trainingGranted}=q
+    const bytes=Buffer.from(JSON.stringify({source:attemptFile,terminal:source,qualification:{taskId,requestId,id,state,phase,added,
+      consumed,checkpointAccepted,accepted,restored,stopRequestedAt,cleanup,exited,trainingGranted}}))
+    const sha256=hash(bytes),previous=ledger.find(eventId)
+    if(previous){
+      need(previous.evidenceReferences.length===1&&previous.evidenceReferences[0].sha256===sha256&&
+        verifyEvidence(previous.evidenceReferences[0]),'qualification_evidence_conflict',409)
+    }
+    const input=baseEvent(eventId,'ai-painter',q.taskId,q.id,'execution_finished',outcome[q.state])
+    Object.assign(input,{title:'原生 Stage0 独立资格终态',completedText:q.summary,originalEventAtUtc:source.at,
+      reasonCode:q.state==='completed'?null:'qualification_'+q.state,sourceReference:{kind:'qualification_terminal',originId:q.id,revision:null},
+      evidenceReferences:[snapshot({bytes,sha256},'program')]})
+    const saved=appendSource(producers.registry,input)
+    if(prior?.eventId!==eventId||prior.reasonCode)saveState('ai-painter-registry-v1',{qualificationDelivery:{eventId,reasonCode:null}})
+    return saved
   }
   function nativeTiming(terminal,readResult) {
     if(terminal.workerExecutionTiming?.path) {
@@ -449,13 +532,13 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture) {
       input.workReport={title:input.title,objective:'按LB-PROGRESS-003核验明确的历史外部独立报告，形成对应组件检查点的兼容事实。',reason:'外部来源、工作执行与机器完整验收分开；该验证不运行模型或重做原业务。',actions:['核对固定路径、实际不可变摘要、适配语义及适用检查点。','原事务追加事实后再物化48项派生索引和独立水位。'],changes:[],checks:[{command:null,status:'passed',description:'冻结报告实际字节及组件适用范围核对；不是原任务机器验收或完整MVP通过。'}],results:['原来源Codex外部独立报告，原核验者 '+fact.origin.verifierId,'组件兼容结果 '+fact.outcome+'；机器验证和验收仍unknown。'],issues:['未注册生产验收协议的检查点保持未验证。'],nextSteps:['后继生产协议须提供自身适用真实证据；本记录不启动研发或训练。'],planComparison:'唯一计划模块9/LB-PROGRESS-003；48项分母不变。'}
       return ledger.appendProduced(mvpProducer,input)
     }})
-  return {implementationVersion,projectRoot,runtime,moduleRoot,stateRoot,ledger,ledgerForStore:queryStore=>createWorkLedger(queryStore,allProducers,{readCoverage}),readCoverage,getState,saveState,failure,observeCommittedRegistry,recordGitOperation,recordBackupRun,recordCodex,planReference,readMvpAcceptance:mvpConsumer.query,consumeMvpAcceptance:mvpConsumer.consume,mvpImplementationIdentity:{version:MVP_CONSUMER_VERSION,sha256:mvpVerifier.implementationSha256,files:mvpVerifier.implementationManifest}}
+  return {implementationVersion,projectRoot,runtime,moduleRoot,stateRoot,ledger,ledgerForStore:queryStore=>createWorkLedger(queryStore,allProducers,{readCoverage}),readCoverage,getState,saveState,failure,observeCommittedRegistry,qualificationWatchTarget,qualificationFailure,observeNativeQualification,recordGitOperation,recordBackupRun,recordCodex,planReference,readMvpAcceptance:mvpConsumer.query,consumeMvpAcceptance:mvpConsumer.consume,mvpImplementationIdentity:{version:MVP_CONSUMER_VERSION,sha256:mvpVerifier.implementationSha256,files:mvpVerifier.implementationManifest}}
 }
 export function createWorkProducers({projectRoot=runtimeWorkingDirectory(),store}={}) {return buildContext(projectRoot,store,null,false)}
-export function createWorkProducersForIsolatedTests({projectRoot,store,readRegistry}={}) {return buildContext(fixtureScope(projectRoot),store,readRegistry,true)}
+export function createWorkProducersForIsolatedTests({projectRoot,store,readRegistry,readQualification}={}) {return buildContext(fixtureScope(projectRoot),store,readRegistry,true,readQualification)}
 export function getWorkRecordingContext() {
   const scope=globalThis
-  if(scope[contextKey]?.implementationVersion!==implementationVersion)scope[contextKey]=createWorkProducers()
+  if(scope[contextKey]?.implementationVersion!==implementationVersion||!scope[contextKey].observeNativeQualification)scope[contextKey]=createWorkProducers()
   return scope[contextKey]
 }
 export async function recordGitOperation(operationBinding) {

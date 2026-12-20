@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { hash } from '../../src/server/local-backup/contracts.mjs'
@@ -282,4 +284,119 @@ test('work registry close errors keep a previously reported lane blocker as the 
   const failureRoot=f.file('.runtime/local-backup/work-recording/failures'),receipts=fs.readdirSync(failureRoot).map(n=>JSON.parse(fs.readFileSync(path.join(failureRoot,n),'utf8')))
   assert.equal(receipts.filter(r=>r.reasonCode==='work_fixture_close_failure').length,1)
   assert(receipts.some(r=>r.reasonCode==='work_registry_transaction_conflict'));assert.deepEqual(fs.readFileSync(source),sourceBytes);t.diagnostic('retained private fixture: '+f.root)
+})
+
+// Exercise the actual issue/stop writer in a separate disposable root. No
+// machine order, production manifest, consumed ticket, GPU or training run.
+function qualificationFixture(f){
+  const entry=fileURLToPath(new URL('../run-native-stage0-formal-training.mjs',import.meta.url))
+  function run(args){
+    const result=spawnSync(process.execPath,['--no-warnings',...args],{cwd:f.root,encoding:'utf8',windowsHide:true,timeout:8000,
+      env:{...process.env,CUDA_VISIBLE_DEVICES:''}})
+    assert.equal(result.status,0,result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  const command=(...args)=>run([entry,'--candidate','stage0-native-256-support-structure-v30',...args])
+  const issue=()=>run(['--input-type=module','-e',`
+    import assert from 'node:assert/strict'
+    import fs from 'node:fs'
+    import path from 'node:path'
+    import os from 'node:os'
+    import {createHash,generateKeyPairSync,sign} from 'node:crypto'
+    const root=fs.realpathSync('.')
+    assert.equal(path.dirname(root),fs.realpathSync(os.tmpdir()))
+    assert.match(path.basename(root),/^local-backup-work-[A-Za-z0-9]+$/)
+    assert.equal(fs.readFileSync('.local-work-private-fixture','utf8'),'local-work-test-only')
+    assert.equal(fs.realpathSync('.runtime'),path.join(root,'.runtime'))
+    const q=await import(process.argv[1])
+    const sha=value=>createHash('sha256').update(value).digest('hex')
+    const installed={base:{sha256:sha('isolated CPU')},package:{sha256:sha('isolated package')}}
+    const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+    const folder=path.dirname(q.orderPath)
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(folder+'/public-key.pem',publicKey.export({type:'spki',format:'pem'}),{flag:'wx'})
+    const start=Date.now()-1000,deadline=start+3600000
+    const body={request:q.request,version:1,...installed,maxAttempts:1,retries:0,start,issued:start,lastStart:start+300000,
+      deadline,credentialExpiry:deadline,taskDeadline:deadline,overheadMs:1000}
+    const signature=sign(null,Buffer.from(JSON.stringify(body)),privateKey).toString('base64')
+    fs.writeFileSync(q.orderPath,JSON.stringify({body,signature}),{flag:'wx'})
+    const id=q.issue(q.bindOrder(installed),()=>({privateKey}))
+    console.log(JSON.stringify({id,root:q.root}))
+  `,new URL('../lib/native-stage0-qualification.mjs',import.meta.url).href])
+  const ledger=()=>run(['--input-type=module','-e',`
+    const {createWorkProducersForIsolatedTests}=await import(process.argv[1])
+    const ctx=createWorkProducersForIsolatedTests({projectRoot:process.cwd()})
+    console.log(JSON.stringify(ctx.ledger.events(new URLSearchParams({limit:'50'})).records))
+  `,new URL('../../src/server/local-backup/work-producers.mjs',import.meta.url).href])
+  return {issue,ledger,readQualification:()=>command('--qualification-status'),stop:id=>command('--qualification-stop',id)}
+}
+
+for(const offline of [true,false])test('qualification terminal delivery via '+(offline?'offline catch-up':'live watch')+' and restart is idempotent',async t=>{
+  const f=fixture(),q=qualificationFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  let reads=0
+  const context=()=>f.make({readQualification:()=>{reads++;return q.readQualification()}})
+  const ctx=context()
+  const observer=offline?null:start(t,ctx)
+  await observer?.ready
+  assert.equal(q.readQualification().state,'not_issued')
+  const issue=q.issue()
+  assert.equal(q.readQualification().state,'issued')
+  assert.equal(await ctx.observeNativeQualification(),null)
+  assert.equal(reads,0)
+  assert.deepEqual(q.ledger(),[])
+  const stopped=q.stop(issue.id)
+  assert.equal(stopped.state,'stopped')
+  assert.equal(stopped.consumed,false)
+  const before=hash(fs.readFileSync(f.file(issue.root+'/attempt.sqlite')))
+  const live=observer??start(t,ctx)
+  await live.ready
+  await until(()=>f.rows(ctx).length===1)
+  live.dispose()
+  const [saved]=q.ledger()
+  assert.equal(saved.taskId,stopped.taskId)
+  assert.equal(saved.runId,issue.id)
+  assert.equal(saved.originalEventAtUtc,stopped.terminalAt)
+  assert.equal(saved.executionResult,'interrupted')
+  assert.equal(saved.validationStatus,'unknown')
+  assert.equal(saved.acceptanceStatus,'unknown')
+  assert.equal(saved.originalStartedAtUtc,null)
+  assert.equal(saved.monotonicElapsedMs,null)
+  const snapshot=JSON.parse(fs.readFileSync(f.file(saved.evidenceReferences[0].logicalPath)))
+  assert.equal(snapshot.terminal.sha256,stopped.terminalSha256)
+  assert.equal(snapshot.qualification.trainingGranted,false)
+  assert.match(saved.completedText,/中止.*清场未确认/u)
+  const next=context(),restart=start(t,next)
+  await restart.ready
+  assert.equal((await next.observeNativeQualification()).replayed,true)
+  restart.dispose()
+  assert.deepEqual(q.ledger(),[saved])
+  assert.equal(hash(fs.readFileSync(f.file(issue.root+'/attempt.sqlite'))),before)
+  assert(reads>=3)
+  t.diagnostic(JSON.stringify({isolated:true,offline,terminal:stopped,eventId:saved.eventId,reads,total:q.ledger().length}))
+})
+
+test('qualification source mismatch cannot append, override an earlier event, or block registry delivery',async t=>{
+  const f=fixture(),q=qualificationFixture(f)
+  t.diagnostic('retained private fixture: '+f.root)
+  const issue=q.issue()
+  const terminal=q.stop(issue.id)
+  const ctx=f.make({readQualification:()=>({...terminal,terminalSha256:'0'.repeat(64)})})
+  f.commit(1)
+  const observer=start(t,ctx)
+  await observer.ready
+  observer.dispose()
+  assert.equal(ctx.getState(SOURCE).qualificationDelivery.reasonCode,'qualification_source_conflict')
+  assert.deepEqual(f.rows(ctx).map(row=>row.runId),['RUN-1'])
+  const trusted=f.make({readQualification:q.readQualification})
+  const source=f.file(issue.root+'/attempt.sqlite')
+  fs.renameSync(source,source+'.offline')
+  try{await assert.rejects(trusted.observeNativeQualification(),/qualification_terminal_missing/)}
+  finally{fs.renameSync(source+'.offline',source)}
+  assert.equal((await trusted.observeNativeQualification()).recorded,true)
+  const earlier=f.rows(ctx)
+  await assert.rejects(ctx.observeNativeQualification(),/qualification_source_conflict/)
+  fs.renameSync(f.file(issue.root),f.file(issue.root+'-missing'))
+  await assert.rejects(trusted.observeNativeQualification(),/qualification_terminal_missing/)
+  assert.deepEqual(f.rows(ctx),earlier)
 })

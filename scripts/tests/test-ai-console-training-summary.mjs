@@ -631,14 +631,48 @@ function replayFixture() {
   return f
 }
 
-test('same qualification view reaches both consoles without rewriting the recorded formal failure or sealed steps', async () => {
+test('same qualification view reaches both consoles without rewriting the recorded formal failure or sealed steps', async t => {
   const { qualificationView } = await import('../../src/server/local-backup/native-stage0-training-progress.mjs')
   const { uiHarness } = await import('./helpers/local-backup-ui.mjs')
   const attempt = { id: '4c98d500-e174-4337-bca6-765d6663840d', consumed: true, phase: 'pair', windowState: 'open',
     added: { D: 1, G: null }, accepted: 3, cleanup: false, exited: false, trainingGranted: false }
   const complete = { ...attempt, state: 'completed', accepted: 5, added: { D: 1, G: 1 },
     restored: { D: 1, G: 1 }, phase: 'restore', cleanup: true, exited: true }
-  for (const [snapshot, expected] of [
+  const preflight = { at: time, resources: 'passed', order: 'verified' }
+  const pending = { state: 'not_issued', windowState: 'open' }
+  const issued = { ...attempt, state: 'issued', phase: null, consumed: false, accepted: 0, added: { D: 0, G: 0 } }
+  const running = { ...attempt, state: 'running' }
+  const worker = { owned: true, pid: 123, phase: 'pair', startedAt: new Date(now - 1000).toISOString(), heartbeatAt: null }
+  const saved = { ...running, accepted: 4, added: complete.added, checkpointAccepted: true }
+  const restored = { ...complete, checkpointAccepted: true }
+  const matrix = [
+    [pending, /等待资格，GPU 未启动/u, '等待资格'],
+    [{ ...pending, preflight: { ...preflight, resources: 'blocked', order: 'unknown' } }, /资源阻断，工单未核验/u, '资源阻断'],
+    [{ ...pending, preflight: { ...preflight, order: 'blocked' } }, /资源通过，工单阻断/u, '工单阻断'],
+    [{ ...pending, preflight }, /上次资格预检 .*资源通过，工单已核验/u, '资格预检'],
+    [issued, /已签发，未消费，GPU 未启动/u, '资格签发'],
+    [{ ...issued, state: 'running', consumed: true }, /已消费.*工作进程运行未确认/u, '资格消费'],
+    [{ ...running, worker }, /工作进程 PID 123 已启动.*运行心跳未确认/u, '工作进程启动'],
+    [{ ...running, worker: { ...worker, heartbeatAt: time } }, /已启动.*运行心跳 2/u, '真实运行'],
+    [{ ...running, added: complete.added }, /本次累计 D 1 \/ G 1/u, 'D/G实际更新'],
+    [saved, /断点保存已核验/u, '断点保存'],
+    [restored, /断点恢复 D\/G 1\/1，恢复新增 0\/0/u, '断点恢复'],
+    [{ ...attempt, state: 'failed_closed', firstError: 'PRIVATE_ERROR' }, /保护停机（失败）.*原件含首错/u, '失败'],
+    [{ ...issued, state: 'stopped', stopRequestedAt: time }, /已停止（中止）.*未消费，GPU 未启动/u, '中止'],
+    [restored, /仅隔离资格通过.*不计入正式训练/u, '完成'],
+    [restored, /已退出.*已确认清场/u, '清场'],
+  ]
+  assert.equal(new Set(matrix.map(([, , name]) => name)).size, 15)
+  for (const [snapshot, expected, name] of [
+    ...matrix,
+    [{ ...saved, accepted: 3 }, /无法核验/u],
+    [{ ...issued, consumed: true }, /无法核验/u],
+    [{ ...running, worker: { ...worker, owned: false } }, /工作进程运行未确认/u],
+    [{ ...running, worker: { ...worker, phase: 'restore' } }, /工作进程运行未确认/u],
+    [{ ...running, worker: { ...worker, heartbeatAt: new Date(now - 5000).toISOString() } }, /运行心跳未确认/u],
+    [{ ...running, taskId: 'other' }, /无法核验/u],
+    [{ ...running, requestId: 'other' }, /无法核验/u],
+    [{ ...pending, preflight: { ...preflight, resources: 'PRIVATE_ERROR' } }, /资格预检无法核验/u],
     [{ state: 'not_issued', windowState: 'unavailable' }, /未签发.*缺少可核验的任务窗口/u],
     [{ state: 'not_issued', windowState: 'open' }, /未签发.*派发窗口内/u],
     [{ state: 'not_issued', windowState: 'not_open' }, /未签发.*尚未开放/u],
@@ -657,7 +691,10 @@ test('same qualification view reaches both consoles without rewriting the record
     [{ ...complete, accepted: 4 }, /无法核验/u],
     [{ ...complete, added: { D: 1, G: null } }, /无法核验/u],
   ]) {
-    const qualification = qualificationView({ trainingGranted: false, ...snapshot })
+    const raw = { taskId: 'WORLD-BASELINE-001', requestId: 'WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1',
+      trainingGranted: false, ...snapshot }
+    const qualification = qualificationView(raw)
+    assert(!JSON.stringify(qualification).includes('PRIVATE_ERROR'))
     assert.equal(qualification.trainingGranted, false)
     assert.match(qualification.summary, expected)
     const f = nativeFixture()
@@ -676,6 +713,7 @@ test('same qualification view reaches both consoles without rewriting the record
         assert.ok(text.includes(qualification.summary))
         assert.ok(text.includes('336'))
       }
+      if (name) t.diagnostic(JSON.stringify({ isolated: true, name, raw, both: qualification.summary, formalSteps: summary.optimizerStep }))
     } finally { ui.unmount() }
   }
 })

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "earth-observation-extent-v1",
+  "extentId": "sakaerat-wang-nam-khiao-owner-authorized-eleven-by-eleven-observation-envelope-v3",
+  "status": "owner_authorized_adjacent_measurement_scope_compiled",
+  "updatedAtUtc": "2026-07-28T20:06:59.669Z",
+  "updatedAtAsiaShanghai": "2026-07-29T04:06:59+08:00",
+  "source": {
+    "areaHectares": 7808,
+    "areaSourceUrl": "https://whc.unesco.org/document/127655",
+    "referenceCoordinate": {
+      "latitude": 14.5078,
+      "longitude": 101.895
+    },
+    "expandedScopeAuthorizationId": "owner-authorized-slot-123-thai-measurement-scope-beyond-9x9-no-rgb-20260729"
+  },
+  "derivation": {
+    "aspectRatio": "4:3",
+    "areaSquareKilometres": 192.80979591836734,
+    "baseOfficialAreaSquareKilometres": 78.08,
+    "widthKilometres": 16.033705993660867,
+    "heightKilometres": 12.025279495245652,
+    "expansionFactor": 1.5714285714285714,
+    "scopeGridSize": 11,
+    "method": "The minimum next one-cell measurement ring is added around the prior nine-by-nine envelope, preserving the original seven-by-seven cell scale. The resulting eleven-by-eleven envelope remains inside the same cached Thailand DEM and WorldCover source objects, is authorized only for slot-123 no-RGB condition screening, and does not claim an exact reserve boundary.",
+    "exactReserveBoundaryClaimed": false,
+    "runtimeMetresPerPixelDefined": false
+  },
+  "bounds": {
+    "west": 101.82061173565957,
+    "south": 14.453787785235152,
+    "east": 101.96938826434042,
+    "north": 14.561812214764847
+  }
+}

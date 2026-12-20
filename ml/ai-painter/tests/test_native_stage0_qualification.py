@@ -29,6 +29,66 @@ class QualificationWindowTests(unittest.TestCase):
                 q.verify_window(ticket, issue, claim)
 
 
+class QualificationEvidenceTests(unittest.TestCase):
+    def test_admission_measurements_and_runtime_limits(self):
+        from types import SimpleNamespace
+        import native_stage0_formal_worker as worker
+
+        threads = SimpleNamespace(get_num_threads=lambda: 2, get_num_interop_threads=lambda: 2)
+        root = Path.cwd()
+        with patch.object(worker.c, "publish") as publish:
+            for point in ("started", "loaded", "finished"):
+                sample = worker._qualification_sample(root, torch=threads if point == "finished" else None)
+                self.assertGreater(sample["workingSetBytes"], 0)
+                self.assertGreater(sample["processThreads"], 0)
+                self.assertGreater(worker.c.timestamp(sample["atUtc"]), 0)
+                self.assertEqual(sample["hostMinimumBytes"], (10 if point == "finished" else 13) * 2**30)
+                self.assertEqual(sample["diskMinimumBytes"], 2 * 2**30)
+                sample.update(hostFreeBytes=sample["hostMinimumBytes"], diskFreeBytes=sample["diskMinimumBytes"])
+                worker._qualification_observe(root / "stage", point, sample)
+                for key in ("hostFreeBytes", "diskFreeBytes"):
+                    low = dict(sample, **{key: sample[key] - 1})
+                    with self.assertRaisesRegex(ValueError, "entry headroom"):
+                        worker._qualification_observe(root / "stage", point, low)
+                    publish.assert_called_with(root / "stage" / f"worker-{point}.json",
+                                               worker.c.encoded(low), root, reserve=65 * worker.c.MIB + 65536)
+            for key in ("torchThreads", "torchInteropThreads"):
+                with self.assertRaisesRegex(ValueError, "thread limit"):
+                    worker._qualification_observe(root / "stage", "finished", dict(sample, **{key: 3}))
+            publish.side_effect = OSError("unavailable")
+            with self.assertRaises(OSError):
+                worker._qualification_observe(root / "stage", "finished", sample)
+
+    def test_failure_snapshot_and_changed_network_and_optimizer(self):
+        from unittest.mock import Mock
+        import native_stage0_formal_worker as worker
+
+        driver, trial, position = Mock(), object(), {"epoch": 1}
+        root = Path.cwd()
+        before = dict(networks="a", adamw="b")
+        after = dict(networks="c", adamw="d")
+        driver.pre_pair_capture.return_value = b"private"
+        with patch.object(worker.c, "state_digests", return_value=before), patch.object(worker.c, "publish") as publish:
+            result = {}
+            raw = worker._qualification_before_pair(driver, trial, position, root / "stage", result)
+            driver.pre_pair_capture.assert_called_once_with(trial, position)
+            self.assertEqual(raw, b"private")
+            self.assertEqual(result, {"beforeStates": before})
+            publish.assert_called_once_with(root / "stage" / "pair-before-states.json",
+                                            worker.c.encoded(before), root, reserve=65 * worker.c.MIB + 65536)
+            for size in (0, 63 * worker.c.MIB + 1):
+                driver.pre_pair_capture.return_value = range(size)
+                with self.assertRaisesRegex(ValueError, "pre-pair capture"):
+                    worker._qualification_before_pair(driver, trial, position, root / "stage", {})
+            publish.side_effect = OSError("no evidence")
+            with self.assertRaises(OSError):
+                worker._qualification_before_pair(driver, trial, position, root / "stage", {})
+        worker._qualification_changed(before, after)
+        for key in before:
+            with self.assertRaisesRegex(ValueError, "unchanged " + key):
+                worker._qualification_changed(before, dict(after, **{key: before[key]}))
+
+
 def fixture(folder, mode):
     root = folder.parent
     assert (Path.cwd() / "fixture-only").read_text() == "cpu-qualification"

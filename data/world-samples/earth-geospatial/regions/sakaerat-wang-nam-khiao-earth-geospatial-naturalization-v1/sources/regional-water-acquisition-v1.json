@@ -1,0 +1,936 @@
+{
+  "schemaVersion": "regional-water-acquisition-v1",
+  "scope": "development_regional_reference",
+  "contractId": "sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1",
+  "worldId": "mvp-natural-world-001",
+  "selectedWindow": "sakaerat-measurement-window-r05-c01-v3",
+  "index": {
+    "path": ".runtime/ai-painter/earth-geospatial-v7-mvp-window-plans/earth-geospatial-v7-mvp-window-plan-2026-07-28T20-07-38-419Z/candidate-windows.json",
+    "bytes": 218652,
+    "sha256": "74913e2256c9454e4af185854e57018a976de87b27ef9982fe659348a4a73d0a"
+  },
+  "worldSource": {
+    "path": ".runtime/ai-painter/natural-world-baselines/mvp-natural-world-001/runs/baseline-00d7482985d9486687619deb7f728e4a/bootstrap/natural-source-package.json",
+    "bytes": 12362,
+    "sha256": "2a6db31882a92ac50aab143bc166ff833dbf1599c0fcd87235e2ce15b8889e2b"
+  },
+  "regionContract": {
+    "path": "data/world-samples/earth-geospatial/regions/sakaerat-wang-nam-khiao-earth-geospatial-naturalization-v1/region-contract.json",
+    "bytes": 5039,
+    "sha256": "a486b11fa9baaab279bdc59f7fa397578c7c54f10d40c46ea6d04db4dbcea922"
+  },
+  "registry": {
+    "path": "data/world-samples/earth-geospatial/source-registry/earth-geospatial-source-registry-v1.json",
+    "bytes": 10640,
+    "sha256": "e8168022bd89336ef8dec1240433024c8823a982dbb3a2cc76131f21c066bbfc"
+  },
+  "smap": {
+    "directory": ".runtime/ai-painter/earth-geospatial-naturalization-runs/smap-sakaerat-daily-cffa65eaf35167a5/raw",
+    "dataset": {
+      "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/smap-sakaerat-daily-cffa65eaf35167a5/raw/smap-soil-evland-20200101-20200109.json",
+      "sha256": "cffa65eaf35167a560fcbe18489e193dbd03352a098dc0b64e034fd019ee9674",
+      "bytes": 10908
+    },
+    "grid": {
+      "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/smap-sakaerat-daily-cffa65eaf35167a5/raw/selected-grid-readback.json",
+      "sha256": "7836a62b646cf9b24a63ae64efa9ce2a1b0dc28adb3c5c10ce3c297c17ecdbd9",
+      "bytes": 3295
+    },
+    "rain": {
+      "response": {
+        "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/smap-sakaerat-daily-cffa65eaf35167a5/raw/power-point-rain-20200101-09.json",
+        "sha256": "c7df82748d6b45934d1406f8ed4753236e1e7562c2485e693250912d4ad067bf",
+        "bytes": 621
+      },
+      "request": {
+        "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/smap-sakaerat-daily-cffa65eaf35167a5/raw/power-point-rain-request.json",
+        "sha256": "f808526564c114fac0f73d51bb654e85410c8b5fd06e729f1b545435eb061096",
+        "bytes": 766
+      }
+    }
+  },
+  "era5": {
+    "provider": "Google Research ARCO-ERA5 / Copernicus Climate Change Service",
+    "sourceUrl": "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3",
+    "attribution": "Contains modified Copernicus Climate Change Service information (2020). ERA5 complete reanalysis via ARCO-ERA5. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information.",
+    "providerDocumentation": "https://github.com/google-research/arco-era5",
+    "layerDocumentation": "https://confluence.ecmwf.int/spaces/CKB/pages/76414402/ERA5+data+documentation",
+    "directory": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw",
+    "normalized": {
+      "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/regional-points.json",
+      "sha256": "b1595fa1f43732234864bd898d3e0a9fcd77a80dc009839736220998436e962d",
+      "bytes": 9684
+    },
+    "budget": {
+      "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/regional-hour-budget.json",
+      "sha256": "88c569024d0758263860a44bbfc1d6ca06c89705e0032167dc4ec36066e59541",
+      "bytes": 10801
+    },
+    "originals": {
+      "evaporation-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/evaporation-t1-block3.original",
+          "sha256": "3a01288e1d7e63619f3ed20adad60b4ad98362b6081be037c85028e3941e1ebf",
+          "bytes": 403654
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/evaporation-t1-block3.receipt.json",
+          "sha256": "0ce6a4ea8e63f734fe6a65b29995a5a9062ade6f78c4af62e6d80ed235a093ef",
+          "bytes": 505
+        }
+      },
+      "evaporation-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/evaporation-t1-header.original",
+          "sha256": "4609092ebbce4c159be4e87cd853a1da1de24ef0992951da8c705940e0f346cc",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/evaporation-t1-header.receipt.json",
+          "sha256": "f38cb71f2e95205e3fc2fefa866f403b12f94861476986b3b5a1aa75c001c415",
+          "bytes": 462
+        }
+      },
+      "latitude": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/latitude.original",
+          "sha256": "ad2559188f8603a7a136eb4b81c1e96a4a78549a184b6e09def2a60a78631c25",
+          "bytes": 844
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/latitude.receipt.json",
+          "sha256": "759d5999738e6065c8c1c1376f3249be350ed668cf866c66dd7b9eb512dfc162",
+          "bytes": 446
+        }
+      },
+      "longitude": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/longitude.original",
+          "sha256": "7942ebac63ba4e69e05575019aaebe2b2ebb927b316590cac1dcfc7eb08f09ee",
+          "bytes": 1587
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/longitude.receipt.json",
+          "sha256": "c3f9cdd88afdd285035db1260f0bc16f9a14f3e6032f7da10d2f9938b1d25a08",
+          "bytes": 450
+        }
+      },
+      "metadata": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/metadata.original",
+          "sha256": "081fcfec4b73e905ed6371e69b15fee7c53db01f8877fbb93bbd4000223d9def",
+          "bytes": 132785
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/metadata.receipt.json",
+          "sha256": "f3be6a6c0669fe94665be78c5e4283bbe7eddd87d08dd2c6091a2e76adc33dea",
+          "bytes": 285
+        }
+      },
+      "runoff-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/runoff-t1-block3.original",
+          "sha256": "186f4f9182f093d51d85a2e781628cadb5d29c931499b4da8249416d72aa7be3",
+          "bytes": 62270
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/runoff-t1-block3.receipt.json",
+          "sha256": "ee282fa25c067f8fb49ed297829e64a7798ed0c4c48f3d57de192d69db952e11",
+          "bytes": 496
+        }
+      },
+      "runoff-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/runoff-t1-header.original",
+          "sha256": "127b53845fa0a28ed0a4a020c38a8614d9b58d3e54322e2b2da439719b80fa2b",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/runoff-t1-header.receipt.json",
+          "sha256": "5b8cfe84cf8a3e5c1facccb99e058261867d9c903a73ad87c83c290376b36da5",
+          "bytes": 456
+        }
+      },
+      "skin_reservoir_content-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t0-block3.original",
+          "sha256": "98432d727f3c53080f26d1b1609dc8e1ed7ccb9ba43440fc41a4af289e85bf18",
+          "bytes": 67876
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t0-block3.receipt.json",
+          "sha256": "1705341123635db2ace7253abf771711491ce9009166a7647e7bc51636d2e1c4",
+          "bytes": 512
+        }
+      },
+      "skin_reservoir_content-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t0-header.original",
+          "sha256": "034981ec59b76adbd10c07135b14118db02e3a6e56a3024b8d82585c8f5bf762",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t0-header.receipt.json",
+          "sha256": "029491b4ddf65653fab766dee10a364ad67b00b8a26f58a2f38bcd344ded9221",
+          "bytes": 472
+        }
+      },
+      "skin_reservoir_content-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t1-block3.original",
+          "sha256": "3cbb40fd13c3970b86450f3d21235abb3793f26e87717bf2f23e5a626a788b33",
+          "bytes": 69574
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t1-block3.receipt.json",
+          "sha256": "7f54667f248ab8a1157f07b6987d00ab87ae003c849505241fbdad22af8c5231",
+          "bytes": 512
+        }
+      },
+      "skin_reservoir_content-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t1-header.original",
+          "sha256": "b2913cb1c4937a9d08e502091e80a3d3f2d7dbc153b5bb4b55254ec2fc512995",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/skin_reservoir_content-t1-header.receipt.json",
+          "sha256": "066cc0c3f836da7d28e4e7972e5eecf8191b8338364791eb3b07cdb7c5fb2dba",
+          "bytes": 472
+        }
+      },
+      "snow_depth-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t0-block3.original",
+          "sha256": "f2fe951c4ad5c41b2c242b2a805a9feef9a7a42785c570ff0ba46a8dfad5b2e1",
+          "bytes": 2112
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t0-block3.receipt.json",
+          "sha256": "5f8964c5b0443552dcd8c3dc6e69fcdd3da32e1466d231f511861e63a8344be3",
+          "bytes": 499
+        }
+      },
+      "snow_depth-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t0-header.original",
+          "sha256": "f1b4a128977b0e1acd1cb9cc055b257e68c7be646333ca8308ebd7293fb1b42d",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t0-header.receipt.json",
+          "sha256": "6fb225cbe2ec56f4473837eeee8142ecc6c2aa22118cdfe0866bd280d7a34f41",
+          "bytes": 460
+        }
+      },
+      "snow_depth-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t1-block3.original",
+          "sha256": "f2fe951c4ad5c41b2c242b2a805a9feef9a7a42785c570ff0ba46a8dfad5b2e1",
+          "bytes": 2112
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t1-block3.receipt.json",
+          "sha256": "efe29679d5fdd4102ab79fe628073ccf030ee6fb2a409310d592a101899f6141",
+          "bytes": 499
+        }
+      },
+      "snow_depth-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t1-header.original",
+          "sha256": "61e23e838c548058fe28f8c02de306b1190dee288c26bf07a5cf28432384c509",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/snow_depth-t1-header.receipt.json",
+          "sha256": "fa7f7e3361a4738ee2faf03e1594ab1b9c54c259701e2dd424b155334cc7c83d",
+          "bytes": 460
+        }
+      },
+      "sub_surface_runoff-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/sub_surface_runoff-t1-block3.original",
+          "sha256": "68fca638f60c3fad908d0864a4f44dbde87fa57546ef4086ddbd1a1d1785720a",
+          "bytes": 67985
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/sub_surface_runoff-t1-block3.receipt.json",
+          "sha256": "2137d4d23b4f65febee47a21b2772fd2e1080683b4b50e23b5653aa82d4ce2cc",
+          "bytes": 508
+        }
+      },
+      "sub_surface_runoff-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/sub_surface_runoff-t1-header.original",
+          "sha256": "e564d251abd7c3420fdfb5f71c42399b2ad6fcd55739f574e71642cdb899c859",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/sub_surface_runoff-t1-header.receipt.json",
+          "sha256": "47be150b8c7df650635b285eea7d845865e5e006d8cfeee118e45748f8961a71",
+          "bytes": 468
+        }
+      },
+      "surface_runoff-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_runoff-t1-block3.original",
+          "sha256": "091b95a8587a7b22462acffc4dc848528bff81999b1c25c095fa08b3a257f993",
+          "bytes": 18542
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_runoff-t1-block3.receipt.json",
+          "sha256": "ef79f130c9590f113913933f31f5a6c7fcd875ce3a0bb157e311c550f12ad9bf",
+          "bytes": 502
+        }
+      },
+      "surface_runoff-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_runoff-t1-header.original",
+          "sha256": "97b4306dc3d2f12d63dca421b3560ab52c333deb92f56334aa6f2228f5de3e5e",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_runoff-t1-header.receipt.json",
+          "sha256": "dedb3978605522abee2c8f1ea4b965542119582db0ead1721e477a8c95afc9f9",
+          "bytes": 464
+        }
+      },
+      "surface_solar_radiation_downwards-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_solar_radiation_downwards-t1-block3.original",
+          "sha256": "705dd058f5f36296d3a369ca45ba7f7ca56f9b0edfb2c57675a15c72d39e242d",
+          "bytes": 211585
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_solar_radiation_downwards-t1-block3.receipt.json",
+          "sha256": "f5fb38d5ee5c4d656c687f3a1816dc9f52b5b7e47866905a5cfba08353d116b2",
+          "bytes": 525
+        }
+      },
+      "surface_solar_radiation_downwards-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_solar_radiation_downwards-t1-header.original",
+          "sha256": "8cdc35eceea35d7c30f02c8c83cbd2ffbf78fd91bc20a3d6671bed5519c7c382",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/surface_solar_radiation_downwards-t1-header.receipt.json",
+          "sha256": "9dc6cf4a747a5632f351bed9cbc091958fb6f07355836cacfa772e8da288ee99",
+          "bytes": 484
+        }
+      },
+      "time": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/time.original",
+          "sha256": "253cab9fea3ca06ae53e47ebb0b4bc23f8d94f50525b5730585e3a2e31f16daf",
+          "bytes": 3577
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/time.receipt.json",
+          "sha256": "414cbee8553711d55ae89b8ab7f8abe551069144383021d1e28255e89e32663f",
+          "bytes": 293
+        }
+      },
+      "total_column_water-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t0-block3.original",
+          "sha256": "2f5288af620fc8ddafd69f53f1593638ffc27af273f0bcaf425530b84333e8e2",
+          "bytes": 403963
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t0-block3.receipt.json",
+          "sha256": "05464a11dd9247210ded0032b511aa73c8496b1ad5cdbcff0263257c3c2fa2b6",
+          "bytes": 512
+        }
+      },
+      "total_column_water-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t0-header.original",
+          "sha256": "dde4523bcf862ba4dd407306898da7e2391e11316e0d84c94ac5b87562a36a52",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t0-header.receipt.json",
+          "sha256": "3035b8a0dbdc4840459478f3c721f5fc466c3614c9cc3f70482275841229c154",
+          "bytes": 469
+        }
+      },
+      "total_column_water-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t1-block3.original",
+          "sha256": "c14007dc301039aec1770452c7c054e31b3ddba36bc03874e9d46bbfdc28b193",
+          "bytes": 403803
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t1-block3.receipt.json",
+          "sha256": "6bca0dcf2fbb2a31f4dec662cb25d5895e0b9767dc574b6ad5d1c363e01d4351",
+          "bytes": 512
+        }
+      },
+      "total_column_water-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t1-header.original",
+          "sha256": "b6ba815155b48326250246e27a44a64d297bbf04fe2c5d894732c5a48150a1a0",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water-t1-header.receipt.json",
+          "sha256": "6bc61a5521623a7ba76fccfc59a5e8878496558836ac17c9713332104f17e81f",
+          "bytes": 469
+        }
+      },
+      "total_column_water_vapour-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t0-block3.original",
+          "sha256": "006f112dbaf540ac69721dca225aba1e44db35bbdcebea7678184a5c46f004e7",
+          "bytes": 403915
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t0-block3.receipt.json",
+          "sha256": "ed81f5bb858edd9e1f76fb574f13e2d2cdc4b190f55e59f300ddf47bd2bb6dd8",
+          "bytes": 519
+        }
+      },
+      "total_column_water_vapour-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t0-header.original",
+          "sha256": "b12a3c2cf5acb62e4b46c11b9958d0517ea2dec1b4fab1c23f00a2a10f44f39a",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t0-header.receipt.json",
+          "sha256": "e3999c2a484d972e79a56b6337e51726a34d5ae9ec2f4ca46aa016162514092b",
+          "bytes": 476
+        }
+      },
+      "total_column_water_vapour-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t1-block3.original",
+          "sha256": "cde4fa231cf869b7461f2f5f890e762ad2779587aca1dabdf48eb15bfb62865a",
+          "bytes": 403543
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t1-block3.receipt.json",
+          "sha256": "50edbfc643c115d96274018e96b5761a8363a660519e6c7079119ef202b38314",
+          "bytes": 519
+        }
+      },
+      "total_column_water_vapour-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t1-header.original",
+          "sha256": "600d4ef21922ded8aec46a9f0e49962de14dcfc56421e27b6fa5111e93f521e5",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_column_water_vapour-t1-header.receipt.json",
+          "sha256": "6ee499010cabcf2265d0f75eb852b4fd47e29de8106ac93d2175df4258f44d2a",
+          "bytes": 476
+        }
+      },
+      "total_precipitation-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_precipitation-t1-block3.original",
+          "sha256": "b28fd36c49f286b204d65f8a40bd65f34c8641bbf7d3f33830546c3716877aa1",
+          "bytes": 240096
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_precipitation-t1-block3.receipt.json",
+          "sha256": "d70550aa47a158d719e1b9454734552f789a2452e21d498aeead87538153b987",
+          "bytes": 511
+        }
+      },
+      "total_precipitation-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_precipitation-t1-header.original",
+          "sha256": "59bd37ed7b676b29adb0e57fe0eb7ece7c59e41afa23b5d3ec1b379af1a26573",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/total_precipitation-t1-header.receipt.json",
+          "sha256": "518bf3a6bb934346de2521f1ff115264c050df8dd170e591ccd03e3d13d73190",
+          "bytes": 470
+        }
+      },
+      "vertical_integral_of_eastward_cloud_frozen_water_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t0-block3.original",
+          "sha256": "833f4159b72de56e1614ca7b86288807be8612bd26926bcfcc8822b7c0cf5299",
+          "bytes": 239786
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t0-block3.receipt.json",
+          "sha256": "e86b22767539ded01f39b45b5bd735c67a9f941cbe435f68f28eef3b4330ac75",
+          "bytes": 546
+        }
+      },
+      "vertical_integral_of_eastward_cloud_frozen_water_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t0-header.original",
+          "sha256": "3f0deb334e0ea2a179ff342753fa001437fbc2ead5c623fa4a9fafab14fd0707",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t0-header.receipt.json",
+          "sha256": "3bbbaa722e1e1cd6559edd4126633507ae7a537dd2c6264481a12461995a2dfe",
+          "bytes": 504
+        }
+      },
+      "vertical_integral_of_eastward_cloud_frozen_water_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t1-block3.original",
+          "sha256": "0667d75b81df301b63908fa4b1359ef1a51b4887f61940c7cf5a33e415a9f78d",
+          "bytes": 198767
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t1-block3.receipt.json",
+          "sha256": "736cc9507e476d2f1d514e18a609203038139c6e190ceefb6ac0055948b99327",
+          "bytes": 545
+        }
+      },
+      "vertical_integral_of_eastward_cloud_frozen_water_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t1-header.original",
+          "sha256": "11e7f3211f097f77ba74d1534bb0f9324e83deecdb33740c8aa0ac144139f679",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_frozen_water_flux-t1-header.receipt.json",
+          "sha256": "fdf20a5bd2e6561aaed95ff6cdd9a3d12f1059639353ee370ca84865b42a485b",
+          "bytes": 504
+        }
+      },
+      "vertical_integral_of_eastward_cloud_liquid_water_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t0-block3.original",
+          "sha256": "8a80f575b66d6c0229823aa858d44006433e9ddbfdfd5b1ddfc770ffc0243a51",
+          "bytes": 366325
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t0-block3.receipt.json",
+          "sha256": "5651799816e651722f7bf3d6cf5213b561e0263da55d24b2e63ef438a227e65d",
+          "bytes": 546
+        }
+      },
+      "vertical_integral_of_eastward_cloud_liquid_water_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t0-header.original",
+          "sha256": "ee814cc204556f168109c30eea4048b727cc5ff383b1e11bd66ffebd1412cfe8",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t0-header.receipt.json",
+          "sha256": "722795d176bf9634cb9aeb94e30ad40563d33624e7386ab41a6e175a39816722",
+          "bytes": 504
+        }
+      },
+      "vertical_integral_of_eastward_cloud_liquid_water_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t1-block3.original",
+          "sha256": "45386e60a6bd5b5a22b82b5657eb3a5339a4fe4db240b563afae8e0237830ab8",
+          "bytes": 382730
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t1-block3.receipt.json",
+          "sha256": "4a59737ae6d62a097b586ce7fbb8961f80a908abbae68f1f8cb11581f418ca6a",
+          "bytes": 546
+        }
+      },
+      "vertical_integral_of_eastward_cloud_liquid_water_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t1-header.original",
+          "sha256": "fce273dd8c7b28e1d873093b28e4c51f585c4031fea4cf6d372a6cb12ad88f61",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_cloud_liquid_water_flux-t1-header.receipt.json",
+          "sha256": "c2bbe35942a69e390ccc9b05d8c6e8952489b22ccf48cd90b538a9ce241117d0",
+          "bytes": 504
+        }
+      },
+      "vertical_integral_of_eastward_water_vapour_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t0-block3.original",
+          "sha256": "9c027273d44b51116515442509729e85ca69b312bddfbdd5799cb4eef920713a",
+          "bytes": 411119
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t0-block3.receipt.json",
+          "sha256": "80888b148f385d37f61a1a248a2284281a79d22b6f65d9a1bf45bb1c7f17db0c",
+          "bytes": 541
+        }
+      },
+      "vertical_integral_of_eastward_water_vapour_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t0-header.original",
+          "sha256": "350bbc0e51fd071ddf103f79ea59a6d751d606590168071d39415f8b4098906c",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t0-header.receipt.json",
+          "sha256": "c0c2fee1f6c425c65bb39fe3474534aaa4e664b85d2cfa19bf3aa5f50207def6",
+          "bytes": 498
+        }
+      },
+      "vertical_integral_of_eastward_water_vapour_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t1-block3.original",
+          "sha256": "c31643487712d23f7f0b85ee3a4bf32c7da34766a31bb130448ae28cf7ba5f61",
+          "bytes": 411009
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t1-block3.receipt.json",
+          "sha256": "f7a45839d26e97ce645c1e7d18652efa867aa12088a7d24c786345fe934973b4",
+          "bytes": 541
+        }
+      },
+      "vertical_integral_of_eastward_water_vapour_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t1-header.original",
+          "sha256": "cc575e93e7d885bce7fc87a2fbe601774e5f4f799ce8817c22104544b8bf0d47",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_eastward_water_vapour_flux-t1-header.receipt.json",
+          "sha256": "ed89b204ca2ac4ec0c44ae371e1ee5023fba4399891a6b1383bedb2cf4c9eca6",
+          "bytes": 498
+        }
+      },
+      "vertical_integral_of_northward_cloud_frozen_water_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t0-block3.original",
+          "sha256": "95426179c06e9ecb017a6db4e482fdbea1f0ffe8a33893cda9ec495c10b42792",
+          "bytes": 225110
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t0-block3.receipt.json",
+          "sha256": "fd31d1bff67fef47664220f93067d5a58c815300b64ba7d19dabee9cf894c714",
+          "bytes": 547
+        }
+      },
+      "vertical_integral_of_northward_cloud_frozen_water_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t0-header.original",
+          "sha256": "12d54b53f412b4a95e968d689c1cb6901dba3466bd14e9a749c7d46e42832e2f",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t0-header.receipt.json",
+          "sha256": "460f82514f5e7a2d2886c35f48cb7cdb239b266a29ded0395795c453f2c04581",
+          "bytes": 505
+        }
+      },
+      "vertical_integral_of_northward_cloud_frozen_water_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t1-block3.original",
+          "sha256": "12fe63d5aa1b92052f4d5d9ab2b9f5d552b225591bf3ee3892a6023ee0e7268a",
+          "bytes": 212242
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t1-block3.receipt.json",
+          "sha256": "8fa0a70538989f0ad4739e67312be23eafaca912f7ca95d9ee591725e18e170b",
+          "bytes": 547
+        }
+      },
+      "vertical_integral_of_northward_cloud_frozen_water_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t1-header.original",
+          "sha256": "d0e75cc5a15342f835a933f5aa73471181587fbbc2c5bb665dd5ac5f8d3f8d88",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_frozen_water_flux-t1-header.receipt.json",
+          "sha256": "01075e25db4da7ad9c440fa4ce8fb42504e201f60c1619a1c0a1724f66aad713",
+          "bytes": 505
+        }
+      },
+      "vertical_integral_of_northward_cloud_liquid_water_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t0-block3.original",
+          "sha256": "791db13460fa5a1328eeea51a0cfaf43163ef8c0dc14e4a0033eb77a7a1f7f05",
+          "bytes": 372049
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t0-block3.receipt.json",
+          "sha256": "441971152b7be75d5a255c18fc80d58487b09e1f893a383c9b260dfe8445e8e2",
+          "bytes": 547
+        }
+      },
+      "vertical_integral_of_northward_cloud_liquid_water_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t0-header.original",
+          "sha256": "fb697a14e6cffbee870d256bb1ca7767bcbf5c5e0fa292025a4d40fe7ff5962a",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t0-header.receipt.json",
+          "sha256": "b14668a52ec7f28a67f7ae81eb98afd153f5de35e0307c04df5732233b170b88",
+          "bytes": 505
+        }
+      },
+      "vertical_integral_of_northward_cloud_liquid_water_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t1-block3.original",
+          "sha256": "90a99757cd1c111eff1ba5ade17afde4d14cfa46de533b13ec1ba7c76188187e",
+          "bytes": 409716
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t1-block3.receipt.json",
+          "sha256": "ae887cd3329993f6cbb05ff8368de9e8d40c1d96c74056a978bcb42decc7e517",
+          "bytes": 547
+        }
+      },
+      "vertical_integral_of_northward_cloud_liquid_water_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t1-header.original",
+          "sha256": "0c4c51048170d70ad7e6bd6f21e16b80eac9c6e4fe582dbcb551af94e1bb7bdb",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_cloud_liquid_water_flux-t1-header.receipt.json",
+          "sha256": "fa4d1209720a183d7f69e97a1ef1effafcb0657108d294dddbcebb134c8d2f14",
+          "bytes": 505
+        }
+      },
+      "vertical_integral_of_northward_water_vapour_flux-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t0-block3.original",
+          "sha256": "3275d3effa3a266997d2236185f896cc71e698f9832bf76387c2e23733238934",
+          "bytes": 428431
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t0-block3.receipt.json",
+          "sha256": "d8d32c1d2694253c63907983f3c7515836f186fe82061ad779acb0b1aedfd395",
+          "bytes": 542
+        }
+      },
+      "vertical_integral_of_northward_water_vapour_flux-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t0-header.original",
+          "sha256": "035ae2875334d7c4d1269025c2b13459afb9584da49a7e82b8ec3a4b13934837",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t0-header.receipt.json",
+          "sha256": "230f25bdef9ca22ae2e204944cb0368d8b6fdc2dea570fd4650a62b811a00330",
+          "bytes": 499
+        }
+      },
+      "vertical_integral_of_northward_water_vapour_flux-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t1-block3.original",
+          "sha256": "f4039c4a4e8b73a9663abc1eee7169adc7eef73e29994b6b37c9024c6b4660cf",
+          "bytes": 428112
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t1-block3.receipt.json",
+          "sha256": "1a875d7be00cd7be8fff50cd1300c54becc76741f981d6c445773376dc8a3a46",
+          "bytes": 542
+        }
+      },
+      "vertical_integral_of_northward_water_vapour_flux-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t1-header.original",
+          "sha256": "b8d0bab676ad41722b191bf07d6fd6cf3eea08b1b158ef229f25c417ac6610f2",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/vertical_integral_of_northward_water_vapour_flux-t1-header.receipt.json",
+          "sha256": "722ca225c3d45092ee1c1678a7a3a887111b1ec3f000974f04df6dce531998bf",
+          "bytes": 499
+        }
+      },
+      "volumetric_soil_water_layer_1-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t0-block3.original",
+          "sha256": "590b8fdf4736736393e676f997e975a59bc08ab0d7f984e3af246e0588a0a8ab",
+          "bytes": 122900
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t0-block3.receipt.json",
+          "sha256": "fba1288c0d52bda826375a7e21dc73a31d70652b4606a4dd32179db08484cd03",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_1-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t0-header.original",
+          "sha256": "0ff9c05e1a2babf35e2d1825eb0764959bfd4ce94831946c1f9c93130b0d1555",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t0-header.receipt.json",
+          "sha256": "b452ad7dba6c13cb45992f4348f5f1235baf43a6f720b373ea26aa2a88423762",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_1-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t1-block3.original",
+          "sha256": "d811546136d8ec8fdc0b97e272713df1b4fc1a24d9f72733783e0c348a432681",
+          "bytes": 123018
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t1-block3.receipt.json",
+          "sha256": "37cd3cad8f30499f752931b93a6d5a8ba8c0cecc9f7aa1545b1daff562db4716",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_1-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t1-header.original",
+          "sha256": "833d604fbc505818c69eaf4df032528f28bc09917cec2bbdae4a710dfdd6170e",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_1-t1-header.receipt.json",
+          "sha256": "ae4da5c93c9e6f05e89e470e129b1a833e0df34308e205e31951cdfdc0a5258d",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_2-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t0-block3.original",
+          "sha256": "e131d0809432c78349bb7acb0e68039c032203cc8d1dde9030dfb12add92c9ec",
+          "bytes": 121472
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t0-block3.receipt.json",
+          "sha256": "8f4a57c0397d7e56fb38d5d16c3153bfc32404479c29297859f3367f4ad235bc",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_2-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t0-header.original",
+          "sha256": "ebc2949d1a34aa23627e9f2c9bfe3ce61d32eae7d9d14a0539468e8bed2ae023",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t0-header.receipt.json",
+          "sha256": "123f6edc44a99467752e80316d78bdf25552eab50953d87f6e3b8a7039952095",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_2-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t1-block3.original",
+          "sha256": "77ae630c9d7c133d7fffce844ddcc1637fb8dfc640ea9048177ae9512cad8448",
+          "bytes": 121513
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t1-block3.receipt.json",
+          "sha256": "4e148a65e7cf322caf50586c2a430ff11764dc4868294930913e17722ed41e6e",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_2-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t1-header.original",
+          "sha256": "eeed5b5309b2f534c07385b03dfeb146bd540be59e205f3b4c5121be46cb55ab",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_2-t1-header.receipt.json",
+          "sha256": "170bbdf0f9fceae000bd5adfe86ebe9719bd23d4c535c1ac932c5928dbab0fe4",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_3-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t0-block3.original",
+          "sha256": "fe25ea7b98eb5d5d7d3e9ddadee9d774f102e78c93f3aac96e97c822ad5967f0",
+          "bytes": 120076
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t0-block3.receipt.json",
+          "sha256": "8876c3749b9cd6fbee2da156cb65aba170ea342a7d8a5836510e99d87cba7fd6",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_3-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t0-header.original",
+          "sha256": "a9a413bb0db4a34c28008a36a585508376dec817dc315ea6a708c959d4be3ad8",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t0-header.receipt.json",
+          "sha256": "efe347aa62f9aec32eefa1235c8cfb092f589ac5190b91233704e25d464a1765",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_3-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t1-block3.original",
+          "sha256": "b39248229b1f667814746e0aaeb5862a2cfc9026c0f501a0584bed30b7ff6366",
+          "bytes": 120025
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t1-block3.receipt.json",
+          "sha256": "948a74f61955067df7a6c1699e4c226a817b8c38179712db8d432ae3e4993132",
+          "bytes": 521
+        }
+      },
+      "volumetric_soil_water_layer_3-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t1-header.original",
+          "sha256": "b0d1987f471d86de466026e9ddcd879241386f5a58e8288c4b7cc686e175e786",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_3-t1-header.receipt.json",
+          "sha256": "faa20f02c44336e0d1aab3490947b5189269fca36bb4e61530f6b33d0acdda1a",
+          "bytes": 480
+        }
+      },
+      "volumetric_soil_water_layer_4-t0-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t0-block3.original",
+          "sha256": "a6ba1cb8674ebf73bed7f098e8141fc18beab9fea90a4b125200fc5f47d07049",
+          "bytes": 125382
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t0-block3.receipt.json",
+          "sha256": "3b555ce9614ec74147598f596378bdadc361082976d0a94a58b8b3030b869dc4",
+          "bytes": 520
+        }
+      },
+      "volumetric_soil_water_layer_4-t0-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t0-header.original",
+          "sha256": "153fe0ed817e233514277d18a0fd3aaf251a824581a4e74726abe4bf9e55cd45",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t0-header.receipt.json",
+          "sha256": "b5dc4883cb7070266d426049db8f6c39a0b7b5348721ef33569764e8831f1978",
+          "bytes": 479
+        }
+      },
+      "volumetric_soil_water_layer_4-t1-block3": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t1-block3.original",
+          "sha256": "fbc13d04fe4dda5094fb0f1e07276e04ad1905b13b72f508d3c8c57bb601adfa",
+          "bytes": 125296
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t1-block3.receipt.json",
+          "sha256": "8648691fc136b25bbf4eb5db64c0ece7f8a6cef210774fde447a891bc0a06983",
+          "bytes": 520
+        }
+      },
+      "volumetric_soil_water_layer_4-t1-header": {
+        "raw": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t1-header.original",
+          "sha256": "6b515164e626e71769b4d501596341426ae69170fa3f6a384b6e09a79c7d146e",
+          "bytes": 96
+        },
+        "receipt": {
+          "path": ".runtime/ai-painter/earth-geospatial-naturalization-runs/era5-sakaerat-genesis-b1595fa1f4373223/raw/volumetric_soil_water_layer_4-t1-header.receipt.json",
+          "sha256": "da72de92c496bd667154df335c895bc83fb5fbdc90504e7f9021ef51a367f57b",
+          "bytes": 479
+        }
+      }
+    }
+  }
+}

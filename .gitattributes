@@ -99,3 +99,6 @@ scripts/lib/natural-world-visual-task.mjs text eol=crlf
 scripts/lib/world-environment-qualification.mjs text eol=crlf
 ml/ai-painter/src/ai_painter/dataset/indexer.py text eol=crlf
 scripts/lib/world-initialized-evolution.mjs text eol=crlf
+
+# The native qualification order binds the verified plan document as read.
+docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md text eol=crlf
