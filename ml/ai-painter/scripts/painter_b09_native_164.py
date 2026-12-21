@@ -110,7 +110,7 @@ def observation_inputs(source, control, channels):
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
     need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
-         (ID in ("spatial-164-v1","independence-164-v2") and control.name == "type002"), "unknown control")
+         (ID in ("spatial-164-v1","independence-164-v4") and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -145,7 +145,7 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
         result[key] = control
     need(result.pop("original") is None, "original geometry")
     need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
-         (["type002"] if ID in ("spatial-164-v1","independence-164-v2") else []),"condition variants")
+         (["type002"] if ID in ("spatial-164-v1","independence-164-v4") else []),"condition variants")
     return result
 
 
@@ -161,11 +161,11 @@ def prepare(base,policy,pkg):
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
     extra=[]
-    if ID in ("spatial-164-v1","independence-164-v2"):
+    if ID in ("spatial-164-v1","independence-164-v4"):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v2" else 10),"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v4" else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -198,10 +198,10 @@ def trial_for(base,pin):
 
 def history(step):
     h=digest(ID.encode())
-    if ID=="independence-164-v2":
+    if ID=="independence-164-v4":
         h=digest(b"spatial-164-v1")
     for i in range(step):
-        if ID=="independence-164-v2" and i==10:
+        if ID=="independence-164-v4" and i==10:
             h=digest(bytes.fromhex(h)+ID.encode())
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
@@ -360,7 +360,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
     from ai_painter.complete_world.native_stage0_training import optimizer_check,modes
     import painter_stage4_decode1_entry_weight_training_profile_v1 as parent
     if object_only or cpu_fixture:
-        need(ID=="independence-164-v2" and joint is not None,"isolated comparison only")
+        need(ID=="independence-164-v4" and joint is not None,"isolated comparison only")
     if cpu_fixture:
         need(not torch.cuda.is_initialized() and not next(trial.g.parameters()).is_cuda and
              os.environ.get("CUDA_VISIBLE_DEVICES")=="" and not guard.charge,"isolated CPU fixture only")
@@ -427,6 +427,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
         for i in FIXED:
             decay[offsets[i]:offsets[i+1]]=0
             need(not np.any(delta[offsets[i]:offsets[i+1]]),"frozen parameter moved")
+        g["decay"]=summary(decay)
     trial.go.zero_grad(set_to_none=True);trial.do.zero_grad(set_to_none=True)
     trial.history_hash=history(step)
     trial.reader_check()
@@ -532,7 +533,7 @@ def observation(t,samples,variants,weights,index,*,repeat=False):
 def install_guard(ticket,monitor,start):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
-    if ID=="independence-164-v2":
+    if ID=="independence-164-v4":
         need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
         spec["segment"]=1 if ticket["phase"]=="first" else 2
     obj=driver.Guard(RUN,folder,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})

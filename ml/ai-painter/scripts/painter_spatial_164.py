@@ -26,6 +26,11 @@ def prepare(pkg, channels, regimes, baseline, policy, samples, phase="cpu"):
             inputs["B"]=model.native_inputs(*args)
             continue
         target="002" if key=="renumber" else key[-3:]
+        if phase=="dual":
+            scene=observation_scene(*args,inputs["B"][target]["scene"])
+            region=(*hd.WINDOWS[target],hd.SIDE,hd.SIDE)
+            controls["B"][key]=model.window_at(scene,target,region,absent_kind=inputs["B"][target]["kind"])
+            continue
         if phase!="A":
             controls["B"][key]=model.native_inputs(*args,windows={target:hd.WINDOWS[target]})[target]
         if phase=="B":
@@ -82,3 +87,62 @@ def compare_windows(g,inputs,arm,render,local,check,save,precision):
         if save:
             save("native-"+key,x)
     return out
+
+
+def observation_scene(x,table,channels,season,ecology,baseline):
+    """Exact reference geometry for validated rectangular instance planes, observations only.
+
+    For a filled footprint the integer Chebyshev shells are the max of the
+    distances to its two intervals. This is not a drawing rule. It computes
+    the same input ownership as the complete iterative max-pool partition.
+    """
+    from ai_painter.complete_world.object_instance_supervision_cpu import ObjectView,_crop
+    need(x.shape==(23,768,1024) and tuple(channels)==baseline["channels"],"native observation channels")
+    for i,k in enumerate(channels):
+        if k not in model.OBJECT_DEPENDENT_GROUND_CHANNELS:
+            need(torch.equal(x[i],baseline["facts"][i]),"unrelated input changed")
+    idx=channels.index("object_instance")
+    labels=(x[idx]*255).round().byte().numpy()
+    expected=np.zeros_like(labels)
+    cores={k:np.zeros_like(labels,dtype=bool) for k in model.TYPED_ROLES}
+    distances={k:np.full_like(labels,32767,dtype=np.int16) for k in model.TYPED_ROLES}
+    geom=model.NativeStageGeometry(2)
+    radii={k:geom.support_radius(k) for k in model.TYPED_ROLES}
+    views=[]
+    need(len({v["value"] for v in table})==len(table)==len({v["objectId"] for v in table}),"duplicate instance")
+    for row in table:
+        role=model.ROLE_BY_KIND[row["kind"]]
+        l,t,w,h=(row["footprint"][f] for f in ("x","y","width","height"))
+        r=radii[role]
+        need(0<=l<l+w<=1024 and 0<=t<t+h<=768 and 0<row["value"]<255,"invalid footprint")
+        rect=np.s_[t:t+h,l:l+w]
+        need(not expected[rect].any(),"overlapping cores")
+        expected[rect]=row["value"]
+        cores[role][rect]=True
+        top,left=t+(h-1)//2-64,l+(w-1)//2-64
+        need(top<=max(0,t-r) and left<=max(0,l-r) and top+128>=min(768,t+h+r)
+             and left+128>=min(1024,l+w+r),"support outside patch")
+        facts,valid=_crop(x,top,left,128)
+        yy,xx=np.ogrid[top:top+128,left:left+128]
+        dist=np.maximum(np.maximum(l-xx,xx-l-w+1),np.maximum(t-yy,yy-t-h+1)).clip(0)
+        core=torch.from_numpy((dist==0).astype(np.float32))[None]
+        facts[idx]=core[0]
+        support=torch.from_numpy((dist<=r).astype(np.float32))[None]*valid
+        a,b=model._overlap((0,0,1024,768),(left,top,128,128))
+        np.minimum(distances[role][a],dist[b],out=distances[role][a],casting="unsafe")
+        views.append(ObjectView(instance_value=row["value"],kind=row["kind"],role=role,top=top,left=left,
+                                subject_conditions=facts,subject_mask=core,support_mask=support,valid_mask=valid))
+    need(np.array_equal(expected,labels),"nonrectangular or wrong instance plane")
+    for key,mask in {**cores,"object_footprints":labels>0}.items():
+        need(np.array_equal(mask,x[channels.index(key)].numpy()),"typed native mask")
+    owner=np.full(labels.shape,-1,np.int8)
+    best=np.full(labels.shape,32767,np.int32)
+    scale=int(np.lcm.reduce(list(radii.values())))
+    for i,k in enumerate(model.TYPED_ROLES):
+        cost=distances[k].astype(np.int32)*(scale//radii[k])
+        active=(cost<=scale)&(cost<best)
+        best[active]=cost[active]
+        owner[active]=i
+    owned={k:torch.from_numpy(owner==i)[None,None] for i,k in enumerate(model.TYPED_ROLES)}
+    records,occupied=model._layout(views,table,1,owned)
+    return dict(baseline,facts=x,records=records,occupied=occupied,season=season,ecology=ecology)

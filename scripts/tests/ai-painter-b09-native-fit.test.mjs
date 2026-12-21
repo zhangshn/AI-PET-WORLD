@@ -64,7 +64,12 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
       assert.equal(successor.predecessors[path],item.sha256)
       const next=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v2.json'))
       assert.equal(next.predecessors[path],successor.programs.find(row=>row.path===path).sha256)
-      assert.equal(digest(bytes),next.programs.find(row=>row.path===path).sha256)
+      const current=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v3.json'))
+      assert.equal(current.predecessors[path],next.programs.find(row=>row.path===path).sha256)
+      const repair=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v4.json'))
+      assert.equal(repair.predecessors[path],current.programs.find(row=>row.path===path).sha256)
+      assert.equal(repair.inputs.failedPolicy.sha256,digest(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v3.json')))
+      assert.equal(digest(bytes),repair.programs.find(row=>row.path===path).sha256)
     }else assert.equal(digest(bytes),item.sha256)
   }
 })
@@ -156,7 +161,7 @@ test('joint/frozen continuation budgets both phases, failure space and the actua
 test('both CPU terminals must be registerable before exclusive consumption',async()=>{
   const {checkPreparationReceipt:check}=await import('../lib/ai-painter-independence.mjs')
   for(const [phase,arm] of [['cpu','F'],['reload','J']]){
-    const row={prepared:true,checkedReload:true,cuda:false,phase,arm,forwards:15,
+    const row={prepared:true,checkedReload:true,cuda:false,phase,arm,forwards:15,calls:{G:15,native:19,D:0},
       status:'research_inputs_verified',executionState:'completed'}
     check(row,phase)
     for(const k of Object.keys(row))assert.throws(()=>check({...row,[k]:undefined},phase))
@@ -195,5 +200,49 @@ async function exerciseCpuEvidence(legacy,corrected){
 
 test('isolated registry rejects the incomplete CPU terminal and accepts completed evidence',async()=>{
   const legacy={prepared:true,checkedReload:true,cuda:false,phase:'cpu',arm:'F',forwards:15,status:'research_inputs_verified'}
-  await exerciseCpuEvidence(legacy,{...legacy,executionState:'completed'})
+  await exerciseCpuEvidence(legacy,{...legacy,executionState:'completed',calls:{G:15,D:0,native:19}})
+})
+
+test('dual-scale measured counts require native controls in both processes and stages',async()=>{
+  const {checkPreparationReceipt:check,expectedCalls}=await import('../lib/ai-painter-independence.mjs')
+  assert.deepEqual(expectedCalls(10,2),{G:49,D:30,native:67})
+  assert.deepEqual(expectedCalls(10,1),{G:41,D:30,native:57})
+  for(const [phase,arm] of [['cpu','F'],['reload','J']]){
+    const x={prepared:true,checkedReload:true,cuda:false,phase,arm,forwards:15,
+      status:'research_inputs_verified',executionState:'completed'}
+    for(const calls of [undefined,{G:15,D:0},{G:15,D:0,native:9},{G:15,D:1,native:19},{G:15,D:0,native:20}]){
+      assert.throws(()=>check({...x,calls},phase))
+    }
+  }
+})
+
+test('preflight, interrupted publication, unknown dispatch and confirmed worker remain distinct',async t=>{
+  const {dispatchState:status,machineReference:pin}=await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const dir=fs.mkdtempSync(tmpdir()+'/dispatch-test-')
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const put=(key,data)=>{const p=dir+'/'+key+'.json';fs.writeFileSync(p,JSON.stringify(data),{flag:'wx'});return pin(p)}
+  const ticket=put('ticket',{phase:'first'})
+  assert.equal(status(dir),'not_dispatched')
+  const dispatch=put('dispatch-intent',{ticket})
+  assert.equal(status(dir),'unknown')
+  put('accepted',{ticket,dispatch,pid:process.pid})
+  assert.equal(status(dir),'dispatched')
+  fs.appendFileSync(ticket.path,' ')
+  assert.equal(status(dir),'unknown')
+})
+
+test('continuation rejection must record a reason and cannot display full completion',async()=>{
+  const {outcome,gateReason}=await import('../lib/ai-painter-independence.mjs')
+  const refusal=gateReason({time:false,jobs:true,storage:false})
+  assert.match(refusal,/资源门/)
+  assert.match(gateReason({stable:false}),/退化/)
+  assert.equal(gateReason({active:false}),'已取消')
+  assert.equal(gateReason({signal:true,state:true}),null)
+  assert.throws(()=>outcome(20,'completed','first',null))
+  assert.throws(()=>outcome(20,'completed','last',null))
+  assert.equal(outcome(20,'completed','first',refusal).续段,'未执行')
+  assert.equal(outcome(null,'failed_closed','last','中断').续段,'未知')
+  assert.equal(outcome(27,'failed_closed','last','数值拒绝').续段,'中止')
+  assert.equal(outcome(30,'completed','last',null).续段,'已完成')
 })

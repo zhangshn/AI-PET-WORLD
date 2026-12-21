@@ -7,7 +7,7 @@ import {managedStudy,checkLineage} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
 
-const id='independence-164-v2',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
+const id='independence-164-v4',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
 const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
 const taskId='WORLD-BASELINE-001',arms=['F','J'],points=[10,11,15,20,25,30],stages=['first','last']
@@ -45,20 +45,42 @@ export function budgetGate(limits,audit,used,elapsed=0,second=false){
   const gates={both:limits.jobs===2&&times.length===(second?1:2)&&projection.length===(second?3:5),
     failure:limits.failureMiB===64&&reserve>limits.failureMiB*mib,storage:projection.every(x=>x.bytes<=ceiling),
     jobs:times.every(x=>x.withMargin>=1.10*x.total-1e-6&&x.withMargin<=limits.jobSeconds),
-    time:elapsed+times.length*limits.jobSeconds<=limits.trainSeconds}
+    time:elapsed+times.length*(limits.jobSeconds+(audit.cpuAllocationMs?.review??0)/1000)<=limits.trainSeconds}
+  if(audit.cpuAllocationMs){
+    const {spent,production,review,closing}=audit.cpuAllocationMs
+    gates.cpu=[spent,production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)&&
+      spent+production+review*2+closing<=limits.cpuSeconds*1000&&production>=audit.cpuCalibration.preparation&&
+      review>=audit.cpuCalibration.review
+  }
   return {gates,projection,elapsed,used,reserve,ceiling,eligible:Object.values(gates).every(Boolean)}
 }
 function usage(){
-  return [dir,dir.replace(id,'independence-164-v1')].reduce((n,folder)=>n+fs.readdirSync(folder,{recursive:true,withFileTypes:true}).reduce((sum,x)=>{
+  return read(checked(read(policy).inputs.budgetAudit)).researchOffset+
+    [dir,dir.replace(id,'independence-164-v1'),dir.replace(id,'independence-164-v2'),dir.replace(id,'independence-164-v3')].reduce((n,folder)=>n+fs.readdirSync(folder,{recursive:true,withFileTypes:true}).reduce((sum,x)=>{
     assert(!x.isSymbolicLink())
     return sum+(x.isFile()?fs.statSync(x.parentPath+'/'+x.name).size:0)
   },0),0)
 }
 export function checkPreparationReceipt(x,phase){
   assert(['cpu','reload'].includes(phase)&&x.phase===phase&&x.arm===(phase==='cpu'?'F':'J'))
-  assert(x.prepared===true&&x.checkedReload===true&&x.cuda===false&&x.forwards===15)
+  assert(x.prepared===true&&x.checkedReload===true&&x.cuda===false&&Number.isSafeInteger(x.forwards)&&x.forwards>0)
   assert.equal(x.status,'research_inputs_verified')
   assert.equal(x.executionState,'completed','CPU terminal cannot be registered')
+  assert.deepEqual(x.calls,expectedCalls(0))
+  assert.equal(x.forwards,x.calls.G)
+}
+const controls=['remove002','move002','size002','remove036','remove038','renumber','type002']
+export function expectedCalls(pairs,ordinary=0){
+  const shared=2+3,local=7,extra=controls.length
+  const G=shared+extra+1,native=local+extra+3
+  if(!pairs)return {G:G+2,D:0,native:native+2} // partition and replay
+  return {G:2*pairs+G+ordinary*(shared+3),D:3*pairs,native:3*pairs+native+ordinary*(local+3)}
+}
+function verifyArrays(hashes,expanded){
+  const names=read(checked(read(policy).inputs.budgetAudit)).arrays
+  const expected=names.filter(x=>expanded||!(/^(native_|ground_|ctl_|soil_)/.test(x))||x.includes('remove'))
+  assert.deepEqual(Object.keys(hashes).sort(),expected.sort())
+  for(const value of Object.values(hashes))assert(/^[a-f0-9]{64}$/.test(value))
 }
 function installation(){
   const b=read(policy)
@@ -74,13 +96,52 @@ function installation(){
   assert.deepEqual(b.orderPerArm,Array(20).fill(prior.target))
   assert.deepEqual(read(checked(b.inputs.parentResult)).checkpoint,b.inputs.parentCheckpoint)
   const audit=read(checked(b.inputs.budgetAudit))
-  assert.equal(b.inputs.budgetAudit.sha256,'a55bd39cc9bc0c65ec4c95466cf2a551332b15ea0b8ed07a817e667c4ac914a6')
+  assert.equal(b.inputs.budgetAudit.sha256,'0a65885645c4a880f3a6ff6df1e61afd42bbae03a9c0559e87ab09d4c6903902')
   assert.deepEqual(audit.limits,b.limits)
-  assert(audit.runId===b.preparationOnly&&audit.taskId===taskId&&budgetGate(b.limits,audit,0).eligible)
-  const priorCpu=read(checked(b.inputs.priorCpu))
-  assert(priorCpu.exit===0&&b.remainingCpuMs===300000-(Date.parse(priorCpu.end)-Date.parse(priorCpu.start)))
-  assert.equal(b.preparationOnly,'independence-164-v1')
-  assert(!fs.existsSync(dir.replace(id,b.preparationOnly)+'/controller-started.json'))
+  assert(audit.runId===id&&audit.taskId===taskId&&budgetGate(b.limits,audit,0).eligible)
+  assert.deepEqual(b.retained,['independence-164-v1','independence-164-v2','independence-164-v3'])
+  assert.equal(b.remainingCpuMs,audit.cpuAllocationMs.production)
+  assert.equal(b.reviewMs,audit.cpuAllocationMs.review)
+  assert.equal(b.workerAffinity,20)
+  assert.equal(b.isolatedBytes,audit.researchOffset)
+  const used=audit.charge.spent
+  assert(used.packages===1&&used.gpuJobs===1&&used.D===0&&used.G===0&&used.cpuMs+300000<=600000&&used.gpuSeconds+1800<=3600)
+  assert.equal(b.pairsPerArm,20)
+  assert.equal(b.stage2.authorizationCeiling,40)
+  assert.deepEqual(b.calls.arrays,audit.arrays)
+  assert.deepEqual(b.inputs.ownerSource,machineReference('scripts/windows/ai-painter-owned-worker-owner.cs'))
+  assert.equal(b.predecessorRegistry,'1234d7eb4c0c73880ae02a46a6bf328ad1a472f6b43d560fe65dfcc5cf702688')
+  assert.equal(audit.cpuAllocationMs.spent+2*b.reviewMs+b.remainingCpuMs+audit.cpuAllocationMs.closing,300000)
+  assert(audit.cpuAllocationMs.closing>0)
+  for(const [i,m] of audit.measurements.entries())assert.equal(b.inputs['validation'+i].sha256,m.sha256)
+  assert.equal(b.inputs.consumedPolicy.sha256,'5ec3d96039ef645751a05402f804d7dfb4e7d14e62e2ed4808294060432d7080')
+  assert.equal(b.inputs.consumedTerminal.sha256,'cac00065bb88784ad6fdb97ba93debfa8e30b870eef16f4efcb7d2e1f824a990')
+  const old=read(checked(b.inputs.consumedPolicy)),stop=read(checked(b.inputs.consumedTerminal))
+  assert(old.runId===b.retained[1]&&stop.runId===old.runId&&stop.executionState==='failed_closed')
+  assert(stop.record.metrics.G===0&&stop.record.metrics.D===0)
+  assert.equal(b.inputs.failedPolicy.sha256,'67631161300e6135ecbb106cae42ba3af5188c7a1197306922bd6df4bdce6229')
+  assert.equal(b.inputs.failedTerminal.sha256,'9c1f1b608f7932a5821a7e1c82a90033fc055ad307aaa1f39212887dae6da2ba')
+  const priorVersion=read(checked(b.inputs.failedPolicy)),failed=read(checked(b.inputs.failedTerminal))
+  const priorDir=dir.replace(id,b.retained[2])
+  assert.equal(priorVersion.runId,b.retained[2])
+  assert.equal(b.inputs.failedTerminal.path,priorDir+'/terminal.json')
+  assert(failed.runId===priorVersion.runId&&failed.executionState==='failed_closed'&&failed.dispatch.first==='dispatched'&&
+    failed.record.metrics.G===0&&failed.record.metrics.D===0&&!failed.trainingGranted)
+  const error=read(checked(b.inputs.failureTrace))
+  assert.equal(error.message,'recomputed strict complete CPU state required')
+  assert.deepEqual(error.calls,{D:0,G:0})
+  assert.deepEqual(error.counts,{D:10,G:10})
+  assert(confirmedResearchCleanup(read(checked(b.inputs.failedOwner)).receipt))
+  assert.equal(dispatchState(priorDir+'/first'),'dispatched')
+  assert(!fs.readdirSync(priorDir,{recursive:true}).some(f=>/-(D|G)-(intent|confirmed)\.json$/.test(f)))
+  assert.deepEqual(b.programs.map(p=>p.path),priorVersion.programs.map(p=>p.path))
+  assert.deepEqual(b.programs.map(p=>p.path),old.programs.map(p=>p.path))
+  assert.deepEqual(b.predecessors,Object.fromEntries(priorVersion.programs.map(x=>[x.path,x.sha256])))
+  for(const [k,v] of Object.entries(old.inputs))if(k!=='budgetAudit')assert.deepEqual(b.inputs[k],v)
+  for(const prev of b.retained.slice(0,2))assert(!fs.existsSync(dir.replace(id,prev)+'/first/ticket.json'))
+  assert(!fs.existsSync(dir.replace(id,b.retained[0])+'/controller-started.json'))
+  assert.equal(checked(b.inputs.consumedTerminal),dir.replace(id,old.runId)+'/terminal.json')
+  assert.equal(checked(b.inputs.consumedClaim),dir.replace(id,old.runId)+'/controller-started.json')
   return checkLineage(b,b.currentReaders)
 }
 function boundVariants(){
@@ -109,6 +170,10 @@ export function confirmedCounts(arm){
       assert.equal(checked(x.intent),prefix+'-intent.json')
       const intent=read(x.intent.path)
       assert(intent.runId===id&&intent.key===key&&intent.step===k&&intent.pid===x.pid)
+      const stage=k<=20?'first':'last'
+      assert.equal(x.pid,read(file(stage,'accepted')).pid)
+      assert.deepEqual(x.completed,{D:k,G:key==='D'?k-1:k})
+      assert.equal(dispatchState(dir+'/'+stage),'dispatched')
       assert.equal(checked(intent.ticket),file(k<=20?'first':'last','ticket'))
       counts[key]++
     }else if(fs.existsSync(prefix+'-intent.json'))counts[key]=null
@@ -129,7 +194,11 @@ function verify(phase,row){
     assert(x.checkedReload&&x.end===end&&x.arm===arm&&x.inherited===parent&&
       x.armPin===sha(ref(policy).sha256+arm))
     if(first)assert(x.probe.passed&&x.probe.optimizerUpdates===0)
-    assert.deepEqual(x.calls,{G:first?49:41,D:30})
+    assert.deepEqual(x.calls,expectedCalls(end-x.start,first?2:1))
+    assert.equal(x.start,end-10)
+    const prep=expectedCalls(0)
+    assert.deepEqual(x.entranceCalls,first?{G:prep.G-1,D:3,native:prep.native-2}:{G:1,D:0,native:1})
+    assert.deepEqual(x.reloadCalls,{G:1,D:0,native:1})
     assert.deepEqual(read(group(arm,end)+'arm.json'),x)
     assert.equal(checked(x.checkpoint),group(arm,end)+'research.pt.z')
     const ticket=read(file(phase,'ticket'))
@@ -150,7 +219,8 @@ function verify(phase,row){
     }
     for(const k of points.filter(n=>n<=end)){
       const frame=read(member(arm,k))
-      assert(frame.step===k&&frame.arm===arm&&Object.keys(frame.hashes).length>=25)
+      assert(frame.step===k&&frame.arm===arm)
+      verifyArrays(frame.hashes,k%10===0)
       checked(frame.arrays)
       frame.images.forEach(checked)
     }
@@ -159,8 +229,43 @@ function verify(phase,row){
 }
 
 
+// Absence of a receipt after a durable dispatch intent is ambiguous. Never resume it.
+export function dispatchState(location){
+  const intent=location+'/dispatch-intent.json',accepted=location+'/accepted.json'
+  if(!fs.existsSync(intent))return fs.existsSync(accepted)?'unknown':'not_dispatched'
+  if(!fs.existsSync(accepted))return 'unknown'
+  try{
+    const proof=read(intent),ack=read(accepted)
+    assert.deepEqual(ack.ticket,machineReference(location+'/ticket.json'))
+    assert.deepEqual(proof.ticket,ack.ticket)
+    assert.deepEqual(ack.dispatch,machineReference(intent))
+    assert(Number.isSafeInteger(ack.pid)&&ack.pid>0)
+    return 'dispatched'
+  }catch{return 'unknown'}
+}
+export function outcome(depth,status,phase,reason){
+  const success=status==='completed',pending=status==='running'
+  const last=phase==='last',blocked=status==='blocked'
+  if(success)assert.equal(depth,last?30:20)
+  if(!pending&&!(success&&last))assert(reason)
+  const stage=blocked?'未执行':pending?(last?'执行中':'待判定'):!last?'未执行':
+    success?'已完成':depth===null?'未知':'中止'
+  return {计划深度:30,已达深度:depth,续段:stage,停止原因:reason,
+    结论:pending?'受管对照进行中':blocked?'该臂未开始':success?
+      (last?'完成两段对照，尚待能力验收':'仅完成首段，续段未执行'):
+      depth===null?'对照停止，深度未确认':'对照停止，仅记录确认进度'}
+}
+export function gateReason(gates){
+  const stopped=Object.keys(gates).filter(k=>gates[k]!==true)
+  if(!stopped.length)return null
+  if(stopped.includes('active'))return '已取消'
+  if(stopped.some(k=>['finite','state','cleanup','unconsumed'].includes(k)))return '状态或安全门未过 '+stopped.join('、')
+  if(stopped.some(k=>['signal','stable'].includes(k)))return '学习信号或退化门未过 '+stopped.join('、')
+  return '续段资源门未过 '+stopped.join('、')
+}
+
 export async function independenceStudy(mode,api){
-  if(mode==='hd-read'){console.log(JSON.stringify(readback()));return}
+  if(mode==='hd-read'){console.log(JSON.stringify({records:fs.existsSync(obs)?readback():[],consumed:fs.existsSync(dir+'/controller-started.json'),dispatch:stages.map(k=>dispatchState(dir+'/'+k))}));return}
   const b=read(policy),audit=read(checked(b.inputs.budgetAudit)),{write}=api
   const project=(record,paths)=>{
     const doc=fs.existsSync(obs)?read(obs):{schema:'ai-painter-research-observation-v1',taskId,records:[]}
@@ -185,7 +290,8 @@ export async function independenceStudy(mode,api){
         局部目标:'128×128',局部预测:'128×128',局部窗口:'128×128',训练对象:'164/002、036、038',保持地图:'157、166、177'},
       images:[],resources:{},loss:{}}
   }
-  const links=k=>['result','ownership','ticket','failure','error','sealed'].map(n=>file(k,n))
+  const tracked=stages.flatMap(k=>[k,'review-'+k])
+  const links=k=>['charge','result','ownership','ticket','failure','error','sealed','dispatch-intent','accepted','elapsed'].map(n=>file(k,n))
   function prepared(start){
     const x=row('offline_diagnostic','-offline',start.utc,'父断点与隔离复核','completed')
     const cpu=read(file('cpu','result')),reload=read(file('reload','result'))
@@ -194,6 +300,7 @@ export async function independenceStudy(mode,api){
     assert(cpu.pid!==reload.pid&&reload.checkedReload)
     assert.deepEqual(cpu.parent,reload.parent)
     assert.deepEqual(cpu.arrays,reload.arrays)
+    verifyArrays(cpu.arrays,true)
     assert.equal(cpu.graph.objects.length,26)
     x.images=cpu.images
     Object.assign(x.metrics,cpu.metrics,{恢复:'F、J 两进程分别核验 B10',冻结参数组:83,对象参数组:26})
@@ -206,12 +313,21 @@ export async function independenceStudy(mode,api){
       [dir+'/package.json',...links('cpu'),...links('reload')])
   }
   function admit(){
+    const clock=read(dir+'/preparation-time.json')
+    assert(clock.allowance===b.remainingCpuMs&&Number.isSafeInteger(clock.elapsedMs)&&clock.elapsedMs>0&&
+      Math.max(clock.elapsedMs,Date.parse(clock.end)-Date.parse(clock.start))<=clock.allowance)
     for(const name of ['cpu','reload']){
+      assert.equal(dispatchState(dir+'/'+name),'dispatched')
       const seal=read(file(name,'sealed'))
       assert(seal.owned.cleanup&&checked(seal.result)===file(name,'result'))
       checked(seal.receipt)
       const x=read(seal.result.path)
       checkPreparationReceipt(x,name)
+      verifyArrays(x.arrays,true)
+      assert.equal(read(file(name,'accepted')).pid,x.pid)
+      assert.equal(x.pid,seal.owned.workerPid)
+      assert.equal(read(file(name,'ticket')).authorization,b.predecessorRegistry)
+      assert.equal(read(file(name,'dispatch-intent')).owner,read(file(name,'ticket')).ownerRunnerPid)
       assert.equal(checked(x.ticket),file(name,'ticket'))
       assert.equal(checked(read(x.ticket.path).package),dir+'/package.json')
     }
@@ -219,12 +335,75 @@ export async function independenceStudy(mode,api){
     assert(offline.length===1&&offline[0].status==='completed'&&offline[0].terminal)
     const estimate=budgetGate(b.limits,audit,usage())
     assert(estimate.eligible,'insufficient envelope for both arms')
-    write(dir+'/budget.json',estimate)
+    for(const stage of tracked){
+      for(const key of ['ticket','accepted','dispatch-intent','result','sealed']){
+        assert(!fs.existsSync(file(stage,key)),'existing stage evidence')
+      }
+    }
+    return estimate
   }
+  function recheck(phase,elapsed){
+    if(phase.startsWith('review-')){
+      assert(!fs.existsSync(file(phase,'ticket')))
+      const stage=phase.slice(7)
+      assert.equal(dispatchState(dir+'/'+stage),'dispatched')
+      const seal=read(file(stage,'sealed'))
+      assert.equal(seal.owned.cleanup,true)
+      assert.equal(checked(seal.result),file(stage,'result'))
+      checked(seal.receipt)
+      return
+    }
+    const second=phase==='last'
+    assert.equal(dispatchState(dir+'/'+phase),'not_dispatched')
+    assert(!fs.existsSync(file(phase,'ticket')))
+    assert(budgetGate(b.limits,audit,usage(),elapsed,second).eligible,'insufficient remaining budget')
+    for(const name of ['cpu','reload']){
+      const seal=read(file(name,'sealed')),x=read(checked(seal.result))
+      checkPreparationReceipt(x,name)
+      checked(seal.receipt)
+      assert.equal(checked(read(checked(x.ticket)).package),dir+'/package.json')
+    }
+    if(second){
+      const gate=read(dir+'/continuation.json')
+      assert(gate.eligible&&Object.values(gate.gates).every(Boolean))
+      assert.equal(checked(gate.first),file('first','sealed'))
+      assert.equal(dispatchState(dir+'/first'),'dispatched')
+      verify('first',read(checked(read(gate.first.path).result)))
+      validateReview('first')
+    }
+  }
+  function review(phase,x){
+    const stage=phase.slice(7),first=stage==='first'
+    const seal=read(file(stage,'sealed')),prior=read(checked(seal.result))
+    assert(x.pid!==prior.pid&&x.checkedReload&&x.optimizerUpdates===0&&x.cuda===false&&
+      x.status==='research_endpoint_verified'&&x.executionState==='completed')
+    assert.equal(checked(x.source),file(stage,'sealed'))
+    for(const k of arms){
+      const a=x.arms[k],source=prior.arms[k]
+      assert.equal(a.end,first?20:30)
+      assert.deepEqual(a.checkpoint,source.checkpoint)
+      checked(a.checkpoint)
+      assert.deepEqual(a.frame,read(member(k,a.end)).arrays)
+      checked(a.frame)
+      assert.deepEqual(a.state,source.endStates)
+      assert.deepEqual(a.calls,{G:1,D:0,native:1})
+      for(const key of ['fit','002']){
+        assert(Number.isFinite(a.errors[key])&&a.errors[key]>=0&&a.errors[key]<1e-5)
+        assert(/^[a-f0-9]{64}$/.test(a.outputs[key]))
+      }
+    }
+  }
+  function validateReview(stage){
+    const phase='review-'+stage,seal=read(file(phase,'sealed'))
+    assert(seal.owned.cleanup&&read(file(phase,'charge')).chargedMs<=b.reviewMs)
+    checked(seal.receipt)
+    review(phase,read(checked(seal.result)))
+  }
+  let reason=null
   function arm(k,phase,failure,terminal){
     const begin=group(k,10)+'started.json',started=fs.existsSync(begin)
     const sealed=fs.existsSync(file(phase,'sealed')),stage=dir+'/'+phase+'/'+k+'/'
-    const done=sealed&&fs.existsSync(stage+'arm.json')
+    const done=!failure&&sealed&&fs.existsSync(stage+'arm.json')
     const status=!terminal?'running':done?'completed':!started?'blocked':'failed_closed'
     const current=fs.existsSync(stage+'arm.json')?'重载已核 · 等待统一清场':
       fs.existsSync(stage+'started.json')?'已进入本组':'等待前组'
@@ -238,13 +417,16 @@ export async function independenceStudy(mode,api){
     Object.assign(x.metrics,progress.metrics,f,{累计对数:!started||f.G===null?null:10+f.G,指标步:progress.observed??null,
       恢复:done?'断点已重载并核对整图与原生局部':started?'父状态核验与研究执行':'未执行'})
     x.loss=progress.loss??{}
-    if(terminal&&failure)x.metrics.结论=started?'研究停止，按确认收据计数':'未派发'
+    Object.assign(x.metrics,outcome(x.metrics.累计对数,status,phase,reason))
     const error=file(phase,'error')
-    const cleaned=sealed||fs.existsSync(error)&&confirmedResearchCleanup(read(error).receipt)
+    const reviewName='review-'+phase,reviewError=file(reviewName,'error')
+    const cleaned=(sealed||fs.existsSync(error)&&confirmedResearchCleanup(read(error).receipt))&&
+      (!fs.existsSync(file(reviewName,'dispatch-intent'))||fs.existsSync(file(reviewName,'sealed'))||
+        fs.existsSync(reviewError)&&confirmedResearchCleanup(read(reviewError).receipt))
     x.resources={...progress.resources,清场:cleaned?'已核受管清场':terminal?'未确认':'运行快照'}
     const frames=points.map(i=>member(k,i)).filter(fs.existsSync)
     x.images=frames.flatMap(path=>read(path).images)
-    return project(x,terminal?[...stages.flatMap(links),...frames,...stages.flatMap(n=>[dir+'/'+n+'/'+k+'/arm.json']),
+    return project(x,terminal?[...tracked.flatMap(links),...frames,...stages.flatMap(n=>[dir+'/'+n+'/'+k+'/arm.json']),
       dir+'/controller-started.json']:null)
   }
   function main(start,phase,status){
@@ -252,7 +434,8 @@ export async function independenceStudy(mode,api){
     const a=arms.map(k=>terminalCounts(k,status==='failed_closed'))
     for(const key of ['D','G'])x.metrics[key]=a.some(r=>r[key]===null)?null:a[0][key]+a[1][key]
     x.updates=x.metrics.G
-    x.metrics.结论=status==='running'?'实验进行中':status==='completed'?'完成受控对照，未授予正式训练资格':'停止并保留已确认更新'
+    const depth=a.some((r,i)=>r.G===null||!fs.existsSync(group(arms[i],10)+'started.json'))?null:10+Math.min(...a.map(r=>r.G))
+    Object.assign(x.metrics,outcome(depth,status,phase,reason))
     return x
   }
   function live(start,phase){
@@ -262,6 +445,7 @@ export async function independenceStudy(mode,api){
   function continueStudy(start){
     const seal=machineReference(file('first','sealed')),row=read(checked(read(seal.path).result))
     verify('first',row)
+    validateReview('first')
     const estimate=budgetGate(b.limits,audit,usage(),(performance.now()-start.ms)/1000,true)
     const changes=arms.map(k=>{
       const first=read(member(k,10)),last=read(member(k,20))
@@ -274,10 +458,21 @@ export async function independenceStudy(mode,api){
       cleanup:read(seal.path).owned.cleanup===true,unconsumed:!fs.existsSync(file('last','ticket')),
       active:!fs.existsSync(dir+'/cancel')}
     const eligible=Object.values(gates).every(Boolean)
-    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes})
+    reason=gateReason(gates)
+    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes,reason})
+    if(!gates.active||!gates.finite||!gates.state||!gates.cleanup||!gates.unconsumed)throw new Error(reason)
     return eligible
   }
   async function close(start,phase,failure,commit){
+    const dispatch=Object.fromEntries(tracked.map(k=>[k,dispatchState(dir+'/'+k)]))
+    if(failure){
+      const review='review-'+phase
+      const which=fs.existsSync(file(review,'ticket'))?review:phase
+      const error=file(which,'failure'),detail=fs.existsSync(error)?read(error).message:failure.message
+      const category=fs.existsSync(dir+'/cancel')?'已取消':which===review?'独立重载失败':dispatch[phase]==='not_dispatched'?'派发前关闭':
+        dispatch[phase]==='unknown'?'派发状态未知':/nonfinite|gradient|numerical|probe/i.test(detail)?'数值门拒绝':'受管执行失败'
+      reason=(category+' '+detail).replace(/[<>\\\x00-\x1f]/g,' ').slice(0,115)
+    }
     const rows=arms.map(k=>arm(k,phase,failure,true))
     const status=failure?'failed_closed':'completed'
     const evaluation=row('research_evaluation','-eval',start.utc,'原生与整图同位置 · 观察结果',failure?'blocked':'completed')
@@ -292,7 +487,8 @@ export async function independenceStudy(mode,api){
     const evidence=read(obs).records.filter(x=>x.runId!==id).map(x=>x.terminal)
     assert(evidence.length===4&&evidence.every(x=>x&&checked(x)))
     write(terminal,{runId:id,status,executionState:status,record,package:ref(dir+'/package.json'),
-      error:failure?.message??null,trainingGranted:false,evidence})
+      error:failure?.message??null,trainingGranted:false,evidence,dispatch,reason,
+      elapsedMs:Math.ceil(performance.now()-start.ms),stages:tracked.flatMap(links).filter(fs.existsSync).map(ref)})
     if(commit)await commit(null,terminal,!failure)
     project(record,[terminal,dir+'/package.json',file('cpu','result'),dir+'/budget.json',dir+'/continuation.json'])
     assert.equal(readback().length,5)
@@ -300,6 +496,6 @@ export async function independenceStudy(mode,api){
     if(failure)throw failure
   }
   return managedStudy(mode,api,{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,
-    boundVariants,prepared,preparationFailed,admit,verify,seal:()=>{},continueStudy,live,close}})
+    boundVariants,checkPreparationReceipt,dispatchState,recheck,prepared,preparationFailed,admit,verify,review,seal:validateReview,continueStudy,live,close}})
 }
 

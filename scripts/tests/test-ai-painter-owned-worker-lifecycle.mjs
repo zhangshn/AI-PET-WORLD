@@ -20,7 +20,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,limit=10000){const deadline=Date.now()+limit;while(!fn()){assert(Date.now()<deadline,'fixture wait exceeded');await wait(25);}}
 const scope=['scripts/lib/ai-painter-endpoint-ab-v1.mjs','scripts/lib/ai-painter-owned-worker-v1.mjs','scripts/tests/test-ai-painter-owned-worker.mjs','scripts/fixtures/ai-painter-owned-worker.mjs',
  'scripts/lib/ai-painter-owned-worker-native-v1.mjs','scripts/windows/ai-painter-owned-worker-owner.cs','scripts/tests/test-ai-painter-owned-worker-native.mjs'];
-function copyDependencies(root){const seen=new Set();function copy(p){if(seen.has(p))return;seen.add(p);const source=path.join(scope.includes(p)?workspace:'F:/ai-pet-world',p),bytes=fs.readFileSync(source);put(root,p,bytes.toString('utf8'));dependencies.push({source,destination:path.join(root,p),beforeSha256:digest(bytes),copiedSha256:hash(path.join(root,p))});
+function copyDependencies(root){const seen=new Set();function copy(p){if(seen.has(p))return;seen.add(p);const source=path.join(workspace,p),bytes=fs.readFileSync(source);put(root,p,bytes.toString('utf8'));dependencies.push({source,destination:path.join(root,p),beforeSha256:digest(bytes),copiedSha256:hash(path.join(root,p))});
  if(p.endsWith('.mjs'))for(const m of bytes.toString().matchAll(/(?:from\s*|import\s*\()\s*["'](\.[^"']+)["']/g)){const next=path.posix.normalize(path.posix.join(path.posix.dirname(p),m[1]));if(next.endsWith('.mjs'))copy(next);}}
  for(const p of [...scope,'scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs','scripts/lib/ai-painter-autonomous-closed-loop-v1.mjs','scripts/lib/ai-painter-autonomous-background-launcher-v1.mjs','data/ai-painter/system-governance/ai-painter-autonomous-closed-loop-contract-v1.json','data/ai-painter/system-governance/local-ai-operating-responsibility-contract-v3.json'])copy(p);}
 async function seed(root,registry){
@@ -43,7 +43,7 @@ async function caseRun(mode){const began=Date.now(),root=path.join(evidenceRoot,
  const helper=await load(scope[1]),materializer=await load('scripts/lib/ai-painter-autonomous-package-materializer-v1.mjs');
  const initial=await seed(root,registry);
  // Use the actual venv read-only. Its script/test search paths are this fixture.
- fs.mkdirSync(path.join(root,'ml/ai-painter'),{recursive:true});fs.symlinkSync('F:/ai-pet-world/ml/ai-painter/.venv',path.join(root,'ml/ai-painter/.venv'),'junction');
+ fs.mkdirSync(path.join(root,'ml/ai-painter'),{recursive:true});fs.symlinkSync(path.join(workspace,'ml/ai-painter/.venv'),path.join(root,'ml/ai-painter/.venv'),'junction');
  put(root,ab.NODE_TEST,"import assert from 'node:assert/strict';assert.equal(2+2,4);\n");
  put(root,ab.PY_TEST,"import unittest\nclass Synthetic(unittest.TestCase):\n def test_no_training(self): self.assertEqual(0,0)\n");
  put(root,ab.WORKER,"import os,sys,json\nprint(json.dumps({'synthetic':True,'pid':os.getpid(),'optimizerSteps':0}),flush=True)\nsys.stderr.write('controlled stdlib worker failure\\n')\nsys.exit(7)\n");

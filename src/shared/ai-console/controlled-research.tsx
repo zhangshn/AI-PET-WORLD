@@ -14,7 +14,20 @@ export type ResearchRead = {
   available: boolean; reasonCode: string | null; source: string; sourceSha256?: string; taskId?: string; records: Entry[]
 }
 const kinds: Record<string, string> = { research: "受控研究实验", offline_diagnostic: "离线诊断", historical_failure_review: "历史故障复核" }
+const successorTitles = {
+  "independence-164-v4": "对象独立绘制 · 本轮两组新增总计",
+  "independence-164-v4-j": "J 组 · 联合学习",
+  "independence-164-v4-f": "F 组 · 冻结地形与共享参数",
+  "independence-164-v4-offline": "对象独立绘制 · CPU 预演与恢复",
+  "independence-164-v4-eval": "对象独立绘制 · 同深度评价",
+  "independence-164-v3": "对象独立绘制 · 本轮两组新增总计",
+  "independence-164-v3-j": "J 组 · 联合学习",
+  "independence-164-v3-f": "F 组 · 冻结地形与共享参数",
+  "independence-164-v3-offline": "对象独立绘制 · CPU 预演与恢复",
+  "independence-164-v3-eval": "对象独立绘制 · 同深度评价",
+}
 const independenceTitles = {
+  ...successorTitles,
   "independence-164-v1-offline": "历史 CPU 准备 · 仅预演，未进入 GPU",
   "independence-164-v2": "对象独立绘制 · 本轮两组新增总计",
   "independence-164-v2-j": "J 组 · 联合学习",
@@ -58,6 +71,20 @@ const spatialModels: Record<string, [string, string]> = {
   "spatial-164-v1-eval": ["A+B", bothModels],
 }
 const identityFields = ["实验包", "实验组", "父断点", "累计对数", "结论"]
+const stageFields = ["已达深度", "计划深度", "续段", "停止原因"]
+function hasStages(item: Entry) {
+  return Object.hasOwn(successorTitles, item.runId) && (item.kind === "research" || item.kind === "research_arm")
+}
+
+function studyStatus(item: Entry) {
+  if (hasStages(item) && item.status === "completed") {
+    if (item.metrics.续段 === "未执行" && item.metrics.已达深度 === 20) return "首段完成 · 续段未执行"
+    if (item.metrics.续段 === "已完成" && item.metrics.已达深度 === 30) return "两段完成"
+    return "完成深度未核验"
+  }
+  return states[item.status]
+}
+
 function StudyIdentity({ item }: { item: Entry }) {
   const legacy = spatialModels[item.runId]
   if (legacy) return <>
@@ -73,6 +100,12 @@ function StudyIdentity({ item }: { item: Entry }) {
     <div><dt>模型</dt><dd>{item.modelVersion}</dd></div>
     <div><dt>父断点 · B 第 10 对 · SHA-256</dt><dd>{父断点}</dd></div>
     {item.kind === "research_arm" && <div><dt>含继承的累计对数</dt><dd>{累计对数 ?? (item.status === "blocked" ? "未派发" : "未知")}</dd></div>}
+    {hasStages(item) && <>
+      <div><dt>{item.kind === "research" ? "两组共同已达深度" : "已达深度"} / 计划深度</dt>
+        <dd>{item.metrics.已达深度 ?? (item.status === "blocked" ? "未派发" : "未知")} / {item.metrics.计划深度}</dd></div>
+      <div><dt>续段</dt><dd>{item.metrics.续段}</dd></div>
+      {item.metrics.停止原因 && <div><dt>停止原因</dt><dd>{item.metrics.停止原因}</dd></div>}
+    </>}
     {结论 != null && <div><dt>研究结论</dt><dd>{结论}</dd></div>}
   </>
 }
@@ -106,6 +139,7 @@ function StudyFacts({ item }: { item: Entry }) {
   const labels = arm ? dimensions : []
   const metrics = Object.fromEntries(Object.entries(item.metrics).filter(([key]) =>
     !(Object.hasOwn(independenceTitles, item.runId) && identityFields.includes(key)) &&
+    !(hasStages(item) && stageFields.includes(key)) &&
     !labels.includes(key) && !(counters && (key === "D" || key === "G"))))
   return <>
     {counters && <dl className={styles.facts}>
@@ -125,10 +159,10 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
     <p>研究更新单独计数，不计入正式训练或独立 GPU 资格。运行状态以原程序最近一次观测为准。</p>
     {!data.available && <p role="status" className={styles.warning}>部分研究原件无法核验 · {data.reasonCode}</p>}
     {data.records.map(item => <article key={item.runId} data-run-id={item.runId} data-status={item.status}>
-      <header><h4>{studyTitles[item.runId] ?? kinds[item.kind]} · {item.runId}</h4><strong>{states[item.status]} · {item.runId === "spatial-164-v1" ? "最近阶段 · " : ""}{item.phase}</strong></header>
+      <header><h4>{studyTitles[item.runId] ?? kinds[item.kind]} · {item.runId}</h4><strong>{studyStatus(item)} · {item.runId === "spatial-164-v1" ? "最近阶段 · " : ""}{item.phase}</strong></header>
       {["hd-joint-164-v1", "spatial-164-v1"].includes(item.runId) && <p>总更新对数按 A、B 两组合计。各组的更新次数和预算单独列出。</p>}
       {item.runId === "spatial-164-v1" && <p>两组使用相同的原生高清目标。每组首段 10 对，符合继续条件后最多累计 20 对。</p>}
-      {item.runId === "independence-164-v2" && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
+      {["independence-164-v2", "independence-164-v3", "independence-164-v4"].includes(item.runId) && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
       {item.kind === "research_evaluation" && <p>评价状态只说明测量是否完成。画质改进、跨图保持与训练资格需分别核验。</p>}
       <dl className={styles.facts}>
         <StudyIdentity item={item} />

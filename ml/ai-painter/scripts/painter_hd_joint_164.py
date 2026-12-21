@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID in ("spatial-164-v1","independence-164-v2"):
+    if ID in ("spatial-164-v1","independence-164-v4"):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -402,7 +402,7 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 
 def authenticate():
     p=c.read(POLICY)
-    independent=ID=="independence-164-v2"
+    independent=ID=="independence-164-v4"
     need(p["runId"]==ID and p["taskId"]=="WORLD-BASELINE-001" and p["retries"]==0 and
          p["budget"]==(40 if independent else STEPS*2) and p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
          and p["arms"]==(["F","J"] if independent else ["A","B"])
@@ -535,6 +535,28 @@ def run_arm(base,pin,samples,variants,inputs,targets,ticket,monitor,result,reade
     result.update(checkedReload=True,peaks=guard.peaks)
 
 
+def restrict_research_cores():
+    """Restrict this worker before the unchanged two-CPU job guard. Reject sibling threads."""
+    import ctypes as win
+    kernel=win.WinDLL("kernel32",use_last_error=True)
+    size=win.c_ulong()
+    kernel.GetLogicalProcessorInformation(None,win.byref(size))
+    need(win.sizeof(win.c_void_p)==8 and size.value>0 and size.value%32==0,"processor topology")
+    buf=win.create_string_buffer(size.value)
+    need(kernel.GetLogicalProcessorInformation(buf,win.byref(size)),"processor information")
+    raw=buf.raw
+    cores=[int.from_bytes(raw[i:i+8],"little") for i in range(0,size.value,32)
+           if int.from_bytes(raw[i+8:i+12],"little")==0]
+    kernel.GetCurrentProcess.restype=win.c_void_p
+    current=win.c_void_p(kernel.GetCurrentProcess())
+    allowed,system=win.c_size_t(),win.c_size_t()
+    need(kernel.GetProcessAffinityMask(current,win.byref(allowed),win.byref(system)),"affinity")
+    mask=c.read(POLICY)["workerAffinity"]
+    need(mask==20 and allowed.value&mask==mask and sum(bool(m&mask) for m in cores)==2,"two physical cores")
+    need(kernel.SetProcessAffinityMask(current,win.c_size_t(mask)),"restrict CPU set")
+    return mask
+
+
 def main():
     global ID,RUN,POLICY
     need(__debug__ and len(sys.argv)==3 and sys.flags.isolated and sys.flags.dont_write_bytecode,"isolated worker")
@@ -544,12 +566,15 @@ def main():
         phase=phase.removeprefix("spatial-")
     independent=phase.startswith("independence-")
     if independent:
-        ID="independence-164-v2"
+        ID="independence-164-v4"
         RUN=RUN.parent/ID
         POLICY=POLICY.parent/("ai-painter-"+ID+".json")
         phase=phase.removeprefix("independence-")
     stages=["cpu","reload","first","last"] if independent else ["cpu","reload","A","B"]
-    cpu=phase in stages[:2]
+    review=independent and phase in ("review-first","review-last")
+    if review:
+        stages.append(phase)
+    cpu=phase in stages[:2] or review
     need(phase in stages and c.binding(POLICY)["sha256"]==pin,"policy")
     w.RUN=RUN
     w.ID=ID
@@ -567,12 +592,33 @@ def main():
     need(pkg["policy"]==ticket["policy"] and pkg["runId"]==ID,"package")
     if phase!="cpu":
         prev=read(ticket["previous"])
-        need(prev["runId"]==ID and prev["name"]==stages[stages.index(phase)-1] and prev["owned"]["cleanup"],"predecessor")
+        need(prev["runId"]==ID and prev["name"]==(phase[7:] if review else stages[stages.index(phase)-1]) and prev["owned"]["cleanup"],"predecessor")
         checked(prev["receipt"])
         prior=read(prev["result"])
         need(read(prior["ticket"])["package"]==ticket["package"],"input drift")
+    dispatch={}
+    if independent:
+        intent=folder/"dispatch-intent.json"
+        dispatch["dispatch"]=c.binding(intent)
+        proof=c.read(intent)
+        registry=ROOT/".runtime/ai-painter/current-execution-registry/current.json"
+        need(proof["phase"]==phase and proof["runId"]==ID and proof["owner"]==active["runnerPid"]
+             and proof["ticket"]==receipt and proof["authorization"]==ticket["authorization"]==digest(registry.read_bytes())
+             and proof["claim"]==ticket["claim"],"dispatch not bound")
+        if not cpu or review:
+            lease=read(ticket["claim"])
+            record=c.read(registry)["activeExecution"]
+            lock=RUN/"execution-lock.json"
+            beat=c.read(RUN/"heartbeat.json")
+            need(ticket["claim"]==c.binding(RUN/"controller-started.json") and
+                 record["lock"]["sha256"]==digest(lock.read_bytes()) and
+                 all(record[k]==lease[k]==beat[k]==c.read(lock)[k] for k in ("processId","processStartIdentity","runId"))
+                 and record["processId"]==active["runnerPid"] and record["runId"]==ID and
+                 0<=time.time()-c.timestamp(beat["heartbeatAtUtc"])<120,"stale lease")
+        need(not (RUN/"cancel").exists() and not (folder/"cancel").exists(),"cancel before acceptance")
+    affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
-    put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now()))
+    put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now(),**dispatch))
     w.calls={"D":0,"G":0}
     w.guard=None
     w.step=0
@@ -582,12 +628,22 @@ def main():
         torch.set_num_threads(2)
         torch.set_num_interop_threads(2)
         policy,base,pins=authenticate()
+        if review:
+            import painter_independence_164 as study
+            loaded=w.host(True)
+            result=study.verify_endpoint(sys.modules[__name__],policy,base,pkg,ticket,prior,monitor)
+            authenticate()
+            result.update(started=started,loaded=loaded,finished=w.host(False),job=monitor(),
+                          affinity=affinity,imports=w.imports(pins))
+            need(time.time()<w.deadline,"review deadline")
+            print(put(folder/"result.json",result)["sha256"],flush=True)
+            return
         samples,variants,weights,ch,reader=w.prepare(base,policy,pkg)
         inputs,targets=prepare_windows(pkg,ch,samples[TARGET],policy)
         facts={k:dict(pixels=row["raw"],A=hd.sha(row["A"]),B=hd.sha(row["B"]),
             masks={j:hd.sha(m) for j,m in row["masks"].items()},permit=hd.sha(inputs[k]["permit"])) for k,row in targets.items()}
         if spatial:
-            inputs=spatial.prepare(pkg,ch,profile.parent.validate_sample_ecology(samples[TARGET]),inputs,policy,samples,"reload" if independent else phase)
+            inputs=spatial.prepare(pkg,ch,profile.parent.validate_sample_ecology(samples[TARGET]),inputs,policy,samples,"dual" if independent else phase)
         result=dict(runId=ID,phase=phase,pid=os.getpid(),ticket=receipt,started=started,loaded=w.host(True),
             inputs={k:gate.sample_facts(s) for k,s in samples.items()},variants=list(variants),channels=ch,
             threads=torch.get_num_threads(),windows=facts)
@@ -596,6 +652,7 @@ def main():
             need(prior["windows"]==facts and prior["inputs"]==result["inputs"],"target drift")
         if independent:
             import painter_independence_164 as study
+            result["affinity"]=affinity
             if not cpu:
                 lease=c.read(RUN/"controller-started.json")
                 need(lease["processId"]==active["runnerPid"] and lease["package"]==ticket["package"],"controller lease")

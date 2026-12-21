@@ -195,6 +195,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     return seen
   }
   const previous=await registry()
+  if(comparison){
+    assert.equal(previous.registrySha256,b.predecessorRegistry)
+    assert.equal(previous.registry.runId,'independence-164-v3')
+  }
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
   const cpu=mode===(hd?'hd-prepare':'b09-prepare'),pkg=dir+'/package.json'
@@ -209,7 +213,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},
       evidence:[pkg,cpuPath,...(active?[]:[evidence])].map((p,i)=>({...bind(p),kind:'experiment_'+i,sha256Verified:true}))})
     const prev=active?previous:await registry()
-    if(!active)assert.equal(prev.registry.runId,id)
+    if(!active){
+      assert.equal(prev.registry.runId,id)
+      if(comparison)assert.deepEqual(prev.registry.activeExecution,lease)
+    }
     const state=active?'running':succeeded?'completed':'failed_closed'
     const out=await advanceCurrentExecutionRegistry({...task,queueStatus:state,executionState:active?'executing':state,
       activity:active?'experiment_running_not_formal_stage4':'experiment_'+state,taskCapsulePath:file,terminalEvidencePath:evidence,
@@ -217,8 +224,34 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert(out.ok,'registry '+out.errorCode)
   }
   const check=()=>{assert.deepEqual(ref(policy),pin);installation()}
+  let lease,claim,registeredSha
+  const cancelled=name=>heartbeatFailure||fs.existsSync(dir+'/cancel')||fs.existsSync(dir+'/'+name+'/cancel')
+  const elapsed=()=>Math.ceil(performance.now()-start.ms)
+  const reviewStage=name=>comparison&&['review-first','review-last'].includes(name)
+  async function checkOwner(name){
+    const now=await registry()
+    if(cpu){
+      assert.equal(now.registrySha256,previous.registrySha256)
+      assert(!fs.existsSync(dir+'/controller-started.json'))
+    }else{
+      assert(registered&&now.registry.registryRevision===previous.registry.registryRevision+1)
+      assert.equal(now.registrySha256,registeredSha)
+      assert.deepEqual(now.registry.activeExecution,lease)
+      assert.deepEqual(ref(lock),{...lease.lock,bytes:fs.statSync(lock).size})
+      assert.deepEqual(ref(dir+'/controller-started.json'),claim)
+      assert.deepEqual(read(dir+'/controller-started.json').package,ref(pkg))
+      assert.equal(read(hb).processStartIdentity,identity.processStartIdentity)
+      assert(Date.now()-Date.parse(read(hb).heartbeatAtUtc)<120000)
+      const todo={first:1680000+2*b.reviewMs,last:840000+b.reviewMs,'review-first':b.reviewMs,'review-last':b.reviewMs}
+      assert(elapsed()+todo[name]<=b.limits.trainSeconds*1000)
+      hd.recheck(name,elapsed()/1000)
+    }
+    assert(!cancelled(name),'stop before dispatch')
+    return now.registrySha256
+  }
   async function launch(name,timeout){
     check()
+    const review=reviewStage(name),started=elapsed()
     const location=dir+'/'+name,resources=entryResources(m)
     if(hd?.spatial){
       const demand=!comparison&&name==='reload'?1024**3:2764365824
@@ -229,18 +262,34 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert(timeout>0&&timeout<=(cpu?300000:840000))
     const args=['-I','-B',path.resolve(worker),comparison?'independence-'+name:hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
-      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
+      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first','review-first':'first','review-last':'last'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
+    const authorization=comparison?await checkOwner(name):null
+    if(comparison){
+      timeout=cpu?cpuBudgetMs-elapsed():review?timeout-(elapsed()-started):timeout
+      assert(timeout>0)
+      ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
+      Object.assign(ticket,{authorization,claim:cpu?null:claim})
+    }
     write(location+'/ticket.json',ticket)
-    const env={...process.env,CUDA_VISIBLE_DEVICES:cpu?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
+    const env={...process.env,CUDA_VISIBLE_DEVICES:cpu||review?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
     delete env.PYTORCH_CUDA_ALLOC_CONF
     let out
+    const dispatchAt=performance.now()
+    if(comparison){
+      assert(!cancelled(name),'stop before dispatch intent')
+      write(location+'/dispatch-intent.json',{runId:id,owner:process.pid,phase:name,at:utc(),
+        ticket:ref(location+'/ticket.json'),authorization,claim:ticket.claim})
+    }
     try{
+      assert(!cancelled(name),'stop during dispatch')
       out=await runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
-        abortReason:()=>heartbeatFailure||fs.existsSync(dir+'/cancel')?'stop':null})
+        abortReason:()=>cancelled(name)?'stop':null})
     }catch(error){
       write(location+'/error.json',{message:error.message,receipt:error.ownedReceipt??null,stderr:error.stderr??null,stdout:error.stdout??null})
       throw error
+    }finally{
+      if(comparison)write(location+'/elapsed.json',{phase:name,finished:utc(),durationMs:Math.ceil(performance.now()-dispatchAt),chargedMs:elapsed()-started,elapsedMs:elapsed()})
     }
     write(location+'/ownership.json',out)
     const owned=checkedOwner(out.ownedReceipt,cmd,exe.sha256,process.pid)
@@ -248,7 +297,19 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const result=read(location+'/result.json')
     assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
     assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
-    if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(comparison?15:hd?.spatial?(name==='cpu'?26:2):hd?(name==='cpu'?10:1):0))
+    if(comparison){
+      assert.equal(hd.dispatchState(location),'dispatched')
+      assert.equal(result.affinity,b.workerAffinity)
+      assert.equal(result.threads,2)
+      assert.equal(result.job.cpuAffinityCount,2)
+      assert.equal(result.job.maxCommittedBytes,8*1024**3)
+      assert.equal(read(location+'/accepted.json').pid,owned.workerPid)
+      assert(!cancelled(name),'stop after worker')
+      assert(elapsed()<=(cpu?cpuBudgetMs:1800000))
+    }
+    if(cpu&&comparison)hd.checkPreparationReceipt(result,name)
+    else if(cpu)assert(result.prepared&&result.cuda===false&&result.forwards===(hd?.spatial?(name==='cpu'?26:2):hd?(name==='cpu'?10:1):0))
+    else if(review)hd.review(name,result)
     else if(hd)hd.verify(name,result)
     else{
       const end=name==='first'?25:50
@@ -265,7 +326,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
     const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
-    fs.mkdirSync(dir,{recursive:true})
+    if(comparison){await checkOwner('cpu');entryResources(m);check()}
+    fs.mkdirSync(dir,{recursive:!comparison})
     const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
       publishFileAtomic(file,bytes,{exclusive:true})
@@ -281,12 +343,14 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     }catch(error){
       if(hd?.spatial)hd.preparationFailed(start)
       throw error
+    }finally{
+      if(comparison)write(dir+'/preparation-time.json',{start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     }
     console.log(JSON.stringify(read(cpuPath)))
     return
   }
   assert.equal(mode,hd?'hd-run':'b09-run')
-  if(hd)hd.admit()
+  const estimate=hd?.admit()
   const prep=read(dir+'/cpu/sealed.json')
   assert.deepEqual(prep.result,ref(cpuPath));verify(prep.receipt)
   assert.deepEqual(read(cpuPath).ticket,ref(dir+'/cpu/ticket.json'))
@@ -296,13 +360,30 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   assert(!fs.existsSync(dir+'/cancel'),'experiment stopped')
   const identity={capabilityVersion:id,packageId:id,runId:id,processId:process.pid,processStartIdentity:processIdentity()}
   const lock=dir+'/execution-lock.json',hb=dir+'/heartbeat.json'
-  write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial})
+  if(comparison){
+    check()
+    assert.deepEqual(hd.admit(),estimate)
+    const seen=await registry()
+    assert.equal(seen.registrySha256,previous.registrySha256)
+    assert(!cancelled('first')&&!fs.existsSync(lock)&&!fs.existsSync(hb),'owner conflict or stop')
+    entryResources(m)
+  }
+  write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial,
+    ...(comparison?{previous:previous.registrySha256,revision:previous.registry.registryRevision}: {})})
   const beat=()=>write(hb,{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'executing',heartbeatAtUtc:utc(),ttlSeconds:120},true)
   try{
+    if(comparison){
+      claim=ref(dir+'/controller-started.json')
+      write(dir+'/budget.json',estimate)
+    }
     write(lock,{schemaVersion:'ai-painter-current-active-execution-lock-v1',...identity})
     beat()
-    await commit({schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'executing',programLineage:{controller:bind(controller),worker:bind(worker)},lock:bind(lock),heartbeat:{path:hb,ttlSeconds:120}},cpuPath)
+    lease={schemaVersion:'ai-painter-current-active-execution-v1',...identity,executionState:'executing',
+      programLineage:{controller:bind(controller),worker:bind(worker)},lock:bind(lock),heartbeat:{path:hb,ttlSeconds:120}}
+    if(comparison)assert(!cancelled('first'),'stop before registration')
+    await commit(lease,cpuPath)
     registered=true
+    if(comparison)registeredSha=(await registry()).registrySha256
     const live=()=>hd?hd.live(start,phase):project(write,summarize(b,start,phase,'running'))
     live()
     timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
@@ -311,6 +392,14 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
       await launch(phase,840000)
       if(heartbeatFailure)throw heartbeatFailure
+      if(comparison){
+        const since=elapsed()
+        await launch('review-'+phase,b.reviewMs)
+        const chargedMs=elapsed()-since
+        write(dir+'/review-'+phase+'/charge.json',{chargedMs,at:utc()})
+        assert(chargedMs<=b.reviewMs,'endpoint verification window exceeded')
+        if(heartbeatFailure)throw heartbeatFailure
+      }
       if(hd)hd.seal(phase)
     }
   }catch(e){failure=e}finally{clearInterval(timer)}
