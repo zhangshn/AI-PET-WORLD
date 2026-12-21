@@ -71,7 +71,10 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
       assert.equal(repair.inputs.failedPolicy.sha256,digest(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v3.json')))
       const r1=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v5.json'))
       assert.equal(r1.predecessors[path],repair.programs.find(row=>row.path===path).sha256)
-      assert.equal(digest(bytes),r1.programs.find(row=>row.path===path).sha256)
+      const r2=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v6.json'))
+      assert.equal(r2.predecessors[path],r1.programs.find(row=>row.path===path).sha256)
+      assert.equal(digest(bytes),r2.programs.find(row=>row.path===path).sha256)
+      assert.equal(r2.inputs.precedingPolicy.sha256,digest(fs.readFileSync(r2.inputs.precedingPolicy.path)))
       assert.equal(r1.inputs.precedingPolicy.sha256,digest(fs.readFileSync(r1.inputs.precedingPolicy.path)))
       assert.deepEqual(r1.limits,repair.limits)
       assert.equal(r1.trainable.F,r1.trainable.J)
@@ -295,4 +298,70 @@ test('an atomic .pending rename is counted at the destination and never treated 
   assert.equal(directoryBytes(dir),5)
   assert(!first)
   assert.throws(()=>directoryBytes(path.join(dir,'missing')),e=>e.code==='ENOENT')
+})
+
+test('Full-Base and Full-Detail preserve the R1 parent and have a separate bounded scope',async()=>{
+  const {fullResearchRoom:room,budgetGate}=await import('../lib/ai-painter-independence.mjs')
+  const mib=2**20,amount=232*mib,history=616*mib
+  assert(room(amount,history))
+  assert(room(160*mib,history,0,72*mib))
+  assert(!room(160*mib,history,1,72*mib))
+  assert(!room(amount,history+1))
+  const p=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v6.json'))
+  const prev=JSON.parse(fs.readFileSync(p.inputs.precedingPolicy.path))
+  assert.deepEqual(p.trainable,{F:'Full-Base',J:'Full-Detail'})
+  assert.equal(p.factor,prev.factor)
+  assert.deepEqual(p.parent,prev.parent)
+  assert.deepEqual(p.optimizer,prev.optimizer)
+  assert.equal(p.initialization.constructor,'empty')
+  assert.match(p.initialization.beforeFirstUpdate,/B10/)
+  assert.deepEqual(p.trainingWorlds,[policy.target])
+  assert.deepEqual(p.orderPerArm,Array(20).fill(policy.target))
+  assert.deepEqual(p.calls.schedule.entrance,{F:[14,3,17],J:[27,3,34]})
+  assert.deepEqual(p.limits,{...prev.limits,artifactMiB:232})
+  assert.deepEqual(p.retained,[...prev.retained,prev.runId])
+  assert.deepEqual([p.formalTraining,p.publish,p.retries],[false,false,0])
+  const audit={storageContract:p.storageContract,runId:p.runId,storage:Array(5).fill({nominal:1,peak:2}),
+    times:Array(2).fill({total:700,withMargin:771})}
+  const x={current:160*mib-2,history}
+  assert(budgetGate(p.limits,audit,x).eligible)
+  assert(!budgetGate(p.limits,audit,{...x,current:x.current+1}).eligible)
+  assert(!budgetGate(p.limits,audit,{...x,history:history+1}).eligible)
+  assert.throws(()=>budgetGate(p.limits,audit,{...x,history:157436597}))
+  assert.throws(()=>budgetGate(prev.limits,audit,x))
+  for(const change of [{confirmation:0},{shared:1280*mib},{records:0},{revision:prev.revision}]){
+    assert.throws(()=>budgetGate(p.limits,{...audit,storageContract:{...audit.storageContract,...change}},x))
+  }
+})
+
+test('same-depth study separates weight change, useful learning and harmful neighbor drift',async()=>{
+  const {learningEvidence,gateReason}=await import('../lib/ai-painter-independence.mjs')
+  const row=(mae,corr,error,failures=[])=>({neighbors:{failures},
+    cells:[{key:'038',scale:4,mae,edge:{corr,error},body:{corr,error}}]})
+  const b=row(.25,null,.09)
+  assert.equal(learningEvidence(b,b).learning,false)
+  assert.equal(learningEvidence(b,row(.249,null,.08)).learning,false)
+  const hit=learningEvidence(b,row(.23,null,.08,['012']))
+  assert(hit.learning&&!hit.protected&&!hit.tests[0].edge.threshold)
+  assert.equal(hit.tests[0].edge.rise,null)
+  assert.match(gateReason({signal:true,learning:true,neighbors:false}),/退化/)
+  assert.match(gateReason({signal:true,learning:false,neighbors:true}),/学习/)
+  const rise=learningEvidence(row(.25,.1,.09),row(.249,.14,.08))
+  assert(rise.learning&&rise.tests[0].body.threshold)
+  assert.throws(()=>learningEvidence(b,row(NaN,null,.1)))
+})
+
+test('continuation requires the entire set of literal gates, including learning and protection',async()=>{
+  const {verifyContinuation}=await import('../lib/ai-painter-independence.mjs')
+  const keys='both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active'.split(' ')
+  const gates=Object.fromEntries(keys.map(k=>[k,true]))
+  const verify=g=>verifyContinuation({gates:g,eligible:true})
+  verify(gates)
+  for(const key of keys){
+    const missing={...gates}
+    delete missing[key]
+    assert.throws(()=>verify(missing))
+    for(const value of [false,1,'true'])assert.throws(()=>verify({...gates,[key]:value}))
+  }
+  assert.throws(()=>verify({...gates,other:true}))
 })

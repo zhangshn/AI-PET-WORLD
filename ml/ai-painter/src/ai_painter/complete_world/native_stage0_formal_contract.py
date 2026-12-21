@@ -127,9 +127,33 @@ def usage(root):
     return total
 
 
+# Only the named, owned research process can enable this separate package.
+# No formal output path or prior experiment may use its allowance.
+_NATURAL_R2 = ROOT / ".runtime/ai-painter/learning-capacity-experiments/independence-164-v6"
+_natural_bound = False
+
+
+def bind_natural_r2(root, policy, ticket, allocation):
+    global _natural_bound
+    need(not _natural_bound and CONTINUATION is None and root == _NATURAL_R2, "R2 root")
+    expected = ROOT / "data/ai-painter/system-governance/ai-painter-independence-164-v6.json"
+    need(policy == expected and binding(expected) == ticket["policy"] and
+         ticket["runId"] == root.name and read(ACTIVE)["runnerPid"] == ticket["ownerRunnerPid"], "R2 receipt")
+    spec = read(expected)
+    need(spec["runId"] == root.name and spec["taskId"] == "WORLD-BASELINE-001" and
+         spec["revision"] == "WORLD-BASELINE-001/M02/NATURAL-1483-R2" and
+         spec["formalTraining"] is False and spec["publish"] is False and
+         spec["storageContract"] == allocation and allocation["package"] == 232*MIB and
+         spec["limits"]["artifactMiB"] == 232, "R2 allocation")
+    _natural_bound = True
+
+
 def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
-    need(used + additional + reserve <= 128*MIB, "128MiB output budget")
+    if _natural_bound and root == _NATURAL_R2 and CONTINUATION is None:
+        need(used + additional + reserve <= 232*MIB, "R2 output budget")
+    else:
+        need(used + additional + reserve <= 128*MIB, "128MiB output budget")
     return used
 
 
@@ -150,7 +174,7 @@ def replace_status(temp, path, deadline):
 
 
 def _stage(path, raw, root, reserve):
-    need(path.is_relative_to(root) and isinstance(raw, bytes), "output location or bytes")
+    need(path.is_relative_to(root) and ".." not in path.parts and isinstance(raw, bytes), "output location or bytes")
     room(root, len(raw), reserve)
     temp = path.with_name("." + path.name + "." + str(os.getpid()) + ".pending")
     with temp.open("xb") as f:

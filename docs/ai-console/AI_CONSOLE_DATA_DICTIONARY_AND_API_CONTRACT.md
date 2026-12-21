@@ -1,12 +1,12 @@
 # AI控制台数据字典与API合同
 
-更新时间：2026-12-21 09:03:20 +08:00
+更新时间：2026-12-21 10:48:56 +08:00
 
 状态：active-normative-target
 
-文档版本：`AI-CONSOLE-DATA-API-1.44`
+文档版本：`AI-CONSOLE-DATA-API-1.45`
 
-替代版本：`AI-CONSOLE-DATA-API-1.43`
+替代版本：`AI-CONSOLE-DATA-API-1.44`
 
 治理依据：[执行治理](../../AGENTS.md)、[主体职责与权威顺序](../DOCUMENT_AUTHORITY_INDEX.md#gov-owner-001owner不进入本地ai正常运行状态机)（`GOV-OWNER-001`）。
 
@@ -239,6 +239,8 @@ spatial-164-v1 及 -a、-b、-offline、-eval 沿用 controlledResearch 和受�
 `independence-164-v3` 与 `independence-164-v4` 分别按登记身份读取，沿用上述模型、样本、父断点、分组、预算和预览边界。两包字段语义相同，各自绑定本包的记录、终态、图像及新增更新。主项 `research`、两臂 `-j` 与 `-f`（`research_arm`）、准备 `-offline`（`offline_diagnostic`）及评价 `-eval`（`research_evaluation`）按完整标识分别登记。各记录的 `metrics` 均含实验包、实验组、父断点、D、G。非分组记录的实验组为 `J+F`。准备和评价的更新与预算为零。主终态必须绑定四个子终态的路径及摘要，`executionState` 与 `status` 一致，`trainingGranted=false`。旧协议按原登记读取，不补造新字段。
 
 `independence-164-v5` 单独绑定自然对象空间对照，保持上述五种身份、累计深度、新增计数、终态及图像约束。F 为原类别头对照，J 为类别头空间传递候选。两臂均冻结地形和共享参数。不得以字段同名合并历史组别。
+
+`independence-164-v6` 为全模型同深度对照，沿用五种记录、原图校验和终态补录。F 对应 Full-Base，J 对应 Full-Detail。两臂开放全部生成器与判别器，实际更新和前向分开。起点须保留共同 B10 及各臂增强开关实际生效的零新增观察。链路执行完成和功能结论独立，未评、未知、退化与明确拒绝分开记录，不改变正式准入。
 
 主项和两臂还须提供 `metrics` 中的已达深度、计划深度、续段、停止原因和结论。计划深度为 30，已达深度只计继承点及已确认的完整更新对。仅分组提供累计对数，未派发或更新未知时为 `null`。主终态取两臂共同达到的较小深度，任一未知则保留 `null`。新增 D、G 和 `updates` 分别从两臂合计，任何分项未知时对应合计也未知。运行中不从单臂推算另一臂。
 

@@ -44,6 +44,30 @@ def _sample(axis, query, step):
     return np.maximum(1 - np.abs(query[:, None]-axis[None, :])/step, 0)
 
 
+def _radial_taper(xy):
+    def ramp(t):
+        t = np.clip(t, 0., 1.)
+        return t*t*(3-2*t)
+    return ramp((1-xy[0]**2)/.68)*ramp((1-xy[1]**2)/.68)
+
+
+def _intrinsic_taper(record):
+    """Instance-only statistics. Never used for opacity or permission."""
+    view = record["view"]
+    step, top = record["step"], record["top_edge"]
+    left, y, width, height = record["rect"]
+    _, local = _overlap((0, 0, 1024//step, 768//step), record["rect"])
+    src = view.support_mask.detach().bool().cpu().numpy()[0]
+    own = np.pad(src, ((height-width, 0), (0, 0)))
+    xy = record["xy"]
+    if view.kind == "tree":
+        yy = (np.arange(height, dtype=np.float32)+y+.5)*step
+        own |= (np.abs(xy[0]) < 1) & (xy[1] > -1) & (yy[:, None] < top)
+    result = np.zeros_like(xy[0])
+    result[local] = (_radial_taper(xy)*own)[local]
+    return result
+
+
 def _planes(view, row, step, native, core, occupied):
     """Stretch context toward the crown. Keep an independent ordered core path.
 
@@ -79,7 +103,7 @@ def _planes(view, row, step, native, core, occupied):
     def ramp(t):
         t = np.clip(t, 0., 1.)
         return t*t*(3-2*t)
-    taper = ramp((1-xy[0]**2)/.68)*ramp((1-xy[1]**2)/.68)*allowed
+    taper = _radial_taper(xy)*allowed
     inner = ramp((a-np.abs(dx))/max(2., .5*a))[None, :]
     inner = inner*ramp((b-np.abs(dy))/max(2., .5*b))[:, None]*footprint
     # Context retains local facts. A second pair of maps transmits ordered
@@ -88,7 +112,7 @@ def _planes(view, row, step, native, core, occupied):
               _sample(xx, cx + u*(rx-3), step),
               _sample(yy[extra:], cy + v*b, step),
               _sample(xx, cx + u*a, step))
-    return dict(rect=rect, key=row["objectId"].rsplit(":", 1)[-1],
+    return dict(rect=rect, step=step, top_edge=f["y"], key=row["objectId"].rsplit(":", 1)[-1],
                 role=view.role, kind=view.kind, view=view, permit=allowed,
                 native=np.pad(native, ((extra, 0), (0, 0))), core=footprint,
                 xy=xy, taper=taper, inner=inner, kernel=kernel)
@@ -138,7 +162,9 @@ def _spatial_detail(z, taper):
     return ac * torch.rsqrt(.01 + variance)
 
 
-def _field(records, codes, role, region, ground, *, detail=False):
+def _field(records, codes, role, region, ground, *, detail=False, intrinsic_detail=False):
+    if intrinsic_detail and not detail:
+        raise ValueError("intrinsic statistics require the detail path")
     left, top, width, height = region
     planes = [r for r in records if r["role"] == role and _overlap(region, r["rect"])]
     channels = 19 if detail else 11
@@ -158,7 +184,8 @@ def _field(records, codes, role, region, ground, *, detail=False):
     inner = upload([r["inner"] for r in planes])[:, None]
     data = torch.cat((z*weight, weight, area, inner), dim=1)
     if detail:
-        data = torch.cat((data, _spatial_detail(z, taper) * weight), dim=1)
+        stats = upload([_intrinsic_taper(r) for r in planes])[:, None] if intrinsic_detail else taper
+        data = torch.cat((data, _spatial_detail(z, stats) * weight), dim=1)
     pieces, indices = [], []
     world = np.arange(height*width, dtype=np.int64).reshape(height, width)
     for idx, r in enumerate(planes):
@@ -185,13 +212,14 @@ def _delta(head, feature, alpha):
     return torch.tanh(centered)*alpha
 
 
-def _compose(model, region, records, codes, ground, core):
+def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=False):
     masks, fields, alpha, residual = {}, {}, {}, {}
     inner = torch.zeros_like(core)
     typed = torch.zeros_like(ground)
     detail = getattr(model, "_natural_r1_detail", False)
     for role in TYPED_ROLES:
-        data = _field(records, codes, role, region, ground, detail=detail)
+        data = _field(records, codes, role, region, ground, detail=detail,
+                      intrinsic_detail=intrinsic_detail)
         weight = data[:, 8:9]
         masks[role] = data[:, 9:10] > 0
         fields[role] = data[:, :8] / weight.clamp_min(.25)

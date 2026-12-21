@@ -1,5 +1,6 @@
 """Lossless evidence, optimizer boundaries and inputs, CPU only."""
 from copy import deepcopy
+from contextlib import nullcontext
 import json
 import os
 from tempfile import TemporaryDirectory
@@ -52,7 +53,7 @@ class TestSpatialStudy(unittest.TestCase):
             module.start()
             self.addCleanup(module.stop)
         joint=SimpleNamespace(expected=grad.summary(np.ones(109,dtype=np.float32)),meta={})
-        trial=SimpleNamespace(go=go,do=do,g=g,d=d)
+        trial=SimpleNamespace(go=go,do=do,g=g,d=d,lineage={"runId":"independence-164-v4"})
         previous=study.signatures(trial)
         with study.intervention(trial,"F",joint):
             do.step()
@@ -66,7 +67,7 @@ class TestSpatialStudy(unittest.TestCase):
             self.assertNotEqual(previous["G"][i]["weight"],now["G"][i]["weight"])
         now["G"][0]["step"]+=1
         with self.assertRaises(ValueError):
-            study.verify_update(previous,now,"F")
+            study.verify_update(previous,now,"F",object_only=True)
 
     def test_preparation_is_completed_cpu_evidence(self):
         calls = dict(G=15, D=0, native=19)
@@ -179,10 +180,10 @@ class TestSpatialStudy(unittest.TestCase):
             d, do = pair(2)
             parent = deepcopy(dict(models=[g.state_dict(), d.state_dict()],
                                    optimizers=[go.state_dict(), do.state_dict()]))
-            trial = SimpleNamespace(g=g, d=d, go=go, do=do, lineage={"runId": study.ID},
+            trial = SimpleNamespace(g=g, d=d, go=go, do=do, lineage={"runId": study.R1 if r1 else "independence-164-v4"},
                                     counts={"generator": 11, "discriminator": 11}, history_hash="synthetic")
             if r1:
-                trial.lineage["research"] = study.ID
+                trial.lineage["research"] = study.R1
             with torch.no_grad():
                 for net, opt in ((g, go), (d, do)):
                     for i, param in enumerate(net):
@@ -232,7 +233,8 @@ class TestSpatialStudy(unittest.TestCase):
                 g,d=make(109),make(2)
                 go,do=study.st.adamw_pair(g,d)
                 trial=SimpleNamespace(g=g,d=d,go=go,do=do,counts=dict(generator=0,discriminator=0),
-                                      expected_modes=study.st.modes((g,d)),lineage={"research":study.ID} if r1 else {})
+                                      expected_modes=study.st.modes((g,d)),
+                                      lineage={"research":study.R1 if r1 else "independence-164-v4"})
                 models=[{k:torch.full_like(v,i+1.) for k,v in n.state_dict().items()} for i,n in enumerate((g,d))]
                 slots=[x.state_dict() for x in (go,do)]
                 for index,n in enumerate((g,d)):
@@ -287,9 +289,9 @@ class TestSpatialStudy(unittest.TestCase):
         mib=w.c.MIB
         with TemporaryDirectory() as temp:
             root=Path(temp)
-            for folder in (*w.RETAINED_R1,study.ID,"records"):
+            for folder in (*w.RETAINED_R1,study.R1,"records"):
                 (root/folder).mkdir()
-            with patch.multiple(w,ID=study.ID,RUN=root/study.ID,RECORDS_R1=root/"records"):
+            with patch.multiple(w,ID=study.R1,RUN=root/study.R1,RECORDS_R1=root/"records"):
                 legacy=root/w.RETAINED_R1[-1]/"old"
                 with legacy.open("xb") as f:
                     f.truncate(108*mib-w.STORAGE_R1["history"])
@@ -299,15 +301,382 @@ class TestSpatialStudy(unittest.TestCase):
                 (root/w.RETAINED_R1[0]/"concurrent").write_bytes(b"x")
                 with self.assertRaisesRegex(ValueError,"cumulative"):
                     w.research_room(40*mib,72*mib)
-                self.assertEqual(w.c.room(root/study.ID,128*mib),0)
+                self.assertEqual(w.c.room(root/study.R1,128*mib),0)
                 with self.assertRaisesRegex(ValueError,"128MiB"):
-                    w.c.room(root/study.ID,128*mib+1)
+                    w.c.room(root/study.R1,128*mib+1)
 
     def test_unknown_arm(self):
         trial=object()
         with self.assertRaises(ValueError):
             with study.intervention(trial,"A",None):
                 self.fail("unregistered arm")
+
+
+class TestFullSpatialStudy(unittest.TestCase):
+    """Tiny synthetic parameters and isolated files only. Never start the managed worker."""
+
+    def setUp(self):
+        self.enterContext(patch.multiple(study.w,create=True,ID=study.ID,np=np,torch=torch))
+        self.addCleanup(study.st.restore_rng,study.st.rng())
+
+    @staticmethod
+    def make(arm,step):
+        def model(n):
+            net=torch.nn.ParameterList([torch.nn.Parameter(torch.tensor([i+step*.25,-0.])) for i in range(n)])
+            net.register_buffer("fixture_buffer",torch.tensor([n],dtype=torch.int64))
+            return net
+        g,d=model(109),model(14)
+        go,do=study.st.adamw_pair(g,d)
+        if step:
+            for net,opt in ((g,go),(d,do)):
+                for i,p in enumerate(net):
+                    opt.state[p]=dict(step=torch.tensor(float(step)),exp_avg=torch.tensor([i+.125,-step*.25]),
+                                      exp_avg_sq=torch.tensor([i+.25,step*1e-12]))
+        g._natural_r1_detail=step>10 and arm=="J"
+        return SimpleNamespace(g=g,d=d,go=go,do=do,channels=ORDER,counts=dict(generator=step,discriminator=step),
+            history_hash=study.w.history(step),expected_modes=study.st.modes((g,d)),
+            lineage=dict(runId=study.ID,research=study.ID,origin=study.SHA,arm=arm,treatment=study.ARMS[arm]))
+
+    @staticmethod
+    def snapshot(trial):
+        return deepcopy(dict(counts=trial.counts,modes=trial.expected_modes,
+            models=[net.state_dict() for net in (trial.g,trial.d)],
+            optimizers=[opt.state_dict() for opt in (trial.go,trial.do)]))
+
+    def test_versioned_arms_and_exposure_chain(self):
+        for version,expected in (("independence-164-v4",[True,False]),("independence-164-v5",[True,True]),
+                                 ("independence-164-v6",[False,False])):
+            trial=SimpleNamespace(lineage=dict(runId=version,research=version))
+            self.assertEqual([study.frozen(trial,k) for k in ("F","J")],expected)
+        for invalid in ({},{"research":"independence-164-v7"},{"runId":study.ID,"research":study.R1}):
+            with self.assertRaisesRegex(ValueError,"unknown or crossed research"):
+                study.frozen(SimpleNamespace(lineage=invalid),"F")
+        for version in (study.PARENT,study.R1):
+            with patch.object(study.w,"ID",version):
+                b10,old=study.w.history(10),study.w.history(11)
+            self.assertEqual(study.w.history(10),b10)
+            self.assertNotEqual(study.w.history(11),old)
+        self.assertEqual(study.entrance_counts(10,"F"),dict(G=14,D=3,native=17))
+        self.assertEqual(study.entrance_counts(10,"J"),dict(G=27,D=3,native=34))
+        self.assertEqual(study.entrance_counts(20,"J"),dict(G=1,D=0,native=1))
+        with self.assertRaisesRegex(ValueError,"arm entry"):
+            study.entrance_counts(30,"F")
+
+    def test_policy_rejects_wrong_source_frozen_arm_stale_depth_and_larger_budget(self):
+        root=".runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/B/"
+        inputs=dict(parentCheckpoint=dict(path=root+"research.pt",sha256=study.SHA,bytes=30107229),
+            parentResult=dict(path=root+"result.json",sha256="96f191d8ddae17330a2d8c971446e9f999eabc21fc913ebe76e60570b6b85f08"),
+            parentFrame=dict(path=root+"frame-10.npz",sha256="6cbc00a1c8bae8e43afaafb3283be1727c5d2f14377b51fe46357ed66d616657"),
+            previousPolicy=dict(sha256="311016dc70c6107ddd4ae8ba5c162c17f2e7e8490575df598e6784d03e43084e"))
+        prior=dict(runId=study.PARENT,limits=dict(jobSeconds=840,artifactMiB=128),optimizer=dict(study.OPT))
+        policy=dict(runId=study.ID,revision=study.REVISION,trainable=dict(F="Full-Base",J="Full-Detail"),
+            factor=study.FACTOR,model="spatial_joint_v1",arms=["F","J"],target=study.w.TARGET,
+            orderPerArm=[study.w.TARGET]*20,pairsPerArm=20,observations=list(study.POINTS),
+            trainingWorlds=[study.w.TARGET],initialization=dict(constructor="empty",newPairsPerStage=10,
+                beforeFirstUpdate="restore B10 G D buffers AdamW moments and clocks"),
+            inputs=inputs,parent=inputs["parentCheckpoint"],optimizer=prior["optimizer"],storageContract=study.w.STORAGE_R2,
+            limits=dict(prior["limits"],artifactMiB=study.w.STORAGE_R2["package"]//study.c.MIB))
+        with patch.object(study,"read",return_value=prior):
+            study.verify_policy(policy)
+            for change in (dict(runId=study.R1),dict(parent=dict(policy["parent"],sha256="0"*64)),
+                           dict(inputs=dict(inputs,parentFrame=dict(inputs["parentFrame"],path="alias.npz"))),
+                           dict(observations=[30,35,40,45,50]),dict(trainable=dict(F="frozen",J="Full-Detail")),
+                           dict(optimizer=dict(study.OPT,lr=.01)),dict(trainingWorlds=[study.w.TARGET]*3),
+                           dict(limits=dict(policy["limits"],jobSeconds=841))):
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    study.verify_policy(dict(policy,**change))
+
+    def test_continuation_rejects_partial_old_or_nonboolean_gates(self):
+        keys="both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active"
+        gates=dict.fromkeys(keys.split(),True)
+        gate=dict(first="sealed first",eligible=True,gates=gates)
+        study.verify_continuation(gate,gate["first"])
+        for key in gates:
+            for changed in [{k:v for k,v in gates.items() if k!=key},dict(gates,**{key:1}),dict(gates,**{key:False})]:
+                with self.subTest(key=key),self.assertRaises(ValueError):
+                    study.verify_continuation(dict(gate,gates=changed),gate["first"])
+        with self.assertRaises(ValueError):
+            study.verify_continuation(gate,"changed")
+
+    def test_four_full_children_are_lossless_and_reject_r1_layout(self):
+        parent=self.snapshot(self.make("F",10))
+        original=study.fp(parent)
+        for arm in ("F","J"):
+            for step in (20,30):
+                with self.subTest(arm=arm,step=step):
+                    trial=self.make(arm,step)
+                    wanted=study.signatures(trial)
+                    raw=study.pack(trial,arm,parent)
+                    fresh=self.make(arm,0)
+                    state=study.unpack(raw,arm,fresh,parent)
+                    self.assertEqual([len(o["state"]) for o in state["optimizers"]],[109,14])
+                    self.assertEqual([len(s) for s in state["models"]],[110,15])
+                    study.install(fresh,state,step,arm)
+                    self.assertEqual(study.signatures(fresh),wanted)
+                    self.assertEqual(fresh.g._natural_r1_detail,arm=="J")
+                    self.assertEqual(fresh.history_hash,study.w.history(step))
+                    self.assertEqual(study.fp(parent),original)
+                    with self.assertRaisesRegex(ValueError,"checkpoint compression"):
+                        study.unpack(raw+b"x",arm,self.make(arm,0),parent)
+                    with self.assertRaisesRegex(ValueError,"wrong model cursor"):
+                        study.install(self.make(arm,0),state,20 if step==30 else 30,arm)
+                    with self.assertRaisesRegex(ValueError,"crossed arm"):
+                        study.unpack(raw,arm,SimpleNamespace(lineage={"research":study.R1}),parent)
+                    for index in (0,1):
+                        state=study.unpack(raw,arm,fresh,parent)
+                        block=state["models"][0] if index==0 else state["optimizers"][0]["state"]
+                        del block["0" if index==0 else 0]
+                        with self.assertRaisesRegex(ValueError,"incomplete full checkpoint"):
+                            study.full_layout(state,arm,trial)
+
+    def test_bad_cpu_state_rejected_before_binding_device(self):
+        for perturbation in ("parameter order","G order","D buffer","G momentum","D square","frozen clock",
+                             "missing clock","wrong mode","non-finite","premature migration","stale depth"):
+            fresh=self.make("F",0)
+            data=self.snapshot(self.make("F",20))
+            generator,critic=data["optimizers"]
+            if perturbation=="parameter order":
+                generator["param_groups"][0]["params"][:2]=[1,0]
+            elif perturbation=="G order":
+                data["models"][0].move_to_end("0")
+            elif perturbation=="D buffer":
+                del data["models"][1]["fixture_buffer"]
+            elif perturbation=="G momentum":
+                del generator["state"][0]["exp_avg"]
+            elif perturbation=="D square":
+                del critic["state"][13]["exp_avg_sq"]
+            elif perturbation=="frozen clock":
+                generator["state"][64]["step"].fill_(10.)
+            elif perturbation=="missing clock":
+                del critic["state"][1]["step"]
+            elif perturbation=="wrong mode":
+                fresh.d.eval()
+            elif perturbation=="non-finite":
+                generator["state"][108]["exp_avg"][0]=float("inf")
+            elif perturbation=="premature migration":
+                fresh.g[0]=torch.nn.Parameter(torch.ones(2,device="meta"))
+            else:
+                data["counts"]["generator"]=30
+            fresh.install_cuda=lambda _:self.fail("invalid checkpoint reached device binding")
+            with self.subTest(case=perturbation),self.assertRaises(ValueError):
+                study.bind_checkpoint(fresh,data,20,"F","simulated")
+
+    def test_both_full_updates_reach_three_groups_and_advance_all_clocks(self):
+        for arm in ("F","J"):
+            trial=self.make(arm,10)
+            trial.g._natural_r1_detail=arm=="J"
+            for p in (*trial.g,*trial.d):
+                p.grad=torch.ones_like(p)
+            joint=SimpleNamespace(expected=study.w.summary(np.ones(218,dtype=np.float32)),meta={})
+            initial=study.signatures(trial)
+            with study.intervention(trial,arm,joint) as proof:
+                trial.do.step()
+                trial.go.step()
+            result=study.signatures(trial)
+            self.assertFalse(proof["objectOnly"])
+            self.assertEqual(proof["projected"],proof["appliedGradient"])
+            self.assertTrue(all(v["step"]==11 for key in ("G","D") for v in result[key]))
+            self.assertTrue(all(a["weight"]!=b["weight"] for a,b in zip(initial["G"],result["G"],strict=True)))
+            for key,indices in study.GROUPS.items():
+                missing=deepcopy(result)
+                for i in indices:
+                    missing["G"][i]["weight"]=initial["G"][i]["weight"]
+                with self.subTest(group=key),self.assertRaises(ValueError):
+                    study.verify_update(initial,missing,arm,object_only=False,full=True)
+            trial.g._natural_r1_detail=arm!="J"
+            with self.assertRaisesRegex(ValueError,"arm transform"),study.intervention(trial,arm,joint):
+                self.fail("wrong transform accepted")
+
+    def test_probe_and_actual_zero_frames_precede_first_update(self):
+        # The real entry, counters, variant switching, FP32 codec and readback, with
+        # identity forwards and an injected stop before the first optimizer call.
+        root=Path(self.enterContext(TemporaryDirectory()))
+        (root/"cpu").mkdir()
+        self.enterContext(patch.object(study.c,"ROOT",root))
+        self.enterContext(patch.multiple(study.w,create=True,ROOT=root,RUN=root,call_scopes={},guard=None,
+                                         folder=None,calls={},step=0))
+        def put(path,obj):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            with path.open("xb") as dest:
+                dest.write(obj if isinstance(obj,bytes) else study.c.encoded(obj))
+            return study.c.binding(path)
+        mask=root/"cpu/masks.npz"
+        np.savez(mask,core=np.ones(1))
+        put(root/"cpu/result.json",dict(masks=study.c.binding(mask)))
+        targets=("002","036","038")
+        common={k:np.zeros((3,128,128),dtype=np.float32) for k in targets}
+        common.update(terrain=np.zeros((3,192,256),dtype=np.float32),fit=np.zeros((3,192,256),dtype=np.float32))
+        enhanced={k:x if k=="terrain" else x+np.float32(.125) for k,x in common.items()}
+        np.savez(root/"parent.npz",**common)
+        policy=dict(target="synthetic",observations=list(study.POINTS),
+                    inputs=dict(parentFrame=study.c.binding(root/"parent.npz")))
+        ticket=dict(phase="first",policy=dict(sha256="a"*64))
+        guard=SimpleNamespace(check=lambda *_:None,peaks={})
+        def probe(g,d,*args,event,**kwargs):
+            v=g(torch.zeros(1))
+            for _ in range(3):
+                d(v)
+            for _ in range(5):
+                event("complete","generator",[v])
+            return dict(passed=True,optimizerUpdates=0,optimizerCreated=False)
+        def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
+            self.assertTrue(expanded)
+            for _ in range(13):
+                trial.g(torch.zeros(1))
+            calls["native"]+=17
+            return (enhanced if trial.g._natural_r1_detail else common),{},dict(core=np.ones(1))
+        def joint(g,*args,**kwargs):
+            expected=study.hashes(enhanced if g._natural_r1_detail else common)
+            return SimpleNamespace(meta=dict(prediction={k:expected[k] for k in targets}),extra=None)
+        def before_update(*args,object_only,**kwargs):
+            self.assertFalse(object_only)
+            raise RuntimeError("isolated stop before update")
+        runner=SimpleNamespace(hd=SimpleNamespace(FIT=targets),png=lambda _:b"test",
+            driver=SimpleNamespace(stage0_objective=lambda *_:nullcontext(),training_precision=lambda *_:nullcontext(),
+                                   precision_receipt=lambda _:{}),jp=SimpleNamespace(COMPONENTS_IN_ORDER=range(5)),
+            profile=SimpleNamespace(zero_update_probe=probe),Joint=joint)
+        self.enterContext(patch.multiple(study,put=put,collect=collect))
+        self.enterContext(patch.object(study.sj,"candidate",lambda *_:nullcontext()))
+        self.enterContext(patch.multiple(study.w,fit_step=before_update,host=lambda _: {},
+                                         research_room=lambda **_:0,install_guard=lambda *_:guard))
+        for arm in ("F","J"):
+            trial=self.make(arm,10)
+            for name in ("g","d"):
+                wrapper=torch.nn.Module()
+                wrapper.params=getattr(trial,name)
+                wrapper.forward=lambda x:x
+                setattr(trial,name,wrapper)
+            folder=study.w.folder=root/"first"/arm
+            initial=study.c.state_digests(trial)
+            with patch.object(study,"restore_parent",return_value=(trial,{},initial)), \
+                 self.assertRaisesRegex(RuntimeError,"isolated stop before update"):
+                study.run_arm(runner,policy,None,{study.w.TARGET:None},None,dict(B=range(7)),None,
+                              ticket,None,arm,"fixture")
+            self.assertEqual(study.c.state_digests(trial),initial)
+            self.assertEqual(study.w.call_scopes[arm]["entrance"],study.entrance_counts(10,arm))
+            self.assertEqual(study.c.read(folder/"probe.json")["detail"],arm=="J")
+            row=dict(arm=arm,baseline=study.c.binding(folder/"obs-10.json"),parent=initial,
+                     zero=study.c.binding(folder/"obs-zero.json"))
+            zero=study.verify_zero(row,common)
+            self.assertEqual(zero["hashes"],study.hashes(enhanced if arm=="J" else common))
+            self.assertEqual(zero["arrays"]==study.read(row["baseline"])["arrays"],arm=="F")
+            self.assertEqual((folder/"frame-zero.bin").exists(),arm=="J")
+            with self.assertRaisesRegex(ValueError,"immutable reference"):
+                study.verify_zero(dict(row,zero=row["baseline"]),common)
+            if arm=="J":
+                prediction={k:study.hashes(common)[k] for k in targets}
+                with self.assertRaisesRegex(ValueError,"training and observation disagree"):
+                    study.verify_training_frame(zero,"J",11,prediction)
+                shifted=dict(zero,detail=False)
+                (folder/"obs-zero.json").write_bytes(study.c.encoded(shifted))
+                with self.assertRaisesRegex(ValueError,"wrong zero-step identity"):
+                    study.verify_zero(dict(row,zero=study.c.binding(folder/"obs-zero.json")),common)
+
+    def test_group_evidence_rejects_a_missing_projected_gradient_or_displacement(self):
+        parts={"terrain":list(study.TERRAIN),"shared":list(study.SHARED),"object":list(study.ONLY)}
+        row=dict(groups=parts,roles={k:{v:dict(norm=1.) for v in ("raw","projected","actual")} for k in parts})
+        actual=study.update_groups(row)
+        self.assertEqual({k:v["tensors"] for k,v in actual.items()},dict(terrain=18,shared=65,objects=26))
+        for key in parts:
+            for field in ("actual","projected","raw"):
+                changed=deepcopy(row)
+                changed["roles"][key][field]["norm"]=0
+                with self.assertRaisesRegex(ValueError,"gradient or displacement absent"):
+                    study.update_groups(changed)
+
+
+class TestR2ResearchStorage(unittest.TestCase):
+    """Exercise the production room gate against an isolated registration and guard."""
+
+    def setUp(self):
+        c=study.c
+        root=Path(self.enterContext(TemporaryDirectory()))
+        self.run=root/c._NATURAL_R2.relative_to(c.ROOT)
+        self.formal=root/c.RUN.relative_to(c.ROOT)
+        self.policy=root/"data/ai-painter/system-governance/ai-painter-independence-164-v6.json"
+        active=root/"active.json"
+        self.enterContext(patch.multiple(c,ROOT=root,_NATURAL_R2=self.run,ACTIVE=active,RUN=self.formal,
+                                         _natural_bound=False,CONTINUATION=None))
+        self.run.mkdir(parents=True)
+        self.formal.mkdir(parents=True)
+        self.policy.parent.mkdir(parents=True)
+        active.write_bytes(c.encoded(dict(runnerPid=100)))
+        self.allocation=study.w.STORAGE_R2
+        self.spec=dict(taskId="WORLD-BASELINE-001",runId=study.ID,revision=study.REVISION,
+                       storageContract=self.allocation,formalTraining=False,publish=False,
+                       limits=dict(artifactMiB=self.allocation["package"]//c.MIB))
+        self.policy.write_bytes(c.encoded(self.spec))
+        self.ticket=dict(ownerRunnerPid=100,runId=study.ID,policy=c.binding(self.policy))
+
+    def test_default_ceiling_and_formal_path_remain_128_mib(self):
+        c=study.c
+        def standard(root):
+            self.assertEqual(c.room(root,128*c.MIB),0)
+            with self.assertRaisesRegex(ValueError,"128MiB"):
+                c.room(root,128*c.MIB+1)
+        standard(self.run)
+        c.bind_natural_r2(self.run,self.policy,self.ticket,self.allocation)
+        self.assertEqual(c.room(self.run,self.allocation["package"]-72*c.MIB,72*c.MIB),0)
+        with self.assertRaisesRegex(ValueError,"R2 output budget"):
+            c.room(self.run,self.allocation["package"]-72*c.MIB+1,72*c.MIB)
+        with self.assertRaisesRegex(ValueError,"R2 root"):
+            c.bind_natural_r2(self.run,self.policy,self.ticket,self.allocation)
+        for candidate in (self.run/".."/"outside",self.formal/"outside"):
+            with self.assertRaisesRegex(ValueError,"output location"):
+                c._stage(candidate,b"test",self.run,0)
+        for path in (self.formal,self.run.parent/study.R1,self.formal/study.ID):
+            standard(path)
+        with patch.object(c,"CONTINUATION",{}):
+            standard(self.run)
+
+    def test_spoofed_research_scope_never_extends_a_formal_or_sibling_folder(self):
+        c=study.c
+        alias=self.policy.with_name("copy.json")
+        alias.write_bytes(self.policy.read_bytes())
+        for path,policy,ticket in (
+            (self.formal,self.policy,self.ticket),(self.formal/study.ID,self.policy,self.ticket),
+            (self.run.parent/study.R1,self.policy,self.ticket),(self.run,alias,self.ticket),
+            (self.run,self.policy,dict(self.ticket,policy=c.binding(alias))),
+            (self.run,self.policy,dict(self.ticket,runId=study.R1)),
+            (self.run,self.policy,dict(self.ticket,ownerRunnerPid=101)),
+            (self.run,self.policy,dict(self.ticket,policy=dict(self.ticket["policy"],sha256="0"*64)))):
+            with self.subTest(path=path,policy=policy),self.assertRaises(ValueError):
+                c.bind_natural_r2(path,policy,ticket,self.allocation)
+        with patch.object(c,"CONTINUATION",{}),self.assertRaisesRegex(ValueError,"R2 root"):
+            c.bind_natural_r2(self.run,self.policy,self.ticket,self.allocation)
+        for change in (dict(runId=study.R1),dict(formalTraining=True),dict(publish=True),
+                       dict(revision="WORLD-BASELINE-001/M02/NATURAL-1466-R1"),
+                       dict(limits=dict(artifactMiB=256)),dict(storageContract=study.w.STORAGE_R1)):
+            self.policy.write_bytes(c.encoded(dict(self.spec,**change)))
+            ticket=dict(self.ticket,policy=c.binding(self.policy))
+            with self.subTest(change=change),self.assertRaisesRegex(ValueError,"R2 allocation"):
+                c.bind_natural_r2(self.run,self.policy,ticket,self.allocation)
+        self.assertFalse(c._natural_bound)
+        with self.assertRaisesRegex(ValueError,"128MiB"):
+            c.room(self.run,128*c.MIB+1)
+
+    def test_failure_and_confirmation_reserves_cannot_be_spent(self):
+        w,c=study.w,study.c
+        c.bind_natural_r2(self.run,self.policy,self.ticket,self.allocation)
+        roots=[self.run.parent/k for k in w.RETAINED_R2]
+        records=self.run.parent/"records"
+        for folder in [*roots,records]:
+            folder.mkdir()
+        limits=self.allocation
+        actual={folder:0 for folder in (*roots,records)}
+        actual[roots[-1]]=limits["shared"]-limits["history"]-limits["confirmation"]-limits["package"]
+        additional=limits["package"]-limits["records"]-72*c.MIB
+        self.enterContext(patch.multiple(w,ID=study.ID,RUN=self.run,RECORDS_R1=records,evidence_bytes=actual.__getitem__))
+        self.enterContext(patch.object(w.shutil,"disk_usage",return_value=SimpleNamespace(free=2**31+additional)))
+        self.assertEqual(w.research_room(additional,72*c.MIB),0)
+        with self.assertRaisesRegex(ValueError,"R2 output budget"):
+            w.research_room(additional+1,72*c.MIB)
+        actual[roots[0]]=1
+        with self.assertRaisesRegex(ValueError,"cumulative"):
+            w.research_room(additional,72*c.MIB)
+        actual[roots[-1]]=0
+        with self.assertRaisesRegex(ValueError,"history"):
+            w.research_room(additional,72*c.MIB)
 
 
 class TestIndependentFailureEvidence(unittest.TestCase):
@@ -539,6 +908,47 @@ class TestSpatialObservationGeometry(unittest.TestCase):
         changed[ORDER.index("object_rock"), 150, 250] = 0
         with self.assertRaisesRegex(ValueError, "typed native mask"):
             scene(table, changed)
+
+    def test_detail_statistics_do_not_transmit_a_remote_permission_change(self):
+        sj = study.sj
+        for step, stage in ((1, 2), (4, 0)):
+            for kind in ("shrub", "rock", "tree"):
+                with self.subTest(step=step, kind=kind):
+                    row = self.row("027", kind, 164, 141, 11, 21)
+                    facts = torch.from_numpy(self.planes([row])).float()/255
+                    if step == 4:
+                        facts = facts[:, 2::4, 2::4]
+                    v, = sj.validate_bound_object_views(facts, [row], ORDER,
+                                                         geometry=sj.NativeStageGeometry(stage))
+                    mask = torch.ones(1, 1, *facts.shape[-2:], dtype=torch.bool)
+                    def layout():
+                        return sj._layout([v], [row], step, {v.role: mask})[0]
+                    normal = layout()
+                    mask[..., :155//step] = False
+                    cut = layout()
+                    region = normal[0]["rect"]
+                    n = 128//step
+                    code = torch.linspace(-1., 1., n).expand(8, n, n).clone().requires_grad_()
+                    def draw(views, fixed, rect=region):
+                        return sj._field(views, {v.instance_value: code}, v.role, rect,
+                                         code, detail=True, intrinsic_detail=fixed)[0]
+                    baseline, changed = draw(normal, False), draw(cut, False)
+                    stable, repaired = draw(normal, True), draw(cut, True)
+                    core = torch.from_numpy(cut[0]["core"])
+                    permit = torch.from_numpy(cut[0]["permit"])
+                    self.assertTrue(core.any() and permit[core].all())
+                    self.assertGreater((baseline[11:, core]-changed[11:, core]).abs().max().item(), .001)
+                    self.assertTrue(torch.equal(stable[11:, core], repaired[11:, core]))
+                    self.assertTrue(torch.equal(changed[:11], repaired[:11]))
+                    self.assertEqual(torch.count_nonzero(repaired[11:, ~permit]).item(), 0)
+                    self.assertGreater(torch.count_nonzero(repaired[11:, core]).item(), 0)
+                    x, y, w, h = region
+                    self.assertTrue(torch.equal(repaired[:, 2:-3, 1:-4],
+                                                draw(cut, True, (x+1, y+2, w-5, h-5))))
+                    grad, = torch.autograd.grad(repaired[11:, core].square().sum(), code)
+                    self.assertTrue(torch.isfinite(grad).all() and grad.abs().max() > 0)
+                    with self.assertRaisesRegex(ValueError, "require the detail"):
+                        sj._field([], {}, v.role, region, code, intrinsic_detail=True)
 
     def test_native_and_map_transport_keep_remote_axes_and_world_units(self):
         row = self.row("002", "tree", 195, 148, 31, 22)

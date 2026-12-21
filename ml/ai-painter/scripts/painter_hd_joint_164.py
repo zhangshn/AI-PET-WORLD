@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID in ("spatial-164-v1","independence-164-v5"):
+    if ID in ("spatial-164-v1",w.ID_R2):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -404,7 +404,7 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 
 def authenticate():
     p=c.read(POLICY)
-    independent=ID=="independence-164-v5"
+    independent=ID==w.ID_R2
     need(p["runId"]==ID and p["taskId"]=="WORLD-BASELINE-001" and p["retries"]==0 and
          p["budget"]==(40 if independent else STEPS*2) and p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
          and p["arms"]==(["F","J"] if independent else ["A","B"])
@@ -412,9 +412,9 @@ def authenticate():
          and p["windows"]=={k:list(v) for k,v in hd.WINDOWS.items()} and p["fit"]==list(hd.FIT)
          and p["formalTraining"] is False and p["publish"] is False,"study identity")
     if independent:
-        need(p["storageContract"]==w.STORAGE_R1 and tuple(p["retained"])==w.RETAINED_R1 and
-             p["isolatedBytes"]==w.STORAGE_R1["records"] and p["factor"]=="typed-ac-rms-v1" and
-             read(p["inputs"]["budgetAudit"])["storageContract"]==w.STORAGE_R1,"independent storage and factor")
+        need(p["storageContract"]==w.STORAGE_R2 and tuple(p["retained"])==w.RETAINED_R2 and
+             p["isolatedBytes"]==w.STORAGE_R2["records"] and p["factor"]=="typed-ac-rms-v1" and
+             read(p["inputs"]["budgetAudit"])["storageContract"]==w.STORAGE_R2,"independent storage and factor")
     v=read(p["programBase"])
     need(v["base"]["sha256"]=="a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d","math lineage")
     base=read(v["base"])
@@ -636,7 +636,8 @@ def main():
         phase=phase.removeprefix("spatial-")
     independent=phase.startswith("independence-")
     if independent:
-        ID="independence-164-v5"
+        need(phase==sys.argv[1],"ambiguous research phase")
+        ID=w.ID_R2
         RUN=RUN.parent/ID
         POLICY=POLICY.parent/("ai-painter-"+ID+".json")
         phase=phase.removeprefix("independence-")
@@ -666,6 +667,17 @@ def main():
         checked(prev["receipt"])
         prior=read(prev["result"])
         need(read(prior["ticket"])["package"]==ticket["package"],"input drift")
+        if independent:
+            name=prev["name"]
+            need(prior["runId"]==ID and prior["phase"]==name and
+                 prior["pid"]==prev["owned"]["workerPid"] and
+                 prior["ticket"]==c.binding(RUN/name/"ticket.json"),"prior identity")
+            if name in ("cpu","reload"):
+                need(prior["executionState"]=="completed" and prior["status"]=="research_inputs_verified"
+                     and prior["checkedReload"] is True and prior["cuda"] is False,"prior CPU terminal")
+            else:
+                need(name in ("first","last") and set(prior["arms"])=={"F","J"} and
+                     all(a["checkedReload"] is True for a in prior["arms"].values()),"prior GPU terminal")
     dispatch={}
     if independent:
         intent=folder/"dispatch-intent.json"
@@ -688,6 +700,8 @@ def main():
         need(not (RUN/"cancel").exists() and not (folder/"cancel").exists(),"cancel before acceptance")
     affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
+    if independent:
+        c.bind_natural_r2(RUN,POLICY,ticket,w.STORAGE_R2)
     put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now(),**dispatch))
     w.calls={"D":0,"G":0}
     if independent:

@@ -42,6 +42,11 @@ STORAGE_R1 = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1466-R1", shared=364*
                   confirmation=128*c.MIB, package=128*c.MIB, history=36000332,
                   priorRecords=35533827, records=16*c.MIB)
 RETAINED_R1 = tuple("independence-164-v"+str(i) for i in range(1,5))
+ID_R2 = "independence-164-v6"
+STORAGE_R2 = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1483-R2", shared=976*c.MIB,
+                  confirmation=128*c.MIB, package=232*c.MIB, history=50296223,
+                  priorRecords=49829718, records=24*c.MIB)
+RETAINED_R2 = RETAINED_R1 + ("independence-164-v5",)
 RECORDS_R1 = ROOT/".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620"
 
 
@@ -63,17 +68,17 @@ def evidence_bytes(root):
 
 
 def research_room(additional=0, reserve=0):
-    """The formal 128 MiB room check always runs with this package only."""
-    need(ID=="independence-164-v5" and RUN.name==ID and
+    """Check the package separately, including the allocated work evidence."""
+    need(ID in ("independence-164-v5", ID_R2) and RUN.name==ID and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
-    limits=STORAGE_R1
+    limits=STORAGE_R2 if ID==ID_R2 else STORAGE_R1
     current=c.room(RUN,additional,limits["records"]+reserve)
-    roots=[RUN.parent/k for k in RETAINED_R1]
+    roots=[RUN.parent/k for k in (RETAINED_R2 if ID==ID_R2 else RETAINED_R1)]
     for root in [*roots,RECORDS_R1,RUN]:
         need(root.is_dir() and not root.is_symlink() and
              not (getattr(root.stat(follow_symlinks=False),"st_file_attributes",0)&1024),"research root")
     history=limits["history"]+sum(evidence_bytes(folder) for folder in roots)
-    need(history>=113203891 and evidence_bytes(RECORDS_R1)<=limits["priorRecords"]+limits["records"],"research history")
+    need(history>=(157436598 if ID==ID_R2 else 113203891) and evidence_bytes(RECORDS_R1)<=limits["priorRecords"]+limits["records"],"research history")
     need(current+limits["records"]+history+additional+reserve+limits["confirmation"]<=limits["shared"],
          "natural research cumulative budget")
     need(shutil.disk_usage(RUN).free>=2**31+additional,"research disk")
@@ -82,7 +87,10 @@ def research_room(additional=0, reserve=0):
 
 def put(path, obj, *, replace=False, reserve=0):
     raw = obj if isinstance(obj, bytes) else c.encoded(obj)
-    if ID=="independence-164-v5":
+    if ID in ("independence-164-v5", ID_R2):
+        if ID==ID_R2 and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
+            computing=getattr(globals().get("guard"),"charge",False)
+            reserve=max(reserve,(72 if computing else 1)*c.MIB)
         research_room(len(raw),reserve)
     return c.publish(path, raw, RUN, replace=replace, reserve=reserve, deadline=deadline)
 
@@ -154,7 +162,7 @@ def observation_inputs(source, control, channels):
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
     need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
-         (ID in ("spatial-164-v1","independence-164-v5") and control.name == "type002"), "unknown control")
+         (ID in ("spatial-164-v1","independence-164-v5",ID_R2) and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -189,7 +197,7 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
         result[key] = control
     need(result.pop("original") is None, "original geometry")
     need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
-         (["type002"] if ID in ("spatial-164-v1","independence-164-v5") else []),"condition variants")
+         (["type002"] if ID in ("spatial-164-v1","independence-164-v5",ID_R2) else []),"condition variants")
     return result
 
 
@@ -205,11 +213,11 @@ def prepare(base,policy,pkg):
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
     extra=[]
-    if ID in ("spatial-164-v1","independence-164-v5"):
+    if ID in ("spatial-164-v1","independence-164-v5",ID_R2):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v5" else 10),"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID in ("independence-164-v5", ID_R2) else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -242,10 +250,10 @@ def trial_for(base,pin):
 
 def history(step):
     h=digest(ID.encode())
-    if ID=="independence-164-v5":
+    if ID in ("independence-164-v5", ID_R2):
         h=digest(b"spatial-164-v1")
     for i in range(step):
-        if ID=="independence-164-v5" and i==10:
+        if ID in ("independence-164-v5", ID_R2) and i==10:
             h=digest(bytes.fromhex(h)+ID.encode())
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
@@ -577,14 +585,16 @@ def observation(t,samples,variants,weights,index,*,repeat=False):
 def install_guard(ticket,monitor,start):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
-    if ID=="independence-164-v5":
+    if ID in ("independence-164-v5", ID_R2):
         need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
         spec["segment"]=1 if ticket["phase"]=="first" else 2
     obj=driver.Guard(RUN,folder,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
     update=obj.heartbeat.update
     def research_heartbeat(raw,reserve,*,final=False):
         payload=c.encoded(dict(json.loads(raw),runId=ID))
-        if ID=="independence-164-v5":
+        if ID in ("independence-164-v5", ID_R2):
+            if ID==ID_R2:
+                reserve=max(reserve,(72 if obj.charge else 1)*c.MIB)
             research_room(len(payload),reserve)
         return update(payload,reserve,final=final)
     obj.heartbeat.update=research_heartbeat

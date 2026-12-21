@@ -1,14 +1,14 @@
 # AI-PET-WORLD 文档与项目目录结构
 
-更新时间：2026-12-21 09:03:20 +08:00
+更新时间：2026-12-21 10:48:56 +08:00
 
 状态：active-directory-reference
 
-文档版本：`AI-PET-WORLD-DIRECTORY-1.34`
+文档版本：`AI-PET-WORLD-DIRECTORY-1.35`
 
 生效日期：`2026-12-20`
 
-替代版本：`AI-PET-WORLD-DIRECTORY-1.33`
+替代版本：`AI-PET-WORLD-DIRECTORY-1.34`
 
 文档状态：`active_normative_target`
 
@@ -318,6 +318,7 @@ original-image-library/<五类并行来源>
 | 冻结地形双尺度历史受理 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v3/` | 已消费的准备、派发、接单、失败及清场证据，只读，不重放。 |
 | 冻结地形双尺度修复验证 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v4/` | 同一学习控制器的独立修复验证包、认领及派发记录、受管回执、双尺度观察与可恢复断点。历史制品累计计量，独立复算与盲测留在原工单证据目录。 |
 | 自然对象类别头空间对照 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v5/` | 独立受理、双臂封存、浮点观察与复算。历史包只读，工单证据及专项累计存储按审核存储规格核验。 |
+| 自然对象全模型对照 | `.runtime/ai-painter/learning-capacity-experiments/independence-164-v6/` | 两臂零新增步、断点、受控观察、阶段复核与终态。按后继研究专项预算单独核对。 |
 | 对象空间联合研究 | `.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/` | 原学习控制器的独立研究身份、条件副本、受管票据、冻结断点、观察和终态。工单证据保留研究脚本与审查，均不构成发布模型。 |
 | 对象结构离线诊断 | `.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1/` | 仅保存受控观察、终态、绑定分析及只读预览。CPU 复算、隔离原型和完整报告归原工单 controller-repair-reviews，不作模型来源。 |
 | 高清局部联合研究 | `.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1/` | 原控制器的独立一次性研究包、真实观察、运行收据和只读断点，派生来源与分析保存在原工单证据目录。 |
