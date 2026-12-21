@@ -69,7 +69,15 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
       const repair=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v4.json'))
       assert.equal(repair.predecessors[path],current.programs.find(row=>row.path===path).sha256)
       assert.equal(repair.inputs.failedPolicy.sha256,digest(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v3.json')))
-      assert.equal(digest(bytes),repair.programs.find(row=>row.path===path).sha256)
+      const r1=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v5.json'))
+      assert.equal(r1.predecessors[path],repair.programs.find(row=>row.path===path).sha256)
+      assert.equal(digest(bytes),r1.programs.find(row=>row.path===path).sha256)
+      assert.equal(r1.inputs.precedingPolicy.sha256,digest(fs.readFileSync(r1.inputs.precedingPolicy.path)))
+      assert.deepEqual(r1.limits,repair.limits)
+      assert.equal(r1.trainable.F,r1.trainable.J)
+      assert.equal(r1.factor,'typed-ac-rms-v1')
+      assert.doesNotMatch(r1.criteria.metrics.I,/vs A endpoint/)
+      assert.match(r1.criteria.metrics.units,/R1 J to matched R1 F/)
     }else assert.equal(digest(bytes),item.sha256)
   }
 })
@@ -245,4 +253,46 @@ test('continuation rejection must record a reason and cannot display full comple
   assert.equal(outcome(null,'failed_closed','last','中断').续段,'未知')
   assert.equal(outcome(27,'failed_closed','last','数值拒绝').续段,'中止')
   assert.equal(outcome(30,'completed','last',null).续段,'已完成')
+})
+
+test('R1 checks one package and full history including a separate confirmation allocation',async()=>{
+  const {researchRoom:room,budgetGate}=await import('../lib/ai-painter-independence.mjs')
+  const mib=2**20
+  assert(room(56*mib,108*mib,0,72*mib))
+  assert(!room(56*mib,108*mib,1,72*mib))
+  assert(!room(56*mib,108*mib+1,0,72*mib))
+  assert(!room(56*mib,100*mib,1,72*mib))
+  assert(room(127*mib,109*mib))
+  assert(!room(127*mib,109*mib,1))
+  for(const n of [NaN,-1,.25,Infinity])assert.throws(()=>room(n,0))
+  const p=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v5.json'))
+  const audit={storageContract:p.storageContract,runId:p.runId,storage:Array(5).fill({nominal:1,peak:2}),
+    times:Array(2).fill({total:700,withMargin:770})}
+  const x={current:56*mib-2,history:108*mib}
+  assert(budgetGate(p.limits,audit,x).eligible)
+  assert(!budgetGate(p.limits,audit,{...x,current:x.current+1}).eligible)
+  assert(!budgetGate(p.limits,audit,{...x,history:x.history+1}).eligible)
+  assert.throws(()=>budgetGate(p.limits,{...audit,storageContract:{...p.storageContract,shared:385*mib}},x))
+  assert.throws(()=>budgetGate(p.limits,audit,0))
+  const previous={...audit,runId:'independence-164-v4'}
+  assert(!budgetGate(p.limits,previous,80873114).eligible)
+})
+
+test('an atomic .pending rename is counted at the destination and never treated as free space',async t=>{
+  const {directoryBytes}=await import('../lib/ai-painter-independence.mjs')
+  const path=await import('node:path'),os=await import('node:os')
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'r1-stage-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const pending=path.join(dir,'.frame.bin.1.pending')
+  fs.writeFileSync(pending,'12345')
+  const list=fs.readdirSync
+  let first=true
+  t.mock.method(fs,'readdirSync',(root,...args)=>{
+    const files=list(root,...args)
+    if(first&&root===dir){first=false;fs.renameSync(pending,path.join(dir,'frame.bin'))}
+    return files
+  })
+  assert.equal(directoryBytes(dir),5)
+  assert(!first)
+  assert.throws(()=>directoryBytes(path.join(dir,'missing')),e=>e.code==='ENOENT')
 })

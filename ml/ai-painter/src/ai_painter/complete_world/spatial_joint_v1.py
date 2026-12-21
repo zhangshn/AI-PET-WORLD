@@ -125,11 +125,25 @@ def _transport(z, kernel):
     return joint * torch.rsqrt(.01 + joint.square().mean(dim=1, keepdim=True))
 
 
-def _field(records, codes, role, region, ground):
+def _spatial_detail(z, taper):
+    """Whole-instance statistic, before cropping or overlap accumulation.
+
+    Remove the channel mean on the permitted support. The same RMS floor
+    as transport bounds the extra gain by 10, including constant patches.
+    """
+    area = taper.sum((-2, -1), keepdim=True).clamp_min(1e-6)
+    center = (z * taper).sum((-2, -1), keepdim=True) / area
+    ac = z - center
+    variance = (ac.square().mean(1, keepdim=True) * taper).sum((-2, -1), keepdim=True) / area
+    return ac * torch.rsqrt(.01 + variance)
+
+
+def _field(records, codes, role, region, ground, *, detail=False):
     left, top, width, height = region
     planes = [r for r in records if r["role"] == role and _overlap(region, r["rect"])]
+    channels = 19 if detail else 11
     if not planes:
-        return ground.new_zeros((1, 11, height, width))
+        return ground.new_zeros((1, channels, height, width))
     def upload(arrays):
         return torch.from_numpy(np.stack(arrays)).to(ground)
     kernel = tuple(upload([r["kernel"][i] for r in planes]) for i in range(4))
@@ -143,18 +157,20 @@ def _field(records, codes, role, region, ground):
     area = upload([r["permit"] for r in planes])[:, None]
     inner = upload([r["inner"] for r in planes])[:, None]
     data = torch.cat((z*weight, weight, area, inner), dim=1)
+    if detail:
+        data = torch.cat((data, _spatial_detail(z, taper) * weight), dim=1)
     pieces, indices = [], []
     world = np.arange(height*width, dtype=np.int64).reshape(height, width)
     for idx, r in enumerate(planes):
         s, t = _overlap(region, r["rect"])
-        pieces.append(data[idx, :, t[0], t[1]].reshape(11, -1))
+        pieces.append(data[idx, :, t[0], t[1]].reshape(channels, -1))
         indices.append(world[s].reshape(-1))
     scatter = torch.from_numpy(np.concatenate(indices)).to(ground.device)
     values = torch.cat(pieces, dim=1)
-    result = ground.new_zeros((11, width*height))
+    result = ground.new_zeros((channels, width*height))
     with deterministic_index_add_backend():
         result.index_add_(1, scatter, values)
-    return result.reshape(1, 11, height, width)
+    return result.reshape(1, channels, height, width)
 
 
 def _delta(head, feature, alpha):
@@ -173,14 +189,19 @@ def _compose(model, region, records, codes, ground, core):
     masks, fields, alpha, residual = {}, {}, {}, {}
     inner = torch.zeros_like(core)
     typed = torch.zeros_like(ground)
+    detail = getattr(model, "_natural_r1_detail", False)
     for role in TYPED_ROLES:
-        data = _field(records, codes, role, region, ground)
+        data = _field(records, codes, role, region, ground, detail=detail)
         weight = data[:, 8:9]
         masks[role] = data[:, 9:10] > 0
         fields[role] = data[:, :8] / weight.clamp_min(.25)
         alpha[role] = weight.clamp(max=1)
-        inner = inner + data[:, 10:]
-        residual[role] = _delta(model.object_rgb_heads[role], fields[role], alpha[role])
+        inner = inner + data[:, 10:11]
+        value = fields[role]
+        if detail:
+            # Do not feed the added signal to footprint, opacity or terrain.
+            value = value + data[:, 11:] / weight.clamp_min(.25)
+        residual[role] = _delta(model.object_rgb_heads[role], value, alpha[role])
         typed = typed + residual[role]
     footprint = ROLES[0]
     masks[footprint] = core > .5

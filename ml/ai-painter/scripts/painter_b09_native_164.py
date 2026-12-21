@@ -38,8 +38,52 @@ def read(x):
     return c.read(checked(x), 8*c.MIB)
 
 
+STORAGE_R1 = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1466-R1", shared=364*c.MIB,
+                  confirmation=128*c.MIB, package=128*c.MIB, history=36000332,
+                  priorRecords=35533827, records=16*c.MIB)
+RETAINED_R1 = tuple("independence-164-v"+str(i) for i in range(1,5))
+RECORDS_R1 = ROOT/".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620"
+
+
+def evidence_bytes(root):
+    # scandir uses the size returned by the Windows directory enumeration.
+    # Never follow a reparse point, including a directory junction.
+    total=0
+    with os.scandir(root) as entries:
+        for item in entries:
+            stat=item.stat(follow_symlinks=False)
+            need(not item.is_symlink() and not (getattr(stat,"st_file_attributes",0)&1024),
+                 "redirected research evidence")
+            if item.is_dir(follow_symlinks=False):
+                total+=evidence_bytes(item.path)
+            else:
+                need(item.is_file(follow_symlinks=False),"irregular research evidence")
+                total+=stat.st_size
+    return total
+
+
+def research_room(additional=0, reserve=0):
+    """The formal 128 MiB room check always runs with this package only."""
+    need(ID=="independence-164-v5" and RUN.name==ID and
+         all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
+    limits=STORAGE_R1
+    current=c.room(RUN,additional,limits["records"]+reserve)
+    roots=[RUN.parent/k for k in RETAINED_R1]
+    for root in [*roots,RECORDS_R1,RUN]:
+        need(root.is_dir() and not root.is_symlink() and
+             not (getattr(root.stat(follow_symlinks=False),"st_file_attributes",0)&1024),"research root")
+    history=limits["history"]+sum(evidence_bytes(folder) for folder in roots)
+    need(history>=113203891 and evidence_bytes(RECORDS_R1)<=limits["priorRecords"]+limits["records"],"research history")
+    need(current+limits["records"]+history+additional+reserve+limits["confirmation"]<=limits["shared"],
+         "natural research cumulative budget")
+    need(shutil.disk_usage(RUN).free>=2**31+additional,"research disk")
+    return current
+
+
 def put(path, obj, *, replace=False, reserve=0):
     raw = obj if isinstance(obj, bytes) else c.encoded(obj)
+    if ID=="independence-164-v5":
+        research_room(len(raw),reserve)
     return c.publish(path, raw, RUN, replace=replace, reserve=reserve, deadline=deadline)
 
 
@@ -110,7 +154,7 @@ def observation_inputs(source, control, channels):
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
     need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
-         (ID in ("spatial-164-v1","independence-164-v4") and control.name == "type002"), "unknown control")
+         (ID in ("spatial-164-v1","independence-164-v5") and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -145,7 +189,7 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
         result[key] = control
     need(result.pop("original") is None, "original geometry")
     need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
-         (["type002"] if ID in ("spatial-164-v1","independence-164-v4") else []),"condition variants")
+         (["type002"] if ID in ("spatial-164-v1","independence-164-v5") else []),"condition variants")
     return result
 
 
@@ -161,11 +205,11 @@ def prepare(base,policy,pkg):
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
     extra=[]
-    if ID in ("spatial-164-v1","independence-164-v4"):
+    if ID in ("spatial-164-v1","independence-164-v5"):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v4" else 10),"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID=="independence-164-v5" else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -198,10 +242,10 @@ def trial_for(base,pin):
 
 def history(step):
     h=digest(ID.encode())
-    if ID=="independence-164-v4":
+    if ID=="independence-164-v5":
         h=digest(b"spatial-164-v1")
     for i in range(step):
-        if ID=="independence-164-v4" and i==10:
+        if ID=="independence-164-v5" and i==10:
             h=digest(bytes.fromhex(h)+ID.encode())
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
@@ -360,7 +404,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
     from ai_painter.complete_world.native_stage0_training import optimizer_check,modes
     import painter_stage4_decode1_entry_weight_training_profile_v1 as parent
     if object_only or cpu_fixture:
-        need(ID=="independence-164-v4" and joint is not None,"isolated comparison only")
+        need(ID=="independence-164-v5" and joint is not None,"isolated comparison only")
     if cpu_fixture:
         need(not torch.cuda.is_initialized() and not next(trial.g.parameters()).is_cuda and
              os.environ.get("CUDA_VISIBLE_DEVICES")=="" and not guard.charge,"isolated CPU fixture only")
@@ -533,13 +577,16 @@ def observation(t,samples,variants,weights,index,*,repeat=False):
 def install_guard(ticket,monitor,start):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
-    if ID=="independence-164-v4":
+    if ID=="independence-164-v5":
         need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
         spec["segment"]=1 if ticket["phase"]=="first" else 2
     obj=driver.Guard(RUN,folder,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
     update=obj.heartbeat.update
     def research_heartbeat(raw,reserve,*,final=False):
-        return update(c.encoded(dict(json.loads(raw),runId=ID)),reserve,final=final)
+        payload=c.encoded(dict(json.loads(raw),runId=ID))
+        if ID=="independence-164-v5":
+            research_room(len(payload),reserve)
+        return update(payload,reserve,final=final)
     obj.heartbeat.update=research_heartbeat
     return obj
 

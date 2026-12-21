@@ -1,6 +1,8 @@
 """Lossless evidence, optimizer boundaries and inputs, CPU only."""
 from copy import deepcopy
 import json
+import os
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -12,6 +14,7 @@ import torch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import painter_independence_164 as study
+import painter_hd_joint_164 as worker
 import painter_spatial_164 as spatial
 from ai_painter.complete_world.stage4_semantic_transport_v2 import FORMAL_CONDITION_CHANNEL_ORDER as ORDER
 
@@ -171,17 +174,19 @@ class TestSpatialStudy(unittest.TestCase):
                                         exp_avg_sq=torch.tensor([i+.125, 1e-20]))
             return net, opt
 
-        for arm in ("F", "J"):
+        for arm, r1 in (("F", False), ("J", False), ("J", True)):
             g, go = pair(109)
             d, do = pair(2)
             parent = deepcopy(dict(models=[g.state_dict(), d.state_dict()],
                                    optimizers=[go.state_dict(), do.state_dict()]))
             trial = SimpleNamespace(g=g, d=d, go=go, do=do, lineage={"runId": study.ID},
                                     counts={"generator": 11, "discriminator": 11}, history_hash="synthetic")
+            if r1:
+                trial.lineage["research"] = study.ID
             with torch.no_grad():
                 for net, opt in ((g, go), (d, do)):
                     for i, param in enumerate(net):
-                        if net is g and arm == "F" and i in study.FIXED:
+                        if net is g and (r1 or arm == "F") and i in study.FIXED:
                             continue
                         param[1] = .125
                         opt.state[param]["exp_avg"][0] = -.25
@@ -206,7 +211,7 @@ class TestSpatialStudy(unittest.TestCase):
             self.assertEqual(study.signatures(trial), expected)
             self.assertEqual(parent["optimizers"][0]["state"][76]["step"].item(), 10)
             self.assertEqual(parent["optimizers"][0]["state"][76]["exp_avg"][0].item(), 76.25)
-            if arm == "F":
+            if r1 or arm == "F":
                 fixed = result["optimizers"][0]["state"][0]
                 self.assertEqual(fixed["step"].item(), 10)
                 fixed["exp_avg"].zero_()
@@ -221,18 +226,18 @@ class TestSpatialStudy(unittest.TestCase):
 
     def test_authenticated_networks_precede_device_and_adam_binding(self):
         # No card or optimizer step. Simulate the point where the device helper replaces both optimizers.
-        for arm in ("F", "J"):
+        for arm,r1 in (("F",False),("J",False),("J",True)):
             for step in (10, 20, 30):
                 make=lambda n:torch.nn.ParameterList([torch.nn.Parameter(torch.zeros(1)) for _ in range(n)])
                 g,d=make(109),make(2)
                 go,do=study.st.adamw_pair(g,d)
                 trial=SimpleNamespace(g=g,d=d,go=go,do=do,counts=dict(generator=0,discriminator=0),
-                                      expected_modes=study.st.modes((g,d)))
+                                      expected_modes=study.st.modes((g,d)),lineage={"research":study.ID} if r1 else {})
                 models=[{k:torch.full_like(v,i+1.) for k,v in n.state_dict().items()} for i,n in enumerate((g,d))]
                 slots=[x.state_dict() for x in (go,do)]
                 for index,n in enumerate((g,d)):
                     for i,p in enumerate(n):
-                        clock=10 if index==0 and arm=="F" and i in study.FIXED else step
+                        clock=10 if index==0 and (r1 or arm=="F") and i in study.FIXED else step
                         slots[index]["state"][i]=dict(step=torch.tensor(float(clock)),exp_avg=torch.ones_like(p),
                                                       exp_avg_sq=torch.full_like(p,2.))
                 data=dict(modes=trial.expected_modes,counts=dict(generator=step,discriminator=step),
@@ -251,7 +256,7 @@ class TestSpatialStudy(unittest.TestCase):
                 self.assertIsNot(trial.go,go)
                 self.assertEqual(len(trial.go.state),109)
                 self.assertEqual(len(trial.do.state),2)
-                if step>10 and arm=="F":
+                if step>10 and (r1 or arm=="F"):
                     with self.assertRaisesRegex(ValueError,"AdamW step changed"):
                         study.st.optimizer_check(trial.go,g,step)
                     study.verify_adam(trial.go,g,step)
@@ -263,11 +268,128 @@ class TestSpatialStudy(unittest.TestCase):
         with self.assertRaises(ValueError):
             study.encode({"fit":np.zeros((2,2),np.float32)})
 
+    def test_r1_no_spatial_signal_from_uniform_features(self):
+        t=torch.ones(2,1,16,16)
+        z=torch.ones(2,8,16,16,requires_grad=True)
+        detail=study.sj._spatial_detail
+        self.assertFalse(detail(z,t).any())
+        t[0,:,:2]=0
+        self.assertFalse((detail(z,t)*t).any())
+        a=z*torch.linspace(-1,1,16)
+        d=detail(a,t)
+        self.assertTrue(torch.allclose((d*t).mean((-2,-1)),torch.zeros(2,8),atol=1e-6))
+        self.assertTrue(torch.equal(d[:1],detail(a[:1],t[:1])))
+        self.assertGreater(float(d.detach().std()),float(a.detach().std()))
+        self.assertTrue(torch.isfinite(torch.autograd.grad(d.square().sum(),z)[0]).all())
+
+    def test_r1_room_at_exact_ceiling_and_cumulative_plus_one(self):
+        w=study.w
+        mib=w.c.MIB
+        with TemporaryDirectory() as temp:
+            root=Path(temp)
+            for folder in (*w.RETAINED_R1,study.ID,"records"):
+                (root/folder).mkdir()
+            with patch.multiple(w,ID=study.ID,RUN=root/study.ID,RECORDS_R1=root/"records"):
+                legacy=root/w.RETAINED_R1[-1]/"old"
+                with legacy.open("xb") as f:
+                    f.truncate(108*mib-w.STORAGE_R1["history"])
+                self.assertEqual(w.research_room(40*mib,72*mib),0)
+                with self.assertRaisesRegex(ValueError,"128MiB"):
+                    w.research_room(40*mib+1,72*mib)
+                (root/w.RETAINED_R1[0]/"concurrent").write_bytes(b"x")
+                with self.assertRaisesRegex(ValueError,"cumulative"):
+                    w.research_room(40*mib,72*mib)
+                self.assertEqual(w.c.room(root/study.ID,128*mib),0)
+                with self.assertRaisesRegex(ValueError,"128MiB"):
+                    w.c.room(root/study.ID,128*mib+1)
+
     def test_unknown_arm(self):
         trial=object()
         with self.assertRaises(ValueError):
             with study.intervention(trial,"A",None):
                 self.fail("unregistered arm")
+
+
+class TestIndependentFailureEvidence(unittest.TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.stage=Path(temp.name)/"first"
+        self.arm=self.stage/"F"
+        self.arm.mkdir(parents=True)
+        self.guard=SimpleNamespace(check=lambda *_:None,completed=dict(D=10,G=10),peaks={})
+        self.enterContext(patch.object(study.c,"ROOT",Path(temp.name)))
+        self.enterContext(patch.multiple(study.w,create=True,guard=self.guard,folder=self.arm,
+                                         calls=dict(D=0,G=0),call_scopes={},step=10,ID=study.ID,receipt={"fixture":1}))
+
+    def test_injected_failure_after_one_forward_survives_outer_handler(self):
+        # The actual arm entry and worker failure formatter. No device, optimizer or model checkpoint.
+        trial=SimpleNamespace(g=torch.nn.Identity(),d=torch.nn.Identity(),lineage={})
+        def inject(*args):
+            trial.g(torch.ones(1))
+            raise RuntimeError("injected after G returned")
+        policy=dict(target="synthetic",isolatedBytes=0,retained=[])
+        ticket=dict(phase="first",policy=dict(sha256="0"*64))
+        with patch.object(study.w,"install_guard",return_value=self.guard), \
+             patch.object(study,"restore_parent",return_value=(trial,{},{})), \
+             patch.object(study.w,"research_room"), patch.object(study,"probe",side_effect=inject):
+            try:
+                study.run_arm(None,policy,None,{study.w.TARGET:None},None,None,None,ticket,None,"F","fixture")
+            except RuntimeError as error:
+                record=worker.failure_record(self.stage,"first",True,error)
+            else:
+                self.fail("injection not reached")
+        trial.g(torch.ones(1))  # scopes remove hooks even on exceptional exit
+        self.assertEqual(record["message"],"injected after G returned")
+        self.assertEqual(record["calls"],dict(D=0,G=1,native=0))
+        self.assertEqual(record["callsByArm"],{"F":{"entrance":record["calls"]}})
+        self.assertEqual(record["counts"],dict(D=10,G=10))
+        self.assertEqual(record["updates"]["F"],dict(startDepth=10,intents=dict(D=0,G=0),
+            confirmed=dict(D=0,G=0),unknown=[],depth=dict(D=10,G=10)))
+
+    def test_completed_calls_span_scopes_but_rejected_forward_does_not_count(self):
+        trial=SimpleNamespace(g=torch.nn.Identity(),d=torch.nn.Identity())
+        x=torch.ones(1)
+        with study.count_networks(trial,study.call_scope("F","entrance")):
+            trial.g(x)
+        calls=study.call_scope("F","pairs")
+        with self.assertRaisesRegex(ValueError,"unexpected network call"):
+            with study.count_networks(trial,calls,dict(G=1,D=1)):
+                trial.d(trial.g(x))
+                trial.g(x)
+        with study.count_networks(trial,study.call_scope("J","review")):
+            trial.g(x)
+        row=worker.failure_record(self.stage,"review-first",True,ValueError("review drift"))
+        self.assertEqual(row["calls"],dict(D=1,G=3,native=0))
+        self.assertEqual(row["callsByArm"]["F"]["pairs"],dict(D=1,G=1,native=0))
+        self.assertEqual(row["updates"],{})
+        self.assertIsNone(row["counts"])
+
+    def test_unpublished_confirmation_is_unknown_even_after_memory_advanced(self):
+        for key in ("D","G"):
+            identity=dict(runId=study.ID,pid=os.getpid(),key=key,step=11)
+            intent=self.arm/f"11-{key}-intent.json"
+            intent.write_bytes(study.c.encoded(dict(identity,ticket=study.w.receipt)))
+            self.guard.completed[key]+=1
+            if key=="D":
+                confirmed=self.arm/"11-D-confirmed.json"
+                confirmed.write_bytes(study.c.encoded(dict(identity,intent=study.c.binding(intent),
+                                                            completed=self.guard.completed)))
+        error=OSError("publication failed")
+        row=worker.failure_record(self.stage,"first",True,error)
+        self.assertEqual(row["completedInMemory"],dict(D=11,G=11))
+        self.assertEqual(row["counts"],dict(D=11,G=None))
+        self.assertEqual(row["updates"]["F"],dict(startDepth=10,intents=dict(D=1,G=1),
+            confirmed=dict(D=1,G=0),unknown=[dict(key="G",step=11)],depth=dict(D=11,G=None)))
+        confirmed.write_bytes(b"{}")
+        row=worker.failure_record(self.stage,"first",True,error)
+        self.assertEqual(row["message"],"publication failed")
+        self.assertIsNone(row["counts"])
+        self.assertIsNone(row["updates"]["F"]["confirmed"])
+        self.assertTrue(row["updates"]["F"]["unknown"])
+        legacy=worker.failure_record(self.stage,"A",False,error)
+        self.assertEqual(legacy["counts"],self.guard.completed)
+        self.assertNotIn("updates",legacy)
 
 
 class TestSpatialObservationGeometry(unittest.TestCase):

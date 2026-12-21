@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const naturalResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v5'
 export const repairResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v4'
 export const successorResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v3'
 export const preparationResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v1'
@@ -14,10 +15,18 @@ export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/h
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const successorPackages=new Map([
+  [naturalResearchRoot,'independence-164-v5'],
   [repairResearchRoot,'independence-164-v4'],
   [successorResearchRoot,'independence-164-v3']
 ])
 const studies=[
+  {root:naturalResearchRoot,imageLimit:48,kinds:{
+    'independence-164-v5':'research',
+    'independence-164-v5-j':'research_arm',
+    'independence-164-v5-f':'research_arm',
+    'independence-164-v5-eval':'research_evaluation',
+    'independence-164-v5-offline':'offline_diagnostic'
+  }},
   {root:repairResearchRoot,imageLimit:48,kinds:{
     'independence-164-v4':'research',
     'independence-164-v4-j':'research_arm',
@@ -64,6 +73,8 @@ const studies=[
 // Arm membership is registered, never inferred from a suffix, image name
 // or the legacy package label shared by both spatial arms.
 const registeredArms=new Map([
+  ['independence-164-v5-j',{group:'J',title:'J 组类别头空间传递候选'}],
+  ['independence-164-v5-f',{group:'F',title:'F 组原类别头对照'}],
   ['independence-164-v4-j',{group:'J',title:'J 组联合学习'}],
   ['independence-164-v4-f',{group:'F',title:'F 组冻结地形'}],
   ['independence-164-v3-j',{group:'J',title:'J 组联合学习'}],

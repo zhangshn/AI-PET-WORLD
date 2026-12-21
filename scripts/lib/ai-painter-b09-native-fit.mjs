@@ -197,7 +197,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const previous=await registry()
   if(comparison){
     assert.equal(previous.registrySha256,b.predecessorRegistry)
-    assert.equal(previous.registry.runId,'independence-164-v3')
+    assert.equal(previous.registry.runId,'independence-164-v4')
   }
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
@@ -207,7 +207,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const start={utc:utc(),ms:performance.now()}
   let failure,phase=cpu?'cpu':hd&&!comparison?'A':'first',timer,heartbeatFailure,registered=false
   const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
-    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 spatial J/F from B10, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
+    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 R1 typed spatial contrast from B10, both arms object-only, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
   async function commit(active,evidence,succeeded){
     const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
     write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},

@@ -7,7 +7,7 @@ import {managedStudy,checkLineage} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
 
-const id='independence-164-v4',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
+const id='independence-164-v5',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
 const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
 const taskId='WORLD-BASELINE-001',arms=['F','J'],points=[10,11,15,20,25,30],stages=['first','last']
@@ -30,6 +30,15 @@ const group=(arm,k)=>dir+'/'+(k<=20?'first':'last')+'/'+arm+'/'
 const member=(arm,k)=>group(arm,k)+'obs-'+k+'.json'
 const mib=2**20
 export function budgetGate(limits,audit,used,elapsed=0,second=false){
+  const scoped=audit.runId===id
+  const history=scoped?used.history:0
+  if(scoped){
+    assert.deepEqual(audit.storageContract,storage)
+    assert.equal(limits.artifactMiB,128)
+    assert(Number.isSafeInteger(history)&&history>=113203891)
+    used=used.current
+    assert(used>=storage.records)
+  }
   assert(Number.isSafeInteger(used)&&used>=0&&Number.isFinite(elapsed)&&elapsed>=0)
   assert(audit.times.length===2&&audit.storage.length>=5)
   assert(audit.times.every(x=>Number.isFinite(x.total)&&x.total>0&&Number.isFinite(x.withMargin)))
@@ -46,20 +55,53 @@ export function budgetGate(limits,audit,used,elapsed=0,second=false){
     failure:limits.failureMiB===64&&reserve>limits.failureMiB*mib,storage:projection.every(x=>x.bytes<=ceiling),
     jobs:times.every(x=>x.withMargin>=1.10*x.total-1e-6&&x.withMargin<=limits.jobSeconds),
     time:elapsed+times.length*(limits.jobSeconds+(audit.cpuAllocationMs?.review??0)/1000)<=limits.trainSeconds}
+  if(scoped)gates.cumulative=projection.every(x=>researchRoom(x.bytes,history))
   if(audit.cpuAllocationMs){
     const {spent,production,review,closing}=audit.cpuAllocationMs
     gates.cpu=[spent,production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)&&
       spent+production+review*2+closing<=limits.cpuSeconds*1000&&production>=audit.cpuCalibration.preparation&&
       review>=audit.cpuCalibration.review
   }
-  return {gates,projection,elapsed,used,reserve,ceiling,eligible:Object.values(gates).every(Boolean)}
+  return {gates,projection,elapsed,used,...scoped?{history,shared:storage.shared,confirmation:storage.confirmation}:{},reserve,ceiling,eligible:Object.values(gates).every(Boolean)}
+}
+const revision='WORLD-BASELINE-001/M02/NATURAL-1466-R1'
+const retained=['independence-164-v1','independence-164-v2','independence-164-v3','independence-164-v4']
+const work='.runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620'
+const storage={revision,shared:364*mib,confirmation:128*mib,package:128*mib,
+  history:36000332,priorRecords:35533827,records:16*mib}
+export function directoryBytes(folder){
+  try{return scanBytes(folder)}
+  catch(error){
+    // A worker can atomically rename a staged result between enumeration
+    // and stat. Re-enumerate once to count its destination, never skip it.
+    if(error.code!=='ENOENT'||!error.path?.endsWith('.pending'))throw error
+    return scanBytes(folder)
+  }
+}
+function scanBytes(folder){
+  const root=fs.lstatSync(folder)
+  assert(root.isDirectory()&&!root.isSymbolicLink(),folder)
+  return fs.readdirSync(folder,{recursive:true,withFileTypes:true}).reduce((sum,x)=>{
+    assert(!x.isSymbolicLink()&&(x.isDirectory()||x.isFile()),x.name)
+    if(!x.isFile())return sum
+    const s=fs.lstatSync(x.parentPath+'/'+x.name)
+    assert(s.isFile()&&s.nlink===1)
+    return sum+s.size
+  },0)
+}
+export function researchRoom(current,history,extra=0,reserve=0){
+  for(const n of [current,history,extra,reserve])assert(Number.isSafeInteger(n)&&n>=0)
+  const peak=current+extra+reserve
+  return peak<=storage.package&&peak+history+storage.confirmation<=storage.shared
 }
 function usage(){
-  return read(checked(read(policy).inputs.budgetAudit)).researchOffset+
-    [dir,dir.replace(id,'independence-164-v1'),dir.replace(id,'independence-164-v2'),dir.replace(id,'independence-164-v3')].reduce((n,folder)=>n+fs.readdirSync(folder,{recursive:true,withFileTypes:true}).reduce((sum,x)=>{
-    assert(!x.isSymbolicLink())
-    return sum+(x.isFile()?fs.statSync(x.parentPath+'/'+x.name).size:0)
-  },0),0)
+  const current=(fs.existsSync(dir)?directoryBytes(dir):0)+storage.records
+  // The old programme snapshot and isolated receipts already belong to the
+  // original offset. Deduct their actual paths once, keep the unused reserve.
+  const history=retained.reduce((n,k)=>n+directoryBytes(dir.replace(id,k)),storage.history)
+  assert(history>=113203891,'missing research history')
+  assert(directoryBytes(work)<=storage.priorRecords+storage.records,'work evidence allocation')
+  return {current,history}
 }
 export function checkPreparationReceipt(x,phase){
   assert(['cpu','reload'].includes(phase)&&x.phase===phase&&x.arm===(phase==='cpu'?'F':'J'))
@@ -96,21 +138,45 @@ function installation(){
   assert.deepEqual(b.orderPerArm,Array(20).fill(prior.target))
   assert.deepEqual(read(checked(b.inputs.parentResult)).checkpoint,b.inputs.parentCheckpoint)
   const audit=read(checked(b.inputs.budgetAudit))
-  assert.equal(b.inputs.budgetAudit.sha256,'0a65885645c4a880f3a6ff6df1e61afd42bbae03a9c0559e87ab09d4c6903902')
+  assert.equal(b.inputs.budgetAudit.sha256,'c2eca5300a4a0d9956cf76daa5e7d5e9dcc082081948db12adee6f9d228d305a')
   assert.deepEqual(audit.limits,b.limits)
-  assert(audit.runId===id&&audit.taskId===taskId&&budgetGate(b.limits,audit,0).eligible)
-  assert.deepEqual(b.retained,['independence-164-v1','independence-164-v2','independence-164-v3'])
+  assert.deepEqual(b.storageContract,storage)
+  assert.equal(b.factor,'typed-ac-rms-v1')
+  assert.equal(b.revision,revision)
+  assert.equal(b.inputs.revision.sha256,'b32a7c28a0fcae31c30af3e71885e967288cbda31bdbb6764ed2d2037709bbf7')
+  assert.equal(b.inputs.revision.path,work+'/NATURAL-1466-R1.json')
+  const adoption=read(checked(b.inputs.revision))
+  assert.equal(adoption.revision,revision)
+  assert.equal(adoption.sha256,ref(work+'/mandate1466.md').sha256)
+  assert.deepEqual(adoption.budget,audit.charge)
+  const measured=usage()
+  assert(researchRoom(measured.current,measured.history))
+  assert(audit.runId===id&&audit.taskId===taskId&&budgetGate(b.limits,audit,{...measured,current:storage.records}).eligible)
+  assert.deepEqual(b.criteria,audit.criteria)
+  assert.deepEqual(b.trainable,audit.trainable)
+  assert.equal(b.inputs.precedingPolicy.sha256,'8cd9ad21fef1768220a943099bafd53430033948ff00fbba5392ecb096a34ea1')
+  assert.equal(b.inputs.precedingTerminal.sha256,'4dda2c65d904966ae48d200fea11d81ecf8d36334dcf7ac706894e5bce651ad2')
+  const prev=read(checked(b.inputs.precedingPolicy)),done=read(checked(b.inputs.precedingTerminal))
+  assert(prev.runId===retained[3]&&done.runId===prev.runId&&done.executionState==='completed')
+  assert(done.record.metrics.D===40&&done.record.metrics.G===40&&!done.trainingGranted)
+  for(const k of stages){
+    const base=dir.replace(id,prev.runId)+'/'+k
+    assert.equal(dispatchState(base),'dispatched')
+    for(const arm of arms)checked(read(base+'/'+arm+'/arm.json').checkpoint)
+    assert(read(base+'/sealed.json').owned.cleanup)
+  }
+  assert.deepEqual(b.retained,retained)
   assert.equal(b.remainingCpuMs,audit.cpuAllocationMs.production)
   assert.equal(b.reviewMs,audit.cpuAllocationMs.review)
   assert.equal(b.workerAffinity,20)
   assert.equal(b.isolatedBytes,audit.researchOffset)
   const used=audit.charge.spent
-  assert(used.packages===1&&used.gpuJobs===1&&used.D===0&&used.G===0&&used.cpuMs+300000<=600000&&used.gpuSeconds+1800<=3600)
+  assert(used.packages===2&&used.gpuJobs===3&&used.D===40&&used.G===40&&used.cpuMs+600000<=1200000&&used.gpuSeconds+3600<=7200)
   assert.equal(b.pairsPerArm,20)
   assert.equal(b.stage2.authorizationCeiling,40)
   assert.deepEqual(b.calls.arrays,audit.arrays)
   assert.deepEqual(b.inputs.ownerSource,machineReference('scripts/windows/ai-painter-owned-worker-owner.cs'))
-  assert.equal(b.predecessorRegistry,'1234d7eb4c0c73880ae02a46a6bf328ad1a472f6b43d560fe65dfcc5cf702688')
+  assert.equal(b.predecessorRegistry,'f0f3d93fb9b87d5e8468533fa210c65d9cec08f7177a7eb883332570e2cd9ebc')
   assert.equal(audit.cpuAllocationMs.spent+2*b.reviewMs+b.remainingCpuMs+audit.cpuAllocationMs.closing,300000)
   assert(audit.cpuAllocationMs.closing>0)
   for(const [i,m] of audit.measurements.entries())assert.equal(b.inputs['validation'+i].sha256,m.sha256)
@@ -136,7 +202,7 @@ function installation(){
   assert(!fs.readdirSync(priorDir,{recursive:true}).some(f=>/-(D|G)-(intent|confirmed)\.json$/.test(f)))
   assert.deepEqual(b.programs.map(p=>p.path),priorVersion.programs.map(p=>p.path))
   assert.deepEqual(b.programs.map(p=>p.path),old.programs.map(p=>p.path))
-  assert.deepEqual(b.predecessors,Object.fromEntries(priorVersion.programs.map(x=>[x.path,x.sha256])))
+  assert.deepEqual(b.predecessors,Object.fromEntries(prev.programs.map(x=>[x.path,x.sha256])))
   for(const [k,v] of Object.entries(old.inputs))if(k!=='budgetAudit')assert.deepEqual(b.inputs[k],v)
   for(const prev of b.retained.slice(0,2))assert(!fs.existsSync(dir.replace(id,prev)+'/first/ticket.json'))
   assert(!fs.existsSync(dir.replace(id,b.retained[0])+'/controller-started.json'))
@@ -215,7 +281,8 @@ function verify(phase,row){
       assert(step.step===k&&step.arm===arm&&step.G.delta.norm>0&&step.D.delta.norm>0&&step.intervention.applied===1)
       assert.deepEqual(step.G.gradient,step.local.projected)
       assert(step.intervention.objectGradientNormSum>0&&step.local.roles.all.effective.norm>0)
-      if(arm==='F')assert(step.roles.shared.actual.norm===0&&step.roles.terrain.actual.norm===0)
+      assert(step.intervention.detail===(arm==='J'))
+      assert(step.roles.shared.actual.norm===0&&step.roles.terrain.actual.norm===0)
     }
     for(const k of points.filter(n=>n<=end)){
       const frame=read(member(arm,k))
@@ -266,7 +333,16 @@ export function gateReason(gates){
 
 export async function independenceStudy(mode,api){
   if(mode==='hd-read'){console.log(JSON.stringify({records:fs.existsSync(obs)?readback():[],consumed:fs.existsSync(dir+'/controller-started.json'),dispatch:stages.map(k=>dispatchState(dir+'/'+k))}));return}
-  const b=read(policy),audit=read(checked(b.inputs.budgetAudit)),{write}=api
+  const b=read(policy),audit=read(checked(b.inputs.budgetAudit))
+  function write(key,value,mutable=false){
+    assert(key.startsWith(dir+'/')&&!key.includes('..'))
+    const {current,history}=usage()
+    const bytes=Buffer.byteLength(JSON.stringify(value,null,2)+'\n')
+    assert(researchRoom(current,history,bytes),'research write limit')
+    const disk=fs.statfsSync(dir)
+    assert(disk.bavail*disk.bsize>=2**31+bytes,'insufficient research disk')
+    api.write(key,value,mutable)
+  }
   const project=(record,paths)=>{
     const doc=fs.existsSync(obs)?read(obs):{schema:'ai-painter-research-observation-v1',taskId,records:[]}
     const old=doc.records.find(x=>x.runId===record.runId)
@@ -300,6 +376,7 @@ export async function independenceStudy(mode,api){
     assert(cpu.pid!==reload.pid&&reload.checkedReload)
     assert.deepEqual(cpu.parent,reload.parent)
     assert.deepEqual(cpu.arrays,reload.arrays)
+    for(const key of ['fit','native'])assert.notEqual(cpu.spatialFingerprint[key],reload.spatialFingerprint[key])
     verifyArrays(cpu.arrays,true)
     assert.equal(cpu.graph.objects.length,26)
     x.images=cpu.images
@@ -343,6 +420,8 @@ export async function independenceStudy(mode,api){
     return estimate
   }
   function recheck(phase,elapsed){
+    const {current,history}=usage()
+    assert(researchRoom(current,history,0,mib),'research stage storage')
     if(phase.startsWith('review-')){
       assert(!fs.existsSync(file(phase,'ticket')))
       const stage=phase.slice(7)
@@ -408,7 +487,7 @@ export async function independenceStudy(mode,api){
     const current=fs.existsSync(stage+'arm.json')?'重载已核 · 等待统一清场':
       fs.existsSync(stage+'started.json')?'已进入本组':'等待前组'
     const x=row('research_arm','-'+k.toLowerCase(),started?read(begin).at:null,
-      (k==='F'?'冻结地形及共享状态':'联合更新')+' · '+(phase==='first'?'首段':'续段'),status,k)
+      (k==='F'?'原类别头对照 · 冻结地形及共享状态':'空间传递候选 · 冻结地形及共享状态')+' · '+(phase==='first'?'首段':'续段'),status,k)
     if(!terminal)x.phase+=' · '+current
     const p=[stage+'progress.json',group(k,10)+'progress.json'].find(fs.existsSync)
     const progress=p?read(p):{}
@@ -430,7 +509,7 @@ export async function independenceStudy(mode,api){
       dir+'/controller-started.json']:null)
   }
   function main(start,phase,status){
-    const x=row('research','',start.utc,'地形冻结对照 · '+(phase==='first'?'首段':'续段'),status)
+    const x=row('research','',start.utc,'类别头空间传递对照 · '+(phase==='first'?'首段':'续段'),status)
     const a=arms.map(k=>terminalCounts(k,status==='failed_closed'))
     for(const key of ['D','G'])x.metrics[key]=a.some(r=>r[key]===null)?null:a[0][key]+a[1][key]
     x.updates=x.metrics.G
@@ -495,7 +574,7 @@ export async function independenceStudy(mode,api){
     console.log(JSON.stringify(record))
     if(failure)throw failure
   }
-  return managedStudy(mode,api,{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,
+  return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,
     boundVariants,checkPreparationReceipt,dispatchState,recheck,prepared,preparationFailed,admit,verify,review,seal:validateReview,continueStudy,live,close}})
 }
 

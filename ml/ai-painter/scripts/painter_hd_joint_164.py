@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID in ("spatial-164-v1","independence-164-v4"):
+    if ID in ("spatial-164-v1","independence-164-v5"):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -105,7 +105,7 @@ def project(g,raw):
 
 
 class Joint:
-    def __init__(self,g,inputs,targets,arm,check):
+    def __init__(self,g,inputs,targets,arm,check,*,native_calls=None):
         params=list(g.parameters())
         self.params=params
         self.groups=roles(g)
@@ -118,6 +118,8 @@ class Joint:
             check()
             with profile.parent.generator_fp32_scope(params[0].device):
                 pred=render(g,windows[k])[0]
+                if native_calls is not None:
+                    native_calls["native"]+=1
                 loss,terms=hd.objective(pred,targets[k],"B" if spatial else arm)
                 y=targets[k]["B"].to(pred.device)
                 body=targets[k]["masks"]["body"].to(pred.device)
@@ -402,13 +404,17 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 
 def authenticate():
     p=c.read(POLICY)
-    independent=ID=="independence-164-v4"
+    independent=ID=="independence-164-v5"
     need(p["runId"]==ID and p["taskId"]=="WORLD-BASELINE-001" and p["retries"]==0 and
          p["budget"]==(40 if independent else STEPS*2) and p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
          and p["arms"]==(["F","J"] if independent else ["A","B"])
          and p["seed"]==20260929 and p["target"]==TARGET and p["held"]==HELD
          and p["windows"]=={k:list(v) for k,v in hd.WINDOWS.items()} and p["fit"]==list(hd.FIT)
          and p["formalTraining"] is False and p["publish"] is False,"study identity")
+    if independent:
+        need(p["storageContract"]==w.STORAGE_R1 and tuple(p["retained"])==w.RETAINED_R1 and
+             p["isolatedBytes"]==w.STORAGE_R1["records"] and p["factor"]=="typed-ac-rms-v1" and
+             read(p["inputs"]["budgetAudit"])["storageContract"]==w.STORAGE_R1,"independent storage and factor")
     v=read(p["programBase"])
     need(v["base"]["sha256"]=="a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d","math lineage")
     base=read(v["base"])
@@ -557,6 +563,70 @@ def restrict_research_cores():
     return mask
 
 
+def failed_updates(folder,start):
+    """Recover this arm's new commits only. The post-step hook can fail before publication."""
+    intents=dict(D=0,G=0)
+    confirmed=dict(D=0,G=0)
+    unknown=[]
+    depth=dict(D=start,G=start)
+    def read_update(path,step,key):
+        need(not path.is_symlink() and path.stat().st_nlink==1,"redirected update")
+        row=c.read(path)
+        need(row["key"]==key and row["step"]==step and row["runId"]==w.ID and
+             row["pid"]==os.getpid(),"unbound update")
+        return row
+    for step in range(start+1,start+11):
+        for key in ("D","G"):
+            intent=folder/f"{step}-{key}-intent.json"
+            receipt=folder/f"{step}-{key}-confirmed.json"
+            if not intent.exists() and not receipt.exists():
+                continue
+            need(depth==dict(D=step-(key=="D"),G=step-1),"out of order update")
+            need(read_update(intent,step,key)["ticket"]==w.receipt,"update ticket changed")
+            intents[key]+=1
+            if not receipt.exists():
+                unknown.append(dict(key=key,step=step))
+                depth[key]=None
+                continue
+            row=read_update(receipt,step,key)
+            depth[key]+=1
+            need(row["intent"]==c.binding(intent) and row["completed"]==depth,"unbound confirmation")
+            confirmed[key]+=1
+    return dict(startDepth=start,intents=intents,confirmed=confirmed,unknown=unknown,depth=depth)
+
+
+def failure_record(folder,phase,independent,error):
+    import traceback
+    counts=w.guard.completed if w.guard else None
+    record=dict(at=c.now(),step=w.step,calls=w.calls,counts=counts,peaks=w.guard.peaks if w.guard else None,
+                message=str(error)[:1500],trace=traceback.format_exc()[-8000:])
+    if not independent:
+        return record
+    # Retain all completed forwards, including earlier scopes and the previous arm.
+    scopes=w.call_scopes
+    totals={key:sum(row[key] for arm in scopes.values() for row in arm.values()) for key in ("D","G","native")}
+    record.update(phase=phase,calls=totals,callsByArm=scopes,updates={},counts=None)
+    if phase in ("first","last"):
+        for arm in ("F","J"):
+            root=folder/arm
+            active=w.folder==root
+            if active:
+                record.update(arm=arm,completedInMemory=counts)
+            try:
+                if not root.exists() and not active:
+                    continue
+                need(root.is_dir() and not root.is_symlink(),"invalid arm directory")
+                proof=failed_updates(root,10 if phase=="first" else 20)
+                if active and counts is not None:
+                    need(all(n is None or counts[k]==n for k,n in proof["depth"].items()),"counter mismatch")
+                    record["counts"]=proof["depth"]
+                record["updates"][arm]=proof
+            except Exception as invalid:
+                # Never replace the original failure with a secondary evidence read failure.
+                record["updates"][arm]=dict(confirmed=None,unknown=True,reason=str(invalid)[:300])
+    return record
+
+
 def main():
     global ID,RUN,POLICY
     need(__debug__ and len(sys.argv)==3 and sys.flags.isolated and sys.flags.dont_write_bytecode,"isolated worker")
@@ -566,7 +636,7 @@ def main():
         phase=phase.removeprefix("spatial-")
     independent=phase.startswith("independence-")
     if independent:
-        ID="independence-164-v4"
+        ID="independence-164-v5"
         RUN=RUN.parent/ID
         POLICY=POLICY.parent/("ai-painter-"+ID+".json")
         phase=phase.removeprefix("independence-")
@@ -620,6 +690,8 @@ def main():
     monitor=w.worker.constrain_stage0_job()
     put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now(),**dispatch))
     w.calls={"D":0,"G":0}
+    if independent:
+        w.call_scopes={}
     w.guard=None
     w.step=0
     try:
@@ -670,9 +742,7 @@ def main():
         need(time.time()<w.deadline,"deadline")
         print(put(folder/"result.json",result)["sha256"],flush=True)
     except BaseException as error:
-        import traceback
-        put(folder/"failure.json",dict(at=c.now(),step=w.step,calls=w.calls,counts=w.guard.completed if w.guard else None,
-             peaks=w.guard.peaks if w.guard else None,message=str(error)[:1500],trace=traceback.format_exc()[-8000:]))
+        put(folder/"failure.json",failure_record(folder,phase,independent,error))
         raise
 
 

@@ -15,6 +15,11 @@ export type ResearchRead = {
 }
 const kinds: Record<string, string> = { research: "受控研究实验", offline_diagnostic: "离线诊断", historical_failure_review: "历史故障复核" }
 const successorTitles = {
+  "independence-164-v5": "自然对象修复验证 · 本轮两组新增总计",
+  "independence-164-v5-j": "J 组 · 类别头空间传递候选",
+  "independence-164-v5-f": "F 组 · 原类别头对照",
+  "independence-164-v5-offline": "自然对象修复验证 · CPU 预演与恢复",
+  "independence-164-v5-eval": "自然对象修复验证 · 同深度评价",
   "independence-164-v4": "对象独立绘制 · 本轮两组新增总计",
   "independence-164-v4-j": "J 组 · 联合学习",
   "independence-164-v4-f": "F 组 · 冻结地形与共享参数",
@@ -162,7 +167,8 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
       <header><h4>{studyTitles[item.runId] ?? kinds[item.kind]} · {item.runId}</h4><strong>{studyStatus(item)} · {item.runId === "spatial-164-v1" ? "最近阶段 · " : ""}{item.phase}</strong></header>
       {["hd-joint-164-v1", "spatial-164-v1"].includes(item.runId) && <p>总更新对数按 A、B 两组合计。各组的更新次数和预算单独列出。</p>}
       {item.runId === "spatial-164-v1" && <p>两组使用相同的原生高清目标。每组首段 10 对，符合继续条件后最多累计 20 对。</p>}
-      {["independence-164-v2", "independence-164-v3", "independence-164-v4"].includes(item.runId) && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
+      {["independence-164-v2", "independence-164-v3", "independence-164-v4", "independence-164-v5"].includes(item.runId) && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
+      {item.runId === "independence-164-v5" && <p>两组均冻结地形与共享参数。F 组保留原类别头，J 组仅改变类别头的空间传递。</p>}
       {item.kind === "research_evaluation" && <p>评价状态只说明测量是否完成。画质改进、跨图保持与训练资格需分别核验。</p>}
       <dl className={styles.facts}>
         <StudyIdentity item={item} />

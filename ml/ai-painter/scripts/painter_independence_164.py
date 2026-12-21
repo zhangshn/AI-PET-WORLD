@@ -17,7 +17,7 @@ from painter_b09_native_164 import c, digest, need, read, checked, put
 from ai_painter.complete_world import spatial_joint_v1 as sj, native_stage0_training as st
 from ai_painter.complete_world.native_training_step_v6 import state_fingerprints as fp, _cpu_state, OPT
 
-ID = "independence-164-v4"
+ID = "independence-164-v5"
 PARENT = "spatial-164-v1"
 SHA = "02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c"
 ONLY = frozenset((*range(76,86), *range(92,108)))
@@ -46,19 +46,24 @@ def signatures(trial):
     return output
 
 
-def verify_update(before,after,arm):
+def frozen(trial,arm):
+    # Earlier research checkpoints with a joint J retain their original clocks.
+    return arm=="F" or getattr(trial,"lineage",{}).get("research")==ID
+
+
+def verify_update(before,after,arm,*,object_only=False):
     need(before["GBuffers"]==after["GBuffers"] and before["DBuffers"]==after["DBuffers"],"mutable buffers")
     for key in ("G","D"):
         changed=[]
         for i,(x,y) in enumerate(zip(before[key],after[key],strict=True)):
-            if arm=="F" and key=="G" and i in FIXED:
+            if (arm=="F" or object_only) and key=="G" and i in FIXED:
                 need(x==y,"frozen weights, momentum or clock changed")
             else:
                 need(y["step"]==x["step"]+1,"missing parameter advance")
                 if x["weight"]!=y["weight"]:
                     changed.append(i)
         need(changed and (key=="D" or ONLY.intersection(changed)),"object/critic update absent")
-        if key=="G" and arm=="J":
+        if key=="G" and arm=="J" and not object_only:
             need(FIXED.intersection(changed),"joint update absent")
 
 
@@ -80,7 +85,7 @@ def verify_adam(optimizer,net,step):
 def intervention(trial,arm,joint):
     need(arm in ("J","F"),"arm")
     before=signatures(trial)
-    proof={"arm":arm,"applied":0}
+    proof={"arm":arm,"applied":0,"detail":getattr(trial.g,"_natural_r1_detail",False)}
     def select(opt,*args):
         need(opt is trial.go and not proof["applied"],"single G step")
         params=list(trial.g.parameters())
@@ -90,7 +95,7 @@ def intervention(trial,arm,joint):
         projected=w.summary(w.vector(w.snap(p.grad for p in params),params))
         need(projected==joint.expected,"unmasked optimizer gradient differs")
         proof["projected"]=projected
-        if arm=="F":
+        if frozen(trial,arm):
             for i in FIXED:
                 params[i].grad=None
             applied=w.summary(w.vector(w.snap(p.grad for p in params),params))
@@ -102,7 +107,7 @@ def intervention(trial,arm,joint):
         yield proof
         need(proof["applied"]==1,"no AdamW step")
         current=signatures(trial)
-        verify_update(before,current,arm)
+        verify_update(before,current,arm,object_only=frozen(trial,arm))
         proof.update(before=fingerprint(before),after=fingerprint(current))
     finally:
         hook.remove()
@@ -126,7 +131,7 @@ def bind_checkpoint(trial,data,step,arm,device=None):
     for k,(model,opt) in enumerate(zip(nets,(trial.go,trial.do),strict=True)):
         state,mom=data["models"][k],data["optimizers"][k]
         opt.load_state_dict(mom)
-        if k==0 and arm=="F":
+        if k==0 and frozen(trial,arm):
             verify_adam(opt,model,step)
         else:
             st.optimizer_check(opt,model,step)
@@ -139,6 +144,8 @@ def bind_checkpoint(trial,data,step,arm,device=None):
 
 def install(trial,data,step,arm,device=None):
     bind_checkpoint(trial,data,step,arm,device)
+    if step>10 and trial.lineage.get("research")==ID:
+        trial.g._natural_r1_detail=arm=="J"
     st.restore_rng(data["rng"])
     need(fp(st.rng())==fp(data["rng"]),"host random states")
     trial.counts=dict(data["counts"])
@@ -170,7 +177,7 @@ def delta_tensor(value, reference, *, inverse):
 def checkpoint_transform(data,trial,parent,inverse):
     for idx,net in enumerate((trial.g,trial.d)):
         for i,(name,_) in enumerate(net.named_parameters()):
-            if data["arm"]=="F" and idx==0 and i in FIXED:
+            if frozen(trial,data["arm"]) and idx==0 and i in FIXED:
                 continue
             weights=data["models"][idx]
             weights[name]=delta_tensor(weights[name],parent["models"][idx][name],inverse=inverse)
@@ -187,7 +194,7 @@ def pack(trial,arm,parent):
               optimizers=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)])
     if next(trial.g.parameters()).is_cuda:
         data["accelerator"]=trial.accelerator()
-    if arm=="F":
+    if frozen(trial,arm):
         for i,(name,_) in enumerate(trial.g.named_parameters()):
             if i in FIXED:
                 del data["models"][0][name]
@@ -213,7 +220,7 @@ def unpack(raw,arm,trial,parent):
     if trial.lineage.get("runId")==ID or "encoding" in x:
         need(x.pop("encoding",None)=="B10-bits-v1","checkpoint encoding")
         checkpoint_transform(x,trial,parent,True)
-    if arm=="F":
+    if frozen(trial,arm):
         weights=x["models"][0]
         states=x["optimizers"][0]["state"]
         need(set(states)==ONLY,"immutable block set")
@@ -438,7 +445,7 @@ def restore_parent(base,policy,arm,dev):
     if dev is None:
         state["cudaRng"]=fingerprint(data["accelerator"]["rng"])
     need(state==source["endStates"],"restored state differs")
-    trial.lineage.update(scope="isolated_spatial_continuation",origin=SHA,arm=arm,
+    trial.lineage.update(research=ID,scope="isolated_spatial_continuation",origin=SHA,arm=arm,
                          policySha256=digest((w.receipt["sha256"]+arm).encode()),
                          executionDevice="cpu" if dev is None else "cuda:0")
     return trial,data,state
@@ -452,13 +459,15 @@ def child(base,lineage,parent,cp,step,device):
     return install(q,x,step,lineage["arm"],device)
 
 
-def replay(r,trial,samples,inputs,*,values=False):
+def replay(r,trial,samples,inputs,calls=None,*,values=False):
     from painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1 import observation_scope
     with sj.candidate(trial.g),observation_scope(trial.g,trial.d):
         trial.g.eval()
         y,_=r.profile.parent.sample_forward(trial.g,samples[w.TARGET],return_evidence=True)
         with r.profile.parent.generator_fp32_scope(y.device):
             z=sj.render(trial.g,inputs["B"]["002"])[0]
+            if calls is not None:
+                calls["native"]+=1
         if values:
             return {"fit":y[0].cpu().numpy().copy(),"002":z.cpu().numpy().copy()}
         return {k:digest(x.cpu().numpy().tobytes()) for k,x in (("fit",y[0]),("002",z))}
@@ -482,14 +491,35 @@ def image(r,key,arr,label):
     return dict(path=item["path"],sha256=item["sha256"],label=label)
 
 
+def call_scope(arm, name):
+    """Keep the live counters available to the worker even on an exceptional exit."""
+    w.calls=dict(G=0,D=0,native=0)
+    if hasattr(w,"call_scopes"):
+        scopes=w.call_scopes.setdefault(arm,{})
+        need(name not in scopes,"repeated call scope")
+        scopes[name]=w.calls
+    return w.calls
+
+
 @contextmanager
-def count_networks(trial, calls):
-    def counter(k):
+def count_networks(trial, calls, limits=None):
+    # The budget check runs before execution. Count only forwards that returned.
+    entered=dict(calls)
+    def before(key):
+        def check(*args):
+            entered[key]+=1
+            need(entered[key]<=limits[key],"unexpected network call")
+        return check
+    def after(key):
         def tick(*args):
-            calls[k]+=1
+            calls[key]+=1
         return tick
-    handles=[net.register_forward_pre_hook(counter(k)) for net,k in ((trial.g,"G"),(trial.d,"D"))]
+    handles=[]
     try:
+        for net,key in ((trial.g,"G"),(trial.d,"D")):
+            if limits is not None:
+                handles.append(net.register_forward_pre_hook(before(key)))
+            handles.append(net.register_forward_hook(after(key)))
         yield
     finally:
         for handle in handles:
@@ -511,7 +541,7 @@ def prepare(r,policy,base,samples,variants,inputs,targets,ticket,result):
         w.host(False)
     arm="F" if ticket["phase"]=="cpu" else "J"
     trial,_,state=restore_parent(base,policy,arm,None)
-    calls=dict(G=0,D=0,native=0)
+    calls=call_scope(arm,"preparation")
     with count_networks(trial,calls):
         measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,arm,trial,state,calls,check)
 
@@ -519,20 +549,27 @@ def prepare(r,policy,base,samples,variants,inputs,targets,ticket,result):
 def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,arm,trial,state,calls,check):
     before=c.state_digests(trial)
     y,e=None,None
+    trial.g._natural_r1_detail=arm=="J"
     with sj.candidate(trial.g):
         y,e=r.profile.parent.sample_forward(trial.g,samples[w.TARGET],return_evidence=True)
-        graph=partition(trial.g,e,sj.render(trial.g,inputs["B"]["002"]))
+        local=sj.render(trial.g,inputs["B"]["002"])
         calls["native"]+=1
+        graph=partition(trial.g,e,local)
+        variation=dict(fit=digest(y.detach().cpu().numpy().tobytes()),
+                       native=digest(local[0].detach().cpu().numpy().tobytes()))
+        result["spatialFingerprint"]=variation
+        trial.g._natural_r1_detail=False
+        del local
     del y,e
     check()
     need(read(policy["inputs"]["graph"])["groups"]==dict(ground=graph["terrain"],shared=graph["shared"],object=graph["objects"]),
          "graph drift")
     frames,metrics,masks=collect(r,trial,samples,variants,inputs,targets,check,True,calls)
     blob=encode(frames)
-    check_frame(decode(blob),replay(r,trial,samples,inputs))
-    calls["native"]+=1
+    check_frame(decode(blob),replay(r,trial,samples,inputs,calls))
     errors=check_parent(frames,policy,True)
     check()
+    # v4 F and J fixtures are historical checks only. No new CPU update.
     observations=read(policy["inputs"]["fixture"+arm])
     need(observations["proof"]["applied"]==1 and observations["state"]==before and
          (observations["delta"]==0)==(arm=="F"),"CPU proof")
@@ -550,6 +587,7 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
         result["masks"]=put(w.folder/"masks.npz",buf.getvalue())
     else:
         prior=read(read(ticket["previous"])["result"])
+        need(all(prior["spatialFingerprint"][key]!=value for key,value in variation.items()),"inactive spatial factor")
         need(prior["arrays"]==arrays and prior["parent"]==state and prior["graph"]==graph and
              prior["pid"]!=result["pid"],"independent preparation drift")
     check()
@@ -588,14 +626,14 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls):
         need(set(archive.files)==set(masks) and all(np.array_equal(archive[key],x) for key,x in masks.items()),"region drift")
     if k==10:
         check_parent(arrays,policy)
-    if arm=="F" and ref is not None:
+    if ref is not None:
         need(all(np.array_equal(x,ref[key]) for key,x in arrays.items() if key.startswith(("terrain","soil_","ground_"))),
              "fixed terrain changed")
     if arm=="J" and k==10:
         need(all(digest(x.tobytes())==digest(ref[key].tobytes()) for key,x in arrays.items()),"arm inputs/precision")
         file=c.read(w.RUN/"first/F/obs-10.json")["arrays"]
     else:
-        parent=ref if arm=="F" else None
+        parent=ref
         raw=encode(arrays,parent)
         file=put(w.folder/f"frame-{k}.bin",raw)
         copy=decode(checked(file).read_bytes(),parent)
@@ -628,66 +666,61 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     if start==20 or arm=="J":
         ref=decode(checked(c.read(w.RUN/"first/F/obs-10.json")["arrays"]).read_bytes())
     guard.charge=True
-    c.room(w.RUN,reserve=72*c.MIB+policy["isolatedBytes"]+sum(c.usage(w.RUN.parent/k) for k in policy["retained"]))
-    entrance=dict(G=0,D=0,native=0)
+    w.research_room(reserve=72*c.MIB)
+    entrance=call_scope(arm,"entrance")
     if start==10:
         with count_networks(trial,entrance):
+            trial.g._natural_r1_detail=arm=="J"
             result["probe"]=probe(r,trial,samples[w.TARGET],guard)
+            # Fixed B10 is measured with the original transform on both arms.
+            trial.g._natural_r1_detail=False
             frame,ref=record(r,trial,samples,variants,inputs,targets,arm,start,policy,ref,entrance)
+            trial.g._natural_r1_detail=arm=="J"
     else:
         prior=read(read(ticket["previous"])["result"])["arms"][arm]
         trial=child(base,trial.lineage,parent,prior["checkpoint"],20,dev)
         need(prior["checkedReload"] and c.state_digests(trial)==prior["endStates"],"prior segment")
         frame=c.read(w.RUN/"first"/arm/"obs-20.json")
-        prev=decode(checked(frame["arrays"]).read_bytes(),ref if arm=="F" else None)
+        prev=decode(checked(frame["arrays"]).read_bytes(),ref)
         with count_networks(trial,entrance):
-            check_frame(prev,replay(r,trial,samples,inputs))
-            entrance["native"]+=1
+            check_frame(prev,replay(r,trial,samples,inputs,entrance))
         result["prior"]=prior["checkpoint"]
         del prev
+    need(trial.g._natural_r1_detail==(arm=="J") and frozen(trial,arm),"arm transform")
     result.update(initial=c.state_digests(trial),before=signatures(trial),entranceCalls=entrance)
     observed=[]
-    handles=[]
-    calls=dict(G=0,D=0,native=0)
+    calls=call_scope(arm,"pairs")
     frames=[k for k in policy["observations"] if start<k<=end]
     expected=dict(G=2*(end-start)+sum(5+(len(CONTROLS)+1 if k==end else 3) for k in frames),
                   D=3*(end-start),native=len(r.hd.FIT)*(end-start)+sum(len(inputs["B"])+
                   (len(CONTROLS)+len(EXTRA) if k==end else 3) for k in frames))
-    def count(key):
-        def tick(*args):
-            calls[key]+=1
-            need(calls[key]<=expected[key],"unexpected network call")
-        return tick
-    handles.extend([trial.g.register_forward_pre_hook(count("G")),trial.d.register_forward_pre_hook(count("D"))])
-    for w.step in range(start+1,end+1):
-        at=c.now()
-        guard.check("before_pair")
-        c.room(w.RUN,reserve=72*c.MIB+policy["isolatedBytes"]+sum(c.usage(w.RUN.parent/k) for k in policy["retained"]))
-        with sj.candidate(trial.g):
-            joint=r.Joint(trial.g,inputs,targets,"B",guard.check)
-            calls["native"]+=len(joint.meta["prediction"])
-            try:
-                with intervention(trial,arm,joint) as proof:
-                    row=w.fit_step(trial,samples[w.TARGET],joint.extra,joint=joint,object_only=arm=="F")
-            except BaseException:
-                data=st.serialize_checkpoint(dict(counts=trial.counts,optimizers=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)]))
-                put(w.folder/"failed-optimizers.pt.z",zlib.compress(data,1))
-                raise
-        del joint
-        row.update(intervention=proof,arm=arm,started=at,at=c.now(),resources=dict(guard.peaks),card=guard.latest["card"],
-                   host=w.host(False),counts=dict(trial.counts),state=c.state_digests(trial))
-        if arm=="F":
-            need(row["roles"]["shared"]["actual"]["norm"]==row["roles"]["terrain"]["actual"]["norm"]==0,"frozen drift")
-        put(w.folder/f"step-{w.step}.json.z",zlib.compress(c.encoded(row),5))
-        if w.step in policy["observations"]:
-            if w.step==end:
-                guard.charge=False
-            frame,_=record(r,trial,samples,variants,inputs,targets,arm,w.step,policy,ref,calls)
-            observed.append(w.step)
-        put(w.folder/"progress.json",dict(step=w.step,loss=row["loss"],observed=frame["step"],
-            metrics=frame["metrics"],at=c.now(),resources=dict(guard.peaks)),replace=True)
-    for h in handles:
-        h.remove()
+    with count_networks(trial,calls,expected):
+        for w.step in range(start+1,end+1):
+            at=c.now()
+            guard.check("before_pair")
+            w.research_room(reserve=72*c.MIB)
+            with sj.candidate(trial.g):
+                joint=r.Joint(trial.g,inputs,targets,"B",guard.check,native_calls=calls)
+                try:
+                    with intervention(trial,arm,joint) as proof:
+                        row=w.fit_step(trial,samples[w.TARGET],joint.extra,joint=joint,object_only=True)
+                except BaseException:
+                    data=st.serialize_checkpoint(dict(counts=trial.counts,optimizers=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)]))
+                    put(w.folder/"failed-optimizers.pt.z",zlib.compress(data,1))
+                    raise
+            del joint
+            row.update(intervention=proof,arm=arm,started=at,at=c.now(),resources=dict(guard.peaks),card=guard.latest["card"],
+                       host=w.host(False),counts=dict(trial.counts),state=c.state_digests(trial))
+            if frozen(trial,arm):
+                need(row["roles"]["shared"]["actual"]["norm"]==row["roles"]["terrain"]["actual"]["norm"]==0,"frozen drift")
+            put(w.folder/f"step-{w.step}.json.z",zlib.compress(c.encoded(row),5))
+            if w.step in policy["observations"]:
+                if w.step==end:
+                    guard.charge=False
+                frame,_=record(r,trial,samples,variants,inputs,targets,arm,w.step,policy,ref,calls)
+                observed.append(w.step)
+            put(w.folder/"progress.json",dict(step=w.step,loss=row["loss"],observed=frame["step"],
+                metrics=frame["metrics"],at=c.now(),resources=dict(guard.peaks)),replace=True)
     need(observed==frames and calls==expected and guard.completed==dict(D=end,G=end),"exact pair count")
     result.update(endStates=c.state_digests(trial),after=signatures(trial),calls=calls,counts=dict(trial.counts),
                   observed=observed,checkpoint=put(w.folder/"research.pt.z",pack(trial,arm,parent),reserve=c.MIB))
@@ -695,11 +728,10 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     del trial
     fresh=child(base,lineage,parent,result["checkpoint"],end,dev)
     need(c.state_digests(fresh)==result["endStates"],"checkpoint drift")
-    final=decode(checked(frame["arrays"]).read_bytes(),ref if arm=="F" else None)
-    reload_calls=dict(G=0,D=0,native=0)
+    final=decode(checked(frame["arrays"]).read_bytes(),ref)
+    reload_calls=call_scope(arm,"reload")
     with count_networks(fresh,reload_calls):
-        check_frame(final,replay(r,fresh,samples,inputs))
-        reload_calls["native"]+=1
+        check_frame(final,replay(r,fresh,samples,inputs,reload_calls))
     result["reloadCalls"]=reload_calls
     need(c.state_digests(fresh)==result["endStates"],"replay mutated state")
     guard.check("segment_complete")
@@ -760,12 +792,11 @@ def fixed_inputs(r,trial,pkg,expected):
     return {w.TARGET:s},{"B":{"002":window}}
 
 
-def fixed_replay(r,trial,inputs,reference):
+def fixed_replay(r,trial,inputs,reference,arm):
     state=c.state_digests(trial)
-    calls=dict(G=0,D=0,native=0)
+    calls=call_scope(arm,"review")
     with count_networks(trial,calls):
-        actual=replay(r,trial,*inputs,values=True)
-        calls["native"]+=1
+        actual=replay(r,trial,*inputs,calls,values=True)
     errors={}
     for key,x in actual.items():
         y=reference[key]
@@ -807,13 +838,13 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
         identity["cudaRng"]=fingerprint(state["accelerator"]["rng"])
         need(identity==row["endStates"] and signatures(trial)==row["after"],"review state")
         frame=c.read(w.RUN/stage/arm/f"obs-{end}.json")
-        reference=decode(checked(frame["arrays"]).read_bytes(),anchor if arm=="F" else None)
+        reference=decode(checked(frame["arrays"]).read_bytes(),anchor)
         need(frame["state"]==identity and frame["hashes"]=={k:digest(v.tobytes()) for k,v in reference.items()},
              "review frame")
         if inputs is None:
             inputs=fixed_inputs(r,trial,pkg,source["inputs"][w.TARGET])
         proofs[arm]=dict(checkpoint=row["checkpoint"],end=end,state=identity,frame=frame["arrays"],
-                         **fixed_replay(r,trial,inputs,reference))
+                         **fixed_replay(r,trial,inputs,reference,arm))
     guard()
     return dict(runId=ID,phase=ticket["phase"],pid=os.getpid(),ticket=w.receipt,source=ticket["previous"],
                 arms=proofs,threads=torch.get_num_threads(),cuda=False,optimizerUpdates=0,checkedReload=True,
