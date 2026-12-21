@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID in ("spatial-164-v1",w.ID_R2):
+    if ID in ("spatial-164-v1",w.ID_R2,w.ID_CONTINUE):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -405,10 +405,17 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 def authenticate():
     p=c.read(POLICY)
     independent=ID==w.ID_R2
+    if ID==w.ID_CONTINUE:
+        import painter_independence_164 as study
+        study.verify_policy(p)
+        need(tuple(p["retained"])==w.RETAINED_CONTINUE and p["isolatedBytes"]==w.STORAGE_CONTINUE["records"]
+             and read(p["inputs"]["budgetAudit"])["storageContract"]==w.STORAGE_CONTINUE,"1503 storage")
+    else:
+        need(p["budget"]==(40 if independent else STEPS*2) and
+             p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
+             and p["arms"]==(["F","J"] if independent else ["A","B"]),"study plan")
     need(p["runId"]==ID and p["taskId"]=="WORLD-BASELINE-001" and p["retries"]==0 and
-         p["budget"]==(40 if independent else STEPS*2) and p["observations"]==([10,11,15,20,25,30] if independent else POINTS)
-         and p["arms"]==(["F","J"] if independent else ["A","B"])
-         and p["seed"]==20260929 and p["target"]==TARGET and p["held"]==HELD
+         p["seed"]==20260929 and p["target"]==TARGET and p["held"]==HELD
          and p["windows"]=={k:list(v) for k,v in hd.WINDOWS.items()} and p["fit"]==list(hd.FIT)
          and p["formalTraining"] is False and p["publish"] is False,"study identity")
     if independent:
@@ -563,7 +570,7 @@ def restrict_research_cores():
     return mask
 
 
-def failed_updates(folder,start):
+def failed_updates(folder,start,length=10):
     """Recover this arm's new commits only. The post-step hook can fail before publication."""
     intents=dict(D=0,G=0)
     confirmed=dict(D=0,G=0)
@@ -575,7 +582,7 @@ def failed_updates(folder,start):
         need(row["key"]==key and row["step"]==step and row["runId"]==w.ID and
              row["pid"]==os.getpid(),"unbound update")
         return row
-    for step in range(start+1,start+11):
+    for step in range(start+1,start+length+1):
         for key in ("D","G"):
             intent=folder/f"{step}-{key}-intent.json"
             receipt=folder/f"{step}-{key}-confirmed.json"
@@ -606,6 +613,8 @@ def failure_record(folder,phase,independent,error):
     scopes=w.call_scopes
     totals={key:sum(row[key] for arm in scopes.values() for row in arm.values()) for key in ("D","G","native")}
     record.update(phase=phase,calls=totals,callsByArm=scopes,updates={},counts=None)
+    if w.ID==w.ID_CONTINUE:
+        record["diagnosticCalls"]=getattr(w,"diagnostic_calls",{})
     if phase in ("first","last"):
         for arm in ("F","J"):
             root=folder/arm
@@ -616,7 +625,12 @@ def failure_record(folder,phase,independent,error):
                 if not root.exists() and not active:
                     continue
                 need(root.is_dir() and not root.is_symlink(),"invalid arm directory")
-                proof=failed_updates(root,10 if phase=="first" else 20)
+                if w.ID==w.ID_CONTINUE:
+                    from painter_independence_164 import stage_bounds
+                    start,end=stage_bounds(c.read(POLICY),phase)
+                    proof=failed_updates(root,start,end-start)
+                else:
+                    proof=failed_updates(root,10 if phase=="first" else 20)
                 if active and counts is not None:
                     need(all(n is None or counts[k]==n for k,n in proof["depth"].items()),"counter mismatch")
                     record["counts"]=proof["depth"]
@@ -625,6 +639,16 @@ def failure_record(folder,phase,independent,error):
                 # Never replace the original failure with a secondary evidence read failure.
                 record["updates"][arm]=dict(confirmed=None,unknown=True,reason=str(invalid)[:300])
     return record
+
+
+def independent_identity(directory,pin):
+    """Resolve only supported policies. The closed v7 CPU preparation is evidence only."""
+    for name in (w.ID_CONTINUE,w.ID_R2):
+        path=directory/("ai-painter-"+name+".json")
+        if path.is_file() and c.binding(path)["sha256"]==pin:
+            need(c.read(path)["runId"]==name,"crossed study identity")
+            return name
+    raise ValueError("unregistered or retired study policy")
 
 
 def main():
@@ -637,7 +661,7 @@ def main():
     independent=phase.startswith("independence-")
     if independent:
         need(phase==sys.argv[1],"ambiguous research phase")
-        ID=w.ID_R2
+        ID=independent_identity(POLICY.parent,pin)
         RUN=RUN.parent/ID
         POLICY=POLICY.parent/("ai-painter-"+ID+".json")
         phase=phase.removeprefix("independence-")
@@ -647,6 +671,10 @@ def main():
         stages.append(phase)
     cpu=phase in stages[:2] or review
     need(phase in stages and c.binding(POLICY)["sha256"]==pin,"policy")
+    if ID==w.ID_CONTINUE:
+        plan=c.read(POLICY)
+        need(plan["runId"]==ID and (phase not in ("last","review-last") or
+             len(plan["segments"])==2),"1503 segment ticket")
     w.RUN=RUN
     w.ID=ID
     w.folder=folder=RUN/phase
@@ -676,7 +704,8 @@ def main():
                 need(prior["executionState"]=="completed" and prior["status"]=="research_inputs_verified"
                      and prior["checkedReload"] is True and prior["cuda"] is False,"prior CPU terminal")
             else:
-                need(name in ("first","last") and set(prior["arms"])=={"F","J"} and
+                expected=plan["arms"] if ID==w.ID_CONTINUE else ["F","J"]
+                need(name in ("first","last") and set(prior["arms"])==set(expected) and
                      all(a["checkedReload"] is True for a in prior["arms"].values()),"prior GPU terminal")
     dispatch={}
     if independent:
@@ -700,7 +729,9 @@ def main():
         need(not (RUN/"cancel").exists() and not (folder/"cancel").exists(),"cancel before acceptance")
     affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
-    if independent:
+    if ID==w.ID_CONTINUE:
+        c.bind_natural_continue(RUN,POLICY,ticket,w.STORAGE_CONTINUE)
+    elif independent:
         c.bind_natural_r2(RUN,POLICY,ticket,w.STORAGE_R2)
     put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now(),**dispatch))
     w.calls={"D":0,"G":0}

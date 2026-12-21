@@ -130,6 +130,7 @@ def usage(root):
 # Only the named, owned research process can enable this separate package.
 # No formal output path or prior experiment may use its allowance.
 _NATURAL_R2 = ROOT / ".runtime/ai-painter/learning-capacity-experiments/independence-164-v6"
+_NATURAL_CONTINUE = _NATURAL_R2.with_name("independence-164-v8")
 _natural_bound = False
 
 
@@ -145,12 +146,31 @@ def bind_natural_r2(root, policy, ticket, allocation):
          spec["formalTraining"] is False and spec["publish"] is False and
          spec["storageContract"] == allocation and allocation["package"] == 232*MIB and
          spec["limits"]["artifactMiB"] == 232, "R2 allocation")
-    _natural_bound = True
+    _natural_bound = _NATURAL_R2
+
+
+def bind_natural_continue(root, policy, ticket, allocation):
+    """Only the registered v8 readout worker may use its dedicated 192 MiB allocation."""
+    global _natural_bound
+    need(not _natural_bound and CONTINUATION is None and root == _NATURAL_CONTINUE, "1503 root")
+    expected = ROOT / "data/ai-painter/system-governance/ai-painter-independence-164-v8.json"
+    need(policy == expected and ticket["policy"] == binding(expected) and ticket["runId"] == root.name and
+         read(ACTIVE)["runnerPid"] == ticket["ownerRunnerPid"], "1503 receipt")
+    spec = read(expected)
+    need(spec["runId"] == root.name and spec["taskId"] == "WORLD-BASELINE-001" and
+         spec["revision"] == "WORLD-BASELINE-001/M02/NATURAL-1503-CONTINUE" and
+         spec["factor"] == "post-readout-contrast-v1" and
+         spec["formalTraining"] is False and spec["publish"] is False and
+         spec["storageContract"] == allocation and allocation["revision"] == spec["revision"] and
+         allocation["package"] == 192*MIB and spec["limits"]["artifactMiB"] == 192, "1503 allocation")
+    _natural_bound = _NATURAL_CONTINUE
 
 
 def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
-    if _natural_bound and root == _NATURAL_R2 and CONTINUATION is None:
+    if _natural_bound == root == _NATURAL_CONTINUE and CONTINUATION is None:
+        need(used + additional + reserve <= 192*MIB, "1503 output budget")
+    elif _natural_bound == root == _NATURAL_R2 and CONTINUATION is None:
         need(used + additional + reserve <= 232*MIB, "R2 output budget")
     else:
         need(used + additional + reserve <= 128*MIB, "128MiB output budget")

@@ -47,6 +47,13 @@ STORAGE_R2 = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1483-R2", shared=976*
                   confirmation=128*c.MIB, package=232*c.MIB, history=50296223,
                   priorRecords=49829718, records=24*c.MIB)
 RETAINED_R2 = RETAINED_R1 + ("independence-164-v5",)
+ID_CONTINUE = "independence-164-v8"
+STORAGE_CONTINUE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1503-CONTINUE", shared=1170*c.MIB,
+                        confirmation=128*c.MIB, package=192*c.MIB, history=70053200,
+                        priorRecords=69586695, records=24*c.MIB)
+RETAINED_CONTINUE = RETAINED_R2 + (ID_R2,"independence-164-v7")
+INDEPENDENT = ("independence-164-v5", ID_R2, ID_CONTINUE)
+
 RECORDS_R1 = ROOT/".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620"
 
 
@@ -69,16 +76,20 @@ def evidence_bytes(root):
 
 def research_room(additional=0, reserve=0):
     """Check the package separately, including the allocated work evidence."""
-    need(ID in ("independence-164-v5", ID_R2) and RUN.name==ID and
+    need(ID in INDEPENDENT and RUN.name==ID and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
-    limits=STORAGE_R2 if ID==ID_R2 else STORAGE_R1
+    limits,retained,minimum={
+        ID_CONTINUE:(STORAGE_CONTINUE,RETAINED_CONTINUE,247106352),
+        ID_R2:(STORAGE_R2,RETAINED_R2,157436598),
+        INDEPENDENT[0]:(STORAGE_R1,RETAINED_R1,113203891)
+    }[ID]
     current=c.room(RUN,additional,limits["records"]+reserve)
-    roots=[RUN.parent/k for k in (RETAINED_R2 if ID==ID_R2 else RETAINED_R1)]
+    roots=[RUN.parent/k for k in retained]
     for root in [*roots,RECORDS_R1,RUN]:
         need(root.is_dir() and not root.is_symlink() and
              not (getattr(root.stat(follow_symlinks=False),"st_file_attributes",0)&1024),"research root")
     history=limits["history"]+sum(evidence_bytes(folder) for folder in roots)
-    need(history>=(157436598 if ID==ID_R2 else 113203891) and evidence_bytes(RECORDS_R1)<=limits["priorRecords"]+limits["records"],"research history")
+    need(history>=minimum and evidence_bytes(RECORDS_R1)<=limits["priorRecords"]+limits["records"],"research history")
     need(current+limits["records"]+history+additional+reserve+limits["confirmation"]<=limits["shared"],
          "natural research cumulative budget")
     need(shutil.disk_usage(RUN).free>=2**31+additional,"research disk")
@@ -87,9 +98,9 @@ def research_room(additional=0, reserve=0):
 
 def put(path, obj, *, replace=False, reserve=0):
     raw = obj if isinstance(obj, bytes) else c.encoded(obj)
-    if ID in ("independence-164-v5", ID_R2):
-        if ID==ID_R2 and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
-            computing=getattr(globals().get("guard"),"charge",False)
+    if ID in INDEPENDENT:
+        if ID in (ID_R2,ID_CONTINUE) and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
+            computing=ID==ID_CONTINUE or getattr(globals().get("guard"),"charge",False)
             reserve=max(reserve,(72 if computing else 1)*c.MIB)
         research_room(len(raw),reserve)
     return c.publish(path, raw, RUN, replace=replace, reserve=reserve, deadline=deadline)
@@ -162,7 +173,7 @@ def observation_inputs(source, control, channels):
     need(source["sampleId"] == TARGET and source["split"] == "train", "wrong source for geometry")
     season, ecology = validate_sample_ecology(source)
     need(control.name in ("remove002", "move002", "size002", "remove036", "remove038", "renumber") or
-         (ID in ("spatial-164-v1","independence-164-v5",ID_R2) and control.name == "type002"), "unknown control")
+         (ID in ("spatial-164-v1",*INDEPENDENT) and control.name == "type002"), "unknown control")
     need(control.binding == control_digest(control.name, source, control.planes, control.instances), "geometry binding")
     x = torch.from_numpy(np.frombuffer(control.planes, dtype=np.float32).copy().reshape(23,192,256))
     table = json.loads(control.instances)
@@ -197,7 +208,7 @@ def decode_variants(pkg, sample, channels, continuous, *, renumber=False):
         result[key] = control
     need(result.pop("original") is None, "original geometry")
     need(list(result)==["remove002","move002","size002","remove036","remove038"]+(["renumber"] if renumber else [])+
-         (["type002"] if ID in ("spatial-164-v1","independence-164-v5",ID_R2) else []),"condition variants")
+         (["type002"] if ID in ("spatial-164-v1",*INDEPENDENT) else []),"condition variants")
     return result
 
 
@@ -213,11 +224,11 @@ def prepare(base,policy,pkg):
     need(set(train).isdisjoint(reader.json(plan["validationSplit"])["sampleIds"]), "split")
     samples = {}
     extra=[]
-    if ID in ("spatial-164-v1","independence-164-v5",ID_R2):
+    if ID in ("spatial-164-v1",*INDEPENDENT):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(20 if ID in ("independence-164-v5", ID_R2) else 10),"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(policy["pairsPerArm"] if ID==ID_CONTINUE else 20 if ID in INDEPENDENT else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -250,10 +261,10 @@ def trial_for(base,pin):
 
 def history(step):
     h=digest(ID.encode())
-    if ID in ("independence-164-v5", ID_R2):
+    if ID in INDEPENDENT:
         h=digest(b"spatial-164-v1")
     for i in range(step):
-        if ID in ("independence-164-v5", ID_R2) and i==10:
+        if ID in INDEPENDENT and i==10:
             h=digest(bytes.fromhex(h)+ID.encode())
         h=digest(bytes.fromhex(h)+c.encoded([i+1,TARGET]))
     return h
@@ -378,6 +389,9 @@ def measure_update(snapshot,parameters,opt,key):
     def before(*unused):
         guard.check()
         need(1<=step<=50 and guard.completed[key]==step-1 and guard.completed["D"]==step-(key=="D") and guard.completed["G"]==step-1,"research update order/budget")
+        if ID==ID_CONTINUE:
+            need(guard.ticket["startPair"]<step<=guard.ticket["endPair"] and
+                 guard.authorized_step==step,"no verified observation before update")
         snapshot["old"]=vector(snap(params),params)
         snapshot["gradient"]=vector(snap(p.grad for p in params),params)
         snapshot["priorMoments"]={k:summary(vector(snap(opt.state.get(p,{}).get(k) for p in params),params))
@@ -582,19 +596,32 @@ def observation(t,samples,variants,weights,index,*,repeat=False):
     return doc
 
 
-def install_guard(ticket,monitor,start):
+def install_guard(ticket,monitor,start,*,entrance=False):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
-    if ID in ("independence-164-v5", ID_R2):
-        need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
+    if ID in INDEPENDENT:
+        if ID==ID_CONTINUE:
+            from painter_independence_164 import stage_bounds
+            a,b=stage_bounds(read(ticket["policy"]),ticket["phase"])
+            need(start==a,"invalid stage offset")
+            spec["endPair"]=b
+        else:
+            need((ticket["phase"],start) in (("first",10),("last",20)),"invalid stage offset")
         spec["segment"]=1 if ticket["phase"]=="first" else 2
-    obj=driver.Guard(RUN,folder,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
+    where=folder/"entrance" if entrance else folder
+    obj=driver.Guard(RUN,where,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
+    if ID==ID_CONTINUE:
+        check=obj.check
+        def check_segment(*args):
+            need(not (folder/"cancel").exists() and not (folder.parent/"cancel").exists(),"segment cancelled")
+            return check(*args)
+        obj.check=check_segment
     update=obj.heartbeat.update
     def research_heartbeat(raw,reserve,*,final=False):
         payload=c.encoded(dict(json.loads(raw),runId=ID))
-        if ID in ("independence-164-v5", ID_R2):
-            if ID==ID_R2:
-                reserve=max(reserve,(72 if obj.charge else 1)*c.MIB)
+        if ID in INDEPENDENT:
+            if ID in (ID_R2,ID_CONTINUE):
+                reserve=max(reserve,(72 if ID==ID_CONTINUE or obj.charge else 1)*c.MIB)
             research_room(len(payload),reserve)
         return update(payload,reserve,final=final)
     obj.heartbeat.update=research_heartbeat

@@ -325,25 +325,30 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
         }else{
           for(const image of row.images)verifyResearchImage(projectRoot,image)
           const result={completed:'succeeded',failed_closed:'failed',stopped:'interrupted',blocked:'blocked'}[status]
-          const {armTitle,independent,successor,tracksUpdates}=researchEventIdentity(runId)
+          const {armTitle,independent,successor,tracksUpdates,mode}=researchEventIdentity(runId)
           const completion=successor&&tracksUpdates&&status==='completed'?
-            row.metrics.续段==='未执行'?' · 首段完成 · 续段未执行':' · 两段完成':''
+            mode==='observe'?' · 冻结观察完成':row.metrics.续段==='未执行'?' · 首段完成 · 续段未执行':' · 两段完成':''
           const title={research:'受控研究实验',offline_diagnostic:'离线诊断',historical_failure_review:'历史故障复核',
             research_arm:armTitle,research_evaluation:'研究实际评价'}[kind]+completion+' · '+runId
           const input=baseEvent(eventId,'ai-painter',source.taskId,runId,'execution_finished',result)
           const counters=tracksUpdates?
             ' · 确认 D / G '+(row.metrics.D??'未知')+' / '+(row.metrics.G??'未知'):''
+          const modeText=mode?' · 模式 '+{single:'单路',paired:'双路',observe:'冻结观察'}[mode]:''
+          const charges=mode&&tracksUpdates?
+            ' · 专项累计 D / G '+(row.metrics.累计D??'未知')+' / '+(row.metrics.累计G??'未知')+
+            ' · 未知更新 '+row.metrics.未知更新+
+            ' · 专项剩余 D / G '+(row.metrics.剩余D??'未知')+' / '+(row.metrics.剩余G??'未知'):''
           const countLabel=independent?' · 本轮新增完整更新对 ':' · 完整更新对 '
           const origin=independent?' · 模型 '+row.modelVersion+' · 实验包 '+row.metrics.实验包+
             ' · 实验组 '+row.metrics.实验组+' · B 第 10 对父断点 '+row.metrics.父断点:''
           const cursor=independent&&armTitle?' · 含继承的累计对数 '+(row.metrics.累计对数??(status==='blocked'?'未派发':'未知')):''
           const stage=successor&&tracksUpdates?
-            ' · '+(armTitle?'':'两组共同')+'已达深度 / 计划深度 '+(row.metrics.已达深度??(status==='blocked'?'未派发':'未知'))+
+            ' · '+(armTitle||mode&&mode!=='paired'?'':'两组共同')+'已达深度 / 计划深度 '+(row.metrics.已达深度??(status==='blocked'?'未派发':'未知'))+
             ' / '+row.metrics.计划深度+' · 续段'+row.metrics.续段:''
           const stop=successor&&row.metrics.停止原因?' · 停止原因 '+row.metrics.停止原因:''
           const finding=successor&&row.metrics.结论?' · 结论 '+row.metrics.结论:''
           const text=title+' · '+row.phase+' · '+status+countLabel+(row.updates??'未知')+' / '+(row.budget??'未知')+
-            counters+origin+cursor+stage+stop+finding
+            counters+modeText+charges+origin+cursor+stage+stop+finding
           Object.assign(input,{title,completedText:text+'。不计入正式训练或独立 GPU 资格。',originalEventAtUtc:row.updatedAtUtc,
             originalStartedAtUtc:row.startedAtUtc,monotonicElapsedMs:row.elapsedSeconds===null?null:row.elapsedSeconds*1000,
             reasonCode:status==='completed'?null:'research_'+status,sourceReference:{kind,originId:runId,revision:null},

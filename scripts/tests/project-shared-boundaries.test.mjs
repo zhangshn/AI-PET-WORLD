@@ -331,7 +331,7 @@ test('controlled research pins the exact declared roots and the evidence check o
   const result = auditAiConsoleSourceBoundary(file,source)
   assert.deepEqual(result.failures, [])
   assert.deepEqual(result.permissions.map(p=>p.reason), [
-    ...Array(10).fill('controlled_research_root'),'research_evidence_namespace_check',
+    ...Array(12).fill('controlled_research_root'),'research_evidence_namespace_check',
   ])
   const root = "'.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'"
   const spatial = "'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1'"
@@ -339,8 +339,20 @@ test('controlled research pins the exact declared roots and the evidence check o
   const successor = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v3'"
   const repair = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v4'"
   const full = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v6'"
+  const continued = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v7'"
+  const readout = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8'"
   const natural = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v5'"
   for (const altered of [
+    source.replace(readout, readout.replace('v8','v9')),
+    source.replace(readout, readout.replace('v8','*')),
+    source.replace(readout, continued),
+    source.replace('export const readoutResearchRoot', 'export let readoutResearchRoot'),
+    source+'\nfetch('+readout+')',
+    source.replace(continued, continued.replace('v7','v8')),
+    source.replace(continued, continued.replace('v7','*')),
+    source.replace(continued, full),
+    source.replace('export const continueResearchRoot', 'export let continueResearchRoot'),
+    source+'\nfetch('+continued+')',
     source.replace(full, full.replace('v6','v7')),
     source.replace(full, full.replace('v6','*')),
     source.replace(full, natural),

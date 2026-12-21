@@ -571,13 +571,16 @@ test('research snapshots and controlled artifact lookup validate Run, content an
   assert.deepEqual(f.rows(f.make()),[])
 })
 
-for(const study of ['b09','hd','spatial','independence','successor','repair','natural','full'])test('same research records reach both current projections without changing formal training or qualification, '+study,async t=>{
+for(const study of ['b09','hd','spatial','independence','successor','repair','natural','full','single','readout'])test('same research records reach both current projections without changing formal training or qualification, '+study,async t=>{
   const f=fixture(),q=await researchFixture(f)
   t.diagnostic('retained private fixture: '+f.root)
   q.publish([q.research,q.offline,q.history])
   const studies=[]
-  const full=study==='full',natural=study==='natural'||full,repair=study==='repair'||natural,successor=study==='successor'||repair
+  const readout=study==='readout',single=study==='single'||readout,full=study==='full'||single
+  const natural=study==='natural'||full,repair=study==='repair'||natural,successor=study==='successor'||repair
   const independent=study==='independence'||successor
+  if(readout)studies.push(await independenceResearchFixture(f,{readout:true}))
+  if(single)studies.push(await independenceResearchFixture(f,{single:true,preparationFailed:readout}))
   if(full)studies.push(await independenceResearchFixture(f,{full:true}))
   if(natural)studies.push(await independenceResearchFixture(f,{natural:true}))
   if(repair)studies.push(await independenceResearchFixture(f,{repair:true}))
@@ -609,7 +612,7 @@ for(const study of ['b09','hd','spatial','independence','successor','repair','na
   const work=plan.currentDelivery
   assert.deepEqual(work.controlledResearch,ai.controlledResearch)
   assert.deepEqual(work.controlledResearch,q.read())
-  const recordCount=3+5*studies.length
+  const recordCount=studies.reduce((total,entry)=>total+entry.all.length,3)
   assert.equal(work.controlledResearch.available,true,work.controlledResearch.reasonCode)
   assert.equal(work.controlledResearch.records.length,recordCount)
   if(latest)assert.equal(ai.currentProjectTask.controlledResearchSource,latest.source)
@@ -632,6 +635,18 @@ for(const study of ['b09','hd','spatial','independence','successor','repair','na
         assert(ui.text().includes(value),value)
       if(full)for(const value of ['J 组 · Full-Detail 候选','F 组 · Full-Base 对照','均为全模型更新','自然对象全模型对照 · 同深度评价'])
         assert(ui.text().includes(value),value)
+      if(single){
+        for(const value of ['模式单路','实验组J','新增 D / G10 / 10','专项累计 D / G110 / 110','专项剩余 D / G210 / 210','未知更新0'])
+          assert(ui.text().includes(value),value)
+        assert(!ui.text().includes('independence-164-v7-f'))
+      }
+      if(readout){
+        assert(ui.text().includes('类别读出后对比'))
+        assert(ui.text().includes('Post-Readout'))
+        assert(!ui.text().includes('independence-164-v8-f'))
+        const rows=ai.controlledResearch.records.filter(row=>row.metrics.实验包==='independence-164-v7')
+        assert.deepEqual(rows.map(row=>[row.runId,row.status,row.updates]),[['independence-164-v7-offline','failed_closed',0]])
+      }
       if(natural)for(const value of ['J 组 · 类别头空间传递候选','F 组 · 原类别头对照','两组均冻结地形与共享参数',
         '自然对象修复验证 · 本轮两组新增总计','自然对象修复验证 · 同深度评价','自然对象修复验证 · CPU 预演与恢复'])
         assert(ui.text().includes(value),value)
@@ -664,7 +679,7 @@ async function pairedStudyFiles(f,root,runId,bindChildren){
     const record=raw(row),evidence=[proof]
     if(record.kind==='research'){
       controller=f.write(root+'/terminal.json',{runId,status:record.status,trainingGranted:false,record,
-        ...['independence-164-v3','independence-164-v4','independence-164-v5','independence-164-v6'].includes(runId)?{executionState:record.status}:{},
+        ...['independence-164-v3','independence-164-v4','independence-164-v5','independence-164-v6','independence-164-v7','independence-164-v8'].includes(runId)?{executionState:record.status}:{},
         ...bindChildren?{evidence:[...children.values()]}:{}})
       evidence.push(controller)
     }
@@ -675,23 +690,38 @@ async function pairedStudyFiles(f,root,runId,bindChildren){
   return {read,store,publish,source,root,image,get controller(){return controller}}
 }
 
-async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false}={}){
-  const {independenceResearchRoot,successorResearchRoot,repairResearchRoot,naturalResearchRoot,fullResearchRoot}=await import('../../src/server/ai-console/controlled-research.mjs')
-  const root=full?fullResearchRoot:natural?naturalResearchRoot:repair?repairResearchRoot:successor?successorResearchRoot:independenceResearchRoot
-  const runId=full?'independence-164-v6':natural?'independence-164-v5':repair?'independence-164-v4':successor?'independence-164-v3':'independence-164-v2'
+async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false,readout=false,single=readout,preparationFailed=false}={}){
+  const sources=await import('../../src/server/ai-console/controlled-research.mjs')
+  const [root,runId]=readout?[sources.readoutResearchRoot,'independence-164-v8']:
+    single?[sources.continueResearchRoot,'independence-164-v7']:
+    full?[sources.fullResearchRoot,'independence-164-v6']:
+    natural?[sources.naturalResearchRoot,'independence-164-v5']:
+    repair?[sources.repairResearchRoot,'independence-164-v4']:
+    successor?[sources.successorResearchRoot,'independence-164-v3']:
+    [sources.independenceResearchRoot,'independence-164-v2']
+  if(single)assert.equal(root,'.runtime/ai-painter/learning-capacity-experiments/'+runId)
   const files=await pairedStudyFiles(f,root,runId,true)
   const store=row=>{
-    if(successor||repair||natural||full){
-      const reached=row.kind==='research_arm'?row.metrics.累计对数:failed?null:10+depth
+    if(successor||repair||natural||full||single){
+      const reached=row.kind==='research_arm'?row.metrics.累计对数:single?10+row.updates:failed?null:10+depth
       Object.assign(row.metrics,{已达深度:reached,计划深度:30,续段:failed||depth===10?'未执行':'已完成',
         停止原因:failed?'首段失败':depth===10?'质量门未通过':null,结论:failed?'研究停止':'按已达到的深度评价'})
+      if(single){
+        const {D,G}=row.metrics
+        Object.assign(row.metrics,{新增D:D,新增G:G,累计D:100+D,累计G:100+G,未知更新:0,剩余D:220-D,剩余G:220-G})
+      }
     }
     return files.store(row)
   }
   const base={runId,modelVersion:'spatial_joint_v1',dataIdentity:'mvp64-slot164-objects-v5-20261020',
     startedAtUtc:'2026-12-19T15:59:59Z',updatedAtUtc:'2026-12-19T16:00:04Z',elapsedSeconds:4.2,
     phase:'研究',status:'completed',errorCode:null,budget:0,updates:0,loss:{},images:[],resources:{清场:'confirmed_empty_job'}}
-  const identity={实验包:runId,实验组:'J+F',父断点:'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'}
+  const identity={实验包:runId,...single?{实验组:'J',模式:'single'}:{实验组:'J+F'},父断点:'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'}
+  if(preparationFailed){
+    const offline=files.store({...base,kind:'offline_diagnostic',runId:runId+'-offline',phase:'准备失败',
+      status:'failed_closed',errorCode:'INDEPENDENCE_FAILED_CLOSED',metrics:{...identity,D:0,G:0}})
+    return {...files,offline,all:[offline]}
+  }
   const inputs={整图目标:'256×192',整图预测:'256×192',局部目标:'128×128',局部预测:'128×128',局部窗口:'128×128'}
   const pair={...base,...failed?{status:'failed_closed',errorCode:'fixture_failure'}:{}}
   const update=failed?1:depth
@@ -700,17 +730,17 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const a=store({...pair,kind:'research_arm',budget:20,runId:runId+'-j',updates:update,
     metrics:{...identity,...inputs,...counters,实验组:'J',累计对数:10+update},
     images:[{...preview,label:'J 组 · 164/002 高清原图'}],loss:{G:.4,D:.8}})
-  const b=store({...base,kind:'research_arm',budget:20,runId:runId+'-f',
+  const b=single?null:store({...base,kind:'research_arm',budget:20,runId:runId+'-f',
     ...failed?{status:'blocked',startedAtUtc:null,elapsedSeconds:null,errorCode:'not_dispatched',
       metrics:{...identity,实验组:'F',D:0,G:0,累计对数:null}}:
       {updates:depth,metrics:{...identity,...inputs,...counters,实验组:'F',累计对数:10+depth},
        images:[await files.image('prediction',256,192)]}})
   const offline=files.store({...base,kind:'offline_diagnostic',runId:runId+'-offline',metrics:{...identity,D:0,G:0}})
   const evaluation=files.store({...base,kind:'research_evaluation',runId:runId+'-eval',status:failed?'blocked':'completed',
-    metrics:{...identity,D:0,G:0,结论:failed?'未评价':'两组同深度测量'}})
-  const main=store({...pair,kind:'research',budget:40,updates:a.updates+b.updates,
-    metrics:{...identity,D:a.metrics.D+b.metrics.D,G:a.metrics.G+b.metrics.G}})
-  return {...files,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline]}
+    metrics:{...identity,D:0,G:0,结论:failed?'未评价':single?'单路前后测量':'两组同深度测量'}})
+  const main=store({...pair,kind:'research',budget:single?20:40,updates:a.updates+(b?.updates??0),
+    metrics:{...identity,D:a.metrics.D+(b?.metrics.D??0),G:a.metrics.G+(b?.metrics.G??0)}})
+  return {...files,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline].filter(Boolean)}
 }
 
 async function hdResearchFixture(f,{failed=false,spatial=false,depth=10,budget=depth}={}){
@@ -744,15 +774,15 @@ async function hdResearchFixture(f,{failed=false,spatial=false,depth=10,budget=d
   return {...files,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline]}
 }
 
-for(const study of ['HD','spatial','independence','successor','repair','natural','full'])for(const failed of [false,true])test(study+' research watcher covers partial runs, automatic delivery and independent restart, failed='+failed,async t=>{
+for(const study of ['HD','spatial','independence','successor','repair','natural','full','single','readout'])for(const failed of [false,true])test(study+' research watcher covers partial runs, automatic delivery and independent restart, failed='+failed,async t=>{
   const f=fixture(),q=await researchFixture(f),ctx=f.make()
   t.diagnostic('retained private fixture: '+f.root)
   q.publish([q.research,q.offline,q.history])
   const observer=start(t,ctx)
   await observer.ready
-  assert.equal(observer.researchSourceCount,10)
+  assert.equal(observer.researchSourceCount,12)
   const {researchSources}=await import('../../src/server/ai-console/controlled-research.mjs')
-  assert.equal(new Set(researchSources).size,10)
+  assert.equal(new Set(researchSources).size,12)
   assert(researchSources.some(key=>key.endsWith('/independence-164-v1/observation.json')))
   assert(researchSources.some(key=>key.endsWith('/independence-164-v2/observation.json')))
   assert(researchSources.some(key=>key.endsWith('/independence-164-v3/observation.json')))
@@ -760,9 +790,12 @@ for(const study of ['HD','spatial','independence','successor','repair','natural'
   assert(researchSources.some(key=>key.endsWith('/independence-164-v5/observation.json')))
   assert.equal(f.rows(ctx).length,3)
   assert(researchSources.some(key=>key.endsWith('/independence-164-v6/observation.json')))
+  assert(researchSources.some(key=>key.endsWith('/independence-164-v7/observation.json')))
+  assert(researchSources.some(key=>key.endsWith('/independence-164-v8/observation.json')))
   const full=study==='full',spatial=study==='spatial',repair=study==='repair',natural=study==='natural'
-  const successor=study==='successor'||repair||natural||full,independent=study==='independence'||successor
-  const hd=independent?await independenceResearchFixture(f,{failed,successor,repair,natural,full}):await hdResearchFixture(f,{failed,spatial})
+  const readout=study==='readout',single=study==='single'||readout
+  const successor=study==='successor'||repair||natural||full||single,independent=study==='independence'||successor
+  const hd=independent?await independenceResearchFixture(f,{failed,successor,repair,natural,full,single,readout}):await hdResearchFixture(f,{failed,spatial})
   const active={...hd.a,status:'running',terminal:null,phase:'局部梯度'}
   hd.publish([active])
   assert.equal(hd.read().available,true)
@@ -776,12 +809,13 @@ for(const study of ['HD','spatial','independence','successor','repair','natural'
   await until(()=>f.rows(ctx).length===4)
   hd.publish(hd.all)
   f.commit(2,{research:{runId:hd.main.runId,evidence:hd.controller}})
-  await until(()=>f.rows(ctx).length===8&&ctx.getState(SOURCE).liveCursor===2)
+  const expected=single?7:8
+  await until(()=>f.rows(ctx).length===expected&&ctx.getState(SOURCE).liveCursor===2)
   observer.dispose()
   const state=ctx.getState(SOURCE),rows=f.rows(ctx)
   assert.equal(state.researchDelivery.reasonCode,null)
   assert.equal(state.observerRuntime.researchSourceCount,researchSources.length)
-  assert.equal(Object.keys(state.researchDelivery.receipts).length,8)
+  assert.equal(Object.keys(state.researchDelivery.receipts).length,expected)
   assert.equal(state.qualificationDelivery,undefined)
   for(const record of hd.all){
     const row=rows.find(row=>row.runId===record.runId)
@@ -804,7 +838,7 @@ for(const study of ['HD','spatial','independence','successor','repair','natural'
       assert(row.completedText.includes('停止原因 '+record.metrics.停止原因))
     }
     if(independent&&record===hd.a){
-      assert.match(row.title,full?/J 组Full-Detail 候选/:natural?/J 组类别头空间传递候选/:/J 组联合学习/)
+      assert.match(row.title,readout?/J 组类别读出后对比.*Post-Readout/:single?/J 组单路候选/:full?/J 组Full-Detail 候选/:natural?/J 组类别头空间传递候选/:/J 组联合学习/)
       assert(row.completedText.includes('含继承的累计对数 '+record.metrics.累计对数))
       assert(row.completedText.includes('确认 D / G '+(failed?'2 / 1':'10 / 10')))
     }
@@ -1085,7 +1119,7 @@ for(const study of ['successor','natural','full'])test(study+' keeps verified fu
   t.diagnostic('retained private fixture: '+f.root)
   const {isResearchRun}=await import('../../src/server/ai-console/controlled-research.mjs')
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
-  for(const runId of ['independence-164-v7','independence-164-v6-a','independence-164-v6-j-copy','independence-164-v5-a','independence-164-v5-j-copy','independence-164-v4-b','independence-164-v3-b','independence-164-v3-f-copy'])
+  for(const runId of ['independence-164-v9','independence-164-v8-f','independence-164-v8-j-copy','independence-164-v7-f','independence-164-v7-j-copy','independence-164-v6-a','independence-164-v6-j-copy','independence-164-v5-a','independence-164-v5-j-copy','independence-164-v4-b','independence-164-v3-b','independence-164-v3-f-copy'])
     assert.equal(isResearchRun(runId),false)
   for(const r of x.all)assert.equal(isResearchRun(r.runId),true)
   x.publish(x.all)
@@ -1195,7 +1229,135 @@ for(const study of ['successor','natural','full'])for(const scenario of ['first'
   }))}))
 })
 
-for(const runId of ['independence-164-v3','independence-164-v5','independence-164-v6'])test(runId+' registry markers verify CPU completion without emitting separate training events',async t=>{
+for(const id of ['independence-164-v7','independence-164-v8'])test(id+' single J verifies the exact run set, schedule, counters and three immutable child bindings',async t=>{
+  const readout=id==='independence-164-v8',other=readout?'independence-164-v7':'independence-164-v8'
+  const f=fixture(),x=await independenceResearchFixture(f,{single:true,readout,depth:20})
+  t.diagnostic('retained private fixture: '+f.root)
+  const {isResearchRun,researchControllerRoot}=await import('../../src/server/ai-console/controlled-research.mjs')
+  const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
+  x.publish(x.all)
+  const data=x.read()
+  assert.equal(data.available,true,data.reasonCode)
+  assert.deepEqual(data.records.map(row=>[row.runId,row.updates,row.budget,row.metrics.已达深度]),[
+    [id,20,20,30],[id+'-j',20,20,30],[id+'-eval',0,0,undefined],[id+'-offline',0,0,undefined]])
+  for(const row of data.records){
+    assert(isResearchRun(row.runId))
+    assert.equal(researchControllerRoot(row.runId),row.kind==='research'?x.root:null)
+    assert.equal(row.metrics.实验组,'J')
+    const load=binding=>readTrainingArtifact(row.runId,binding.href.split('/').at(-1),{root:f.root})
+    assert.deepEqual((await load(row.terminal)).json.record,row)
+    for(const image of row.images)assert.equal(hash((await load(image)).bytes),image.sha256)
+  }
+  const reject=(row,change,metrics={})=>{
+    x.publish([{...row,status:'running',terminal:null,...change,metrics:{...row.metrics,...metrics}}])
+    const view=x.read()
+    assert.equal(view.available,false,JSON.stringify({change,metrics}))
+    assert.deepEqual(view.records,[])
+  }
+  for(const row of x.all){
+    for(const change of [{实验包:other},{实验包:'independence-164-v6'},{实验组:'J+F'},{实验组:'F'},{模式:'observe'},{模式:'paired'},{模式:undefined}])
+      reject(row,{},change)
+    reject(row,{runId:row.runId.replace(id,other)},{实验包:other})
+  }
+  const [image]=x.a.images
+  reject(x.a,{images:[{...image,path:image.path.replace(id,other)}]})
+  for(const row of [x.main,x.a]){
+    for(const change of [{已达深度:29},{计划深度:20},{未知更新:1},{未知更新:null},{新增D:0},{新增G:undefined},
+      {累计D:20},{累计G:119},{剩余D:201},{剩余G:null}])reject(row,{},change)
+    for(const budget of [0,10,40])reject(row,{budget})
+  }
+  for(const row of [x.offline,x.evaluation]){
+    reject(row,{budget:20})
+    reject(row,{updates:1},{D:1,G:1})
+    reject(row,{},{累计D:100})
+    reject(row,{},{已达深度:30})
+  }
+  const pending={...x.a,status:'running',terminal:null,updates:null,metrics:{...x.a.metrics,
+    D:null,G:null,新增D:null,新增G:null,累计D:null,累计G:null,未知更新:2,剩余D:null,剩余G:null,
+    累计对数:null,已达深度:null,续段:'执行中',结论:'进行中'}}
+  x.publish([pending])
+  assert.equal(x.read().available,true)
+  for(const change of [{新增D:0},{累计G:100},{未知更新:0},{剩余D:220},{已达深度:10,累计对数:10}])reject(pending,{},change)
+  reject(x.a,{runId:id+'-f'})
+  reject(x.a,{runId:id+'-j-copy'})
+  x.publish([x.main,x.a,x.offline])
+  assert.equal(x.read().reasonCode,'research_child_binding_conflict')
+  const impostor=x.store({...x.a,updates:10,metrics:{...x.a.metrics,D:10,G:10,已达深度:20,累计对数:20,续段:'未执行',
+    停止原因:'未满足质量门',新增D:10,新增G:10,累计D:110,累计G:110,剩余D:210,剩余G:210}})
+  x.publish([x.main,impostor,x.offline,x.evaluation])
+  assert.equal(x.read().reasonCode,'research_child_binding_conflict')
+  x.publish([x.store(x.main),impostor,x.offline,x.evaluation])
+  assert.equal(x.read().reasonCode,'research_depth_conflict')
+  assert.deepEqual(f.rows(f.make()),[])
+})
+
+for(const readout of [false,true])for(const scenario of ['first','unknown','blocked'])test((readout?'v8':'v7')+' single J resumes offline once without replaying earlier failures or formal training, '+scenario,async t=>{
+  const f=fixture(),ctx=f.make()
+  t.diagnostic('retained private fixture: '+f.root)
+  f.commit(1)
+  await ctx.observeCommittedRegistry()
+  const prior=await independenceResearchFixture(f,readout?{single:true,preparationFailed:true}:{full:true,failed:true})
+  prior.publish(prior.all)
+  const historic=readout?1:5
+  assert.equal(ctx.observeResearch().eventIds.length,historic)
+  const before=f.rows(ctx)
+  assert.equal(before.length,historic+1)
+  if(readout)assert.equal(before.find(r=>r.runId==='independence-164-v7-offline').executionResult,'failed')
+  const x=await independenceResearchFixture(f,{single:true,readout,failed:scenario!=='first'})
+  const watch=start(t,ctx)
+  await watch.ready
+  let {a,main}=x
+  const live={...a,status:'running',phase:'首段',terminal:null,errorCode:null,
+    metrics:{...a.metrics,续段:'待判定',结论:'进行中',停止原因:null}}
+  x.publish([live])
+  assert.equal(x.read().available,true)
+  assert.equal(x.read().records[0].terminal,null)
+  assert.equal(ctx.observeResearch().eventIds.length,historic)
+  watch.dispose()
+  if(scenario!=='first'){
+    const unknown=scenario==='unknown'
+    const facts=unknown?{D:2,G:null,新增D:2,新增G:null,累计D:102,累计G:null,未知更新:1,剩余D:218,剩余G:null,续段:'未知',停止原因:'生成器更新未确认'}:
+      {D:0,G:0,新增D:0,新增G:0,累计D:100,累计G:100,未知更新:0,剩余D:220,剩余G:220,续段:'未执行',停止原因:'派发前停止'}
+    a=x.store({...a,...unknown?{}:{status:'blocked',startedAtUtc:null,elapsedSeconds:null,images:[]},updates:facts.G,
+      metrics:{...a.metrics,...facts,已达深度:null,累计对数:null}})
+    main=x.store({...main,updates:facts.G,metrics:{...main.metrics,...facts,已达深度:null}})
+  }
+  x.publish([main,a,x.evaluation,x.offline])
+  const data=x.read()
+  assert.equal(data.available,true,data.reasonCode)
+  assert.deepEqual(f.rows(ctx),before)
+  const first=restartResearchObserver(f)
+  assert.equal(first.replayed,true)
+  assert.deepEqual(restartResearchObserver(f),first)
+  assert.equal(first.events.length,before.length+4)
+  assert.deepEqual(first.events.filter(event=>before.some(r=>r.runId===event.runId)),before)
+  for(const row of [main,a,x.evaluation,x.offline]){
+    const event=first.events.find(e=>e.runId===row.runId)
+    assert.equal(event.originalEventAtUtc,row.updatedAtUtc)
+    assert.equal(event.evidenceReferences[0].sha256,row.terminal.sha256)
+    assert.equal(event.acceptanceStatus,'unknown')
+    assert(event.completedText.includes('模式 单路'))
+    assert(!event.completedText.includes('两组共同'))
+    if(row.budget){
+      assert(event.completedText.includes('专项累计 D / G '+row.metrics.累计D+' / '+(row.metrics.累计G??'未知')))
+      assert(event.completedText.includes('专项剩余 D / G '+row.metrics.剩余D+' / '+(row.metrics.剩余G??'未知')))
+      assert(event.completedText.includes('未知更新 '+row.metrics.未知更新))
+      assert(event.completedText.includes('停止原因 '+row.metrics.停止原因))
+    }
+  }
+  const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
+  const ui=uiHarness('src/shared/ai-console/controlled-research.tsx','ControlledResearch',{props:{data:{...data,records:data.records.slice(0,4)}}})
+  try{
+    const required={first:['首段完成 · 续段未执行','已达深度 / 计划深度20 / 30','停止原因质量门未通过'],
+      unknown:['失败关闭','新增 D / G2 / 未知','专项累计 D / G102 / 未知','专项剩余 D / G218 / 未知','未知更新1','生成器更新未确认'],
+      blocked:['已阻断','含继承的累计对数未派发','已达深度 / 计划深度未派发 / 30','停止原因派发前停止']}
+    for(const label of ['模式单路','实验组J',...required[scenario]])assert(ui.text().includes(label),label)
+    for(const label of ['两组共同','F 组','两段完成',main.runId+'-f'])assert(!ui.text().includes(label),label)
+    assert.equal(ui.text().includes('Post-Readout'),readout)
+  }finally{ui.unmount()}
+})
+
+for(const runId of ['independence-164-v3','independence-164-v5','independence-164-v6','independence-164-v7','independence-164-v8'])test(runId+' registry markers verify CPU completion without emitting separate training events',async t=>{
   const {researchControllerRoot}=await import('../../src/server/ai-console/controlled-research.mjs')
   const receipt={runId,phase:'cpu',prepared:true,checkedReload:true,
     status:'research_inputs_verified',executionState:'completed',forwards:15,cuda:false}

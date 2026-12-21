@@ -23,10 +23,27 @@ const dir='.runtime/ai-painter/learning-capacity-experiments/'+id,root=process.c
 const read=p=>JSON.parse(fs.readFileSync(p))
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const utc=()=>new Date().toISOString()
+// A full executable and several checkpoints are checked on every heartbeat.
+// Hash the same bytes without keeping whole binaries in the controller heap.
+const digestBuffer=Buffer.allocUnsafe(256*1024)
+export function fileDigest(p){
+  const fd=fs.openSync(p,'r')
+  try{
+    const before=fs.fstatSync(fd),hash=createHash('sha256')
+    let total=0,count
+    while((count=fs.readSync(fd,digestBuffer,0,digestBuffer.length,null))!==0){
+      total+=count
+      hash.update(digestBuffer.subarray(0,count))
+    }
+    const after=fs.fstatSync(fd)
+    assert(total===before.size&&total===after.size&&before.mtimeMs===after.mtimeMs,'file changed during verification')
+    return hash.digest('hex')
+  }finally{fs.closeSync(fd)}
+}
 function ref(p){
   const s=fs.lstatSync(p)
   assert(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1,p)
-  return {path:p,sha256:sha(fs.readFileSync(p)),bytes:s.size}
+  return {path:p,sha256:fileDigest(p),bytes:s.size}
 }
 function verify(b){
   const x=ref(b.path)
@@ -197,7 +214,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const previous=await registry()
   if(comparison){
     assert.equal(previous.registrySha256,b.predecessorRegistry)
-    assert.equal(previous.registry.runId,'independence-164-v5')
+    assert.equal(previous.registry.runId,'independence-164-v6')
   }
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')
@@ -207,7 +224,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const start={utc:utc(),ms:performance.now()}
   let failure,phase=cpu?'cpu':hd&&!comparison?'A':'first',timer,heartbeatFailure,registered=false
   const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
-    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 R2-A Full-Base vs Full-Detail from B10, full model, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
+    taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 '+b.mode+' '+b.factor+' from B10, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
   async function commit(active,evidence,succeeded){
     const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
     write(file,{schemaVersion:'ai-painter-local-task-capsule-v1',taskId:id,integrity:{status:'verified'},
@@ -249,16 +266,20 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert(!cancelled(name),'stop before dispatch')
     return now.registrySha256
   }
-  async function launch(name,timeout){
-    check()
-    const review=reviewStage(name),started=elapsed()
-    const location=dir+'/'+name,resources=entryResources(m)
+  function checkEntry(name){
+    const resources=entryResources(m)
     if(hd?.spatial){
       const demand=!comparison&&name==='reload'?1024**3:2764365824
       const forecast=resources.forecast
       resources.spatialLoad={demand,projectedFree:forecast.availableBytes-demand}
       assert(resources.spatialLoad.projectedFree>=forecast.minimumBytes,'native windows RAM')
     }
+    return resources
+  }
+  async function launch(name,timeout){
+    check()
+    const review=reviewStage(name),started=elapsed()
+    const location=dir+'/'+name,resources=checkEntry(name)
     assert(timeout>0&&timeout<=(cpu?300000:840000))
     const args=['-I','-B',path.resolve(worker),comparison?'independence-'+name:hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
@@ -327,7 +348,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
     const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
-    if(comparison){await checkOwner('cpu');entryResources(m);check()}
+    if(comparison){await checkOwner('cpu');check();checkEntry('cpu')}
     fs.mkdirSync(dir,{recursive:!comparison})
     const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
@@ -338,6 +359,27 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     try{
       await launch('cpu',Math.floor(cpuBudgetMs-(performance.now()-start.ms)))
       if(hd){
+        if(comparison){
+          // Pre-dispatch only. The first process has exited and the OS may
+          // still be releasing its pages. Never retry a resource rejection.
+          const sealed=read(dir+'/cpu/sealed.json'),first=read(dir+'/cpu/ticket.json')
+          assert(sealed.owned.cleanup&&first.runId===id&&first.phase==='cpu')
+          const minimum=first.resources.forecast.minimumBytes+first.resources.spatialLoad.demand
+          const remaining=cpuBudgetMs-elapsed()-b.reloadReserveMs
+          const until=elapsed()+Math.max(0,Math.min(remaining,b.releaseWindowMs))
+          const samples=[]
+          let sufficient=0
+          do{
+            assert(!cancelled('reload')&&!fs.existsSync(dir+'/reload/ticket.json'))
+            const available=os.freemem()
+            samples.push({available,elapsed:elapsed()})
+            sufficient=available>=minimum?sufficient+1:0
+            if(sufficient>=2||elapsed()+500>until)break
+            await new Promise(resolve=>setTimeout(resolve,500))
+          }while(elapsed()<until)
+          write(dir+'/release-check.json',{minimum,samples,sufficient})
+          assert(sufficient>0&&elapsed()+b.reloadReserveMs<=cpuBudgetMs,'CPU reload resources unavailable')
+        }
         await launch('reload',Math.floor(cpuBudgetMs-(performance.now()-start.ms)))
         hd.prepared(start)
       }
@@ -367,7 +409,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const seen=await registry()
     assert.equal(seen.registrySha256,previous.registrySha256)
     assert(!cancelled('first')&&!fs.existsSync(lock)&&!fs.existsSync(hb),'owner conflict or stop')
-    entryResources(m)
+    checkEntry('first')
   }
   write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial,
     ...(comparison?{previous:previous.registrySha256,revision:previous.registry.registryRevision}: {})})

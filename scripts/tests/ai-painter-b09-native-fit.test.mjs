@@ -73,7 +73,19 @@ test('HD study preserves the old single attempt, fixes equal arms and binds its 
       assert.equal(r1.predecessors[path],repair.programs.find(row=>row.path===path).sha256)
       const r2=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v6.json'))
       assert.equal(r2.predecessors[path],r1.programs.find(row=>row.path===path).sha256)
-      assert.equal(digest(bytes),r2.programs.find(row=>row.path===path).sha256)
+      const single=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v7.json'))
+      assert.equal(single.predecessors[path],r2.programs.find(row=>row.path===path).sha256)
+      const readout=JSON.parse(fs.readFileSync('data/ai-painter/system-governance/ai-painter-independence-164-v8.json'))
+      assert.equal(readout.predecessors[path],single.programs.find(row=>row.path===path).sha256)
+      assert.equal(digest(bytes),readout.programs.find(row=>row.path===path).sha256)
+      assert.equal(readout.inputs.previousStudy.sha256,digest(fs.readFileSync(readout.inputs.previousStudy.path)))
+      assert.equal(readout.factor,'post-readout-contrast-v1')
+      assert.deepEqual(readout.switches.J,{detail:false,intrinsic:false,composition:true,readout:true})
+      assert.equal(single.inputs.precedingPolicy.sha256,digest(fs.readFileSync(single.inputs.precedingPolicy.path)))
+      assert.equal(single.mode,'single')
+      assert.deepEqual(single.arms,['J'])
+      assert.equal(single.budget,20)
+      assert.deepEqual(single.observations,[10,11,15,20,21,25,30])
       assert.equal(r2.inputs.precedingPolicy.sha256,digest(fs.readFileSync(r2.inputs.precedingPolicy.path)))
       assert.equal(r1.inputs.precedingPolicy.sha256,digest(fs.readFileSync(r1.inputs.precedingPolicy.path)))
       assert.deepEqual(r1.limits,repair.limits)
@@ -364,4 +376,87 @@ test('continuation requires the entire set of literal gates, including learning 
     for(const value of [false,1,'true'])assert.throws(()=>verify({...gates,[key]:value}))
   }
   assert.throws(()=>verify({...gates,other:true}))
+})
+
+test('unsafe zero cannot disappear at a recovered endpoint, equal thresholds differ',async()=>{
+  const {driftViolation,successorEvidence}=await import('../lib/ai-painter-independence.mjs')
+  for(const reindex of [false,true]){
+    assert.equal(driftViolation(1/255-1e-10,reindex),false)
+    assert.equal(driftViolation(1/255,reindex),reindex)
+    assert.equal(driftViolation(1/255+1e-10,reindex),true)
+  }
+  assert.throws(()=>driftViolation(NaN))
+  const frame=(step,fail)=>({step,scores:{cells:[],neighbors:{failures:fail?[{key:'012'}]:[]}}})
+  for(const k of [0,1,2]){
+    const frames=[0,1,2].map(i=>frame(i,i===k))
+    assert.equal(successorEvidence(frames).protected,false)
+    assert.equal(successorEvidence(frames).firstFailure.step,k)
+  }
+})
+
+test('successor planning keeps CPU, window, reserve and job boundaries',async()=>{
+  const {researchShape,successorOptions,processSuccessors}=await import('../lib/ai-painter-independence.mjs')
+  const plan={mode:'paired',segments:[10,10],jobsMs:[765054,650000],peak:192*2**20,
+    safety:{F:true,J:true},production:240000,review:20000,closing:20000,evidence:'measured'}
+  const remaining={cpuMs:300000,windowMs:1740000,bytes:plan.peak,slots:1,unknown:0}
+  const alt={...plan,mode:'single',segments:[8,5],jobsMs:[763636,350000]}
+  const result=successorOptions([plan,alt],remaining)
+  assert.deepEqual(result.options[0].causes,['job'])
+  assert.deepEqual(result.next.observations,[10,11,15,18,19,20,23])
+  assert.equal(result.next.budget,13)
+  for(const name of ['cpuMs','windowMs','bytes','slots']){
+    assert.equal(successorOptions([alt],{...remaining,[name]:remaining[name]-1}).next,null)
+  }
+  for(const fields of [{jobsMs:[763637,1]},{evidence:null},{safety:{J:false}},{jobsMs:[1]}]){
+    assert.equal(successorOptions([{...alt,...fields}],remaining).next,null)
+  }
+  assert.equal(successorOptions([alt],{...remaining,unknown:1}).next,null)
+  assert.equal(researchShape('observe',[0]).budget,0)
+  assert.throws(()=>researchShape('single',[0]))
+  assert.throws(()=>researchShape('paired',[10,11]))
+  assert.throws(()=>researchShape('unknown',[1]))
+  const ran=[]
+  const state={rockSupport:0,done:['safety-replay'],actions:{components:'fixture',managed:'ticket',independent:'review'},plans:result,known:false}
+  const r=processSuccessors(state,{components(){ran.push('rocks');return {}},independent(){ran.push('audit');return {}}})
+  assert.deepEqual(ran,['rocks','audit'])
+  assert.equal(r.next,null)
+  assert(r.candidates.every(x=>x.cause))
+  assert.equal(r.candidates.find(x=>x.key==='managed').cause,'unknown-update')
+  assert(processSuccessors({...state,stop:true},{}).candidates.every(x=>x.cause==='cancelled'))
+})
+
+test('restart preserves consumed CPU attempts and does not infer G from a confirmed D',async t=>{
+  const {studyStatus,machineReference:pin}=await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const root=fs.mkdtempSync(tmpdir()+'/restart-')
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const runId='independence-164-v8',location=root+'/'+runId
+  const state=()=>studyStatus(location,['J'])
+  const put=(name,value={})=>{
+    const f=location+'/'+name+'.json'
+    fs.mkdirSync(f.slice(0,f.lastIndexOf('/')),{recursive:true})
+    fs.writeFileSync(f,JSON.stringify(value),{flag:'wx'})
+    return pin(f)
+  }
+  assert.equal(state().mayPrepare,true)
+  put('package')
+  assert(state().consumed&&!state().gpuClaimed&&!state().mayPrepare)
+  put('controller-started')
+  assert.equal(state().cause,'claimed')
+  const ticket=put('first/ticket',{runId}),pid=process.pid
+  const dispatch=put('first/dispatch-intent',{ticket})
+  assert.equal(state().cause,'unconfirmed-dispatch')
+  put('first/accepted',{ticket,dispatch,pid})
+  const entry={runId,step:11,key:'D',pid}
+  const intent=put('first/J/11-D-intent',{...entry,ticket})
+  put('first/J/11-D-confirmed',{...entry,intent,completed:{D:11,G:10}})
+  put('first/J/11-G-intent',{...entry,key:'G',ticket})
+  const first=state()
+  assert.deepEqual(first.updates,{D:1,G:0,unknown:['first/J/11-G']})
+  assert.equal(first.cause,'unknown-update')
+  assert.deepEqual(state(),first)
+  assert.throws(()=>put('first/J/11-G-intent',entry),/EEXIST/)
+  fs.writeFileSync(location+'/cancel','')
+  assert.equal(state().cause,'cancelled')
+  assert.equal(state().mayPrepare,false)
 })

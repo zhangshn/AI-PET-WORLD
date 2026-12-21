@@ -5,6 +5,8 @@ keeps the original terrain path and per-instance encodings. Only the resulting
 object field and its logit composition are replaced, explicitly, for the B arm.
 """
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -149,7 +151,116 @@ def _transport(z, kernel):
     return joint * torch.rsqrt(.01 + joint.square().mean(dim=1, keepdim=True))
 
 
-def _spatial_detail(z, taper):
+_TRACE = ContextVar("frozen_spatial_trace", default=None)
+
+
+def _frozen(model):
+    hd.require(not torch.is_grad_enabled() and not model.training
+               and next(model.parameters()).device.type == "cpu",
+               "spatial diagnostics require frozen CPU eval")
+
+
+def _trace_identity(model):
+    flags = tuple(_enabled(model, name) for name in
+                  ("_natural_r1_detail", "_natural_intrinsic", "_natural_composition", "_natural_readout"))
+    versions = tuple((id(t), t._version) for t in (*model.parameters(), *model.buffers()))
+    return flags, versions
+
+
+@contextmanager
+def frozen_trace(model, key, *, channels, retain=False):
+    """Capture one existing frozen forward. No extra model call or state writes.
+
+    inputs/code are in the object patch, transport/statistics in its full rect,
+    and value, alpha, typed (role sum), base and RGB in the composition region.
+    Native regions include decoder context. Tensors are unbatched CPU copies.
+    Only retain=True holds ephemeral replay inputs under _fixed.
+    """
+    _frozen(model)
+    hd.require(_TRACE.get() is None, "nested spatial trace")
+    channels = tuple(channels)
+    hd.require(channels == tuple(getattr(model, "condition_channel_order", channels)),
+               "spatial trace channel order")
+    row = dict(key=key)
+    if retain:
+        row["_fixed"] = dict(model=model, channels=channels, identity=_trace_identity(model))
+    token = _TRACE.set((model, channels, row))
+    try:
+        yield row
+        hd.require("rgb" in row, "missing spatial trace")
+    finally:
+        _TRACE.reset(token)
+
+
+def _trace_record(model, records, region):
+    active = _TRACE.get()
+    if active is None:
+        return None
+    _frozen(model)
+    expected, channels, row = active
+    hd.require(expected is model and "rgb" not in row, "unexpected spatial trace call")
+    hits = [r for r in records if r["key"] == row["key"] and _overlap(region, r["rect"])]
+    hd.require(len(hits) == 1, "missing or ambiguous spatial trace instance")
+    record, = hits
+    view, = coordinate_free_views([record["view"]], channels)
+    row.update(role=record["role"], rect=record["rect"], region=region,
+               inputs=view.subject_conditions, stats=None, mean=None, variance=None)
+    return row
+
+
+def _trace_patch(records, views, patches, season, ecology):
+    """Save only the selected instance's terrain patch, in actual batch order."""
+    _, _, row = _TRACE.get()
+    if "_fixed" in row:
+        hits = [r for r in records if r["key"] == row["key"]]
+        hd.require(len(hits) == 1, "missing or ambiguous spatial trace instance")
+        record, = hits
+        value = record["view"].instance_value
+        i, = (i for i, v in enumerate(views) if v.instance_value == value)
+        row["_fixed"].update(patch=patches[i:i+1].clone(), season=season.clone(),
+                             ecology=ecology.clone(), record=record)
+
+
+def frozen_ablation(model, source, donor, names):
+    """Explanatory CPU replay only. Neither the source nor donor is modified.
+
+    Replace selected facts in one local view, fixing the scene and every other
+    code. An empty tuple is a reconstruction control. None instead fixes that
+    instance's code in the donor scene, retaining the donor's allocation.
+    """
+    _frozen(model)
+    hd.require("_fixed" in source and "_fixed" in donor, "spatial ablation requires retained traces")
+    a, b = source["_fixed"], donor["_fixed"]
+    hd.require(a["model"] is b["model"] is model and a["channels"] == b["channels"]
+               and a["identity"] == b["identity"] == _trace_identity(model)
+               and all(source[k] == donor[k] for k in ("key", "rect", "role"))
+               and source["code"].shape == donor["code"].shape, "incompatible spatial traces")
+    template, fixed = (donor, b) if names is None else (source, a)
+    records, codes = fixed["records"], fixed["codes"].copy()
+    record = fixed["record"]
+    view = record["view"]
+    if names is None:
+        code = source["code"]
+    else:
+        channels = fixed["channels"]
+        hd.require(isinstance(names, (tuple, list)) and len(set(names)) == len(names)
+                   and set(names) <= set(channels), "invalid spatial ablation channels")
+        facts = source["inputs"].clone()
+        for name in names:
+            j = channels.index(name)
+            facts[j] = donor["inputs"][j]
+        view = replace(view, subject_conditions=facts)
+        records = [dict(r, view=view) if r is record else r for r in records]
+        code, = _appearance_codes(model, [view], fixed["patch"], fixed["season"],
+                                  fixed["ecology"], native=record["step"] == 1)
+    codes[view.instance_value] = code
+    with frozen_trace(model, source["key"], channels=fixed["channels"]) as row:
+        _compose(model, template["region"], records, codes, template["ground"][None],
+                 fixed["core"], pixels=fixed["pixels"])
+    return row
+
+
+def _spatial_detail(z, taper, *, capture=None):
     """Whole-instance statistic, before cropping or overlap accumulation.
 
     Remove the channel mean on the permitted support. The same RMS floor
@@ -159,10 +270,13 @@ def _spatial_detail(z, taper):
     center = (z * taper).sum((-2, -1), keepdim=True) / area
     ac = z - center
     variance = (ac.square().mean(1, keepdim=True) * taper).sum((-2, -1), keepdim=True) / area
+    if capture is not None:
+        i, row = capture
+        row.update(stats=taper[i].clone(), mean=center[i].clone(), variance=variance[i].clone())
     return ac * torch.rsqrt(.01 + variance)
 
 
-def _field(records, codes, role, region, ground, *, detail=False, intrinsic_detail=False):
+def _field(records, codes, role, region, ground, *, detail=False, intrinsic_detail=False, trace=None):
     if intrinsic_detail and not detail:
         raise ValueError("intrinsic statistics require the detail path")
     left, top, width, height = region
@@ -175,6 +289,11 @@ def _field(records, codes, role, region, ground, *, detail=False, intrinsic_deta
     kernel = tuple(upload([r["kernel"][i] for r in planes]) for i in range(4))
     z = torch.stack([codes[r["view"].instance_value] for r in planes])
     z = _transport(z, kernel)
+    capture = None
+    if trace is not None:
+        i, = (i for i, r in enumerate(planes) if r["key"] == trace["key"])
+        trace.update(code=codes[planes[i]["view"].instance_value].clone(), transport=z[i].clone())
+        capture = i, trace
     # Opacity depends on the learned appearance itself. This is predicted at
     # every point; the external silhouette and supervision never enter here.
     taper = upload([r["taper"] for r in planes])[:, None]
@@ -185,7 +304,7 @@ def _field(records, codes, role, region, ground, *, detail=False, intrinsic_deta
     data = torch.cat((z*weight, weight, area, inner), dim=1)
     if detail:
         stats = upload([_intrinsic_taper(r) for r in planes])[:, None] if intrinsic_detail else taper
-        data = torch.cat((data, _spatial_detail(z, stats) * weight), dim=1)
+        data = torch.cat((data, _spatial_detail(z, stats, capture=capture) * weight), dim=1)
     pieces, indices = [], []
     world = np.arange(height*width, dtype=np.int64).reshape(height, width)
     for idx, r in enumerate(planes):
@@ -212,14 +331,94 @@ def _delta(head, feature, alpha):
     return torch.tanh(centered)*alpha
 
 
-def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=False):
+def _enabled(model, name):
+    value = getattr(model, name, False)
+    if type(value) is not bool:
+        raise ValueError(f"{name} requires an explicit boolean")
+    return value
+
+
+def _footprints(records, region):
+    """Entire physical cores touching the output, in world pixel coordinates."""
+    pixels = []
+    for record in records:
+        hit = _overlap(region, record["rect"])
+        if hit and record["inner"][hit[1]].any():
+            y, x = np.nonzero(record["inner"])
+            pixels.append((x+record["rect"][0], y+record["rect"][1]))
+    return pixels
+
+
+def _footprint_colour(base, inner, region, pixels):
+    """Keep the per-instance integrated RGB logits and their geometric ramp.
+
+    The learned opacity is already in base. Its contribution and gradients
+    survive in the average, while the category controls interior shading.
+    Cores are disjoint by construction. Pack only occupied samples so no
+    dense instance-by-world mask or per-instance neural pass is necessary.
+    """
+    if not pixels:
+        return base
+    left, top, w, h = region
+    stride = max(len(x) for x, _ in pixels)
+    world, slots = [], []
+    for i, (x, y) in enumerate(pixels):
+        if x.min() < left or y.min() < top or x.max() >= left+w or y.max() >= top+h:
+            raise ValueError("footprint colour requires the complete core")
+        world.append((y-top)*w+x-left)
+        slots.append(np.arange(len(x), dtype=np.int64)+i*stride)
+    def index(rows):
+        return torch.from_numpy(np.concatenate(rows)).to(base.device)
+    src, dst = index(world), index(slots)
+    values = torch.cat((base, inner), dim=1).flatten(2).index_select(2, src)
+    packed = values.new_zeros((1, 4, len(pixels)*stride))
+    packed.index_copy_(2, dst, values)
+    packed = packed.view(1, 4, len(pixels), stride)
+    mass = packed.sum(-1, keepdim=True)
+    colour = mass[:, :3] / mass[:, 3:].clamp_min(torch.finfo(mass.dtype).tiny)
+    result = (colour*packed[:, 3:]).flatten(2).index_select(2, dst)
+    return base.flatten(2).index_copy(2, src, result).view_as(base)
+
+
+def _footprint_chroma(base, typed_logits):
+    """Remove the neutral component along the Rec.709 luma gradient.
+
+    The derivative of sigmoid is even. Evaluate it on the negative half
+    to avoid cancellation near white. Subtracting green first is algebraically
+    neutral and makes grey inputs exactly zero, including constant patches.
+    """
+    hd.require(base.dtype == typed_logits.dtype == torch.float32, "readout requires FP32")
+    weights = base.new_tensor((.2126, .7152, .0722))[None, :, None, None]
+    p = torch.sigmoid(-typed_logits.abs())
+    normal = weights*p*(1-p)
+    delta = base - base[:, 1:2]
+    neutral = (normal*delta).sum(1, keepdim=True) / normal.sum(1, keepdim=True).clamp_min(1e-12)
+    chroma = delta - neutral
+    # One shared scale per pixel. Divide before multiplying so that even
+    # FP32 rounding cannot exceed the original opacity-weighted peak.
+    peak = chroma.abs().amax(1, keepdim=True).clamp_min(1e-12)
+    bound = base.abs().amax(1, keepdim=True)
+    return torch.where(peak > bound, (chroma / peak)*bound, chroma)
+
+
+def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=None, pixels=None):
     masks, fields, alpha, residual = {}, {}, {}, {}
     inner = torch.zeros_like(core)
     typed = torch.zeros_like(ground)
     detail = getattr(model, "_natural_r1_detail", False)
+    if intrinsic_detail is None:
+        intrinsic_detail = _enabled(model, "_natural_intrinsic")
+    composition = _enabled(model, "_natural_composition")
+    readout = _enabled(model, "_natural_readout")
+    if readout:
+        hd.require(composition and detail is False and intrinsic_detail is False
+                   and not _enabled(model, "_natural_intrinsic"),
+                   "readout requires composition without detail or intrinsic statistics")
+    trace = _trace_record(model, records, region)
     for role in TYPED_ROLES:
         data = _field(records, codes, role, region, ground, detail=detail,
-                      intrinsic_detail=intrinsic_detail)
+                      intrinsic_detail=intrinsic_detail,
+                      trace=trace if trace and trace["role"] == role else None)
         weight = data[:, 8:9]
         masks[role] = data[:, 9:10] > 0
         fields[role] = data[:, :8] / weight.clamp_min(.25)
@@ -230,6 +429,9 @@ def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=Fa
             # Do not feed the added signal to footprint, opacity or terrain.
             value = value + data[:, 11:] / weight.clamp_min(.25)
         residual[role] = _delta(model.object_rgb_heads[role], value, alpha[role])
+        if trace and trace["role"] == role:
+            trace.update(value=value[0].clone(), alpha=alpha[role][0].clone(),
+                         typed=residual[role][0].clone())
         typed = typed + residual[role]
     footprint = ROLES[0]
     masks[footprint] = core > .5
@@ -240,10 +442,23 @@ def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=Fa
     fields[footprint] = layer(torch.cat((feature, core), dim=1))*inner
     alpha[footprint] = inner*torch.sigmoid(fields[footprint][:, :1])
     base = _delta(model.object_rgb_heads[footprint], fields[footprint], alpha[footprint])
+    if trace:
+        trace["raw_base"] = base[0].clone()
+    ground_logits = torch.logit(ground.clamp(1e-5, 1-1e-5))
+    if readout:
+        base = _footprint_chroma(base, ground_logits+typed)
+    elif composition:
+        if pixels is None:
+            pixels = _footprints(records, region)
+        base = _footprint_colour(base, inner, region, pixels)
     residual[footprint] = base
     total = base+typed
-    rgb = torch.sigmoid(torch.logit(ground.clamp(1e-5, 1-1e-5))+total)
+    rgb = torch.sigmoid(ground_logits+total)
     rgb = torch.where(sum(masks.values()).bool(), rgb, ground)
+    if trace:
+        trace.update(base=base[0].clone(), ground=ground[0].clone(), rgb=rgb[0].clone())
+        if "_fixed" in trace:
+            trace["_fixed"].update(records=records, codes=codes, core=core, pixels=pixels)
     return rgb, dict(spatialPermit=masks, spatialAlpha=alpha, responsibilityFeatures=fields,
                      maskedObjectRgbResiduals=residual, objectResidualSum=total)
 
@@ -266,14 +481,14 @@ def candidate(model):
 
     def collect(_, args, codes):
         if wants_evidence:
-            active.append((args[0], codes))
+            active.append((args[0], codes, args[1] if _TRACE.get() else None))
 
     def finish(_, args, kwargs, result):
         return_evidence = wants_evidence.pop()
         table = args[1] if len(args) > 1 else kwargs["instance_table"]
         _, ev = result
         hd.require(len(active) == int(bool(table)), "spatial appearance invocation")
-        views, features = active.pop() if active else ([], [])
+        views, features, patches = active.pop() if active else ([], [], None)
         ground = ev["terrainRgb"]
         h, w = ground.shape[2:]
         hd.require((w, h) == (256, 192), "B requires the registered Stage0 world")
@@ -281,6 +496,8 @@ def candidate(model):
         codes = {v.instance_value: z for v, z in zip(views, features, strict=True)}
         rgb, spatial = _compose(model, (0, 0, w, h), records, codes, ground,
                                 ev["responsibilityConditions"][ROLES[0]])
+        if _TRACE.get():
+            _trace_patch(records, views, patches, kwargs["appearance_regime"], kwargs["ecology_regime"])
         hd.require(torch.isfinite(rgb).all(), "nonfinite spatial full-frame result")
         return (rgb, {**ev, **spatial}) if return_evidence else rgb
 
@@ -421,22 +638,32 @@ def _appearance(model, scene, records, latent):
     if not records:
         return {}
     views = coordinate_free_views([r["view"] for r in records], scene["channels"])
-    n, p = len(views), 128
+    patches = torch.cat([_latent(latent, (v.left, v.top, 128, 128)) for v in views])
+    if _TRACE.get():
+        _trace_patch(records, views, patches, scene["season"], scene["ecology"])
+    values = _appearance_codes(model, views, patches, scene["season"], scene["ecology"], native=True)
+    return {v.instance_value: z for v, z in zip(views, values, strict=True)}
+
+
+def _appearance_codes(model, views, patches, season, ecology, *, native):
+    n, p = len(views), patches.shape[-1]
     def broadcast(x):
         return x[:, :, None, None].expand(n, -1, p, p)
-    axis = torch.linspace(-1, 1, p, device=latent.device)
+    axis = torch.linspace(-1, 1, p, device=patches.device)
     yy, xx = torch.meshgrid(axis, axis, indexing="ij")
     uv = torch.stack((xx, yy))[None].expand(n, -1, -1, -1)
-    kinds = latent.new_tensor([[float(v.kind == k) for k in OBJECT_KINDS] for v in views])
-    patches = torch.cat([_latent(latent, (v.left, v.top, p, p)) for v in views])
-    support = torch.stack([v.support_mask for v in views]).to(latent)
-    facts = torch.stack([v.subject_conditions for v in views]).to(latent)
+    kinds = patches.new_tensor([[float(v.kind == k) for k in OBJECT_KINDS] for v in views])
+    support = torch.stack([v.support_mask for v in views]).to(patches)
+    facts = torch.stack([v.subject_conditions for v in views]).to(patches)
     inputs = torch.cat((facts, support, uv, patches, broadcast(kinds)), dim=1)
     app = model.core.core.appearance.base.layers
-    season, ecology = (broadcast(scene[k][None].to(latent)) for k in ("season", "ecology"))
-    cond = _conv(app[0].season_branch, season) + _conv(app[0].ecology_branch, ecology)
-    values = torch.tanh(_layers(app, inputs, cond))*support
-    return {v.instance_value: z for v, z in zip(views, values, strict=True)}
+    climate = _conv(app[0].season_branch, broadcast(season[None].to(patches)))
+    habitat = _conv(app[0].ecology_branch, broadcast(ecology[None].to(patches)))
+    if native:
+        return torch.tanh(_layers(app, inputs, climate + habitat))*support
+    # Frozen Stage0 single-view replay follows EcologyFirstConv's addition order.
+    first = _conv(app[0], inputs) + climate + habitat
+    return torch.tanh(_layers(app[1:], first))*support
 
 
 def _decode(model, scene, region, latent):
@@ -458,11 +685,21 @@ def _render(model, window, latent, overrides=None):
     scene, region, halo = window["scene"], window["region"], window["halo"]
     left, top, width, height = region
     x, y = max(0, left-halo), max(0, top-halo)
-    rect = (x, y, min(1024, left+width+halo)-x, min(768, top+height+halo)-y)
+    right, bottom = min(1024, left+width+halo), min(768, top+height+halo)
+    pixels = None
+    if _enabled(model, "_natural_composition") and not _enabled(model, "_natural_readout"):
+        pixels = _footprints(scene["records"], region)
+        # Include every participating core and its 3x3 head context, even
+        # if only one of its pixels is visible in this measurement window.
+        for xx, yy in pixels:
+            x, y = max(0, min(x, int(xx.min())-1)), max(0, min(y, int(yy.min())-1))
+            right = min(1024, max(right, int(xx.max())+2))
+            bottom = min(768, max(bottom, int(yy.max())+2))
+    rect = (x, y, right-x, bottom-y)
     records = [r for r in scene["records"] if _overlap(rect, r["rect"])]
     codes = _appearance(model, scene, records, latent) if overrides is None else overrides
     ground, core = _decode(model, scene, rect, latent)
-    rgb, evidence = _compose(model, rect, records, codes, ground, core)
+    rgb, evidence = _compose(model, rect, records, codes, ground, core, pixels=pixels)
     base = evidence["maskedObjectRgbResiduals"][ROLES[0]]
     typed = sum(evidence["maskedObjectRgbResiduals"][r] for r in TYPED_ROLES)
     hd.require(rgb.dtype == torch.float32 and torch.isfinite(rgb).all(), "invalid spatial RGB")

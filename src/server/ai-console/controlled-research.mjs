@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const readoutResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v8'
+export const continueResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v7'
 export const fullResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v6'
 export const naturalResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v5'
 export const repairResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v4'
@@ -16,12 +18,36 @@ export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/h
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const successorPackages=new Map([
+  [readoutResearchRoot,'independence-164-v8'],
+  [continueResearchRoot,'independence-164-v7'],
   [fullResearchRoot,'independence-164-v6'],
   [naturalResearchRoot,'independence-164-v5'],
   [repairResearchRoot,'independence-164-v4'],
   [successorResearchRoot,'independence-164-v3']
 ])
+// Select the schedule only from an explicitly registered package. An
+// observation cannot change the mode, add an arm or shorten a segment.
+function schedule(mode,segments,prior,limit){
+  const count={observe:1,single:1,paired:2}[mode]
+  if(!count||!(mode==='observe'?isDeepStrictEqual(segments,[0]):
+    [1,2].includes(segments.length)&&segments.every(n=>Number.isSafeInteger(n)&&n>0&&n<=10)))throw Error('research_schedule_invalid')
+  const ends=segments.map((_,index)=>segments.slice(0,index+1).reduce((a,b)=>a+b,0))
+  return {mode,count,ends,prior,limit}
+}
+const legacySchedule=schedule('paired',[10,10])
 const studies=[
+  {root:readoutResearchRoot,imageLimit:48,schedule:schedule('single',[10,10],100,320),kinds:{
+    'independence-164-v8':'research',
+    'independence-164-v8-j':'research_arm',
+    'independence-164-v8-eval':'research_evaluation',
+    'independence-164-v8-offline':'offline_diagnostic'
+  }},
+  {root:continueResearchRoot,imageLimit:48,schedule:schedule('single',[10,10],100,320),kinds:{
+    'independence-164-v7':'research',
+    'independence-164-v7-j':'research_arm',
+    'independence-164-v7-eval':'research_evaluation',
+    'independence-164-v7-offline':'offline_diagnostic'
+  }},
   {root:fullResearchRoot,imageLimit:48,kinds:{
     'independence-164-v6':'research',
     'independence-164-v6-j':'research_arm',
@@ -82,6 +108,8 @@ const studies=[
 // Arm membership is registered, never inferred from a suffix, image name
 // or the legacy package label shared by both spatial arms.
 const registeredArms=new Map([
+  ['independence-164-v8-j',{group:'J',title:'J 组类别读出后对比 · Post-Readout'}],
+  ['independence-164-v7-j',{group:'J',title:'J 组单路候选'}],
   ['independence-164-v6-j',{group:'J',title:'J 组Full-Detail 候选'}],
   ['independence-164-v6-f',{group:'F',title:'F 组Full-Base 对照'}],
   ['independence-164-v5-j',{group:'J',title:'J 组类别头空间传递候选'}],
@@ -160,26 +188,26 @@ function read(root,logical,limit,expected){
 function reconcileStudy(records,errors,study){
   const main=records.find(row=>row.kind==='research')
   const arms=records.filter(row=>row.kind==='research_arm')
+  const {count}=study.schedule??legacySchedule
   const budgets=new Set(arms.map(row=>row.budget))
-  if(main)budgets.add(main.budget/2)
+  if(main)budgets.add(main.budget/count)
   if(budgets.size>1){
     errors.push('research_budget_conflict')
     return records.filter(row=>row!==main&&!arms.includes(row))
   }
   if(!main?.terminal)return records
-  const complete=arms.length===2&&arms.every(arm=>arm.terminal)
+  const complete=arms.length===count&&arms.every(arm=>arm.terminal)
   if(staged(study)){
     const children=records.filter(row=>row!==main)
-    // Only the final controller record seals both arms. A first-stage stop
-    // can be 10/20, but a successful comparison cannot mix the two depths.
-    if(!complete||children.length!==4||!children.every(row=>row.terminal)||
-      (main.status==='completed'&&(children.some(row=>row.status!=='completed')||arms[0].updates!==arms[1].updates))){
+    // Only compare arms sealed by the controller. A successful paired
+    // comparison cannot mix the two depths, a single run has just one arm.
+    if(!complete||children.length!==Object.keys(study.kinds).length-1||!children.every(row=>row.terminal)||
+      (main.status==='completed'&&(children.some(row=>row.status!=='completed')||arms.some(row=>row.updates!==arms[0].updates)))){
       errors.push('research_child_conflict')
       return children
     }
   }
-  // Live rows are updated separately. Compare depths only once the
-  // controller binds both immutable arm receipts.
+  // Live rows are updated separately. Compare only immutable receipts.
   if(successorPackages.has(study.root)){
     const depths=arms.map(row=>row.metrics.已达深度)
     const common=depths.includes(null)?null:Math.min(...depths)
@@ -194,7 +222,7 @@ function reconcileStudy(records,errors,study){
     // an aggregate claim a confirmed total when one of its parts is unknown.
     if(staged(study)&&arms.some(arm=>read(arm)===null))return read(main)!==null
     if(study.root===hdResearchRoot&&[main,...arms].some(row=>!Number.isSafeInteger(read(row))))return false
-    return read(main)!==read(arms[0])+read(arms[1])
+    return read(main)!==arms.reduce((total,arm)=>total+read(arm),0)
   }
   if(main.status==='completed'&&(!complete||arms.some(arm=>arm.status!=='completed'))||
     mismatch(row=>row.updates)||mismatch(row=>row.metrics.D)||mismatch(row=>row.metrics.G)){
@@ -227,7 +255,7 @@ function readStudy(projectRoot,study){
       errors.push(/^research_[a-z_]+$/.test(error.message)?error.message:'research_artifact_unavailable')
     }
   }
-  const verified=paired(study)?reconcileStudy(records,errors,study):records
+  const verified=structuredStudy(study)?reconcileStudy(records,errors,study):records
   const order=Object.keys(study.kinds)
   verified.sort((a,b)=>order.indexOf(a.runId)-order.indexOf(b.runId))
   return {available:errors.length===0,reasonCode:errors[0]??null,source,sourceSha256,records:verified}
@@ -277,7 +305,7 @@ export function verifyResearchImage(projectRoot,image){
   check(bytes.length>=45&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&
     bytes.readUInt32BE(8)===13&&bytes.toString('ascii',12,16)==='IHDR'&&
     ((bytes.readUInt32BE(16)===256&&bytes.readUInt32BE(20)===192)||
-      ((paired(study)||study.root===structureRoot)&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
+      ((structuredStudy(study)||study.root===structureRoot)&&bytes.readUInt32BE(16)===128&&bytes.readUInt32BE(20)===128))&&
     bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')),'image_invalid')
   return bytes
 }
@@ -307,43 +335,76 @@ export function researchEventIdentity(runId){
   check(study,'identity_conflict')
   return {
     armTitle:registeredArms.get(runId)?.title,
+    mode:study.schedule?.mode,
     independent:study.root===independenceResearchRoot||successorPackages.has(study.root),
     successor:successorPackages.has(study.root),
     tracksUpdates:staged(study)&&['research','research_arm'].includes(study.kinds[runId])
   }
 }
 
-function paired(study){
+function structuredStudy(study){
   return study.root===hdResearchRoot||study.root===preparationResearchRoot||staged(study)
 }
 
-function verifyDepth(item){
+function verifyDepth(item,study){
   const {metrics,kind,status,updates}=item
   const {已达深度:depth,计划深度:plan,续段:stage,停止原因:reason,结论:conclusion}=metrics
   const arm=kind==='research_arm'
-  check(plan===30&&(depth===null||Number.isSafeInteger(depth)&&depth>=10&&depth<=plan)&&
-    (arm?depth===metrics.累计对数:depth===null||updates!==null&&2*(depth-10)<=updates),'depth_conflict')
+  const {count,ends}=study.schedule??legacySchedule
+  const first=10+ends[0]
+  check(plan===10+ends.at(-1)&&(depth===null||Number.isSafeInteger(depth)&&depth>=10&&depth<=plan)&&
+    (arm?depth===metrics.累计对数:depth===null||updates!==null&&count*(depth-10)<=updates),'depth_conflict')
+  if(count===1&&!arm)check(depth===null?updates===null||updates===0:depth===10+updates,'depth_conflict')
   check(['待判定','未执行','执行中','已完成','中止','未知'].includes(stage)&&
     text(conclusion)&&conclusion.trim()&&(reason===null||text(reason)&&reason.trim()),'stage_invalid')
-  if(stage==='已完成')check(depth===30,'stage_conflict')
+  if(stage==='已完成')check(ends.length===2&&depth===plan&&(!study.schedule||status==='completed'),'stage_conflict')
+  if(study.schedule&&depth!==null){
+    if(stage==='未执行'||stage==='待判定')check(depth<=first,'stage_conflict')
+    if(stage==='执行中'||stage==='中止')check(ends.length===2&&depth>=first,'stage_conflict')
+  }
   if(status==='running')return
   if(status==='completed'){
-    check((depth===20&&stage==='未执行'&&reason!==null)||(depth===30&&stage==='已完成'),'stage_conflict')
+    check((depth===first&&stage==='未执行'&&(ends.length===1||reason!==null))||(depth===plan&&stage==='已完成'),'stage_conflict')
   }else{
     check(reason!==null&&stage!=='待判定'&&stage!=='执行中'&&
       (status!=='blocked'||depth===null&&stage==='未执行'),'stage_conflict')
   }
 }
 
+function verifyContinuationMetrics(item,plan){
+  const {kind,metrics}=item
+  check(metrics.模式===plan.mode,'identity_conflict')
+  // The inherited B10 is an arm depth, never a new optimizer charge.
+  // The cumulative allowance is shared across packages, not across rows.
+  if(kind!=='research'&&kind!=='research_arm'){
+    check(['新增D','新增G','累计D','累计G','剩余D','剩余G','未知更新','已达深度','计划深度','续段']
+      .every(key=>!Object.hasOwn(metrics,key)),'updates_invalid')
+    return
+  }
+  let unknown=0
+  for(const key of ['D','G']){
+    const value=metrics[key]
+    check(value===null||Number.isSafeInteger(value),'updates_invalid')
+    if(value===null)unknown++
+    const total=value===null?null:plan.prior+value
+    check(metrics['新增'+key]===value&&metrics['累计'+key]===total&&
+      metrics['剩余'+key]===(total===null?null:plan.limit-total),'updates_invalid')
+  }
+  check(metrics.未知更新===unknown,'updates_invalid')
+}
+
 function verifyIndependence(item,study){
   const {kind,runId,updates,budget,status,modelVersion,dataIdentity,metrics}=item
   const arm=kind==='research_arm'
-  const group=arm?registeredArms.get(runId)?.group:'J+F'
+  const {count,ends}=study.schedule??legacySchedule
+  const group=arm?registeredArms.get(runId)?.group:count===1?'J':'J+F'
   const run=successorPackages.get(study.root)??'independence-164-v2'
   check(group&&metrics?.实验包===run&&metrics.实验组===group&&
     modelVersion==='spatial_joint_v1'&&dataIdentity==='mvp64-slot164-objects-v5-20261020'&&
     metrics.父断点==='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c','identity_conflict')
-  check(budget===(arm?20:kind==='research'?40:0),'budget_invalid')
+  const perArm=ends.at(-1)
+  check(budget===(arm?perArm:kind==='research'?count*perArm:0),'budget_invalid')
+  if(study.schedule)verifyContinuationMetrics(item,study.schedule)
   // Only an individual arm has a cumulative cursor. The inherited ten
   // pairs are never added to the controller's total or to a blocked arm.
   if(arm){
@@ -351,7 +412,7 @@ function verifyIndependence(item,study){
     check(metrics.累计对数===cursor,'cursor_conflict')
   }else check(metrics.累计对数==null,'cursor_conflict')
   if(!budget)check(metrics.D===0&&metrics.G===0,'updates_invalid')
-  else if(successorPackages.has(study.root))verifyDepth(item)
+  if((arm||kind==='research')&&successorPackages.has(study.root))verifyDepth(item,study)
 }
 
 function verifyStudyCounts(item,study){
@@ -361,10 +422,11 @@ function verifyStudyCounts(item,study){
     check(budget===0&&updates===0,'updates_invalid')
     return
   }
-  check(arm?budget>=1&&budget<=25:budget>=2&&budget<=50&&budget%2===0,'budget_invalid')
+  if(!study.schedule)check(arm?budget>=1&&budget<=25:budget>=2&&budget<=50&&budget%2===0,'budget_invalid')
   const {D,G}=metrics??{}
   if(staged(study)){
-    const stages=arm?[10,20]:[20,40]
+    const {count,ends}=study.schedule??legacySchedule
+    const stages=arm?ends:ends.map(end=>end*count)
     check(stages.includes(budget),'budget_invalid')
     check(D!==undefined&&G===updates&&(status!=='completed'||(stages.includes(updates)&&D===G&&item.errorCode===null)),'updates_invalid')
   }
@@ -399,7 +461,7 @@ function verifyRecord(root,item,study,observations){
       other.metrics?.实验包==='independence-164-v1'&&other.metrics.实验组==='J+F'&&other.metrics.D===0&&other.metrics.G===0,
       'preparation_conflict')
   }
-  if(paired(study))verifyStudyCounts(item,study)
+  if(structuredStudy(study))verifyStudyCounts(item,study)
   let bound=null,evidence=[]
   if(status==='running'){
     check(terminal===null,'running_terminal_conflict')
@@ -436,7 +498,8 @@ function verifyRecord(root,item,study,observations){
     if(successorPackages.has(researchRoot))check(terminal.executionState===status,'controller_terminal_conflict')
     if(staged(study)){
       const refs=terminal.evidence
-      check(Array.isArray(refs)&&refs.length===4&&Object.keys(kinds).filter(id=>id!==runId).every(id=>{
+      const childIds=Object.keys(kinds).filter(id=>id!==runId)
+      check(Array.isArray(refs)&&refs.length===childIds.length&&childIds.every(id=>{
         const child=observations.find(row=>row?.runId===id)?.terminal
         return child&&refs.some(ref=>ref?.path===child.path&&ref.sha256===child.sha256)
       }),'child_binding_conflict')

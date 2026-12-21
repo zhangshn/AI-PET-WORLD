@@ -1,6 +1,6 @@
 """Full-model spatial intervention in the existing managed experiment worker.
 
-Only v6 may execute. Historical optimizer and checkpoint layouts remain readable.
+Policy-bound v6 and v8 execution. Closed v7 CPU observations remain readable.
 """
 import io
 import zlib
@@ -31,6 +31,87 @@ SHARED = FIXED - TERRAIN
 GROUPS = {"terrain":TERRAIN,"shared":SHARED,"objects":ONLY}
 
 
+CONTINUE_ARMS = {"F":"Full-Composition","J":"Post-Readout"}
+ZONES_SHA = "aa83f6fa1e9a63450ef209909a7b294e2ad37eb1833e6b3662b98cc4e7ce5699"
+SWITCHES = {"detail":"_natural_r1_detail","intrinsic":"_natural_intrinsic",
+            "composition":"_natural_composition","readout":"_natural_readout"}
+
+
+def switches(arm,common=False):
+    need(arm in CONTINUE_ARMS,"unknown treatment arm")
+    return dict(detail=False,intrinsic=False,composition=not common,readout=not common and arm=="J")
+
+
+def expected_detail(arm,successor):
+    return switches(arm)["detail"] if successor else arm=="J"
+
+
+def select_transform(trial,arm,common=False):
+    if trial.lineage.get("runId")==w.ID_CONTINUE:
+        for name,value in switches(arm,common).items():
+            setattr(trial.g,SWITCHES[name],value)
+    else:
+        trial.g._natural_r1_detail=not common and arm=="J"
+
+
+def check_transform(trial,arm,common=False):
+    if trial.lineage.get("runId")==w.ID_CONTINUE:
+        need(all(getattr(trial.g,SWITCHES[k],None) is v for k,v in switches(arm,common).items()),"arm transform")
+    else:
+        need(trial.g._natural_r1_detail is (not common and arm=="J"),"arm transform")
+
+
+def stage_bounds(policy,phase):
+    need(phase in ("first","last"),"unknown study segment")
+    segments=policy["segments"] if w.ID==w.ID_CONTINUE else [10,10]
+    i=int(phase=="last")
+    need(i<len(segments),"unregistered segment")
+    return 10+sum(segments[:i]),10+sum(segments[:i+1])
+
+
+def segment_schedule(segments,arms):
+    """Only count draws that the bound worker will actually make, per arm for GPU stages."""
+    need(type(segments) is list and 1<=len(segments)<=2 and all(type(n) is int for n in segments)
+         and (segments==[0] or all(1<=n<=10 for n in segments)),"segment depth")
+    points={k for k in POINTS if k<=10+sum(segments)}
+    calls=dict(entrance=[27,3,34],reload=[13,0,17],cpu=[15,0,19],review=[1,0,1],
+               verify=[15+13*len(arms),0,19+17*len(arms)])
+    start=10
+    for stage,n in zip(("first","last"),segments):
+        if stage=="last":
+            calls["next"]=[13,0,17]
+        end=start+n
+        if n:
+            points.update((start+1,end))
+        ordinary=sum(start<k<end for k in points)
+        calls[stage]=[2*n+13+8*ordinary,3*n,3*n+17+10*ordinary] if n else [0,0,0]
+        start=end
+    return sorted(points),calls
+
+
+def verify_successor(policy):
+    arms=policy["arms"]
+    mode=policy["mode"]
+    segments=policy["segments"]
+    need(arms in (["J"],["F","J"]) and mode==("observe" if segments==[0] else
+         "paired" if len(arms)==2 else "single") and (mode!="observe" or len(arms)==1),"study mode")
+    points,calls=segment_schedule(segments,arms)
+    pairs=sum(segments)
+    need(policy["runId"]==w.ID==w.ID_CONTINUE and policy["revision"]==w.STORAGE_CONTINUE["revision"] and
+         policy["model"]=="spatial_joint_v1" and policy["factor"]=="post-readout-contrast-v1" and
+         policy["trainable"]=={k:CONTINUE_ARMS[k] for k in arms} and
+         c.encoded(policy["switches"])==c.encoded({k:switches(k) for k in arms}) and
+         type(policy["budget"]) is type(policy["pairsPerArm"]) is int and
+         policy["pairsPerArm"]==pairs and policy["budget"]==pairs*len(arms) and
+         policy["target"]==w.TARGET and policy["orderPerArm"]==[w.TARGET]*pairs and
+         c.encoded(policy["observations"])==c.encoded(points) and
+         c.encoded(policy["calls"]["schedule"])==c.encoded(calls) and
+         c.encoded(policy["calls"]["diagnostic"])==c.encoded(dict(appearance=12,compose=14)) and
+         policy["inputs"]["zones"]["sha256"]==ZONES_SHA and
+         c.encoded(policy["stops"])==c.encoded([10+sum(segments[:i+1]) for i in range(len(segments))]),
+         "1503 research contract")
+
+
 def fingerprint(x):
     return digest(c.encoded(fp(x)))
 
@@ -57,9 +138,13 @@ def frozen(trial,arm):
     need(arm in ARMS,"arm")
     lineage=trial.lineage
     version=lineage.get("research",lineage.get("runId"))
-    need(version in ("independence-164-v3","independence-164-v4",R1,ID) and
-         lineage.get("runId",version)==version and lineage.get("arm",arm)==arm,"unknown or crossed research")
-    if version==ID:
+    need(version in ("independence-164-v3","independence-164-v4",R1,ID,w.ID_CONTINUE) and
+         lineage.get("runId",version)==version and lineage.get("arm",arm)==arm and
+         (version!=w.ID_CONTINUE or lineage.get("runId")==w.ID==version and
+          ("research" not in lineage or lineage.get("treatment")==CONTINUE_ARMS[arm] and
+           lineage.get("arm")==arm and lineage.get("origin")==SHA and
+           c.encoded(lineage.get("switches"))==c.encoded(switches(arm)))),"unknown or crossed research")
+    if version in (ID,w.ID_CONTINUE):
         return False
     return version==R1 or arm=="F"
 
@@ -100,13 +185,17 @@ def verify_adam(optimizer,net,step):
 @contextmanager
 def intervention(trial,arm,joint):
     object_only=frozen(trial,arm)
-    full=trial.lineage.get("runId")==ID
+    full=trial.lineage.get("runId") in (ID,w.ID_CONTINUE)
     before=signatures(trial)
     proof={"arm":arm,"applied":0,"detail":getattr(trial.g,"_natural_r1_detail",False),"objectOnly":object_only}
     if full:
-        need(trial.lineage.get("research")==ID and trial.lineage.get("arm")==arm and
-             trial.lineage.get("treatment")==ARMS[arm] and trial.lineage.get("origin")==SHA and
-             proof["detail"] is (arm=="J") and len(before["G"])==109 and len(before["D"])==14,"arm transform")
+        check_transform(trial,arm)
+        current=trial.lineage["runId"]
+        if current==w.ID_CONTINUE:
+            proof["switches"]=switches(arm)
+        need(trial.lineage.get("research")==current and trial.lineage.get("arm")==arm and
+             trial.lineage.get("treatment")==(CONTINUE_ARMS if current==w.ID_CONTINUE else ARMS)[arm] and
+             trial.lineage.get("origin")==SHA and len(before["G"])==109 and len(before["D"])==14,"arm transform")
     def select(opt,*args):
         need(opt is trial.go and not proof["applied"],"single G step")
         params=list(trial.g.parameters())
@@ -167,6 +256,9 @@ def bind_checkpoint(trial,data,step,arm,device=None):
          "restore requires fresh optimizer bindings")
     if trial.lineage.get("runId")==ID:
         need(step in (10,20,30) and [len(list(net.parameters())) for net in nets]==[109,14],"v6 model or depth")
+    if trial.lineage.get("runId")==w.ID_CONTINUE:
+        need((step==10 or step in trial.lineage["endpoints"]) and
+             [len(list(net.parameters())) for net in nets]==[109,14],"1503 model or depth")
     need(len(data["models"])==len(data["optimizers"])==2,"network and AdamW pair")
     for i,(model,opt) in enumerate(zip(nets,(trial.go,trial.do),strict=True)):
         state=data["models"][i]
@@ -197,7 +289,10 @@ def bind_checkpoint(trial,data,step,arm,device=None):
 
 def install(trial,data,step,arm,device=None):
     bind_checkpoint(trial,data,step,arm,device)
-    trial.g._natural_r1_detail=step>10 and trial.lineage.get("research") in (R1,ID) and arm=="J"
+    if trial.lineage.get("runId")==w.ID_CONTINUE:
+        select_transform(trial,arm,common="research" not in trial.lineage)
+    else:
+        trial.g._natural_r1_detail=step>10 and trial.lineage.get("research") in (R1,ID) and arm=="J"
     st.restore_rng(data["rng"])
     need(fp(st.rng())==fp(data["rng"]),"host random states")
     trial.counts=dict(data["counts"])
@@ -240,13 +335,19 @@ def checkpoint_transform(data,trial,parent,inverse):
 
 
 def full_layout(data,arm,trial):
-    """All weights, buffers, moments and clocks are carried by the v6 child."""
+    """All weights, buffers, moments and clocks are carried by a full child."""
     lineage=trial.lineage
-    need(lineage.get("runId")==lineage.get("research")==ID and lineage.get("arm")==arm and
-         lineage.get("origin")==SHA and lineage.get("treatment")==ARMS[arm],"v6 arm lineage")
-    need(data["detail"] is (arm=="J") and data["counts"] in
-         (dict(generator=20,discriminator=20),dict(generator=30,discriminator=30)),"v6 transform or cursor")
+    successor=lineage.get("runId")==w.ID_CONTINUE
+    treatments=CONTINUE_ARMS if successor else ARMS
+    need(lineage.get("runId")==lineage.get("research") in (ID,w.ID_CONTINUE) and lineage.get("arm")==arm and
+         lineage.get("origin")==SHA and lineage.get("treatment")==treatments[arm],"full arm lineage")
     step=data["counts"]["generator"]
+    need(step in (lineage["endpoints"] if successor else (20,30)) and
+         data["counts"]==dict(generator=step,discriminator=step) and
+         data["detail"] is expected_detail(arm,successor),"full transform or cursor")
+    if successor:
+        need(c.encoded(data["switches"])==c.encoded(lineage["switches"])==c.encoded(switches(arm)),
+             "1503 transform binding")
     need(data["historySha256"]==w.history(step) and data["modes"]==trial.expected_modes,"v6 history or modes")
     need(len(data["models"])==len(data["optimizers"])==2,"v6 state pair")
     for i,(net,size) in enumerate(((trial.g,109),(trial.d,14))):
@@ -273,8 +374,11 @@ def pack(trial,arm,parent):
                 del data["models"][0][name]
                 del data["optimizers"][0]["state"][i]
     data["encoding"]="B10-bits-v1"
-    if trial.lineage.get("runId")==ID:
+    if trial.lineage.get("runId") in (ID,w.ID_CONTINUE):
         data.update(encoding="B10-bits-full-v2",detail=trial.g._natural_r1_detail)
+        if trial.lineage["runId"]==w.ID_CONTINUE:
+            check_transform(trial,arm)
+            data.update(encoding="B10-bits-full-v3",switches=switches(arm))
         full_layout(data,arm,trial)
     checkpoint_transform(data,trial,parent,False)
     raw=st.serialize_checkpoint(data)
@@ -295,9 +399,11 @@ def unpack(raw,arm,trial,parent):
         offset+=size
     x=st.deserialize_checkpoint(bytes(payload))
     need(x["parent"]==SHA and x["arm"]==arm and x["lineage"]==trial.lineage,"crossed arm")
-    full=trial.lineage.get("runId")==ID
+    full=trial.lineage.get("runId") in (ID,w.ID_CONTINUE)
     if full or trial.lineage.get("runId")==R1 or "encoding" in x:
-        need(x.pop("encoding",None)==("B10-bits-full-v2" if full else "B10-bits-v1"),"checkpoint encoding")
+        expected="B10-bits-full-v3" if trial.lineage.get("runId")==w.ID_CONTINUE else (
+            "B10-bits-full-v2" if full else "B10-bits-v1")
+        need(x.pop("encoding",None)==expected,"checkpoint encoding")
         if full:
             full_layout(x,arm,trial)
         checkpoint_transform(x,trial,parent,True)
@@ -395,6 +501,77 @@ def control_target(name):
     return name[-3:] if name in CONTROLS and name!="renumber" else "002"
 
 
+def drift_violation(value,*,renumber=False):
+    need(np.isfinite(value) and value>=0,"invalid drift")
+    return value>=1/255 if renumber else value>1/255
+
+
+def neighbor_drift(arrays,zones,expanded):
+    """Use every original core pixel once. A map cell carries its 4x4 overlap area."""
+    windows,boxes=zones["windows"],zones["footprints"]
+    need(set(boxes)=={f"{k:03}" for k in range(1,53)} and
+         all(key in windows for key in ("002","036","038")),"missing neighbor mask")
+    for x,y,width,height in boxes.values():
+        need(all(type(v) is int for v in (x,y,width,height)) and x>=0 and y>=0 and
+             width>0 and height>0 and x+width<=1024 and y+height<=768,"invalid neighbor bounds")
+    result=dict(checks=0,max=0.,worst=None,failures=[])
+    for name in CONTROLS:
+        if not expanded and not name.startswith("remove"):
+            continue
+        target=control_target(name)
+        x0,y0=windows[target]
+        need(type(x0) is type(y0) is int and 0<=x0<=896 and 0<=y0<=640,"invalid neighbor window")
+        delta={}
+        for scale,original,control,shape in ((1,target,"native_"+name,(3,128,128)),
+                                             (4,"fit","ctl_"+name,(3,192,256))):
+            for k in (original,control):
+                need(k in arrays and arrays[k].shape==shape and arrays[k].dtype==np.float32 and
+                     np.isfinite(arrays[k]).all(),"missing or invalid control "+k)
+            delta[scale]=np.abs(arrays[original].astype(np.float64)-arrays[control])
+            if name=="renumber":
+                peak=float(delta[scale].mean(axis=0).max())
+                old=float(np.abs(arrays[original]-arrays[control]).mean(axis=0).max())
+                if drift_violation(peak,renumber=True) or drift_violation(old,renumber=True):
+                    result["failures"].append(dict(name=name,scale=scale,key="all",peak=peak,fp32Peak=old))
+        for key,(x,y,width,height) in sorted(boxes.items()):
+            if key==target:
+                continue
+            for scale in (1,4):
+                if scale==1:
+                    left,right=max(12,x-x0),min(116,x+width-x0)
+                    top,bottom=max(12,y-y0),min(116,y+height-y0)
+                    if left>=right or top>=bottom:
+                        continue
+                    values=delta[1][:,top:bottom,left:right]
+                else:
+                    rows=np.arange(y,y+height)//4
+                    cols=np.arange(x,x+width)//4
+                    values=delta[4][:,rows[:,None],cols]
+                count=values.size//3
+                need(count>0,"empty neighbor mask")
+                drift=float(values.mean())
+                row=dict(name=name,key=key,scale=scale,count=count,drift=drift)
+                result["checks"]+=1
+                if drift>result["max"]:
+                    result.update(max=drift,worst=row)
+                if drift_violation(drift):
+                    result["failures"].append(row)
+    return result
+
+
+def assess(policy,arrays,expanded=True):
+    expected={k for k in policy["calls"]["arrays"] if expanded or
+              not k.startswith(("ctl_","soil_","native_","ground_")) or "remove" in k}
+    need(set(arrays)==expected,"incomplete observation")
+    return neighbor_drift(arrays,read(policy["inputs"]["zones"]),expanded)
+
+
+def require_safe(neighbors,label):
+    if neighbors["failures"]:
+        first=neighbors["failures"][0]
+        raise ValueError(f"{label}: neighbor protection {first}")
+
+
 def diagnostic_windows(r,inputs,samples):
     windows=dict(inputs["controls"]["B"])
     need(tuple(windows)==CONTROLS,"missing native counterfactual")
@@ -411,7 +588,88 @@ def diagnostic_windows(r,inputs,samples):
     return windows
 
 
-def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
+TRACE_CHANNELS=("collision","object_footprints","object_tree","signed_distance_object_ground")
+
+
+def trace_difference(original,variant,channels,box,scale):
+    """Compare instance fields on the unchanged world core, including map-cell area weights."""
+    need(all(original[k]==variant[k] for k in ("key","role","rect")),"misaligned trace")
+    x,y,width,height=box
+    def samples(trace,k):
+        value=trace[k].detach().numpy()
+        if k in ("inputs","code","transport","stats","mean","variance"):
+            return value
+        left,top,w0,h0=trace["region"]
+        cols=np.arange(x,x+width)//scale-left
+        rows=np.arange(y,y+height)//scale-top
+        need(0<=cols.min()<=cols.max()<w0 and 0<=rows.min()<=rows.max()<h0 and
+             value.shape[-2:]==(h0,w0),"trace core outside window")
+        return value[:,rows[:,None],cols]
+
+    def summarize(a,b):
+        need(a.shape==b.shape and a.size>0 and np.isfinite(a).all() and np.isfinite(b).all(),"trace values")
+        delta=np.abs(a.astype(np.float64)-b)
+        return dict(sha256=digest(b.tobytes()),mae=float(delta.mean()),peak=float(delta.max()),
+                    changed=int(np.count_nonzero(delta)),size=delta.size)
+
+    diff={}
+    unavailable={}
+    for key in ("inputs","code","transport","stats","mean","variance","value","alpha",
+                "typed","raw_base","base","ground","rgb"):
+        if original[key] is None:
+            need(key in ("stats","mean","variance") and variant[key] is None,"trace statistics drift")
+            unavailable[key]="N/A"
+            continue
+        a,b=samples(original,key),samples(variant,key)
+        diff[key]=summarize(a,b)
+        if key=="inputs":
+            diff[key]["channels"]={name:summarize(before,after) for name,before,after in
+                                   zip(channels,a,b,strict=True) if not np.array_equal(before,after)}
+    return dict(first=next((k for k,v in diff.items() if v["changed"]),None),fields=diff,
+                notApplicable=unavailable)
+
+
+def trace_report(trial,policy,traces,check,*,ablate):
+    from painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1 import observation_scope
+    box=read(policy["inputs"]["zones"])["footprints"]["012"]
+    calls=dict(appearance=0,compose=0)
+    if ablate:
+        w.diagnostic_calls=calls
+    report=dict(key="012",box=box,calls=calls,scales={},switches=switches("J",common=not ablate))
+    with observation_scope(trial.g,trial.d):
+        trial.g.eval()
+        for scale in (1,4):
+            source,donor,moved=(traces[scale,k] for k in ("original","remove002","move002"))
+            def diff(a,b):
+                return trace_difference(a,b,trial.channels,box,scale)
+            row=dict(role=source["role"],rect=source["rect"],region=source["region"],
+                     reference=diff(source,source),remove002=diff(source,donor),move002=diff(source,moved))
+            report["scales"][str(scale)]=row
+            if not ablate:
+                continue
+            def measure(names):
+                check()
+                trace=sj.frozen_ablation(trial.g,source,donor,names)
+                calls["appearance"]+=int(names is not None)
+                calls["compose"]+=1
+                return trace
+            # A single-view appearance pass can round differently from a batched one.
+            # Keep the reconstruction error separate from the channel effects.
+            control=measure(())
+            row["reconstruction"]=diff(source,control)
+            row["channels"]={k:diff(control,measure((k,))) for k in TRACE_CHANNELS}
+            combined=measure(TRACE_CHANNELS)
+            row["combined"]=diff(control,combined)
+            row["combinedVsActual"]=diff(donor,combined)
+            fixed=measure(None)
+            row["fixedCode"]=diff(source,fixed)
+            row["fixedVsActual"]=diff(donor,fixed)
+    if ablate:
+        need(calls==policy["calls"]["diagnostic"],"diagnostic call drift")
+    return report
+
+
+def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,traces=None):
     from painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1 import observation_scope
     source=samples[w.TARGET]
     g=trial.g
@@ -426,11 +684,20 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
     def forward(sample):
         check()
         return r.profile.parent.sample_forward(g,sample,return_evidence=True)
+    @contextmanager
+    def trace(scale,name):
+        if traces is None or name not in ("original","remove002","move002"):
+            yield
+            return
+        with sj.frozen_trace(g,"012",channels=trial.channels,retain=name!="move002") as row:
+            yield
+        traces[scale,name]=row
     windows=diagnostic_windows(r,inputs,samples)
     need(tuple(variants)==CONTROLS,"map control set")
     with sj.candidate(g),observation_scope(g,trial.d):
         g.eval()
-        y,e=forward(source)
+        with trace(4,"original"):
+            y,e=forward(source)
         soil=store("terrain",e["terrainRgb"][0])
         rgb=store("fit",y[0])
         need(torch.equal(forward(source)[0],y),"repeat changed")
@@ -459,11 +726,11 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
                 a,b=r.profile.parent.validate_sample_ecology(source)
                 season,ecology=r.profile.parent.validate_sample_ecology(samples[w.HELD])
                 need(not torch.equal(a,season) or not torch.equal(b,ecology),"environment donor")
-            with r.profile.parent.generator_fp32_scope(dev):
+            with r.profile.parent.generator_fp32_scope(dev),trace(4,name):
                 z,info=g(x[None].to(dev),table,appearance_regime=season,ecology_regime=ecology,return_evidence=True)
             pred=store("ctl_"+name,z[0])
             store("soil_"+name,info["terrainRgb"][0])
-            if name=="renumber":
+            if name=="renumber" and w.ID!=w.ID_CONTINUE:
                 need(np.abs(pred-rgb).mean(axis=0).max()<1/255,"reindex instability")
         # One immutable observation. Only reuse the three identical inputs of _context.
         scene=inputs["B"]["002"]["scene"]
@@ -478,7 +745,8 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
             return value
         for k,window in inputs["B"].items():
             check()
-            y,d,typed,base=local(window)
+            with trace(1,"original" if k=="002" else k):
+                y,d,typed,base=local(window)
             if k in r.hd.FIT:
                 store("terrain"+k,d)
                 store("typed"+k,typed)
@@ -497,10 +765,11 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
             if not expanded and not name.startswith("remove"):
                 continue
             check()
-            y,d,_,_=local(window)
+            with trace(1,name):
+                y,d,_,_=local(window)
             x=store("native_"+name,y)
             store("ground_"+name,d)
-            if name=="renumber":
+            if name=="renumber" and w.ID!=w.ID_CONTINUE:
                 need(np.abs(x-arrays["002"]).mean(axis=0).max()<1/255,"native reindex")
             if expanded and name in ("originEast","moveEast"):
                 other=arrays["002" if name=="originEast" else "native_move002"]
@@ -511,13 +780,17 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls):
 
 
 def verify_policy(policy):
-    need(policy["runId"]==w.ID==ID and policy["revision"]==REVISION and policy["trainable"]==ARMS and
-         policy["factor"]==FACTOR and policy["model"]=="spatial_joint_v1" and policy["arms"]==list(ARMS) and
-         policy["target"]==w.TARGET and policy["orderPerArm"]==[w.TARGET]*20 and
-         policy["pairsPerArm"]==20 and policy["observations"]==list(POINTS),"v6 research contract")
+    successor=w.ID==w.ID_CONTINUE
+    if successor:
+        verify_successor(policy)
+    else:
+        need(policy["runId"]==w.ID==ID and policy["revision"]==REVISION and policy["trainable"]==ARMS and
+             policy["factor"]==FACTOR and policy["model"]=="spatial_joint_v1" and policy["arms"]==list(ARMS) and
+             policy["target"]==w.TARGET and policy["orderPerArm"]==[w.TARGET]*20 and
+             policy["pairsPerArm"]==20 and policy["observations"]==list(POINTS),"v6 research contract")
     need(policy["trainingWorlds"]==[w.TARGET] and policy["initialization"]==dict(constructor="empty",
-         beforeFirstUpdate="restore B10 G D buffers AdamW moments and clocks",newPairsPerStage=10),
-         "v6 restoration contract")
+         beforeFirstUpdate="restore B10 G D buffers AdamW moments and clocks",newPairsPerStage=policy["segments"] if successor else 10),
+         "restoration contract")
     p=policy["inputs"]
     root=".runtime/ai-painter/learning-capacity-experiments/"+PARENT+"/B/"
     need(p["parentCheckpoint"]==policy["parent"]==dict(path=root+"research.pt",sha256=SHA,bytes=30107229) and
@@ -529,8 +802,9 @@ def verify_policy(policy):
          "B10 source binding")
     prior=read(p["previousPolicy"])
     cap=policy["limits"]["artifactMiB"]
+    storage=w.STORAGE_CONTINUE if successor else w.STORAGE_R2
     need(prior["runId"]==PARENT and policy["optimizer"]==prior["optimizer"] and type(cap) is int and cap<=256 and
-         policy["storageContract"]==w.STORAGE_R2 and w.STORAGE_R2["package"]==cap*c.MIB and
+         policy["storageContract"]==storage and storage["package"]==cap*c.MIB and
          policy["limits"]==dict(prior["limits"],artifactMiB=cap),"hard limits")
 
 
@@ -552,16 +826,22 @@ def restore_parent(base,policy,arm,dev):
     if dev is None:
         state["cudaRng"]=fingerprint(data["accelerator"]["rng"])
     need(state==source["endStates"],"restored state differs")
-    trial.lineage.update(research=ID,scope="isolated_spatial_continuation",origin=SHA,arm=arm,treatment=ARMS[arm],
+    if w.ID==w.ID_CONTINUE:
+        trial.lineage.update(switches=switches(arm),mode=policy["mode"],
+                             endpoints=[10+sum(policy["segments"][:i+1]) for i in range(len(policy["segments"]))])
+    trial.lineage.update(research=w.ID,scope="isolated_spatial_continuation",origin=SHA,arm=arm,
+                         treatment=(CONTINUE_ARMS if w.ID==w.ID_CONTINUE else ARMS)[arm],
                          policySha256=digest((w.receipt["sha256"]+arm).encode()),
                          executionDevice="cpu" if dev is None else "cuda:0")
     return trial,data,state
 
 
 def child(base,lineage,parent,cp,step,device):
-    need(step in (20,30) and lineage["research"]==lineage["runId"]==w.ID==ID and lineage["origin"]==SHA and
-         lineage["treatment"]==ARMS[lineage["arm"]],"invalid child identity")
-    c.bound(cp,w.RUN/("first" if step==20 else "last")/lineage["arm"]/"research.pt.z")
+    depths=lineage["endpoints"] if w.ID==w.ID_CONTINUE else [20,30]
+    arms=CONTINUE_ARMS if w.ID==w.ID_CONTINUE else ARMS
+    need(step in depths and lineage["research"]==lineage["runId"]==w.ID in (ID,w.ID_CONTINUE) and
+         lineage["origin"]==SHA and lineage["treatment"]==arms[lineage["arm"]],"invalid child identity")
+    c.bound(cp,w.RUN/("first" if step==depths[0] else "last")/lineage["arm"]/"research.pt.z")
     q=w.trial_for(base,lineage["policySha256"])
     q.lineage=dict(lineage)
     x=unpack(checked(cp).read_bytes(),lineage["arm"],q,parent)
@@ -642,8 +922,9 @@ def count_networks(trial, calls, limits=None):
             handle.remove()
 
 
-def preparation_receipt(calls):
-    need(all(type(v) is int for v in calls.values()) and calls==dict(G=2+2+3+len(CONTROLS)+1,D=0,native=2+7+len(CONTROLS)+len(EXTRA)),"preparation call counts")
+def preparation_receipt(calls,arms=0):
+    need(all(type(v) is int for v in calls.values()) and
+         calls==dict(G=15+13*arms,D=0,native=19+17*arms),"preparation call counts")
     # The active registry reads the completed CPU evidence before the first GPU ticket.
     return dict(prepared=True, checkedReload=True, status="research_inputs_verified",
                 executionState="completed", cuda=False, calls=dict(calls), forwards=calls["G"])
@@ -658,14 +939,17 @@ def prepare(r,policy,base,samples,variants,inputs,targets,ticket,result):
     arm="F" if ticket["phase"]=="cpu" else "J"
     trial,_,state=restore_parent(base,policy,arm,None)
     calls=call_scope(arm,"preparation")
-    with count_networks(trial,calls,dict(G=15,D=0)):
+    n=len(policy["arms"]) if w.ID==w.ID_CONTINUE and arm=="J" else 0
+    with count_networks(trial,calls,dict(G=15+13*n,D=0)):
         measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,arm,trial,state,calls,check)
 
 
 def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,arm,trial,state,calls,check):
     before=c.state_digests(trial)
     y,e=None,None
-    trial.g._natural_r1_detail=arm=="J"
+    successor=w.ID==w.ID_CONTINUE
+    select_transform(trial,arm,common=arm=="F")
+    check_transform(trial,arm,common=arm=="F")
     with sj.candidate(trial.g):
         y,e=r.profile.parent.sample_forward(trial.g,samples[w.TARGET],return_evidence=True)
         local=sj.render(trial.g,inputs["B"]["002"])
@@ -674,13 +958,15 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
         variation=dict(fit=digest(y.detach().cpu().numpy().tobytes()),
                        native=digest(local[0].detach().cpu().numpy().tobytes()))
         result["spatialFingerprint"]=variation
-        trial.g._natural_r1_detail=False
+        check_transform(trial,arm,common=arm=="F")
+        select_transform(trial,arm,common=True)
         del local
     del y,e
     check()
     need(read(policy["inputs"]["graph"])["groups"]==dict(ground=graph["terrain"],shared=graph["shared"],object=graph["objects"]),
          "graph drift")
-    frames,metrics,masks=collect(r,trial,samples,variants,inputs,targets,check,True,calls)
+    traces={} if successor and arm=="F" else None
+    frames,metrics,masks=collect(r,trial,samples,variants,inputs,targets,check,True,calls,traces=traces)
     blob=encode(frames)
     check_frame(decode(blob),replay(r,trial,samples,inputs,calls))
     errors=check_parent(frames,policy,True)
@@ -707,9 +993,93 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
         need(prior["arrays"]==arrays and prior["parent"]==state and prior["graph"]==graph and
              prior["pid"]!=result["pid"],"independent preparation drift")
     check()
+    n=0
+    if successor:
+        check_transform(trial,arm,common=True)
+        result["neighbors"]=assess(policy,frames)
+        if arm=="F":
+            result["common"]=put(w.folder/"frame-10.bin",blob)
+        else:
+            c.bound(prior["common"],w.RUN/"cpu/frame-10.bin")
+            need(hashes(decode(checked(prior["common"]).read_bytes()))==arrays and
+                 prior["neighbors"]==result["neighbors"],"CPU common evidence")
+            result["common"]=prior["common"]
+        put(w.folder/"obs-10.json",dict(arrays=result["common"],hashes=arrays,neighbors=result["neighbors"],
+                                        switches=switches(arm,True),detail=False,baseline="common",step=10))
+        require_safe(result["neighbors"],"CPU common")
+        if traces is not None:
+            result["diagnostic"]=put(w.folder/"diagnostic-012.json",trace_report(trial,policy,traces,check,ablate=False))
+        if arm=="J":
+            n=len(policy["arms"])
+            result["effective"]=cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,
+                                                frames,masks,variation)
+            result["diagnostic"]=c.binding(w.folder/"diagnostic-012.json")
     need(c.state_digests(trial)==before,"preparation state")
-    result.update(**preparation_receipt(calls),arm=arm,parent=state,graph=graph,metrics=metrics,arrays=arrays,
+    result.update(**preparation_receipt(calls,n),arm=arm,parent=state,graph=graph,metrics=metrics,arrays=arrays,
                   errors=errors,images=pictures,encodedBytes=len(blob),cpuFixture=policy["inputs"]["fixture"+arm])
+
+
+def component_changes(before,after):
+    """Compare the stored RGB and logit components. The old input enhancement stays off."""
+    need(before.keys()==after.keys() and all(before[k]==after[k] for k in before
+         if k.startswith(("terrain","soil_","ground_"))),"zero-step terrain drift")
+    evidence={}
+    for output in ("fit","002","036","038"):
+        suffix="" if output=="fit" else output
+        components=("typed"+suffix,"base"+suffix)
+        need(all(k in before for k in (output,*components)),"missing readout component")
+        changed=[k for k in components if before[k]!=after[k]]
+        need(components[0] not in changed,"zero-step typed readout drift")
+        evidence[output]=dict(rgbChanged=before[output]!=after[output],changed=changed)
+        if output in ("fit","002"):
+            need(components[1] in changed and evidence[output]["rgbChanged"],"inactive zero-step treatment")
+    return evidence
+
+
+def cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,anchor,masks,variation):
+    effective={}
+    original=hashes(anchor)
+    for arm in policy["arms"]:
+        select_transform(trial,arm)
+        before=c.state_digests(trial)
+        check()
+        traces={} if arm=="J" else None
+        arrays,metrics,observed=collect(r,trial,samples,variants,inputs,targets,check,True,calls,traces=traces)
+        check_transform(trial,arm)
+        need(set(masks)==set(observed) and all(np.array_equal(v,observed[k]) for k,v in masks.items()),
+             "CPU effective region drift")
+        scores=assess(policy,arrays)
+        file=put(w.folder/f"frame-{arm}-zero.bin",encode(arrays,anchor))
+        values=decode(checked(file).read_bytes(),anchor)
+        need(hashes(values)==hashes(arrays) and c.state_digests(trial)==before,"CPU effective readback")
+        evidence=dict(arm=arm,step=10,baseline="effective",detail=trial.g._natural_r1_detail,
+                      switches=switches(arm),hashes=hashes(values),
+                      arrays=file,neighbors=scores,metrics=metrics,at=c.now(),state=before)
+        evidence["components"]=component_changes(original,evidence["hashes"])
+        put(w.folder/f"obs-{arm}-zero.json",evidence)
+        if arm=="J":
+            check_frame(values,{"fit":variation["fit"],"002":variation["native"]})
+            put(w.folder/"diagnostic-012.json",trace_report(trial,policy,traces,check,ablate=True))
+        require_safe(scores,"CPU effective "+arm)
+        effective[arm]=evidence
+    return effective
+
+
+def verify_prepared(policy,prior):
+    need(set(prior["effective"])==set(policy["arms"]),"CPU candidate set")
+    c.bound(prior["common"],w.RUN/"cpu/frame-10.bin")
+    anchor=decode(checked(prior["common"]).read_bytes())
+    need(hashes(anchor)==prior["arrays"] and assess(policy,anchor)==prior["neighbors"],"CPU B10")
+    require_safe(prior["neighbors"],"CPU B10")
+    for arm,row in prior["effective"].items():
+        c.bound(row["arrays"],w.RUN/"reload"/f"frame-{arm}-zero.bin")
+        arrays=decode(checked(row["arrays"]).read_bytes(),anchor)
+        need(row["arm"]==arm and row["step"]==10 and row["baseline"]=="effective" and
+             row["detail"] is switches(arm)["detail"] and
+             c.encoded(row["switches"])==c.encoded(switches(arm)) and hashes(arrays)==row["hashes"] and
+             component_changes(prior["arrays"],row["hashes"])==row["components"] and
+             assess(policy,arrays)==row["neighbors"],"CPU candidate")
+        require_safe(row["neighbors"],"CPU "+arm)
 
 
 def probe(r,trial,sample,guard):
@@ -720,16 +1090,20 @@ def probe(r,trial,sample,guard):
             raw[r.jp.COMPONENTS_IN_ORDER[len(raw)]]=w.snap(grads)
     arm=trial.lineage["arm"]
     state=c.state_digests(trial)
-    need(not frozen(trial,arm) and trial.g._natural_r1_detail is (arm=="J"),"probe transform")
+    check_transform(trial,arm)
+    need(not frozen(trial,arm),"probe transform")
     try:
         with sj.candidate(trial.g),r.driver.stage0_objective(r.profile,trial.g),r.driver.training_precision(trial.g,guard.check) as mode:
             proof=r.profile.zero_update_probe(trial.g,trial.d,sample,trial.channels,guard.check,event=observe,
                                               failure_evidence=failure)
         proof["trainingNumerics"]=r.driver.precision_receipt(mode)
-        need(trial.g._natural_r1_detail is (arm=="J") and proof["passed"] and
+        check_transform(trial,arm)
+        need(proof["passed"] and
              proof["optimizerUpdates"]==0 and not proof["optimizerCreated"] and
              len(raw)==5 and c.state_digests(trial)==state,"inherited zero update")
         proof.update(arm=arm,detail=trial.g._natural_r1_detail,parent=state)
+        if w.ID==w.ID_CONTINUE:
+            proof["switches"]=switches(arm)
         put(w.folder/"probe.json",proof)
         return proof
     except BaseException:
@@ -747,18 +1121,23 @@ def hashes(arrays):
 def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effective=False):
     common=k==10 and not effective
     tag="zero" if effective else str(k)
-    detail=arm=="J" and not common
-    need(k in POINTS and (not effective or k==10 and arm=="J") and
-         trial.g._natural_r1_detail is detail and trial.counts==dict(generator=k,discriminator=k),"observation cursor")
-    arrays,metrics,masks=collect(r,trial,samples,variants,inputs,targets,w.guard.check,k in (10,20,30),calls)
-    need(trial.g._natural_r1_detail is detail,"observation transform drift")
+    successor=w.ID==w.ID_CONTINUE
+    detail=expected_detail(arm,successor) and not common
+    treatment=(CONTINUE_ARMS if successor else ARMS)[arm]
+    primary=policy["arms"][0] if successor else "F"
+    expanded=k in (10,*trial.lineage["endpoints"]) if successor else k in (10,20,30)
+    need(k in policy["observations"] and (not effective or k==10 and (successor or arm=="J")) and
+         trial.counts==dict(generator=k,discriminator=k),"observation cursor")
+    check_transform(trial,arm,common)
+    arrays,metrics,masks=collect(r,trial,samples,variants,inputs,targets,w.guard.check,expanded,calls)
+    check_transform(trial,arm,common)
     with np.load(checked(c.read(w.RUN/"cpu/result.json")["masks"]),allow_pickle=False) as archive:
         need(set(archive.files)==set(masks) and all(np.array_equal(archive[key],x) for key,x in masks.items()),"region drift")
     if common:
         check_parent(arrays,policy)
-    if arm=="J" and common:
+    if arm!=primary and common:
         need(hashes(arrays)==hashes(ref),"arm inputs/precision")
-        file=c.read(w.RUN/"first/F/obs-10.json")["arrays"]
+        file=c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]
     else:
         raw=encode(arrays,ref)
         file=put(w.folder/f"frame-{tag}.bin",raw)
@@ -768,30 +1147,38 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effe
     label_step="生效零步" if effective else "共同 B10" if common else f"累计 {k} 对"
     for key in ("fit",*r.hd.FIT):
         label="164 整图" if key=="fit" else "164/"+key
-        images.append(image(r,f"{arm}-{tag}-{key}",arrays[key],f"{ARMS[arm]} · {label_step} · "+label))
+        images.append(image(r,f"{arm}-{tag}-{key}",arrays[key],f"{treatment} · {label_step} · "+label))
     data=dict(arm=arm,step=k,state=c.state_digests(trial),arrays=file,images=images,metrics=metrics,calls=dict(calls),
               hashes=hashes(arrays),resources=dict(w.guard.peaks),detail=detail,
               baseline="common" if common else "effective" if effective else "trained",
               host=w.host(False),at=c.now(),counts=dict(trial.counts))
-    if not effective:
+    if successor:
+        data.update(switches=switches(arm,common),neighbors=assess(policy,arrays,expanded))
+        if effective:
+            data["components"]=component_changes(hashes(ref),data["hashes"])
+        put(w.folder/f"obs-{tag}.json",data)
+        require_safe(data["neighbors"],f"{arm}/{tag}")
+    elif not effective:
         put(w.folder/f"obs-{k}.json",data)
     return data,arrays
 
 
-def verify_zero(row,anchor):
+def verify_zero(row,anchor,policy=None):
     """Bind the actual zero-update treatment and the common B10 to the sealed arm."""
     arm=row["arm"]
     folder=w.RUN/"first"/arm
     c.bound(row["baseline"],folder/"obs-10.json")
     c.bound(row["zero"],folder/"obs-zero.json")
     common,zero=read(row["baseline"]),read(row["zero"])
-    for frame,kind,detail in ((common,"common",False),(zero,"effective",arm=="J")):
+    successor=w.ID==w.ID_CONTINUE
+    primary=policy["arms"][0] if successor else "F"
+    for frame,kind,detail in ((common,"common",False),(zero,"effective",expected_detail(arm,successor))):
         need(frame["step"]==10 and frame["counts"]==dict(generator=10,discriminator=10) and
              frame["arm"]==arm and frame["baseline"]==kind and frame["detail"] is detail and
              frame["state"]==row["parent"],"wrong zero-step identity")
-    c.bound(common["arrays"],w.RUN/"first/F/frame-10.bin")
+    c.bound(common["arrays"],w.RUN/"first"/primary/"frame-10.bin")
     need(common["hashes"]==hashes(anchor),"wrong B10 arrays")
-    if arm=="F":
+    if arm=="F" and not successor:
         need(zero==dict(common,baseline="effective"),"Full-Base differs from B10")
     else:
         c.bound(zero["arrays"],folder/"frame-zero.bin")
@@ -800,24 +1187,42 @@ def verify_zero(row,anchor):
         need(all(zero["hashes"][k]==common["hashes"][k] for k in anchor
                  if k.startswith(("terrain","soil_","ground_"))) and
              all(zero["hashes"][k]!=common["hashes"][k] for k in ("fit","002")),"zero-step treatment")
+        if successor:
+            need(component_changes(common["hashes"],zero["hashes"])==zero["components"],"wrong zero-step components")
+            for frame,arrays,baseline in ((common,anchor,True),(zero,values,False)):
+                need(c.encoded(frame["switches"])==c.encoded(switches(arm,baseline)) and
+                     assess(policy,arrays)==frame["neighbors"],"zero-step protection")
+                require_safe(frame["neighbors"],arm+" zero")
     return zero
 
 
-def endpoint_frame(row,anchor):
+def endpoint_frame(row,anchor,policy=None):
     arm,end=row["arm"],row["end"]
-    folder=w.RUN/("first" if end==20 else "last")/arm
-    c.bound(row["endpoint"],folder/f"obs-{end}.json")
+    successor=w.ID==w.ID_CONTINUE
+    first=stage_bounds(policy,"first")[1]
+    ends=(first,10+policy["pairsPerArm"]) if successor else (20,30)
+    folder=w.RUN/("first" if end==first else "last")/arm
+    tag="zero" if end==10 else str(end)
+    c.bound(row["endpoint"],folder/f"obs-{tag}.json")
     frame=read(row["endpoint"])
-    need(end in (20,30) and frame["step"]==end and frame["arm"]==arm and frame["baseline"]=="trained" and
+    need(end in ends and frame["step"]==end and frame["arm"]==arm and
+         frame["baseline"]==("effective" if end==10 else "trained") and
          frame["counts"]==row["counts"]==dict(generator=end,discriminator=end) and
-         frame["detail"] is (arm=="J") and frame["state"]==row["endStates"],"endpoint identity")
-    c.bound(frame["arrays"],folder/f"frame-{end}.bin")
+         frame["detail"] is expected_detail(arm,successor) and frame["state"]==row["endStates"],"endpoint identity")
+    c.bound(frame["arrays"],folder/f"frame-{tag}.bin")
     values=decode(checked(frame["arrays"]).read_bytes(),anchor)
     need(values.keys()==anchor.keys() and frame["hashes"]==hashes(values),"endpoint arrays")
+    if successor:
+        need(c.encoded(frame["switches"])==c.encoded(switches(arm)) and
+             assess(policy,values)==frame["neighbors"],"endpoint safety")
+        require_safe(frame["neighbors"],arm+" endpoint")
     return frame,values
 
 
 def entrance_counts(start,arm):
+    if w.ID==w.ID_CONTINUE:
+        need(10<=start<=20 and arm in CONTINUE_ARMS,"1503 arm entry")
+        return dict(G=27,D=3,native=34) if start==10 else dict(G=13,D=0,native=17)
     need(start in (10,20) and arm in ARMS,"arm entry")
     if start==20:
         return dict(G=1,D=0,native=1)
@@ -825,9 +1230,13 @@ def entrance_counts(start,arm):
     return dict(G=1+draws*(5+len(CONTROLS)+1),D=3,native=draws*(7+len(CONTROLS)+len(EXTRA)))
 
 
-def verify_training_frame(frame,arm,step,prediction):
-    need(frame["arm"]==arm and frame["detail"] is (arm=="J") and
-         frame["step"]==max(k for k in POINTS if k<step) and
+def verify_training_frame(frame,arm,step,prediction,points=POINTS):
+    successor=w.ID==w.ID_CONTINUE
+    if successor:
+        need(c.encoded(frame["switches"])==c.encoded(switches(arm)),"training switches")
+        require_safe(frame["neighbors"],arm+" training")
+    need(frame["arm"]==arm and frame["detail"] is expected_detail(arm,successor) and
+         frame["step"]==max(k for k in points if k<step) and
          frame["baseline"]==("effective" if frame["step"]==10 else "trained"),
          "training treatment drift")
     if step==frame["step"]+1:
@@ -849,60 +1258,112 @@ def update_groups(row):
     return groups
 
 
-def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev):
+def replay_all(r,trial,samples,variants,inputs,targets,policy,frame,calls,label):
+    arm=frame["arm"]
+    check_transform(trial,arm)
+    arrays,_,masks=collect(r,trial,samples,variants,inputs,targets,w.guard.check,True,calls)
+    check_transform(trial,arm)
+    with np.load(checked(c.read(w.RUN/"cpu/result.json")["masks"]),allow_pickle=False) as archive:
+        need(set(archive.files)==set(masks) and all(np.array_equal(archive[k],x) for k,x in masks.items()),
+             "reloaded region drift")
+    evidence=dict(arm=arm,step=frame["step"],detail=trial.g._natural_r1_detail,
+                  switches=switches(arm),neighbors=assess(policy,arrays),
+                  hashes=hashes(arrays),state=c.state_digests(trial),at=c.now())
+    if evidence["hashes"]!=frame["hashes"]:
+        evidence["arrays"]=put(w.folder/(label+".bin"),encode(arrays))
+    put(w.folder/(label+".json"),evidence)
+    require_safe(evidence["neighbors"],arm+" "+label)
+    need(all(evidence[k]==frame[k] for k in ("detail","switches","neighbors","hashes","state")),"reloaded output drift")
+    return evidence
+
+
+def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev):
     phase=ticket["phase"]
-    need(phase in ("first","last") and arm in ARMS,"arm phase")
-    start=10 if phase=="first" else 20
-    end=start+10
-    guard=w.guard=w.install_guard(ticket,monitor,start)
+    successor=w.ID==w.ID_CONTINUE
+    need(phase in ("first","last") and arm in (policy["arms"] if successor else ARMS),"arm phase")
+    start,end=stage_bounds(policy,phase)
+    guard=w.guard=(w.install_guard(ticket,monitor,start,entrance=True) if successor
+                   else w.install_guard(ticket,monitor,start))
     guard.check("entry" if dev is None else "arm_entry")
     if dev is None:
         dev=r.driver.device_install()
     trial,parent,initial=restore_parent(base,policy,arm,dev)
     arm_pin=digest((ticket["policy"]["sha256"]+arm).encode())
     trial.lineage["policySha256"]=arm_pin
-    result=dict(arm=arm,treatment=ARMS[arm],parent=initial,armPin=arm_pin,start=start,end=end,started=c.now(),
+    result=dict(arm=arm,treatment=(CONTINUE_ARMS if successor else ARMS)[arm],parent=initial,
+                armPin=arm_pin,start=start,end=end,started=c.now(),
                 inherited=SHA,inputs=policy["target"],device=str(dev))
     ref=None
-    if start==20 or arm=="J":
-        ref=decode(checked(c.read(w.RUN/"first/F/obs-10.json")["arrays"]).read_bytes())
+    primary=policy["arms"][0] if successor else "F"
+    if start>10 or arm!=primary:
+        ref=decode(checked(c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]).read_bytes())
     guard.charge=True
     w.research_room(reserve=72*c.MIB)
     entrance=call_scope(arm,"entrance")
     expected_entrance=entrance_counts(start,arm)
     if start==10:
         with count_networks(trial,entrance,expected_entrance):
-            trial.g._natural_r1_detail=arm=="J"
+            select_transform(trial,arm)
             result["probe"]=probe(r,trial,samples[w.TARGET],guard)
             # Fixed B10 is measured with the original transform on both arms.
-            trial.g._natural_r1_detail=False
+            select_transform(trial,arm,common=True)
             frame,ref=record(r,trial,samples,variants,inputs,targets,arm,start,policy,ref,entrance)
             result["baseline"]=c.binding(w.folder/"obs-10.json")
-            trial.g._natural_r1_detail=arm=="J"
-            if arm=="J":
+            select_transform(trial,arm)
+            if successor or arm=="J":
                 frame=record(r,trial,samples,variants,inputs,targets,arm,start,policy,ref,entrance,effective=True)[0]
             else:
                 frame=dict(frame,baseline="effective")
-            result["zero"]=put(w.folder/"obs-zero.json",frame)
-            need(verify_zero(result,ref)==frame and result["probe"]["parent"]==initial,"zero-step publication")
+            result["zero"]=c.binding(w.folder/"obs-zero.json") if successor else put(w.folder/"obs-zero.json",frame)
+            need(verify_zero(result,ref,policy)==frame and result["probe"]["parent"]==initial,"zero-step publication")
     else:
         prior=read(read(ticket["previous"])["result"])["arms"][arm]
         need(prior["arm"]==arm and prior["end"]==start and prior["armPin"]==arm_pin and
              prior["parent"]==initial and prior["checkedReload"] is True,"prior segment")
-        verify_zero(prior,ref)
+        verify_zero(prior,ref,policy)
         result.update(baseline=prior["baseline"],zero=prior["zero"])
         lineage=trial.lineage
         del trial
         trial,_=child(base,lineage,parent,prior["checkpoint"],start,dev)
         need(c.state_digests(trial)==prior["endStates"] and signatures(trial)==prior["after"],"restored segment")
-        frame,prev=endpoint_frame(prior,ref)
+        frame,prev=endpoint_frame(prior,ref,policy)
         with count_networks(trial,entrance,expected_entrance):
-            check_frame(prev,replay(r,trial,samples,inputs,entrance))
+            if successor:
+                result["restored"]=replay_all(r,trial,samples,variants,inputs,targets,policy,frame,entrance,"restored")
+            else:
+                check_frame(prev,replay(r,trial,samples,inputs,entrance))
         result["prior"]=prior["checkpoint"]
         del prev
     need(entrance==expected_entrance and c.state_digests(trial)==frame["state"],"entry calls or state")
-    need(trial.g._natural_r1_detail is (arm=="J") and not frozen(trial,arm),"arm transform")
+    check_transform(trial,arm)
+    need(not frozen(trial,arm),"arm transform")
     result.update(initial=c.state_digests(trial),before=signatures(trial),entranceCalls=entrance)
+    pending=dict(trial=trial,parent=parent,frame=frame,ref=ref,result=result,dev=dev)
+    if successor:
+        guard.check("segment_complete")
+        result.update(entrancePeaks=dict(guard.peaks),switches=switches(arm))
+        pending.update(rng=st.rng(),cudaRng=trial.accelerator()["rng"])
+    return pending
+
+
+def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev,*,ready=None):
+    successor=w.ID==w.ID_CONTINUE
+    start,end=stage_bounds(policy,ticket["phase"])
+    if successor:
+        need(ready is not None and ready["result"]["arm"]==arm,"unverified arm")
+        guard=w.guard=w.install_guard(ticket,monitor,start)
+        guard.charge=True
+        guard.check("arm_entry")
+        st.restore_rng(ready.pop("rng"))
+        torch.cuda.set_rng_state(ready.pop("cudaRng"),0)
+    else:
+        ready=enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev)
+        guard=w.guard
+    trial,parent,frame,ref,result,dev=(ready.pop(k) for k in ("trial","parent","frame","ref","result","dev"))
+    if successor:
+        need(result["initial"]==c.state_digests(trial)==frame["state"] and signatures(trial)==result["before"],
+             "state changed after preflight")
+        require_safe(frame["neighbors"],arm+" entrance")
     observed=[]
     calls=call_scope(arm,"pairs")
     frames=[k for k in policy["observations"] if start<k<=end]
@@ -915,10 +1376,12 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
             guard.check("before_pair")
             w.research_room(reserve=72*c.MIB)
             with sj.candidate(trial.g):
-                need(trial.g._natural_r1_detail is (arm=="J"),"training transform")
+                check_transform(trial,arm)
                 joint=r.Joint(trial.g,inputs,targets,"B",guard.check,native_calls=calls)
                 try:
-                    verify_training_frame(frame,arm,w.step,joint.meta["prediction"])
+                    verify_training_frame(frame,arm,w.step,joint.meta["prediction"],policy["observations"])
+                    if successor:
+                        guard.authorized_step=w.step
                     with intervention(trial,arm,joint) as proof:
                         row=w.fit_step(trial,samples[w.TARGET],joint.extra,joint=joint,object_only=False)
                 except BaseException:
@@ -926,12 +1389,14 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
                     put(w.folder/"failed-optimizers.pt.z",zlib.compress(data,1))
                     raise
             del joint
+            if successor:
+                guard.authorized_step=None
             row.update(intervention=proof,arm=arm,started=at,at=c.now(),resources=dict(guard.peaks),card=guard.latest["card"],
                        host=w.host(False),counts=dict(trial.counts),state=c.state_digests(trial))
             row["updateGroups"]=update_groups(row)
             put(w.folder/f"step-{w.step}.json.z",zlib.compress(c.encoded(row),5))
             if w.step in policy["observations"]:
-                if w.step==end:
+                if w.step==end and not successor:
                     guard.charge=False
                 frame=record(r,trial,samples,variants,inputs,targets,arm,w.step,policy,ref,calls)[0]
                 observed.append(w.step)
@@ -939,17 +1404,20 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
                 metrics=frame["metrics"],at=c.now(),resources=dict(guard.peaks)),replace=True)
     need(observed==frames and calls==expected and guard.completed==dict(D=end,G=end),"exact pair count")
     result.update(endStates=c.state_digests(trial),after=signatures(trial),calls=calls,counts=dict(trial.counts),
-                  endpoint=c.binding(w.folder/f"obs-{end}.json"),
+                  endpoint=result["zero"] if end==10 else c.binding(w.folder/f"obs-{end}.json"),
                   observed=observed,checkpoint=put(w.folder/"research.pt.z",pack(trial,arm,parent),reserve=c.MIB))
     lineage=trial.lineage
     del trial
     fresh,_=child(base,lineage,parent,result["checkpoint"],end,dev)
     need(c.state_digests(fresh)==result["endStates"] and signatures(fresh)==result["after"],"checkpoint drift")
-    _,final=endpoint_frame(result,ref)
+    endframe,final=endpoint_frame(result,ref,policy)
     reload_calls=call_scope(arm,"reload")
-    replay_count=dict(G=1,D=0,native=1)
+    replay_count=dict(G=13,D=0,native=17) if successor else dict(G=1,D=0,native=1)
     with count_networks(fresh,reload_calls,replay_count):
-        check_frame(final,replay(r,fresh,samples,inputs,reload_calls))
+        if successor:
+            result["reloaded"]=replay_all(r,fresh,samples,variants,inputs,targets,policy,endframe,reload_calls,"reloaded")
+        else:
+            check_frame(final,replay(r,fresh,samples,inputs,reload_calls))
     result["reloadCalls"]=reload_calls
     need(reload_calls==replay_count and c.state_digests(fresh)==result["endStates"],"replay calls or state")
     guard.check("segment_complete")
@@ -969,7 +1437,7 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
     import gc
     phase=ticket["phase"]
     verify_policy(policy)
-    need(ticket["runId"]==ID and phase in ("cpu","reload","first","last"),"research ticket")
+    need(ticket["runId"]==w.ID and phase in ("cpu","reload","first","last"),"research ticket")
     need(result["inputs"]==read(policy["inputs"]["parentResult"])["inputs"],"parent inputs")
     if phase in ("cpu","reload"):
         prepare(r,policy,base,samples,variants,inputs,targets,ticket,result)
@@ -982,20 +1450,44 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
     parent=w.folder
     result["arms"]={}
     device=None
-    for arm in policy["arms"]:
+    pending={}
+    def begin(arm):
         w.folder=parent/arm
         w.folder.mkdir()
         w.guard=None
-        w.step=10 if phase=="first" else 20
+        w.step=stage_bounds(policy,phase)[0]
         put(w.folder/"started.json",dict(at=c.now(),arm=arm,step=w.step,ticket=w.receipt))
+    if w.ID==w.ID_CONTINUE:
+        if phase=="first":
+            verify_prepared(policy,read(read(ticket["previous"])["result"]))
+        for arm in policy["arms"]:
+            begin(arm)
+            (w.folder/"entrance").mkdir()
+            with w.sampler(w.folder/"entrance"):
+                pending[arm]=enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,device)
+            device=pending[arm]["dev"]
+        first=pending[policy["arms"][0]]["result"]
+        for k,item in pending.items():
+            need(item["result"]["parent"]==first["parent"] and
+                 (phase=="last" or item["result"]["before"]==first["before"]),"inconsistent parent")
+            require_safe(item["frame"]["neighbors"],k+" preflight")
+    for arm in policy["arms"]:
+        if w.ID==w.ID_CONTINUE:
+            w.folder=parent/arm
+            w.step=stage_bounds(policy,phase)[0]
+            w.guard=None
+        else:
+            begin(arm)
         with w.sampler(w.folder):
-            row,device=run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,device)
+            row,device=run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,device,
+                               ready=pending.pop(arm,None))
         result["arms"][arm]=row
         del row
         gc.collect()
         torch.cuda.empty_cache()
         w.folder=parent
-    need(result["arms"]["F"]["parent"]==result["arms"]["J"]["parent"],"initial state conflict")
+    if len(policy["arms"])==2:
+        need(result["arms"]["F"]["parent"]==result["arms"]["J"]["parent"],"initial state conflict")
 
 
 
@@ -1034,6 +1526,28 @@ def fixed_replay(r,trial,inputs,reference,arm):
     return dict(errors=errors,calls=calls,outputs={k:digest(v.tobytes()) for k,v in actual.items()})
 
 
+def review_observations(policy,row,anchor,stage,start,end):
+    """Reconstruct every reached observation and its original intervention masks."""
+    points=[k for k in policy["observations"] if start<k<=end]
+    need(row["observed"]==points and row["start"]==start and row["end"]==end,"observation order")
+    arm=row["arm"]
+    folder=w.RUN/stage/arm
+    proof=[]
+    for step in points:
+        frame=c.read(folder/f"obs-{step}.json")
+        c.bound(frame["arrays"],folder/f"frame-{step}.bin")
+        arrays=decode(checked(frame["arrays"]).read_bytes(),anchor)
+        neighbors=assess(policy,arrays,step==end)
+        need(frame["arm"]==arm and frame["step"]==step and frame["baseline"]=="trained" and
+             frame["detail"] is switches(arm)["detail"] and
+             frame["counts"]==dict(generator=step,discriminator=step) and
+             c.encoded(frame["switches"])==c.encoded(switches(arm)) and
+             hashes(arrays)==frame["hashes"] and neighbors==frame["neighbors"],"observed frame drift")
+        require_safe(neighbors,f"{arm}/{step}")
+        proof.append(dict(step=step,file=frame["arrays"],neighbors=neighbors))
+    return proof
+
+
 def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
     """No CUDA and no optimizer steps. The sealed GPU job already replayed bit-exactly on its device."""
     import os
@@ -1045,34 +1559,38 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
     guard()
     verify_policy(policy)
     stage=ticket["phase"].removeprefix("review-")
-    end=20 if stage=="first" else 30
+    start,end=stage_bounds(policy,stage)
     need(ticket["phase"]=="review-"+stage and stage in ("first","last") and
-         source["runId"]==ticket["runId"]==ID and source["phase"]==stage and
+         source["runId"]==ticket["runId"]==w.ID and source["phase"]==stage and
          source["pid"]!=os.getpid() and read(source["ticket"])["policy"]==ticket["policy"],"review origin")
-    anchor=decode(checked(c.read(w.RUN/"first/F/obs-10.json")["arrays"]).read_bytes())
+    anchor=decode(checked(c.read(w.RUN/"first"/policy["arms"][0]/"obs-10.json")["arrays"]).read_bytes())
     inputs=None
     proofs={}
-    for arm in ("F","J"):
+    for arm in policy["arms"]:
         guard()
         row=source["arms"][arm]
-        need(row["end"]==end and row["arm"]==arm and row["treatment"]==ARMS[arm] and
+        need(row["end"]==end and row["arm"]==arm and row["treatment"]==policy["trainable"][arm] and
              row["checkedReload"] is True,"unsealed endpoint")
         trial,parent,initial=restore_parent(base,policy,arm,None)
         need(initial==row["parent"] and row["armPin"]==digest((ticket["policy"]["sha256"]+arm).encode()),"parent drift")
-        verify_zero(row,anchor)
+        verify_zero(row,anchor,policy)
         lineage=dict(trial.lineage,executionDevice="cuda:0",policySha256=row["armPin"])
         del trial
         trial,cuda_rng=child(base,lineage,parent,row["checkpoint"],end,None)
         identity=c.state_digests(trial)
         identity["cudaRng"]=cuda_rng
         need(identity==row["endStates"] and signatures(trial)==row["after"],"review state")
-        frame,reference=endpoint_frame(row,anchor)
+        frame,reference=endpoint_frame(row,anchor,policy)
         if inputs is None:
             inputs=fixed_inputs(r,trial,pkg,source["inputs"][w.TARGET])
         proofs[arm]=dict(checkpoint=row["checkpoint"],end=end,state=identity,frame=frame["arrays"],zero=row["zero"],
                          detail=trial.g._natural_r1_detail,endpoint=row["endpoint"],baseline=row["baseline"],
                          **fixed_replay(r,trial,inputs,reference,arm))
+        if w.ID==w.ID_CONTINUE:
+            check_transform(trial,arm)
+            proofs[arm].update(switches=switches(arm),neighbors=frame["neighbors"],
+                               observed=review_observations(policy,row,anchor,stage,start,end))
     guard()
-    return dict(runId=ID,phase=ticket["phase"],pid=os.getpid(),ticket=w.receipt,source=ticket["previous"],
+    return dict(runId=w.ID,phase=ticket["phase"],pid=os.getpid(),ticket=w.receipt,source=ticket["previous"],
                 arms=proofs,threads=torch.get_num_threads(),cuda=False,optimizerUpdates=0,checkedReload=True,
                 executionState="completed",status="research_endpoint_verified")
