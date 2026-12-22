@@ -1,12 +1,16 @@
 // One fixed, independently budgeted continuation in the existing research controller.
+import {execFileSync} from 'node:child_process'
+import {DatabaseSync} from 'node:sqlite'
+import {readCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
-import {tmpdir} from 'node:os'
+import {freemem,tmpdir} from 'node:os'
+import {workerEntryForecast} from './native-stage0-formal-review.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {inflateSync} from 'node:zlib'
 import {isDeepStrictEqual} from 'node:util'
-import {managedStudy,checkLineage,fileDigest} from './ai-painter-b09-native-fit.mjs'
+import {managedStudy,checkLineage,fileDigest,pairedStudyPredecessor} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
 
@@ -739,20 +743,290 @@ const pairedStorage={
   records:24*mib,protection:72*mib,failureWithinProtection:64*mib,staging:mib,
   isolation:64*mib,isolationMaximum:72*mib,engineeringTemporary:80*mib
 }
-function pairedLimits(plan,remaining,storage,causes){
+// Hash an immutable source through the descriptor that was checked. The
+// registered .runtime root may itself be relocated; children may not be links.
+export function auditedSource(root,item,inspect){
+  assert(item.check==='bound-hash'&&item.bound===item.sha256,'unapproved source')
+  assert(Object.hasOwn(item,'f')&&/^(\.runtime\/ai-painter|data|scripts\/windows)\//.test(item.f))
+  const parts=item.f.split('/')
+  assert(parts.every(k=>k&&k!=='.'&&k!=='..'&&!/[\\:\0]/.test(k)),'unsafe relative path')
+  const start=parts[0]==='.runtime'?path.join(root,parts.shift()):root
+  const base=fs.realpathSync(start)
+  let source=base
+  for(const part of parts){
+    source=path.join(source,part)
+    assert(!fs.lstatSync(source).isSymbolicLink()&&fs.realpathSync(source)===source,'linked source')
+  }
+  const check=s=>{
+    assert(s.isFile()&&s.nlink===1n&&s.dev+'.'+s.ino===item.identity&&s.mtimeNs.toString()===item.mtime&&
+      s.size===BigInt(item.bytes),'replaced source')
+  }
+  check(fs.lstatSync(source,{bigint:true}))
+  const fd=fs.openSync(source,'r')
+  try{
+    const verify=()=>{
+      check(fs.fstatSync(fd,{bigint:true}))
+      const buf=Buffer.allocUnsafe(256*1024),hash=createHash('sha256')
+      let pos=0,n
+      while((n=fs.readSync(fd,buf,0,buf.length,pos))>0){hash.update(buf.subarray(0,n));pos+=n}
+      assert(pos===item.bytes&&hash.digest('hex')===item.sha256,'source hash')
+      check(fs.fstatSync(fd,{bigint:true}))
+      check(fs.lstatSync(source,{bigint:true}))
+      assert(fs.realpathSync(source)===source&&fs.realpathSync(start)===base,'replaced source path')
+    }
+    verify()
+    if(inspect){
+      try{assert.equal(inspect(fd),undefined,'synchronous source inspection only')}finally{verify()}
+    }
+  }finally{fs.closeSync(fd)}
+}
+
+// The owner delta is a ceiling, not an executable ticket. Both consumers use
+// the same byte accounting, including the previous 64 -> 72 MiB allowance.
+const extension1625='WORLD-BASELINE-001/M02/1625-A'
+const calibrationId='independence-164-calibration-v1'
+const authorityRoot=work+'-NATURAL-1617-PAIRED'
+const authorityHash='89eae93ba987b390c640866985313582a3a67c6cadc324487e0b92296470e99e'
+const authorityReadback='f86d513137ac737b46c8fbfbd76332a77faf62d47d22d68684ed2aebb8aba9e5'
+
+export function pairedAllocation(measurement,runId){
+  assert([pairedId,calibrationId].includes(runId),'unregistered purpose')
+  const {logical,physical,retained,calibrationBytes}=measurement
+  assert.deepEqual(Object.keys(measurement).sort(),['calibrationBytes','logical','physical','retained'])
+  assert([logical,physical,retained,calibrationBytes].every(n=>Number.isSafeInteger(n)&&n>=0))
+  assert(logical>0&&retained>=1005408766,'missing source or history')
+  const I=Math.max(64,Math.ceil(Math.max(logical,physical)/mib))
+  const C=Math.ceil(calibrationBytes/mib)
+  assert(I<=1024&&C<=640&&(!C||calibrationBytes>=97*mib),'isolation or calibration bound')
+  assert(runId!==calibrationId||C>0,'no calibration reservation')
+  // Round up once, without counting a previous package or the record space twice.
+  const shared=(1792+C+Math.max(0,I-72))*mib
+  assert(shared<=3384*mib&&retained+(128+80+544+C+I)*mib<=shared,'cumulative bound')
+  return {...pairedStorage,revision:extension1625,shared,isolation:I*mib,isolationMaximum:1024*mib,
+    package:(runId===pairedId?544:C)*mib,calibration:C*mib,learning:544*mib}
+}
+
+// Combine the frozen integration inventory with the actual worker's source
+// bindings. Inclusion in the byte total never confers access to a file.
+export function loaderExposure(inventory,supplement,tracked,reference){
+  const byName=new Map(inventory.rows.map(row=>[row.f,row]))
+  const identities=new Set(inventory.rows.map(row=>row.identity))
+  assert.equal(byName.size,inventory.rows.length)
+  assert.equal(identities.size,inventory.rows.length)
+  const supplied=new Set()
+  let overlaps=0,addedBytes=0,trackedBytes=0,addedFiles=0
+  for(const row of supplement.records){
+    const {path:name,identity,bytes,sha256,known}=row
+    assert(!supplied.has(name)&&Number.isSafeInteger(bytes)&&bytes>0&&typeof name==='string'&&
+      /^(data|\.runtime\/ai-painter)\//.test(name)&&!name.split('/').some(x=>!x||x==='.'||x==='..'||/[\\:\0]/.test(x)))
+    supplied.add(name)
+    const prior=byName.get(name)
+    if(prior){
+      assert.equal(prior.identity,identity)
+      assert.equal(prior.bytes,bytes)
+      assert.equal(prior.sha256,sha256)
+      assert.equal(prior.check,known)
+      overlaps++
+      continue
+    }
+    assert.equal(known,'new-reference')
+    assert(!identities.has(identity),'source identity alias')
+    identities.add(identity)
+    addedFiles++
+    addedBytes+=bytes
+    if(tracked.has(name)){
+      assert.deepEqual(reference(name),{path:name,bytes,sha256})
+      trackedBytes+=bytes
+    }
+  }
+  const projected=inventory.count.bytes+addedBytes-trackedBytes
+  assert(Number.isSafeInteger(projected)&&projected>=inventory.count.bytes)
+  return {overlaps,addedFiles,addedBytes,trackedBytes,additional:addedBytes-trackedBytes,
+    listed:identities.size,projected,over:Math.max(0,projected-1024*mib)}
+}
+
+// Reuse the actual managed worker forecast. Only the exact inherited entry
+// receipts are JSON readers here. The other sources remain metadata only.
+export function pairedWorkerForecast(programBase,records,availableBytes,root=process.cwd()){
+  const entries=records.filter(r=>r.roles.some(role=>['entry','programBase','base'].includes(role)))
+  const available=new Map(entries.map(r=>[r.path,r]))
+  assert.equal(available.size,entries.length)
+  const readSource=(ref,role)=>{
+    const item=available.get(ref.path)
+    assert(item&&item.roles.includes(role),'unlisted entry source')
+    assert.equal(ref.sha256,item.sha256)
+    assert(ref.bytes===undefined||ref.bytes===item.bytes)
+    assert(item.bytes<=2*mib)
+    let result
+    auditedSource(root,{...item,f:item.path,bound:ref.sha256,check:'bound-hash'},fd=>{
+      const raw=fs.readFileSync(fd)
+      assert.equal(sha(raw),ref.sha256)
+      result=JSON.parse(raw)
+    })
+    available.delete(ref.path)
+    return result
+  }
+  const qualification=readSource(programBase,'programBase')
+  const base=readSource(qualification.base,'base')
+  assert.equal(base.runId,qualification.candidate)
+  const checkedInputs=new Map()
+  const forecast=workerEntryForecast(base.workerEntry,{
+    verified(ref){
+      checkedInputs.set(ref.path,readSource(ref,'entry'))
+      return ref
+    },
+    json(name){
+      assert(checkedInputs.has(name),'unverified forecast input')
+      return checkedInputs.get(name)
+    }
+  },availableBytes)
+  assert.equal(available.size,0,'unused entry source')
+  assert.equal(forecast.minimumBytes,13*2**30)
+  return {...forecast,entryRequiredBytes:forecast.observedDropBytes+forecast.minimumBytes,
+    afterLoadMeasured:null,sourceCount:entries.length}
+}
+
+// Reject an incomplete union before materializing any part. Files already in
+// the checkout (including the original six) are not charged a second time.
+export function isolationExposure(inventory,trackedBytes){
+  assert(Number.isSafeInteger(trackedBytes)&&trackedBytes>0)
+  const identities=new Set(),names=new Set()
+  let all=0,v30=0
+  for(const item of inventory.rows){
+    assert(!identities.has(item.identity)&&!names.has(item.f)&&typeof item.existing==='boolean'&&
+      Number.isSafeInteger(item.bytes)&&item.bytes>0&&['observed-only','bound-hash'].includes(item.check))
+    identities.add(item.identity)
+    names.add(item.f)
+    if(!item.existing){
+      all+=item.bytes
+      if(item.uses.includes('v30-status-audit'))v30+=item.bytes
+    }
+  }
+  assert(Number.isSafeInteger(all+trackedBytes)&&all===inventory.count.bytes&&
+    v30>0&&v30===inventory.count.v30&&identities.size===inventory.count.inventory)
+  const cap=1024*mib
+  return {trackedBytes,v30,all,cap,checkoutAndV30:trackedBytes+v30,
+    checkoutAndV30Over:Math.max(0,trackedBytes+v30-cap),allWithoutCheckoutOver:Math.max(0,all-cap)}
+}
+
+// Multiply each per-call bound by the scheduled count. A zero-update
+// measurement can never attest to the rows marked "update".
+const operationCosts=[
+  ['coldStart',[1,1]],['restoreAndEnter',[2,2]],['fitForwardBackward',[8,2]],
+  ['momentSnapshotAndGradientProjection',[8,2]],['intentAndConfirmedD',[8,2],'update'],
+  ['intentAndConfirmedG',[8,2],'update'],['adamwD',[8,2],'update'],['adamwG',[8,2],'update'],
+  ['actualDeltaChecks',[16,4],'update'],['ordinaryObservation',[2,0]],['endObservation',[2,2]],
+  ['optimizedCheckpoint',[2,2],'update'],['reloadReplay',[2,2]],['review',[2,2],'cpu'],['cleanup',[1,1]]
+]
+export function pairedCostCoverage(parts){
+  assert.deepEqual(parts.map(row=>row.slice(0,2)),operationCosts.map(row=>row.slice(0,2)))
+  return operationCosts.filter(row=>row[2]==='update').map(row=>row[0])
+}
+
+function verifyCostIdentity(identity){
+  assert.deepEqual(Object.keys(identity).sort(),['device','environment','inputs','program'])
+  for(const x of Object.values(identity))assert(typeof x==='string'&&/^[0-9a-f]{64}$/.test(x))
+}
+
+function stageCharges(row,i,identity,updatesOnly){
+  assert.equal(row.stage,i?'last':'first')
+  assert.deepEqual(row.identity,identity)
+  assert(row.clock==='monotonic'&&row.gpuSynchronized===true,'clock proof')
+  const required=operationCosts.filter(([,counts,kind])=>counts[i]>0&&(!updatesOnly||kind==='update'))
+  assert.deepEqual(Object.keys(row.operations).sort(),required.map(([key])=>key).sort())
+  const positive=n=>Number.isSafeInteger(n)&&n>0
+  let review=0,compute=0
+  for(const [key,counts,kind] of required){
+    const op=row.operations[key]
+    assert.equal(op.count,counts[i],key)
+    assert(positive(op.upperMs)&&positive(op.observedMs)&&op.observedMs<=op.upperMs,key)
+    assert.equal(op.source,kind==='update'?'same-path-update':kind==='cpu'?'cpu-review':'same-path')
+    assert.equal(op.unit,'per-call-ms',key)
+    const charged=op.upperMs*counts[i]
+    assert(positive(charged),key)
+    if(kind==='cpu')review+=charged
+    else compute+=charged
+  }
+  assert(positive(compute)&&Number.isSafeInteger(review))
+  return {review,compute}
+}
+
+// Upper limits for the probes, never optimizer calls or update receipts.
+// Derive the forward limits from the same two-arm schedule used in learning.
+export function calibrationLimits(){
+  const arms=2
+  const cpu=expectedCalls(0)
+  const frame=[cpu.G-2,0,cpu.native-2]
+  const shape=researchShape('paired',[4,1])
+  const jobs=['first','last'].map((stage,i)=>{
+    const fit=researchEndpoint(shape,stage).calls
+    const enter=i?frame:[2*frame[0]+1,3,2*frame[2]]
+    const calls=[fit.G,fit.D,fit.native].map((n,k)=>arms*(n+enter[k]+frame[k]))
+    const probes=Object.fromEntries(operationCosts.filter(([,counts,kind])=>counts[i]&&kind!=='update')
+      .map(([k,counts])=>[k,counts[i]]))
+    probes.unchangedCheckpoint=arms
+    return {stage,calls,probes}
+  })
+  return {jobs,serial:true,jobSeconds:840,outerSeconds:1800,cpuSeconds:300,
+    cpuCalls:[4*cpu.G,0,4*cpu.native],diagnostic:{appearance:12,compose:14},
+    D:0,G:0,intents:0,optimizerSteps:0,retries:0}
+}
+
+export function pairedTimeBounds(plan,reports,identity,window){
+  pairedReadout(plan)
+  verifyCostIdentity(identity)
+  const {elapsed,production,closing,firstCharge,expanded,gap}=window
+  const positive=n=>Number.isSafeInteger(n)&&n>0
+  assert([production,closing,expanded,gap].every(positive)&&Number.isSafeInteger(elapsed)&&elapsed>=0)
+  assert(firstCharge===null||positive(firstCharge)&&firstCharge<=840000&&elapsed>=firstCharge)
+  assert(Array.isArray(reports)&&reports.length===2)
+  let review=0
+  const jobs=reports.map((row,i)=>{
+    const charges=stageCharges(row,i,identity,false)
+    assert(positive(row.wholeMs),'whole-stage measurement')
+    review=Math.max(review,charges.review)
+    const ms=Math.max(row.wholeMs,charges.compute,i&&firstCharge!==null?firstCharge+expanded+gap:0)
+    assert(jobFits(ms),'paired stage over budget')
+    return {ms,withMargin:Math.ceil(11*ms/10)}
+  })
+  const cpu=production+2*review+closing
+  const outer=elapsed+windowCostMs(firstCharge===null?2:1,review,closing)
+  assert(Number.isSafeInteger(cpu)&&cpu<=300000&&Number.isSafeInteger(outer)&&outer<=1800000,'paired CPU or outer window')
+  return {jobs,cpu,outer,review}
+}
+
+function pairedLimits(plan,remaining,storage,measured,causes){
   const {artifacts:s,allocation,peak}=plan
   try{pairedSchedule(plan)}catch{causes.push('binding')}
   const {retained,elapsedMs,isolation,bytes}=remaining
-  if(!isDeepStrictEqual(allocation,pairedStorage)||!Number.isSafeInteger(retained)||
+  let limits=pairedStorage
+  if(allocation?.revision===extension1625){
+    try{
+      const meter=remaining.measurement
+      assert.equal(meter.retained,retained)
+      assert.equal(meter.logical,measured.full)
+      limits=pairedAllocation(meter,plan.runId)
+      assert.deepEqual(plan.measurement,meter)
+      const {reports,identity,window}=plan.costProof
+      assert.equal(window.firstCharge,null)
+      assert.equal(elapsedMs,window.elapsed)
+      const calculated=pairedTimeBounds(plan,reports,identity,window)
+      assert.equal(plan.production,window.production)
+      assert.equal(plan.closing,window.closing)
+      assert.equal(plan.review,calculated.review)
+      assert.deepEqual(plan.jobsMs,calculated.jobs.map(t=>t.ms))
+    }catch{causes.push('unverified')}
+  }else if(remaining.measurement!==undefined||plan.measurement!==undefined)causes.push('revision')
+  if(!isDeepStrictEqual(allocation,limits)||!Number.isSafeInteger(retained)||
     retained<1005408766||!Number.isSafeInteger(bytes)||
-    bytes>pairedStorage.shared-retained-pairedStorage.confirmation-pairedStorage.engineeringTemporary||
+    bytes>limits.shared-retained-limits.confirmation-limits.engineeringTemporary-(limits.calibration??0)||
     !storage||storage.frames!==12||storage.checkpoints!==4||
     !isDeepStrictEqual(s.instanceTrace,objectRequest)||s.frame<20709376||s.checkpoint<32*mib||
     !Number.isSafeInteger(peak)||peak>pairedStorage.package)causes.push('allocation')
   // Reserve the full default even for a smaller measured peak. Extra space
   // requires independent evidence and a new, pre-issuance allocation check.
   if(!Number.isSafeInteger(isolation?.peak)||isolation.peak<=0||
-    isolation.peak>pairedStorage.isolation||bytes<pairedStorage.package+pairedStorage.isolation)
+    !measured||measured.full>limits.isolation||bytes<limits.package+limits.isolation)
     causes.push('reserve')
   if(!Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>1800000)causes.push('elapsed')
   if(remaining.slots!==1)causes.push('purpose')
@@ -781,13 +1055,14 @@ export function successorOptions(cost,remaining){
     if(!enough(windowMs,windowCost)||windowCost>1800000)causes.push('window')
     if(!enough(cpuMs,required)||required>300000)causes.push('cpu')
     const storage=plannedStorage(shape,plan.artifacts)
-    if(paired)pairedLimits(plan,remaining,storage,causes)
+    const needsIsolation=paired||plan.artifacts?.instanceTrace?.schema===objectRequest.schema||Object.hasOwn(remaining,'isolation')
+    const measured=needsIsolation?measuredIsolation(remaining.isolation??{}):null
+    if(paired)pairedLimits(plan,remaining,storage,measured,causes)
     if(!storage||!enough(bytes,peak)||peak>(paired?pairedStorage.package:256*mib)||
       peak<storage.minimum)causes.push('storage')
     // The package cap applies to its own peak. The remaining shared bytes
     // must also cover one new isolation, beyond the retained historical runs.
-    if(storage&&(plan.artifacts.instanceTrace?.schema===objectRequest.schema||Object.hasOwn(remaining,'isolation'))){
-      const measured=measuredIsolation(remaining.isolation??{})
+    if(storage&&needsIsolation){
       const combined=measured&&Number.isSafeInteger(peak)&&peak>0?peak+measured.full:null
       storage.isolation=measured?.full??null
       storage.combined=Number.isSafeInteger(combined)?combined:null
@@ -3574,7 +3849,195 @@ export function gateReason(gates){
   return '续段资源门未过 '+stopped.join('、')
 }
 
+// This verifies the contents referenced by a policy. Only the managed
+// controller can authenticate that policy and issue an execution receipt.
+function readCostSource(plan,root,key,name){
+  const ref=plan.inputs[key]
+  assert.equal(ref.path,root+'/'+name+'.json')
+  assert.deepEqual(machineReference(ref.path),ref)
+  const data=read(checked(ref))
+  assert.deepEqual(machineReference(ref.path),ref)
+  return data
+}
+
+function verifiedMeter(plan,program,root){
+  const meter=readCostSource(plan,root,'metering','isolation-meter')
+  assert.equal(meter.revision,extension1625)
+  // I and C are one joint commitment, kept with the paired study.
+  assert.equal(meter.runId,pairedId)
+  assert.equal(meter.programDigest,program)
+  assert(Array.isArray(meter.concurrentBytes)&&meter.concurrentBytes.length>0&&
+    meter.concurrentBytes.every(n=>Number.isSafeInteger(n)&&n>0&&n<=meter.measurement.logical))
+  assert.deepEqual(plan.storageContract,pairedAllocation(meter.measurement,plan.runId))
+  return meter
+}
+
+// Read only the learning operations a zero-update probe cannot measure.
+// These are lower bounds on the eventual job budget, never full job timings.
+// Authentication of the policy and a machine receipt are separate checks.
+export function readCalibrationCoverage(plan,program,root=authorityRoot){
+  assert.equal(plan.runId,calibrationId)
+  assert.equal(plan.programDigest,program)
+  assert.equal(plan.revision,extension1625)
+  assert.equal(plan.purpose,'calibration_only')
+  assert.equal(plan.formalTraining,false)
+  assert.equal(plan.publish,false)
+  assert.equal(plan.retries,0)
+  assert.deepEqual(plan.arms,['F','J'])
+  assert.deepEqual(plan.limits,calibrationLimits())
+  assert(!Object.hasOwn(plan.inputs,'budgetAudit'),'calibration cannot use the learning ticket')
+  const meter=verifiedMeter(plan,program,root)
+  const evidence=readCostSource(plan,root,'updateBounds','paired-update-cost')
+  assert.equal(evidence.revision,extension1625)
+  assert.equal(evidence.runId,pairedId)
+  assert.equal(evidence.identity.program,program)
+  verifyCostIdentity(evidence.identity)
+  assert.deepEqual(evidence.identity,plan.identity)
+  assert.deepEqual(evidence.metering,plan.inputs.metering)
+  assert(Array.isArray(evidence.reports)&&evidence.reports.length===2)
+  const updateOnlyMs=evidence.reports.map((row,i)=>{
+    const {compute}=stageCharges(row,i,evidence.identity,true)
+    assert(jobFits(compute),'updates alone exceed learning budget')
+    return compute
+  })
+  return {updateOnlyMs,measurement:meter.measurement,learningTiming:null}
+}
+
+export function readPairedCost(plan,program,root=authorityRoot){
+  assert.equal(plan.runId,pairedId)
+  assert.equal(plan.programDigest,program)
+  const audit=readCostSource(plan,root,'budgetAudit','paired-cost')
+  const meter=verifiedMeter(plan,program,root)
+  assert.equal(audit.identity.program,program)
+  assert.deepEqual(meter.measurement,audit.measurement)
+  assert.deepEqual(audit.storageContract,plan.storageContract)
+  assert.equal(audit.window.firstCharge,null,'only an initial assessment')
+  return pairedTimeBounds(plan,audit.reports,audit.identity,audit.window)
+}
+
+// Admission proof only. This path does not create a package, consume a slot,
+// issue a ticket, start a worker or reuse an earlier installation.
+export async function readPairedAdmission(){
+  const pinned=(name,digest)=>read(checked({path:authorityRoot+'/'+name+'.json',sha256:digest}))
+  const owner=pinned('owner-1625-a',authorityHash)
+  const readback=pinned('authority-1625-a-readback',authorityReadback)
+  assert.equal(owner.task,taskId)
+  assert.equal(owner.revision,extension1625)
+  assert.equal(owner.ownerAuthorized,true)
+  assert.equal(readback.authority.sha256,authorityHash)
+  assert.equal(readback.revision,owner.revision)
+  assert.equal(readback.ledger.count,1)
+  assert.equal(readback.ledger.receipt.eventIds.length,1)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const entry=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?')
+      .get(readback.ledger.row,taskId)
+    assert.equal(entry.sha,readback.ledger.sha)
+    const event=JSON.parse(entry.payload_json)
+    assert.equal(event.eventId,readback.ledger.receipt.eventIds[0])
+    assert(event.evidenceReferences.some(x=>x.logicalPath===readback.authority.path&&x.sha256===authorityHash))
+  }finally{db.close()}
+  const prior=read(checked(owner.basis))
+  assert.equal(prior.revision,pairedRevision)
+  assert.deepEqual(prior.previous.unknown,[])
+  assert.deepEqual(prior.previous.consumed,owner.unchanged.consumed)
+  assert.equal(prior.scope.ordinary,1)
+  assert.equal(prior.parent.sha256,parent)
+  checked(prior.parent)
+  const priorTerminal=read(checked(prior.previous.terminal))
+  assert.equal(priorTerminal.runId,id)
+  assert.equal(priorTerminal.status,'completed')
+  assert.equal(priorTerminal.executionState,'completed')
+  assert.equal(prior.previous.terminal.status,priorTerminal.status)
+  const inherited=read(checked(prior.previous.policy))
+  assert.equal(inherited.runId,id)
+  const registry=await readCurrentExecutionRegistry(process.cwd())
+  assert(registry.ok,registry.errorCode)
+  const issues=[]
+  const afterCalibration=registry.registry.runId===calibrationId
+  if(!afterCalibration&&registry.registrySha256!==prior.previous.registry.sha256||
+     registry.registry.activeExecution!==null||registry.registry.executionState!=='completed')issues.push('registry_changed')
+  if(fs.existsSync(dir.replace(id,pairedId)))issues.push('existing_attempt:'+pairedId)
+  if(!afterCalibration&&fs.existsSync(dir.replace(id,calibrationId)))issues.push('existing_attempt:'+calibrationId)
+  const inventory=pinned('source-inventory-1625-a','a6dd3e59b1dc616062f88bd83aaa2045e7cc48560b861c0369e21729c2c923fe')
+  const coverage=pinned('cost-coverage-1625-a','9d95371c82316009314fbe90e75933578a62af8d672d9c77ecba05989a096319')
+  const priorPrograms=pinned('programs-peak','bf2a2d41d00ff9087a6f28ae55bc84384af143868589ea94a2b6e022425e934c')
+  const code=priorPrograms.programs.map(item=>machineReference(item.path))
+  const program=sha(JSON.stringify(code.map(({path,sha256,bytes})=>({path,sha256,bytes}))))
+  const files=execFileSync('git',['--no-optional-locks','ls-files','-z'],{encoding:'utf8',windowsHide:true,maxBuffer:8*mib})
+  const tracked=files.split('\0').filter(Boolean).reduce((n,f)=>n+fs.lstatSync(f).size,0)
+  const isolation=isolationExposure(inventory,tracked)
+  const supplement=pinned('loader-1625-a','f6a130cf66e570512573119bf0ba28a6a41f0ba5dce62e75f619a092b22bee24')
+  assert.equal(supplement.revision,extension1625)
+  assert.equal(supplement.owner.sha256,authorityHash)
+  assert.deepEqual(supplement.source,machineReference(authorityRoot+'/source-inventory-1625-a.json'))
+  isolation.loader=loaderExposure(inventory,supplement,new Set(files.split('\0').filter(Boolean)),machineReference)
+  const forecast=pairedWorkerForecast(inherited.programBase,supplement.records,freemem())
+  const resource=[]
+  if(forecast.projectedShortfallBytes>0)resource.push('worker_entry_forecast_below_13_GiB')
+  if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_1024_MiB')
+  if(isolation.loader.over)resource.push('all_extra_sources_exceed_1024_MiB')
+  const view=inventory.rows.filter(x=>x.check!=='bound-hash').length
+  if(view)issues.push('manifest_not_mount_authority')
+  const costGaps=pairedCostCoverage(coverage.parts)
+  // These operation counts come from the bound coverage table, not a grant.
+  const policies={}
+  const installation=[]
+  for(const name of [calibrationId,pairedId]){
+    const location=policy.replace(id,name)
+    if(!fs.existsSync(location)){
+      installation.push({runId:name,policy:null,reason:'no_issued_policy'})
+      continue
+    }
+    // An unverified file at a policy path is never an authorization.
+    const item=machineReference(location)
+    const submitted=read(location)
+    assert.equal(submitted.runId,name)
+    assert.equal(submitted.programDigest,program)
+    assert.deepEqual(submitted.inputs.authority,machineReference(authorityRoot+'/owner-1625-a.json'))
+    assert.equal(submitted.taskId,taskId)
+    assert.equal(submitted.formalTraining,false)
+    assert.equal(submitted.publish,false)
+    assert.equal(submitted.retries,0)
+    assert.deepEqual(submitted.inputs.precedingTerminal,machineReference(prior.previous.terminal.path))
+    assert.deepEqual(submitted.inputs.parentCheckpoint,prior.parent)
+    policies[name]=submitted
+    installation.push({runId:name,policy:item,reason:'requires_machine_receipt'})
+  }
+  let timing=null,calibration=null
+  if(policies[pairedId]){
+    const plan=policies[pairedId]
+    pairedStudyPredecessor(registry,plan)
+    timing=readPairedCost(plan,program)
+  }else if(afterCalibration)issues.push('requires_verified_calibration_terminal')
+  else if(policies[calibrationId]){
+    const plan=policies[calibrationId]
+    pairedStudyPredecessor(registry,plan)
+    calibration=readCalibrationCoverage(plan,program)
+  }
+  const skipCalibration=timing!==null&&!afterCalibration
+  const nextPurpose=timing||afterCalibration?pairedId:calibrationId
+  const reasons=[...issues,...resource]
+  // The v9 time receipt is an output dependency of useful calibration.
+  // Never require it to assess a calibration-only submission.
+  const needed=installation.find(t=>t.runId===nextPurpose)
+  if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
+  if(!timing&&!calibration)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
+  return {revision:extension1625,ownerAuthorized:true,ledger:readback.ledger.row,
+    registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
+    sourceChecks:{integrityOnly:view},costGaps:timing||calibration?[]:costGaps,
+    timing,calibration,nextPurpose,skipCalibration,issued:false,dispatched:false,
+    reasons,decision:reasons.length?'blocked':'requires_machine_review'}
+}
+
 export async function independenceStudy(mode,api){
+  if(mode!=='hd-read'&&fs.existsSync(dir+'/terminal.json')&&fs.existsSync(authorityRoot+'/owner-1625-a.json')){
+    // A sealed v8 may not fall through to the historical J-only installation.
+    const assessment=await readPairedAdmission()
+    console.log(JSON.stringify(assessment))
+    if(assessment.reasons.length)throw new Error('paired prerequisites: '+assessment.reasons.join(', '))
+    return assessment
+  }
   if(mode==='hd-read'){
     const status=studyStatus(dir,arms,finalEnd,firstEnd)
     console.log(JSON.stringify({previous:studyStatus(dir.replace(id,retained.at(-1)),['J']),historical:replaySuccessor(),

@@ -82,7 +82,7 @@ def research_room(additional=0, reserve=0):
     need(ID in INDEPENDENT and RUN.name==ID and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
     if ID==ID_PAIRED:
-        limits=c.PAIRED_STORAGE
+        limits=c._paired_limits
         need(c._natural_bound==RUN==c._NATURAL_PAIRED and c.CONTINUATION is None,"paired allocation")
         current=c.room(RUN,additional,reserve)
         roots=[RUN.parent/key for key in RETAINED_PAIRED]
@@ -95,6 +95,7 @@ def research_room(additional=0, reserve=0):
         # Recount those runs. Never use a smaller retained total to fund writes.
         history=758307705+sum(evidence_bytes(f) for f in roots)
         fixed=sum(limits[k] for k in ("confirmation","isolation","engineeringTemporary"))
+        fixed+=limits.get("calibration",0)
         need(history>=1005408766 and history+fixed+limits["package"]<=limits["shared"],
              "paired cumulative budget")
         need(shutil.disk_usage(RUN).free>=2**31+additional,"paired disk")

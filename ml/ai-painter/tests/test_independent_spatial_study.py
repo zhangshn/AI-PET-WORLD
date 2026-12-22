@@ -236,6 +236,35 @@ class TestSpatialStudy(unittest.TestCase):
         self.assertEqual(update.call_args.args[-2],"F")
         self.assertNotIn("zeroCore",update.call_args.kwargs["ready"])
 
+    def test_metered_1625_allocation_never_rewrites_the_1617_contract(self):
+        c=study.c
+        m=c.MIB
+        run=study.w.ID_PAIRED
+        old=dict(c.PAIRED_STORAGE)
+        meter=dict(logical=64*m+1,physical=0,retained=1005408766,calibrationBytes=0)
+        self.assertEqual(c.paired_allocation(meter,run)["isolation"],65*m)
+        for field,extra in (("logical",1024*m+1),("physical",1024*m+1),("retained",1005408765),
+                            ("calibrationBytes",640*m+1),("calibrationBytes",True),("unknown",0)):
+            with self.subTest(field=field,extra=extra),self.assertRaises(ValueError):
+                c.paired_allocation(dict(meter,**{field:extra}),run)
+        with self.assertRaises(ValueError):
+            c.paired_allocation(meter,c.CALIBRATION_1625)
+        with self.assertRaises(ValueError):
+            c.paired_allocation(meter,"independence-164-v8")
+        maxed=dict(meter,physical=1024*m,calibrationBytes=640*m)
+        full=c.paired_allocation(maxed,run)
+        self.assertEqual(full["shared"],3384*m)
+        self.assertEqual(full["package"],544*m)
+        self.assertEqual(c.paired_allocation(maxed,c.CALIBRATION_1625)["package"],640*m)
+        with self.assertRaisesRegex(ValueError,"cumulative"):
+            c.paired_allocation(dict(maxed,retained=maxed["retained"]+9612803),run)
+        with self.assertRaisesRegex(ValueError,"old storage"):
+            c.paired_storage_contract(dict(storageContract=old,inputs={"metering":{}}))
+        with self.assertRaisesRegex(ValueError,"purpose"):
+            c.paired_storage_contract(dict(storageContract=full,runId=c.CALIBRATION_1625))
+        self.assertEqual(c.paired_storage_contract(dict(storageContract=old)),old)
+        self.assertEqual(c.PAIRED_STORAGE,old)
+
     def test_paired_1617_worker_storage_is_bound_and_records_charged_once(self):
         c,w=study.c,study.w
         root=Path(self.enterContext(TemporaryDirectory()))

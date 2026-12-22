@@ -421,6 +421,43 @@ export async function dispatchWithReceipts(run,write,location,recordTime){
   return result
 }
 
+export function pairedStudyPredecessor(previous,plan){
+  const pairedId='independence-164-v9',calibrationId='independence-164-calibration-v1'
+  const extension1625='WORLD-BASELINE-001/M02/1625-A'
+  const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
+  const {registry,registrySha256}=previous
+  assert.equal(registrySha256,plan.predecessorRegistry)
+  assert.equal(registry.activeExecution,null)
+  if(plan.runId!==pairedId&&plan.runId!==calibrationId){
+    assert.equal(registry.runId,'independence-164-v6')
+    return
+  }
+  assert.equal(plan.storageContract.revision,extension1625)
+  assert.equal(plan.inputs.precedingTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8/terminal.json')
+  assert.equal(plan.inputs.parentCheckpoint.path,'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/B/research.pt')
+  assert(Number.isSafeInteger(plan.storageContract.calibration)&&plan.storageContract.calibration>=0)
+  if(plan.runId===calibrationId)assert(plan.storageContract.calibration>0)
+  assert.equal(plan.inputs.precedingTerminal.sha256,'628c86ea5f5aaf9cd7aaebad7ab543cfed889b917beea66f3067dbcdd8f9156c')
+  assert.equal(plan.inputs.parentCheckpoint.sha256,parent)
+  assert.equal(registry.executionState,'completed')
+  if(plan.runId===pairedId&&plan.storageContract.calibration>0){
+    assert.equal(registry.runId,calibrationId)
+    assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+calibrationId+'/terminal.json')
+    assert(registry.registryRevision>632)
+    assert.deepEqual(registry.terminalEvidence,plan.inputs.calibrationTerminal)
+    const end=json(plan.inputs.calibrationTerminal)
+    assert.equal(end.runId,calibrationId)
+    assert(end.executionState==='completed'&&end.cleanup===true)
+    assert.deepEqual(end.updates,{D:0,G:0,unknown:[]})
+  }else{
+    assert.equal(registry.registryRevision,632)
+    assert.equal(registry.runId,'independence-164-v8')
+    assert.equal(registrySha256,'bc5d0a90892cf53c16687b7f8bd5b8e97283db522ca51e516280af005694b717')
+    assert.equal(registry.terminalEvidence.sha256,plan.inputs.precedingTerminal.sha256)
+    assert(!Object.hasOwn(plan.inputs,'calibrationTerminal'))
+  }
+}
+
 export async function managedStudy(mode,{processIdentity,write,bind},config){
   const {id,dir,worker,policy,installation,hd}=config
   const comparison=hd?.independent===true
@@ -433,8 +470,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   }
   const previous=await registry()
   if(comparison){
-    assert.equal(previous.registrySha256,b.predecessorRegistry)
-    assert.equal(previous.registry.runId,'independence-164-v6')
+    assert.equal(b.runId,id)
+    pairedStudyPredecessor(previous,b)
   }
   assert.equal(previous.registry.activeExecution,null)
   assert(!fs.existsSync(dir+'/controller-started.json'),'one research attempt only')

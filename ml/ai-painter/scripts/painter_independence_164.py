@@ -1640,7 +1640,7 @@ def verify_policy(policy):
          "B10 source binding")
     prior=read(p["previousPolicy"])
     cap=policy["limits"]["artifactMiB"]
-    storage=c.PAIRED_STORAGE if w.ID==PAIRED_ID else w.STORAGE_CONTINUE if successor else w.STORAGE_R2
+    storage=c.paired_storage_contract(policy) if w.ID==PAIRED_ID else w.STORAGE_CONTINUE if successor else w.STORAGE_R2
     need(prior["runId"]==PARENT and policy["optimizer"]==prior["optimizer"] and type(cap) is int and (cap==544 if w.ID==PAIRED_ID else cap<=256) and
          policy["storageContract"]==storage and storage["package"]==cap*c.MIB and
          policy["limits"]==dict(prior["limits"],artifactMiB=cap),"hard limits")

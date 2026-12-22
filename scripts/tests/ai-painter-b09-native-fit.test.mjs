@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      42505,'45afe873428f6b7037539780cd4c68a08535e58e5f11e39a42cc2cdf51513b18'],
+      42554,'34d3fb5ae06a0212d9fe6d54dfe953bcd933763e77d0a11255d14641059e3386'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      42300,'34b5e5f7711d3207be3c0a1d9bdd712654ee6f18f00a8e50500464829c47253c']
+      42343,'bb9e806860695db6bbafc11c1e677b1d6b188298bf7618bbdfbdaaa0e202c92e']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -547,9 +547,268 @@ test('paired 1617 resource bounds are exclusive to the frozen plan',async()=>{
     {retained:1005408765},{bytes:608*mib-1},{isolation:{...remaining.isolation,peak:64*mib+1}}]){
     assert.equal(run({},r),null)
   }
+  // The declared peak cannot hide a larger measured sample in the free shared balance.
+  for(let i=0;i<remaining.isolation.samples.length;i++){
+    for(const extra of [0,1,8*mib+1]){
+      const isolation=structuredClone(remaining.isolation)
+      const sample=isolation.samples[i]
+      isolation.scratch+=allocation.isolation+extra-sample[0]
+      sample[0]=allocation.isolation+extra
+      const {next,options}=successorOptions([plan],{...remaining,isolation})
+      assert.equal(options[0].storage.isolation,sample[0])
+      if(extra===0)assert(next)
+      else{
+        assert.equal(next,null)
+        assert(options[0].causes.includes('reserve'))
+      }
+    }
+  }
   for(const field of ['frame','checkpoint','trace','other','records']){
     assert.equal(run({artifacts:{...plan.artifacts,[field]:plan.artifacts[field]-1}}),null)
   }
+  const {pairedTimeBounds,pairedAllocation}=await import('../lib/ai-painter-independence.mjs')
+  const measurement={logical:64*mib+1,physical:0,retained:remaining.retained,calibrationBytes:0}
+  const choose=(delta={},id=b.runId)=>pairedAllocation({...measurement,...delta},id)
+  const active={detail:false,intrinsic:false,composition:true,readout:true}
+  const identity={program:'a'.repeat(64),inputs:'b'.repeat(64),device:'c'.repeat(64),environment:'d'.repeat(64)}
+  const counts={coldStart:[1,1],restoreAndEnter:[2,2],fitForwardBackward:[8,2],
+    momentSnapshotAndGradientProjection:[8,2],intentAndConfirmedD:[8,2],intentAndConfirmedG:[8,2],
+    adamwD:[8,2],adamwG:[8,2],actualDeltaChecks:[16,4],ordinaryObservation:[2,0],
+    endObservation:[2,2],optimizedCheckpoint:[2,2],reloadReplay:[2,2],review:[2,2],cleanup:[1,1]}
+  const reports=['first','last'].map((stage,i)=>({
+    stage,identity,wholeMs:763636,clock:'monotonic',gpuSynchronized:true,
+    operations:Object.fromEntries(Object.entries(counts).filter(([,v])=>v[i]).map(([key,v])=>[key,{
+      count:v[i],unit:'per-call-ms',observedMs:1000,upperMs:key==='review'?25000:1000,
+      source:key==='review'?'cpu-review':/^(intent|adamw|actualDelta|optimized)/.test(key)?'same-path-update':'same-path'}]))
+  }))
+  const window={elapsed:1,production:180000,closing:19999,firstCharge:null,expanded:500,gap:1}
+  const bound={...plan,allocation:choose(),measurement,factor:'relative-footprint-luma-v1',
+    switches:{F:{...active,relative:false},J:{...active,relative:true}},
+    trainable:{F:'Post-Readout',J:'Relative-Footprint-Luma'},formalTraining:false,publish:false,retries:0,
+    costProof:{identity,reports,window}}
+  const revised=(delta={},p={})=>{
+    const m={...measurement,...delta}
+    return run({...bound,measurement:m,allocation:choose(delta),...p},{measurement:m,
+      isolation:{...remaining.isolation,peak:m.logical},bytes:choose(delta).isolation+544*mib})
+  }
+  // Exercise the file reader with an isolated receipt. No registry or ticket is created.
+  const {readPairedCost,machineReference}=await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const root=fs.mkdtempSync(tmpdir()+'/cost-1625-')
+  try{
+    const storageContract=choose(),programDigest=identity.program
+    const receipt=(name,value)=>{
+      const location=root+'/'+name+'.json'
+      fs.writeFileSync(location,JSON.stringify(value),{flag:'wx'})
+      return machineReference(location)
+    }
+    const budgetAudit=receipt('paired-cost',{identity,measurement,reports,window,storageContract})
+    const metering=receipt('isolation-meter',{measurement,runId:b.runId,revision:storageContract.revision,
+      programDigest,concurrentBytes:[1,measurement.logical]})
+    const submitted={...bound,inputs:{budgetAudit,metering},programDigest,storageContract}
+    assert.equal(readPairedCost(submitted,programDigest,root).outer,1800000)
+    assert.throws(()=>readPairedCost(submitted,'f'.repeat(64),root))
+    assert.throws(()=>readPairedCost({...submitted,storageContract:allocation},programDigest,root))
+    fs.appendFileSync(metering.path,' ')
+    assert.throws(()=>readPairedCost(submitted,programDigest,root))
+  }finally{fs.rmSync(root,{recursive:true,force:true})}
+  assert.equal(choose().isolation,65*mib)
+  assert.equal(run(bound),null)
+  for(const logical of [64*mib+1,72*mib,72*mib+1,1024*mib])assert(revised({logical}))
+  for(const p of [{allocation},{measurement:null},{costProof:null},{jobsMs:[1,1]},
+    {allocation:{...choose(),isolation:choose().isolation+1}}])assert.equal(revised({},p),null)
+  assert.equal(choose({physical:1024*mib,calibrationBytes:640*mib}).shared,3384*mib)
+  for(const delta of [{logical:1024*mib+1},{physical:1024*mib+1},{retained:1005408765},
+    {calibrationBytes:640*mib+1},{calibrationBytes:true}])assert.throws(()=>choose(delta))
+  assert.throws(()=>choose({},'independence-164-calibration-v1'))
+  for(const mutate of [r=>r[0].wholeMs++,r=>r[0].gpuSynchronized=false,r=>r[1].operations.adamwG.source='same-path',
+    r=>r[1].operations.adamwG.count++,r=>delete r[0].operations.optimizedCheckpoint,
+    r=>r[0].identity.device='x',r=>r[1].operations.review.upperMs++]){
+    const invalid=structuredClone(reports)
+    mutate(invalid)
+    assert.throws(()=>pairedTimeBounds(bound,invalid,identity,window))
+  }
+  const counted=structuredClone(reports)
+  for(const row of counted)row.wholeMs=1000
+  const estimate=pairedTimeBounds(bound,counted,identity,window)
+  for(const [stage,job] of estimate.jobs.entries()){
+    const calls=Object.entries(counts).filter(([k])=>k!=='review').reduce((n,[,v])=>n+v[stage],0)
+    assert.equal(job.ms,calls*1000)
+  }
+  assert.equal(estimate.review,2*25000)
+  assert.equal(estimate.cpu,299999)
+  assert.equal(estimate.outer,1800000)
+  // Eight optimizer calls alone exceed the 763636 ms pre-margin limit.
+  counted[0].operations.adamwD.upperMs=96000
+  assert.throws(()=>pairedTimeBounds(bound,counted,identity,window),/over budget/)
+  counted[0].operations.adamwD.upperMs=1000
+  delete counted[1].operations.review.unit
+  assert.throws(()=>pairedTimeBounds(bound,counted,identity,window),/review/)
+  assert.throws(()=>pairedTimeBounds(bound,reports,identity,{...window,firstCharge:1000}))
+  assert.throws(()=>pairedTimeBounds(bound,reports,identity,{...window,elapsed:800000,firstCharge:763136}))
+  assert.equal(pairedTimeBounds(bound,reports,identity,{...window,elapsed:800000,firstCharge:763135}).jobs[1].withMargin,840000)
+})
+
+test('1625 listed sources refuse absent, unbound, writable, replaced or aliased bytes',async t=>{
+  const {auditedSource}=await import('../lib/ai-painter-independence.mjs')
+  const {createHash}=await import('node:crypto')
+  const path=await import('node:path')
+  const {tmpdir}=await import('node:os')
+  const root=fs.mkdtempSync(path.join(tmpdir(),'paired-1625-'))
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}))
+  fs.mkdirSync(path.join(root,'data'))
+  const file=path.join(root,'data','a')
+  fs.writeFileSync(file,'abc')
+  const s=fs.statSync(file,{bigint:true})
+  const bound=createHash('sha256').update('abc').digest('hex')
+  const item={f:'data/a',identity:s.dev+'.'+s.ino,bytes:3,mtime:String(s.mtimeNs),sha256:bound,bound,check:'bound-hash'}
+  const audit=(d,inspect)=>auditedSource(root,{...item,...d},inspect)
+  audit({},fd=>{assert.throws(()=>fs.writeSync(fd,'x'))})
+  for(const d of [{check:'observed-only'},{f:'data/b'},{f:'data/../data/a'},{f:'other/a'},
+    {sha256:'x',bound:'x'},{identity:'0.0'}])assert.throws(()=>audit(d))
+  const link=path.join(root,'link')
+  fs.linkSync(file,link)
+  assert.throws(()=>audit({}))
+  fs.unlinkSync(link)
+  assert.throws(()=>audit({},()=>{fs.renameSync(file,link);fs.writeFileSync(file,'abc')}),/replaced source/)
+})
+
+test('1625 calibration requires only real update-side cost coverage, never a v9 job time',async t=>{
+  const {readCalibrationCoverage:check,calibrationLimits,readPairedCost,pairedAllocation,machineReference}=
+    await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const root=fs.mkdtempSync(tmpdir()+'/calibration-coverage-')
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const save=(name,v)=>{
+    const path=root+'/'+name+'.json'
+    fs.writeFileSync(path,JSON.stringify(v))
+    return machineReference(path)
+  }
+  const runId='independence-164-calibration-v1',revision='WORLD-BASELINE-001/M02/1625-A'
+  const paired='independence-164-v9'
+  const programDigest='0'.repeat(64)
+  const identity={device:'1'.repeat(64),environment:'2'.repeat(64),inputs:'3'.repeat(64),program:programDigest}
+  const limits=calibrationLimits()
+  assert.deepEqual(limits.jobs.map(j=>j.calls),[[138,30,180],[82,6,108]])
+  assert.deepEqual(limits.cpuCalls,[60,0,76])
+  assert.deepEqual(limits.jobs.map(j=>j.probes.fitForwardBackward),[8,2])
+  assert.deepEqual(limits.jobs.map(j=>j.probes.unchangedCheckpoint),[2,2])
+  assert.deepEqual(limits.jobs.map(j=>j.probes.ordinaryObservation??0),[2,0])
+  assert.deepEqual([limits.intents,limits.optimizerSteps,limits.D,limits.G],[0,0,0,0])
+  const measurement={logical:72*2**20,physical:0,retained:1005408766,calibrationBytes:128*2**20}
+  const storageContract=pairedAllocation(measurement,runId)
+  const metering=save('isolation-meter',{revision,runId:paired,measurement,programDigest,concurrentBytes:[measurement.logical]})
+  const counts={intentAndConfirmedD:[8,2],intentAndConfirmedG:[8,2],adamwD:[8,2],adamwG:[8,2],
+    actualDeltaChecks:[16,4],optimizedCheckpoint:[2,2]}
+  const reports=['first','last'].map((stage,i)=>({stage,identity,clock:'monotonic',gpuSynchronized:true,
+    operations:Object.fromEntries(Object.entries(counts).map(([k,v])=>[k,{
+      source:'same-path-update',unit:'per-call-ms',observedMs:300,upperMs:500,count:v[i]}]))}))
+  const evidence={runId:paired,revision,identity,metering,reports}
+  const plan={revision,runId,programDigest,purpose:'calibration_only',arms:['F','J'],limits,
+    formalTraining:false,publish:false,retries:0,identity,storageContract,
+    inputs:{metering,updateBounds:save('paired-update-cost',evidence)}}
+  const quote=check(plan,programDigest,root)
+  assert.deepEqual(quote.updateOnlyMs,[25000,7000])
+  assert.equal(quote.learningTiming,null)
+  assert.equal(fs.existsSync(root+'/paired-cost.json'),false)
+  assert.throws(()=>readPairedCost(plan,programDigest,root))
+  for(const delta of [{runId:paired},{purpose:'learning'},{inputs:{...plan.inputs,budgetAudit:metering}},
+    {limits:{...limits,optimizerSteps:1}},{limits:{...limits,intents:1}},{limits:{...limits,D:1}},
+    {limits:{...limits,serial:false}},{retries:1},{storageContract:pairedAllocation(measurement,paired)}])
+    assert.throws(()=>check({...plan,...delta},programDigest,root))
+  const wrong=structuredClone(plan)
+  wrong.limits.jobs[0].calls[2]++
+  assert.throws(()=>check(wrong,programDigest,root))
+  for(const change of [v=>v.reports[0].operations.adamwD.upperMs=96000,
+    v=>v.reports[1].operations.adamwG.source='same-path',v=>v.reports[0].gpuSynchronized=false,
+    v=>v.reports[1].operations.actualDeltaChecks.count--,v=>v.reports[1].stage='first',
+    v=>v.identity.device='a'.repeat(64),v=>v.runId=runId,v=>v.metering.sha256='f'.repeat(64),
+    ...Object.keys(counts).map(key=>v=>delete v.reports[1].operations[key])]){
+    const copy=structuredClone(evidence)
+    change(copy)
+    const inputs={metering,updateBounds:save('paired-update-cost',copy)}
+    assert.throws(()=>check({...plan,inputs},programDigest,root))
+  }
+  assert.throws(()=>check(plan,programDigest,root))
+})
+
+test('1625 worker forecast verifies the sealed chain and preserves the 13 GiB floor',async t=>{
+  const {pairedWorkerForecast}=await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const {createHash}=await import('node:crypto')
+  const root=fs.mkdtempSync(tmpdir()+'/loader-1625-')
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  fs.mkdirSync(root+'/data')
+  const records=[]
+  const put=(value,role='entry')=>{
+    const path='data/'+records.length+'.json',bytes=Buffer.from(JSON.stringify(value))
+    fs.writeFileSync(root+'/'+path,bytes,{flag:'wx'})
+    const stat=fs.statSync(root+'/'+path,{bigint:true})
+    const ref={path,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
+    records.push({...ref,roles:[role],identity:stat.dev+'.'+stat.ino,mtime:String(stat.mtimeNs)})
+    return ref
+  }
+  const min=13*2**30,runId='historical',ticket={number:1}
+  const event=(segment,drop)=>({runId,segment,ticket,initial:{hostFreeBytes:min+drop}})
+  const entryResources={hostFreeBytes:min,hostMinimumBytes:min},entryAdmission={first:entryResources,last:entryResources}
+  const result=put({runId,segment:1,ticket,entryAdmission})
+  const receipt=put({runId,segment:1,ticket,result})
+  const workerEntry={
+    priorEntries:[{startEvent:put(event(1,200)),commit:put({runId,segment:1,receipt})}],
+    failure:{terminal:put({runId,sealedSegments:1,unconfirmedSegment:2}),
+      workerFailure:put({runId,ticket,entryResources,entryAdmission}),startEvent:put(event(2,100))}
+  }
+  const base=put({runId,workerEntry},'base')
+  const program=put({candidate:runId,base},'programBase')
+  const run=(list=records,bytes=min+200)=>pairedWorkerForecast(program,list,bytes,root)
+  const forecast=run()
+  assert.equal(forecast.sourceCount,9)
+  assert.equal(forecast.entryRequiredBytes,min+200)
+  assert.equal(forecast.projectedShortfallBytes,0)
+  assert.equal(forecast.afterLoadMeasured,null)
+  assert.equal(run(records,min+199).projectedShortfallBytes,1)
+  assert.throws(()=>run(records.slice(1)),/unlisted entry/)
+  assert.throws(()=>run([...records,records[0]]))
+  assert.throws(()=>run(records.map((r,i)=>i===0?{...r,roles:['fit164']}:r)))
+  fs.appendFileSync(root+'/'+result.path,' ')
+  assert.throws(()=>run(),/replaced source/)
+})
+
+test('1625 counts inherited and additional loader files by verified identity once',async()=>{
+  const {loaderExposure}=await import('../lib/ai-painter-independence.mjs')
+  const a={path:'data/a',sha256:'a',bytes:25,identity:'1.3',known:'bound-hash'}
+  const b={path:'data/b',sha256:'b',bytes:40,identity:'1.4',known:'new-reference'}
+  const c={path:'data/c',sha256:'c',bytes:8,identity:'1.5',known:'new-reference'}
+  const inventory={rows:[{...a,f:a.path,check:a.known}],count:{bytes:1024*2**20-7}}
+  const run=(records,reference=()=>({path:b.path,sha256:b.sha256,bytes:b.bytes}))=>
+    loaderExposure(inventory,{records},new Set(['data/b']),reference)
+  const added=run([a,b,c])
+  assert.deepEqual([added.overlaps,added.addedFiles,added.addedBytes,added.trackedBytes,added.additional,added.over],
+    [1,2,48,40,8,1])
+  for(const r of [[a,a],[{...a,sha256:'changed'}],[{...b,identity:a.identity}],
+    [{...b,path:'data/../escape'}],[{...a,known:'new-reference'}]])assert.throws(()=>run(r))
+  assert.throws(()=>run([b],()=>({path:b.path,sha256:'other',bytes:b.bytes})))
+})
+
+test('1625 separates v8 provenance, B10 and a later calibration registry',async()=>{
+  const {pairedStudyPredecessor:check}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const precedingTerminal={path:'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8/terminal.json',
+    sha256:'628c86ea5f5aaf9cd7aaebad7ab543cfed889b917beea66f3067dbcdd8f9156c'}
+  const parentCheckpoint={path:'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/B/research.pt',
+    sha256:'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'}
+  const registrySha256='bc5d0a90892cf53c16687b7f8bd5b8e97283db522ca51e516280af005694b717'
+  const registry={registryRevision:632,runId:'independence-164-v8',activeExecution:null,
+    executionState:'completed',terminalEvidence:precedingTerminal}
+  const storageContract={revision:'WORLD-BASELINE-001/M02/1625-A',calibration:0}
+  const p={runId:'independence-164-v9',inputs:{precedingTerminal,parentCheckpoint},predecessorRegistry:registrySha256,storageContract}
+  const run=(d={},plan=p)=>check({registrySha256,registry:{...registry,...d}},plan)
+  run()
+  const c={...storageContract,calibration:640*2**20}
+  run({},{...p,runId:'independence-164-calibration-v1',storageContract:c})
+  assert.throws(()=>run({},{...p,storageContract:c}))
+  assert.throws(()=>run({},{...p,inputs:{precedingTerminal,parentCheckpoint:precedingTerminal}}))
+  for(const d of [{activeExecution:{}},{registryRevision:633},{executionState:'failed'},
+    {runId:p.runId},{runId:'independence-164-v6'}])assert.throws(()=>run(d))
 })
 
 test('paired 1617 receipts derive both arms and reject a legacy single-arm CPU reload',async()=>{

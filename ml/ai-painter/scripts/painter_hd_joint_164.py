@@ -409,7 +409,7 @@ def authenticate():
         import painter_independence_164 as study
         study.verify_policy(p)
         need(tuple(p["retained"])==w.RETAINED_PAIRED and p["isolatedBytes"]==c.PAIRED_STORAGE["records"]
-             and read(p["inputs"]["budgetAudit"])["storageContract"]==c.PAIRED_STORAGE,"1617 storage")
+             and read(p["inputs"]["budgetAudit"])["storageContract"]==c.paired_storage_contract(p),"1617 storage")
     elif ID==w.ID_CONTINUE:
         import painter_independence_164 as study
         study.verify_policy(p)
@@ -657,7 +657,7 @@ def independent_identity(directory,pin):
             if name==w.ID_PAIRED:
                 p=c.read(path)
                 need(p.get("revision")==c.PAIRED_STORAGE["revision"] and p.get("arms")==["F","J"] and
-                     c.encoded(p.get("segments"))==c.encoded([4,1]) and p.get("storageContract")==c.PAIRED_STORAGE and
+                     c.encoded(p.get("segments"))==c.encoded([4,1]) and p.get("storageContract")==c.paired_storage_contract(p) and
                      p.get("factor")=="relative-footprint-luma-v1" and p.get("formalTraining") is False and
                      p.get("publish") is False,"unsupported paired policy")
             return name
@@ -743,7 +743,7 @@ def main():
     affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
     if ID==w.ID_PAIRED:
-        c.bind_natural_paired(RUN,POLICY,ticket,c.PAIRED_STORAGE)
+        c.bind_natural_paired(RUN,POLICY,ticket,c.paired_storage_contract(c.read(POLICY)))
     elif ID==w.ID_CONTINUE:
         c.bind_natural_continue(RUN,POLICY,ticket,w.STORAGE_CONTINUE)
     elif independent:
