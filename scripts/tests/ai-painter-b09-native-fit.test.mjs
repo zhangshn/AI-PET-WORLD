@@ -3630,3 +3630,34 @@ test('a separate admission anchor survives process replacement and rejects forge
   assert.equal(pairedAttemptState(folder,runId,null,null),'locked')
   assert.throws(issue,{code:'EEXIST'})
 })
+
+test('1634-B paired issuer rejects unrelated capabilities, keys and plaintext persistence',async()=>{
+  const {generateKeyPairSync,createHash}=await import('node:crypto')
+  const {checkPairedIssuer}=await import('../lib/ai-painter-independence.mjs')
+  const root='.runtime/ai-painter/machine-keys/independence-164-paired-v1/'
+  const pem=()=>generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})
+  const key=pem()
+  const record={schemaVersion:'independence-164-paired-issuer-v1',status:'active_os_machine_protected',
+    scope:{revision:'WORLD-BASELINE-001/M02/1634-B',runIds:['independence-164-timing-v1','independence-164-v9'],
+      qualification:false,formalTraining:false,release:false},
+    publicKey:{algorithm:'Ed25519',path:root+'public-key.pem',sha256:createHash('sha256').update(key).digest('hex')},
+    protectedPrivateKey:{path:root+'private-key.pkcs8.dpapi',protectionScheme:'windows_dpapi_local_machine_v1',plaintextPersistenceAllowed:false}}
+  checkPairedIssuer(record,key)
+  assert.throws(()=>checkPairedIssuer(record,pem()))
+  for(const patch of [{qualification:true},{formalTraining:true},{release:true},{runIds:['independence-164-v8']}]){
+    assert.throws(()=>checkPairedIssuer({...record,scope:{...record.scope,...patch}},key))
+  }
+  for(const patch of [{plaintextPersistenceAllowed:true},{path:'../private-key.pkcs8.dpapi'},{protectionScheme:'fixture'}]){
+    assert.throws(()=>checkPairedIssuer({...record,protectedPrivateKey:{...record.protectedPrivateKey,...patch}},key))
+  }
+})
+
+test('1634-B restricted source grants cannot be replayed by an elevated desktop with the same SID',async()=>{
+  const {checkPairedReader}=await import('../lib/ai-painter-independence.mjs')
+  const body={workerPrincipal:'S-1-5-21-123',workerIntegrity:'S-1-16-4096'}
+  const low='"label","S-1-16-4096"'
+  checkPairedReader(body,[body.workerPrincipal],low)
+  assert.throws(()=>checkPairedReader(body,[body.workerPrincipal],'"label","S-1-16-12288"'))
+  assert.throws(()=>checkPairedReader(body,['S-1-5-21-456'],low))
+  assert.throws(()=>checkPairedReader({...body,workerIntegrity:'S-1-16-12288'},[body.workerPrincipal],low))
+})

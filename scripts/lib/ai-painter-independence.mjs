@@ -7,8 +7,7 @@ import path from 'node:path'
 import {freemem,tmpdir} from 'node:os'
 import {workerEntryForecast} from './native-stage0-formal-review.mjs'
 import assert from 'node:assert/strict'
-import {createHash,verify as verifySignature} from 'node:crypto'
-import {ensureStage4V2MachineTicketIssuer} from './ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
+import {createHash,createPrivateKey,createPublicKey,verify as verifySignature} from 'node:crypto'
 import {inflateSync} from 'node:zlib'
 import {isDeepStrictEqual} from 'node:util'
 import {pairedAdmissionReceipt,managedStudy,checkLineage,fileDigest,pairedStudyPredecessor,spatialEntryRequirement} from './ai-painter-b09-native-fit.mjs'
@@ -4056,17 +4055,55 @@ function admissionBody(b){
     parent:b.inputs.parentCheckpoint.sha256,program:b.programDigest,segments:b.segments,
     purpose:b.purpose,meter:b.inputs.metering,budget:b.inputs.budgetAudit}
 }
-function authorityKey(){
-  assert(!fs.existsSync(researchKeys+'.staging')&&!fs.existsSync(researchKeys+'.deploy'))
-  const record=read(researchKeys+'/issuer.json')
+// A paired study uses its own DPAPI domain. Never mint or load a qualification ticket here.
+export function checkPairedIssuer(record,publicKey){
+  assert.equal(record.schemaVersion,'independence-164-paired-issuer-v1')
   assert.equal(record.status,'active_os_machine_protected')
+  assert.deepEqual(record.scope,{revision:extension1634,runIds:[timingId,pairedId],
+    qualification:false,formalTraining:false,release:false})
+  assert.equal(record.publicKey.algorithm,'Ed25519')
+  assert.equal(record.publicKey.path,researchKeys+'/public-key.pem')
+  assert.equal(record.publicKey.sha256,sha(publicKey))
+  assert.equal(createPublicKey(publicKey).asymmetricKeyType,'ed25519')
+  assert.equal(record.protectedPrivateKey.path,researchKeys+'/private-key.pkcs8.dpapi')
   assert.equal(record.protectedPrivateKey.protectionScheme,'windows_dpapi_local_machine_v1')
   assert.equal(record.protectedPrivateKey.plaintextPersistenceAllowed,false)
-  const key=researchKeys+'/public-key.pem'
-  assert.equal(checked(record.publicKey),key)
-  const bytes=fs.readFileSync(key)
-  assert.equal(sha(bytes),record.publicKey.sha256)
+}
+function authorityKey(){
+  assert(!fs.existsSync(researchKeys+'.staging')&&!fs.existsSync(researchKeys+'.deploy'))
+  assert.equal(fs.realpathSync(researchKeys),path.join(fs.realpathSync('.runtime'),'ai-painter','machine-keys','independence-164-paired-v1'))
+  const file=researchKeys+'/issuer.json'
+  const stat=fs.lstatSync(file)
+  assert(stat.isFile()&&stat.nlink===1&&!stat.isSymbolicLink())
+  const record=read(file)
+  const bytes=fs.readFileSync(researchKeys+'/public-key.pem')
+  checkPairedIssuer(record,bytes)
+  checked(record.publicKey)
+  checked(record.protectedPrivateKey)
   return bytes
+}
+function openPairedSigner(publicKey){
+  assert.equal(process.platform,'win32')
+  const binding=read(researchKeys+'/issuer.json').protectedPrivateKey
+  assert.equal(binding.path,researchKeys+'/private-key.pkcs8.dpapi')
+  const encrypted=fs.readFileSync(checked(binding))
+  const command=[
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -AssemblyName System.Security",
+    "$stream=New-Object IO.MemoryStream",
+    "[Console]::OpenStandardInput().CopyTo($stream)",
+    "$salt=[Text.Encoding]::UTF8.GetBytes('WORLD-BASELINE-001/M02/1634-B/input-and-admission')",
+    "$plain=[Security.Cryptography.ProtectedData]::Unprotect($stream.ToArray(),$salt,'LocalMachine')",
+    "try {[Console]::OpenStandardOutput().Write($plain,0,$plain.Length)} finally {[Array]::Clear($plain,0,$plain.Length)}"
+  ].join('\n')
+  const tool=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+  const plain=execFileSync(tool,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(command,'utf16le').toString('base64')],
+    {input:encrypted,windowsHide:true,timeout:30000,stdio:['pipe','pipe','ignore']})
+  try{
+    const key=createPrivateKey({key:plain,type:'pkcs8',format:'der'})
+    assert.deepEqual(Buffer.from(createPublicKey(key).export({type:'spki',format:'pem'})),publicKey)
+    return key
+  }finally{plain.fill(0)}
 }
 function machineAdmission(b,accept=false){
   const target=admissionPath(b.runId)
@@ -4075,7 +4112,7 @@ function machineAdmission(b,accept=false){
   if(accept){
     assert(!fs.existsSync(target)&&directoryBytes(authorityRoot)+65536<=24*mib)
     assert.equal(checked(read(researchKeys+'/issuer.json').protectedPrivateKey),researchKeys+'/private-key.pkcs8.dpapi')
-    const {privateKey}=ensureStage4V2MachineTicketIssuer({projectRoot:process.cwd(),machineKeyRoot:researchKeys})
+    const privateKey=openPairedSigner(publicKey)
     return pairedAdmissionReceipt(target,body,publicKey,privateKey)
   }
   return pairedAdmissionReceipt(target,body,publicKey)
@@ -4083,6 +4120,11 @@ function machineAdmission(b,accept=false){
 
 // A newer, authenticated release may supply the previously missing grants.
 // An inventory entry, successful hash comparison or writable mapping cannot.
+export function checkPairedReader(body,sid,groups){
+  assert.equal(body.workerIntegrity,'S-1-16-4096')
+  assert(groups.split('"').includes(body.workerIntegrity),'unrestricted worker token')
+  assert(sid&&sid[0]===body.workerPrincipal,'unverified execution identity')
+}
 function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   const src=readCostSource(b,authorityRoot,'isolationRelease','isolation-release-1634-b')
   const {body,signature}=src
@@ -4093,8 +4135,12 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   const policyBody=structuredClone(b)
   delete policyBody.inputs.isolationRelease
   assert.equal(body.policyDigest,sha(JSON.stringify(policyBody)))
-  const sid=execFileSync('whoami.exe',['/user','/fo','csv','/nh'],{windowsHide:true,encoding:'utf8'}).match(/S-1-[0-9-]+/)
-  assert(sid&&sid[0]===body.workerPrincipal,'unverified execution identity')
+  // The operator SID is shared with its restricted children. A normal
+  // desktop process cannot redeem evidence from the low-integrity reader.
+  const who=path.join(process.env.SystemRoot,'System32','whoami.exe')
+  const query=flag=>execFileSync(who,[flag,'/fo','csv','/nh'],{windowsHide:true,encoding:'utf8'})
+  const sid=query('/user').match(/S-1-[0-9-]+/)
+  checkPairedReader(body,sid,query('/groups'))
   assert.equal(body.previous,registry)
   assert.deepEqual(body.parent,b.inputs.parentCheckpoint)
   assert.deepEqual(body.policyInputs,{meter:b.inputs.metering,budget:b.inputs.budgetAudit})
