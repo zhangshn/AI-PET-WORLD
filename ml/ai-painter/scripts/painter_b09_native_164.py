@@ -408,6 +408,20 @@ def diagnostic(trial,sample,weights,guard):
     return groups,grads,values,numeric
 
 
+SUPERVISED_WINDOW=dict(mode="supervised_cancel_no_partial_commit",requestBeforeMs=1500,
+                       jobStopBeforeMs=1000,escalateBeforeMs=250,confirm="closed_empty_job_guard_released")
+
+
+def supervised_deadline(ticket,window,deadline_s):
+    need(window==SUPERVISED_WINDOW,"supervisor policy")
+    hard=round(deadline_s*1000)
+    expected=dict(request=hard-window["requestBeforeMs"],jobStop=hard-window["jobStopBeforeMs"],
+                  escalate=hard-window["escalateBeforeMs"],confirm=hard)
+    need(ticket.get("control")==expected and all(type(n) is int for n in ticket["control"].values()),
+         "supervisor deadlines")
+    return expected["request"]/1000
+
+
 class UpdateClock:
     """One non-overlapping monotonic timeline per process, including durable writes."""
     def __init__(self, policy, phase, token):
@@ -417,10 +431,14 @@ class UpdateClock:
         self.pair=None
         self.active=None
         window=policy["operationWindow"][phase]
-        self.reserve=window["stopReserveMs"]
-        self.atomic=window["nextAtomicMs"]
-        need(all(type(x) is int and x>0 for x in (self.reserve,self.atomic)) and
-             self.reserve+self.atomic<=840000,"unsafe operation window")
+        self.supervised=policy.get("storageContract",{}).get("revision")==c.EXTENSION_1644
+        if self.supervised:
+            need(window==SUPERVISED_WINDOW,"supervisor policy")
+        else:
+            self.reserve=window["stopReserveMs"]
+            self.atomic=window["nextAtomicMs"]
+            need(all(type(x) is int and x>0 for x in (self.reserve,self.atomic)) and
+                 self.reserve+self.atomic<=840000,"unsafe operation window")
         self.proof=dict(protocol="paired-monotonic-v1",runId=ID,phase=phase,pid=os.getpid(),
                         ticket=token,identity=policy["clockIdentity"],startNs=str(time.monotonic_ns()),
                         rows=self.rows)
@@ -449,7 +467,10 @@ class UpdateClock:
             self.pair=pair
         # Never interrupt an optimizer step between mutation and durable confirmation.
         if name in ("enter","fit","serialize","reloadReplay","snapshotD","snapshotG"):
-            need((deadline-time.time())*1000>self.reserve+self.atomic,"insufficient safe stopping window")
+            if self.supervised:
+                need(time.time()<deadline and not (RUN/"cancel").exists(),"supervised stop requested")
+            else:
+                need((deadline-time.time())*1000>self.reserve+self.atomic,"insufficient safe stopping window")
         gpu=name not in ("intentD","confirmedD","intentG","confirmedG","publish")
         before=self.fence() if gpu else None
         self.active=dict(name=name,arm=self.arm,pair=self.pair,gpu=gpu,before=before,

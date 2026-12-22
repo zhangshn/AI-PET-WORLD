@@ -296,7 +296,11 @@ function verifyObserver(root,spec){
       fail('来源读取器前身身份不符')
     return {path:binding.path,bytes:65422,sha256:'37bb30f44e11574c5c1a3469d2a56252c98c075022170e9c6cebbd97304204a1'}
   })
-  for(const binding of [hostChange.after,...dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
+  if(hostChange.after.bytes!==146972||hostChange.after.sha256!=='befece571e495bfe84b6b749d4f5e8356e1becf308c04a60a29f90131c018027')
+    fail('历史资格报告程序前身身份不符')
+  // Only the read-only observer accepts this successor. Keep the signed execution manifest unchanged.
+  const reader={path:host,bytes:148864,sha256:'e864ad462c02878bbc375e75e2438c98b001d427395807d1663e1bee88f1cac0'}
+  for(const binding of [reader,...dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
     const b=installedBytes(root,binding.path,binding.bytes)
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }

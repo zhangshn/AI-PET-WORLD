@@ -1771,7 +1771,7 @@ def paired_schedule(policy):
     """Validate the complete two-arm schedule independently of receipt values."""
     short=policy.get("runId")==w.ID_TIMING
     segments=c.paired_segments(policy)
-    continuous=not short and policy.get("storageContract",{}).get("revision")==c.EXTENSION_1642
+    continuous=not short and policy.get("storageContract",{}).get("revision") in c.CONTINUOUS_REVISIONS
     points,calls=segment_schedule(segments,["F","J"],continuous)
     expected=dict(runId=w.ID_TIMING if short else PAIRED_ID,revision=c.EXTENSION_1634 if short else PAIRED_REVISION,
                   mode="paired",segments=segments,arms=["F","J"],budget=2*sum(segments),pairsPerArm=sum(segments),
@@ -2487,8 +2487,8 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
         c.bound(ticket["continuation"],decision)
         gate=read(ticket["continuation"])
         verify_continuation(gate,ticket["previous"],policy["arms"] if w.ID in w.SEGMENTED else None,
-                            w.ID==PAIRED_ID and policy.get("storageContract",{}).get("revision")==c.EXTENSION_1642)
-    if w.ID in w.DUAL_IDS and policy.get("storageContract",{}).get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642):
+                            w.ID==PAIRED_ID and policy.get("storageContract",{}).get("revision") in c.CONTINUOUS_REVISIONS)
+    if w.ID in w.DUAL_IDS and policy.get("storageContract",{}).get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS):
         need(w.update_clock is None,"clock reused")
         w.update_clock=w.UpdateClock(policy,phase,w.receipt)
     parent=w.folder

@@ -178,6 +178,8 @@ PAIRED_STORAGE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED", sha
 EXTENSION_1625 = "WORLD-BASELINE-001/M02/1625-A"
 EXTENSION_1634 = "WORLD-BASELINE-001/M02/1634-B"
 EXTENSION_1642 = "WORLD-BASELINE-001/M02/1642-C"
+EXTENSION_1644 = "WORLD-BASELINE-001/M02/1644-D"
+CONTINUOUS_REVISIONS = (EXTENSION_1642, EXTENSION_1644)
 TIMING_ID = "independence-164-timing-v1"
 _NATURAL_TIMING = _NATURAL_PAIRED.with_name(TIMING_ID)
 CALIBRATION_1625 = "independence-164-calibration-v1"
@@ -186,10 +188,10 @@ _paired_limits = PAIRED_STORAGE
 
 def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     """Recompute the full reservation, including the original 64 to 72 MiB band."""
-    need(revision in (EXTENSION_1625, EXTENSION_1634, EXTENSION_1642), "unknown storage revision")
+    need(revision in (EXTENSION_1625, EXTENSION_1634, EXTENSION_1642, EXTENSION_1644), "unknown storage revision")
     dedicated, maximum = (TIMING_ID, 2048) if revision == EXTENSION_1634 else (CALIBRATION_1625, 1024)
-    if revision == EXTENSION_1642:
-        dedicated, maximum = TIMING_ID, 2816
+    if revision in CONTINUOUS_REVISIONS:
+        dedicated, maximum = TIMING_ID, (4096 if revision == EXTENSION_1644 else 2816)
     need(run_id in (_NATURAL_PAIRED.name, dedicated), "unsupported allocation purpose")
     need(type(measurement) is dict and set(measurement) == {"logical","physical","retained","calibrationBytes"}
          and all(type(n) is int and 0 <= n < 2**53 for n in measurement.values()), "invalid byte evidence")
@@ -200,9 +202,9 @@ def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     need(isolation <= maximum and calibration <= 640 and (reserve == 0 or reserve >= 97*MIB),
          "isolation or calibration bound")
     need(run_id != dedicated or reserve > 0, "no calibration reservation")
-    if revision == EXTENSION_1642:
+    if revision in CONTINUOUS_REVISIONS:
         need(reserve == 640*MIB, "protected timing reserve")
-    shared = min(4408,1792+calibration+max(0,isolation-72))*MIB
+    shared = min(8192 if revision == EXTENSION_1644 else 4408,1792+calibration+max(0,isolation-72))*MIB
     need(shared <= (2360+maximum)*MIB and retained+(128+80+544+isolation+calibration)*MIB <= shared, "cumulative bound")
     return dict(PAIRED_STORAGE, revision=revision, shared=shared, isolation=isolation*MIB,
                 isolationMaximum=maximum*MIB, package=(544 if run_id == _NATURAL_PAIRED.name else calibration)*MIB,
@@ -212,7 +214,7 @@ def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
 def paired_segments(spec):
     if spec.get("runId") == TIMING_ID:
         return [2,1]
-    if spec.get("storageContract",{}).get("revision") != EXTENSION_1642:
+    if spec.get("storageContract",{}).get("revision") not in CONTINUOUS_REVISIONS:
         return [4,1]
     segments = spec.get("segments")
     need(spec.get("runId") == _NATURAL_PAIRED.name and type(segments) is list and len(segments) == 2
@@ -227,9 +229,17 @@ def paired_storage_contract(spec):
     if encoded(claim) == encoded(PAIRED_STORAGE):
         need(spec.get("runId") != TIMING_ID and "metering" not in spec.get("inputs",{}), "old storage cannot consume revised measurement")
         return PAIRED_STORAGE
-    need(type(claim) is dict and claim.get("revision") in (EXTENSION_1625, EXTENSION_1634, EXTENSION_1642), "unknown storage revision")
-    revised = claim["revision"] in (EXTENSION_1634, EXTENSION_1642)
-    if claim["revision"] == EXTENSION_1642:
+    need(type(claim) is dict and claim.get("revision") in (EXTENSION_1625, EXTENSION_1634, EXTENSION_1642, EXTENSION_1644), "unknown storage revision")
+    revised = claim["revision"] in (EXTENSION_1634, *CONTINUOUS_REVISIONS)
+    if claim["revision"] == EXTENSION_1644:
+        for field, name, digest in (
+            ("supervised", "owner-1644-d", "b1899f420f68966e2573aa3baff7e15b320be1c838518b359fa77449c1558eff"),
+            ("supervisedReadback", "owner-1644-d-readback", "5dec2068e1166a9a7b82d7c469fc3df072c25b9bef805d13815b4744b3d1b7eb"),
+        ):
+            record = PAIRED_RECORDS/(name+".json")
+            bound(spec["inputs"][field], record)
+            need(binding(record)["sha256"] == digest, "1644-D owner delta")
+    if claim["revision"] in CONTINUOUS_REVISIONS:
         for field, name, digest in (
             ("amendment", "owner-1642-c", "223f4f287c82f267bc83b2faaa59ead02bbc736ef639d306541475ccef34707e"),
             ("amendmentReadback", "owner-1642-c-readback", "d696ac6e6169e7f1d93b3cf72ba031261363864fd238b6260c18203e25cc71c9"),
@@ -251,7 +261,7 @@ def paired_storage_contract(spec):
     audit = PAIRED_RECORDS/("timing-plan.json" if short else "paired-projection.json" if revised else "paired-cost.json")
     bound(spec["inputs"]["budgetAudit"], audit)
     source = read(audit)
-    measurement = PAIRED_RECORDS/"isolation-meter.json"
+    measurement = PAIRED_RECORDS/("isolation-meter-1644-d.json" if claim["revision"] == EXTENSION_1644 else "isolation-meter.json")
     bound(spec["inputs"]["metering"], measurement)
     meter = read(measurement)
     need(meter["revision"] == claim["revision"] and meter["runId"] == _NATURAL_PAIRED.name and

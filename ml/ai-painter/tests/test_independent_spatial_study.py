@@ -43,6 +43,22 @@ def projection_case():
 
 
 class TestContinuousStudy(unittest.TestCase):
+    def test_supervised_control_and_reservations(self):
+        c=study.c
+        for run in (study.PAIRED_ID,c.TIMING_ID):
+            meter=dict(logical=4096*c.MIB,physical=1922357912,retained=1005615092,calibrationBytes=640*c.MIB)
+            limits=c.paired_allocation(meter,run,c.EXTENSION_1644)
+            self.assertEqual(limits["shared"],6456*c.MIB)
+            self.assertEqual(limits["isolation"],4096*c.MIB)
+            with self.assertRaises(Exception):
+                c.paired_allocation(dict(meter,physical=4096*c.MIB+1),run,c.EXTENSION_1644)
+        w=study.w
+        ticket=dict(control=dict(request=7500,jobStop=8000,escalate=8750,confirm=9000))
+        self.assertEqual(w.supervised_deadline(ticket,w.SUPERVISED_WINDOW,9),7.5)
+        ticket["control"]["escalate"]=8500
+        with self.assertRaises(Exception):
+            w.supervised_deadline(ticket,w.SUPERVISED_WINDOW,9)
+
     def test_depth_schedule_and_storage(self):
         c=study.c
         rev=c.EXTENSION_1642

@@ -297,6 +297,27 @@ export async function waitForStage0EntryMemory({issued,deadline,stopped,free=os.
   assert(wall()<deadline,'segment deadline')
   return {firstHostFreeBytes:first,lastHostFreeBytes:available,polls,elapsedMs:steady()-start}
 }
+// Only for the three sealed historical reports below, the argument digest includes the
+// original absolute path. Never use that path to open files or launch a worker.
+function archivedStatus(run,folder){
+  const expected=new Map([
+    ['stage0-native-256-support-structure-v9','77cfc6a2fecb000865ba4e1749a6aa71e4879efe812c9c454dd88b0cf72cda83'],
+    ['stage0-native-256-support-structure-v10','3bc6a3aa9d29a5c450566387a1a1fd7ea3c3ce5ee68b048d706eced84e6df931'],
+    [q.candidate,'020def57cb456cab589f41805dd907f2e4b4c0d65fcbe997f39397b7b08d0699']
+  ]).get(run)
+  return Boolean(expected&&folder==='.runtime/ai-painter/native-stage0-formal-training/'+run&&
+    exists(folder+'/terminal.json')&&ref(folder+'/terminal.json').sha256===expected)
+}
+function archivedWorkerRoot(owned){
+  const {proof,guard}=owned
+  const {scope,guard:original}=JSON.parse(Buffer.from(proof.bindingBase64,'base64'))
+  assert.equal(createHash('sha256').update(scope).digest('hex'),'95a3ed5977a0721c4c85790ae7c84b85990260e4a8189f0d15761c5cc5554417')
+  assert(path.win32.isAbsolute(scope)&&path.win32.normalize(scope)===scope)
+  assert.equal(original.identity,guard.identity)
+  assert.equal(original.startedEvidence,guard.startedEvidence)
+  assert.equal(path.win32.join(scope,globalGuard,guard.identity+'-started.json'),guard.startedEvidence)
+  return scope
+}
 function formalService(candidate,recoveryRoute=null){
   const recovery=continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
   const successor=Boolean(candidate)
@@ -453,7 +474,7 @@ function validateResult(a,n,withCheckpoint){
   }
   return {dir,ticket,out,outRef:ref(outPath)}
 }
-function nativeProof(a,n,withCheckpoint=true,closedHistory=false){
+function nativeProof(a,n,withCheckpoint=true,closedHistory=false,archive=false){
   const {dir,ticket,out,outRef}=validateResult(a,n,withCheckpoint),owned=json(dir+'/ownership.json'),r=owned.receipt,p=r?.proof
   assert(owned.ok&&r.ownerClosed&&r.guardReleaseConfirmed&&r.liveOwnerCleanupConfirmed&&r.cleanupConfirmed&&p.killOnJobClose&&p.assignedBeforeResume)
   assert.equal(p.exitCode,0);assert.equal(p.activeProcessesAfterCleanup,0);assert.equal(p.rootPid,out.workerPid);assert.equal(p.ownerPid,r.ownerIdentity.pid)
@@ -461,7 +482,7 @@ function nativeProof(a,n,withCheckpoint=true,closedHistory=false){
   const cleanup=globalGuard+'/'+r.guard.identity+'-native/cleanup-observation.json',raw=json(cleanup)
   assert.equal(raw.bindingBase64,p.bindingBase64);assert.equal(raw.rootPid,p.rootPid);assert.equal(raw.activeProcessesAfterCleanup,0)
   const native=JSON.parse(Buffer.from(raw.bindingBase64,'base64'));assert.equal(native.guard.runnerPid,ticket.ownerRunnerPid)
-  let observedRoot=ROOT
+  let observedRoot=archive?archivedWorkerRoot(r):ROOT
   if(closedHistory){
     assert(!successor&&json(a.run+'/terminal.json').runId===name,'closed original execution required')
     const started=native.guard.startedEvidence
@@ -690,17 +711,18 @@ async function runOne(a,n,opening){
   }
   await finish(a,n)
 }
-function status(cpu){
+function status(cpu,readOnly=false){
   const a=settings(cpu),root=a.run,snapshotAtUtc=iso()
   if(!exists(root+'/opening.json'))return {runId:name,phase:a.phase,status:exists(root)?'initialization_incomplete':'not_started',
     currentEpoch:null,sealedPairs:0,startedAtUtc:null,elapsedSeconds:null,snapshotAtUtc,source:'local_native_stage0_service'}
   const open=json(root+'/opening.json'),ns=census(a),sealed=ns.filter(n=>exists(seal(a,n))),n=ns.at(-1),last=sealed.at(-1)
   const closedHistory=!successor&&exists(root+'/terminal.json')
+  const archive=readOnly&&!cpu&&archivedStatus(name,root)
   if(sealed.length){
     a.p=verified(open.policy)
     const registered=json(a.p.path)
     a.s=registered.service;a.base=json(verified(successor?registered.sourceOperands:inputRef).path)
-    for(const i of sealed)assert.deepEqual(json(seal(a,i)),nativeProof(a,i,false,closedHistory))
+    for(const i of sealed)assert.deepEqual(json(seal(a,i)),nativeProof(a,i,false,closedHistory,archive))
   }
   const host=closedHistory?null:priorHost(a),g=exists(globalGuard+'/active.json')?json(globalGuard+'/active.json'):null
   const own=host&&g?.runnerPid===host.pid?g:null
@@ -798,7 +820,7 @@ async function serve(a,n){
   const commands=new Set(['--status','--start','--resume','--stop','--serve','--preflight',
     '--cpu-status','--cpu-start','--cpu-resume','--cpu-stop','--cpu-serve','--cpu-preflight'])
   assert(commands.has(action),'fixed native Stage0 command required');const cpu=action.startsWith('--cpu-'),route=action.replace('--cpu-','--')
-  if(route==='--status'){assert.equal(args.length,0);return status(cpu)}
+  if(route==='--status'){assert.equal(args.length,0);return status(cpu,true)}
   if(route==='--stop'){
     assert.equal(args.length,0);const a=settings(cpu)
     if(!exists(a.run+'/opening.json')||exists(a.run+'/terminal.json'))return status(cpu)
@@ -973,14 +995,14 @@ function qualificationResources(entry,deadline,clock){
     now:osMs,deadline,drift:osMs-clock.wall-(performance.now()-clock.mono)})
 }
 
-function acceptedPhase(policy,binding,phase,t){
+function acceptedPhase(policy,binding,phase,t,archive=false){
   const historical=t.package.path===q.historicalManifest
   const previous=t.package.path===q.previousManifest
   const registered=ref(historical?q.historicalManifest:previous?q.previousManifest:q.manifest)
   if(previous)assert.equal(registered.sha256,'c904e279a558f527a02cf20b65854c08aefa200541afe66b493f7a7334113a20')
   if(historical)assert.equal(registered.sha256,'5619beb26c4d1242544d9348c74d6b3329f2f08646c54365a5b4cbf85a4f523e')
   assert.deepEqual(t.package,registered)
-  readSuccessorPhase(policy,binding,phase,{id:t.attempt,pack:{package:t.package}},t)
+  readSuccessorPhase(policy,binding,phase,{id:t.attempt,pack:{package:t.package}},t,archive)
 }
 
 // This forecast is specific to the registered V30 worker and its observed starts.
@@ -993,8 +1015,9 @@ async function qualificationEntry(policy,clock){
   return {card,forecast}
 }
 
-async function independentQualification(policy,binding,action,args){
-  const validate=(phase,t)=>acceptedPhase(policy,binding,phase,t)
+async function independentQualification(policy,binding,action,args,archive=false){
+  assert(!archive||action==='--qualification-status')
+  const validate=(phase,t)=>acceptedPhase(policy,binding,phase,t,archive)
   const status=()=>q.control('--qualification-status',[],validate)
   assert.equal(policy.runId,q.candidate)
   if(['--qualification-status','--qualification-stop','--qualification-recover'].includes(action))
@@ -1135,7 +1158,7 @@ function qualificationFolder(policy,binding,phase,attempt){
   if(attempt)return q.root+'/'+phase+'-'+binding.sha256
   return policy.service.realRunRoot+'-qualification/'+phase+'-'+binding.sha256
 }
-function readSuccessorPhase(policy,binding,phase,attempt,proposed){
+function readSuccessorPhase(policy,binding,phase,attempt,proposed,archive=false){
   const dir=qualificationFolder(policy,binding,phase,attempt),t=proposed??json(dir+'/terminal.json')
   assert.equal(t.status,'completed');assert.equal(t.runId,policy.runId);assert(same(t.policy,binding))
   const ticket=json(verified(t.ticket,dir+'/ticket.json').path)
@@ -1148,7 +1171,7 @@ function readSuccessorPhase(policy,binding,phase,attempt,proposed){
   }
   const owned=json(verified(t.ownership,dir+'/ownership.json').path)
   const result=json(verified(t.result,dir+'/result.json').path)
-  const args=['-I','-B',path.join(ROOT,paths.worker),'--candidate',policy.runId,'--qualify',phase]
+  const args=['-I','-B',path.join(archive?archivedWorkerRoot(owned):ROOT,paths.worker),'--candidate',policy.runId,'--qualify',phase]
   if(attempt){
     args.push(attempt.id,t.ticket.sha256)
     checkAttemptPhase(policy,binding,phase,attempt,t,result,owned,ticket,args)
@@ -1183,7 +1206,7 @@ function readSuccessorPhase(policy,binding,phase,attempt,proposed){
     verified(result.checkpoint,dir+'/recovery.pt');assert.deepEqual(result.updates,['D','G'])
     assert.deepEqual(result.counts,{generator:1,discriminator:1})
   }else{
-    const previous=readSuccessorPhase(policy,binding,'pair',attempt)
+    const previous=readSuccessorPhase(policy,binding,'pair',attempt,undefined,archive)
     assert.notEqual(result.pid,previous.pid);assert.deepEqual(result.checkpoint,previous.checkpoint)
     assert.deepEqual(result.states,previous.states);assert.deepEqual(result.rgb,previous.rgb);assert.equal(result.optimizerUpdates,0)
   }
@@ -1319,7 +1342,8 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
   return verifyCompletedSuccessor(policy,binding)
 }
 
-async function deviceDiagnostic(action){
+async function deviceDiagnostic(action,archive=false){
+  assert(!archive||action==='--status')
   assert(['--status','--cpu-prepare','--resource-preflight','--gpu-qualify'].includes(action),'zero-update diagnostic actions only')
   const policy=json(diagnosticPolicy),binding=ref(diagnosticPolicy)
   assert.equal(policy.runId,diagnosticId);assert.equal(policy.service.realRunRoot,'.runtime/ai-painter/native-stage0-formal-training/'+diagnosticId)
@@ -1340,7 +1364,7 @@ async function deviceDiagnostic(action){
     const state=dir=>{
       if(!exists(dir+'/terminal.json'))return exists(dir)?'reserved':null
       const terminal=json(dir+'/terminal.json')
-      if(terminal.status==='completed')readSuccessorPhase(policy,binding,terminal.phase??(dir===cpuDir?'cpu':'gpu163'))
+      if(terminal.status==='completed')readSuccessorPhase(policy,binding,terminal.phase??(dir===cpuDir?'cpu':'gpu163'),undefined,undefined,archive)
       return {terminal:ref(dir+'/terminal.json'),status:terminal.status}
     }
     return {runId:diagnosticId,policy:binding,cpu:state(cpuDir),gpu:state(devDir),trainingGranted:false}
@@ -2065,7 +2089,7 @@ async function deviceTrainingCommand(candidate,action,...args){
   verified(policy.frozenCorrection)
   assert.deepEqual(policy.service.interpreter,previous.service.interpreter)
   assert.deepEqual(policy.service.resourceLimits,nativeStage0ServiceLimits)
-  const diagnostic=await deviceDiagnostic('--status')
+  const diagnostic=await deviceDiagnostic('--status',action==='--status'&&archivedStatus(candidate,policy.service.realRunRoot))
   assert.equal(diagnostic.gpu?.status,'completed')
   assert.deepEqual(policy.deviceDiagnostic,diagnostic.gpu.terminal)
   const sourcePackage=json(diagnosticPolicy)
@@ -2126,17 +2150,18 @@ async function deviceTrainingCommand(candidate,action,...args){
   if(action?.startsWith('--qualification-'))return independentQualification(policy,binding,action,args)
   if(action==='--status'){
     assert.equal(args.length,0)
+    const archive=archivedStatus(candidate,policy.service.realRunRoot)
     const qualifications=Object.fromEntries(phases.map(phase=>{
       const dir=qualificationFolder(policy,binding,phase)
       if(!exists(dir+'/terminal.json'))return [phase,exists(dir)?'reserved':null]
       const terminal=json(dir+'/terminal.json')
       assert.equal(terminal.runId,policy.runId);assert(same(terminal.policy,binding))
-      if(terminal.status==='completed')readSuccessorPhase(policy,binding,phase)
+      if(terminal.status==='completed')readSuccessorPhase(policy,binding,phase,undefined,undefined,archive)
       return [phase,terminal.status]
     }))
     const history={...await formalService(candidate)('--status'),qualifications}
     if(candidate===q.candidate){
-      try{history.qualification=await independentQualification(policy,binding,'--qualification-status',[])}
+      try{history.qualification=await independentQualification(policy,binding,'--qualification-status',[],archive)}
       catch{history.qualification={state:'unavailable',trainingGranted:false}}
       const dir=qualificationFolder(policy,binding,'pair')
       if(qualifications.pair==='completed'){

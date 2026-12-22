@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import {createHash,createPrivateKey,createPublicKey,verify as verifySignature} from 'node:crypto'
 import {inflateSync} from 'node:zlib'
 import {isDeepStrictEqual} from 'node:util'
-import {pairedAdmissionReceipt,managedStudy,checkLineage,fileDigest,pairedStudyPredecessor,spatialEntryRequirement} from './ai-painter-b09-native-fit.mjs'
+import {supervisedWindow,pairedAdmissionReceipt,managedStudy,checkLineage,fileDigest,pairedStudyPredecessor,spatialEntryRequirement} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
 
@@ -20,8 +20,10 @@ const id=layout??'independence-164-v8',dir='.runtime/ai-painter/learning-capacit
 const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
 const extension1642='WORLD-BASELINE-001/M02/1642-C'
+const extension1644='WORLD-BASELINE-001/M02/1644-D'
+const isContinuous=revision=>revision===extension1642||revision===extension1644
 const issuedOrdinary=layout==='independence-164-v9'&&fs.existsSync(policy)?JSON.parse(fs.readFileSync(policy)):null
-const continuous=issuedOrdinary?.storageContract?.revision===extension1642
+const continuous=isContinuous(issuedOrdinary?.storageContract?.revision)
 const taskId='WORLD-BASELINE-001',shape=continuous?continuousShape(issuedOrdinary.segments):layout?
   researchShape('paired',layout==='independence-164-v9'?[4,1]:[2,1]):researchShape('single',[10,10])
 const {arms,observations:points,stops:[firstEnd,finalEnd=firstEnd]}=shape
@@ -197,7 +199,7 @@ export function pairedSchedule(binding){
   const short=binding.runId===timingId
   assert(short||binding.runId===pairedId)
   assert.equal(binding.revision,short?extension1634:pairedRevision)
-  const plan=!short&&binding.storageContract?.revision===extension1642?
+  const plan=!short&&isContinuous(binding.storageContract?.revision)?
     continuousShape(binding.segments):researchShape('paired',short?[2,1]:[4,1])
   for(const [key,value] of Object.entries(plan))assert.deepEqual(binding[key],value,key)
   assert.deepEqual(binding.calls.instanceTrace,objectRequest)
@@ -814,8 +816,8 @@ const calibrationId='independence-164-calibration-v1'
 const extension1634='WORLD-BASELINE-001/M02/1634-B'
 const timingId='independence-164-timing-v1'
 function isolationMaximum(revision){
-  assert([extension1625,extension1634,extension1642].includes(revision))
-  return revision===extension1642?2816:revision===extension1634?2048:1024
+  assert([extension1625,extension1634,extension1642,extension1644].includes(revision))
+  return revision===extension1644?4096:revision===extension1642?2816:revision===extension1634?2048:1024
 }
 
 const authorityRoot=work+'-NATURAL-1617-PAIRED'
@@ -835,8 +837,8 @@ export function pairedAllocation(measurement,runId,revision=extension1625){
   assert(I<=maximum&&C<=640&&(!C||calibrationBytes>=97*mib),'isolation or calibration bound')
   assert(runId!==dedicated||C>0,'no calibration reservation')
   // Round up once, without counting a previous package or the record space twice.
-  if(revision===extension1642)assert.equal(calibrationBytes,640*mib,'protected timing reserve')
-  const shared=Math.min(4408,1792+C+Math.max(0,I-72))*mib
+  if(isContinuous(revision))assert.equal(calibrationBytes,640*mib,'protected timing reserve')
+  const shared=Math.min(revision===extension1644?8192:4408,1792+C+Math.max(0,I-72))*mib
   assert(shared<=(2360+maximum)*mib&&retained+(128+80+544+C+I)*mib<=shared,'cumulative bound')
   return {...pairedStorage,revision,shared,isolation:I*mib,isolationMaximum:maximum*mib,
     package:(runId===pairedId?544:C)*mib,calibration:C*mib,learning:544*mib}
@@ -1136,7 +1138,7 @@ function pairedLimits(plan,remaining,storage,measured,causes){
   try{pairedSchedule(plan)}catch{causes.push('binding')}
   const {retained,elapsedMs,isolation,bytes}=remaining
   let limits=pairedStorage
-  if([extension1625,extension1634,extension1642].includes(allocation?.revision)){
+  if([extension1625,extension1634,extension1642,extension1644].includes(allocation?.revision)){
     try{
       const meter=remaining.measurement
       assert.equal(meter.retained,retained)
@@ -1174,7 +1176,7 @@ export function successorOptions(cost,remaining){
   const enough=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=b&&b>0
   const options=Array.from(cost,plan=>{
     const {mode,segments,jobsMs,peak,production,review,closing,evidence,safety}=plan??{}
-    const revised=plan?.runId===pairedId&&plan.storageContract?.revision===extension1642
+    const revised=plan?.runId===pairedId&&isContinuous(plan.storageContract?.revision)
     let shape
     try{
       if(revised)assert.equal(mode,'paired')
@@ -3698,7 +3700,7 @@ export function verifyFrozenState(row,expectedParent){
 // The GPU and independent CPU reader must describe the same ordered frames.
 // Derive paths and points from the plan, never from either result's file list.
 export function verifyReviewedArm(root,plan,stage,k,source,a){
-  assert(selectedEncodings(plan,plan.runId===pairedId&&plan.storageContract?.revision===extension1642?
+  assert(selectedEncodings(plan,plan.runId===pairedId&&isContinuous(plan.storageContract?.revision)?
     continuousShape(plan.segments):researchShape(plan.mode,plan.segments)),'invalid research encoding')
   const {start,end,tag}=researchEndpoint(plan,stage)
   const steps=plan.observations.filter(n=>start<n&&n<=end)
@@ -3895,6 +3897,22 @@ export function studyStatus(location,armNames,stopAt=30,split=20){
   return {runId,occupied,consumed,gpuClaimed,phases,updates,cancelled,cause,mayPrepare:!cause}
 }
 
+// Intents precede mutation and confirmation precedes checkpointing.
+// A missing confirmation cannot be reclaimed by resuming an older model.
+export function chargedUpdates(updates,ceiling,dispatchUnknown=false){
+  assert(Number.isSafeInteger(ceiling)&&ceiling>=0&&Array.isArray(updates.unknown))
+  const held={},accounted={}
+  for(const key of ['D','G']){
+    assert(Number.isSafeInteger(updates[key])&&updates[key]>=0&&updates[key]<=ceiling)
+    const uncertain=updates.unknown.filter(x=>x.endsWith('-'+key)).length
+    const ambiguous=updates.unknown.some(x=>!/-[DG]$/.test(x))
+    held[key]=dispatchUnknown||ambiguous?ceiling-updates[key]:Math.min(ceiling-updates[key],uncertain)
+    accounted[key]=updates[key]+held[key]
+  }
+  return {confirmed:{D:updates.D,G:updates.G},uncertain:updates.unknown,held,accounted,
+    locked:dispatchUnknown||updates.unknown.length>0}
+}
+
 export function outcome(depth,status,phase,reason,plan=shape){
   const success=status==='completed',pending=status==='running'
   const last=phase==='last',blocked=status==='blocked'
@@ -4022,7 +4040,7 @@ function readCostSource(plan,root,key,name){
 }
 
 function verifiedMeter(plan,program,root){
-  const meter=readCostSource(plan,root,'metering','isolation-meter')
+  const meter=readCostSource(plan,root,'metering',plan.storageContract.revision===extension1644?'isolation-meter-1644-d':'isolation-meter')
   assert.equal(meter.revision,plan.storageContract.revision)
   // I and C are one joint commitment, kept with the paired study.
   assert.equal(meter.runId,pairedId)
@@ -4218,6 +4236,26 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   return body.files.length
 }
 
+function supervisedMandate(pinned,previous){
+  const delta=pinned('owner-1644-d','b1899f420f68966e2573aa3baff7e15b320be1c838518b359fa77449c1558eff')
+  const receipt=pinned('owner-1644-d-readback','5dec2068e1166a9a7b82d7c469fc3df072c25b9bef805d13815b4744b3d1b7eb')
+  assert(delta.ownerAuthorized&&receipt.ownerAuthorized&&delta.task===taskId&&delta.revision===extension1644)
+  assert.equal(receipt.revision,delta.revision)
+  assert.deepEqual(receipt.authority,machineReference(authorityRoot+'/owner-1644-d.json'))
+  assert.deepEqual(delta.prior.authority,machineReference(authorityRoot+'/owner-1642-c-readback.json'))
+  assert.deepEqual(read(checked(delta.prior.authority)),previous)
+  assert.equal(receipt.ledger.count,1)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const event=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?').get(receipt.ledger.row,taskId)
+    assert.equal(event.sha,receipt.ledger.sha)
+    const payload=JSON.parse(event.payload_json)
+    assert.deepEqual(receipt.ledger.receipt.eventIds,[payload.eventId])
+    assert(payload.evidenceReferences.some(x=>x.logicalPath===receipt.authority.path&&x.sha256===receipt.authority.sha256))
+  }finally{db.close()}
+  return receipt
+}
+
 function continuousMandate(pinned){
   const change=pinned('owner-1642-c','223f4f287c82f267bc83b2faaa59ead02bbc736ef639d306541475ccef34707e')
   const receipt=pinned('owner-1642-c-readback','d696ac6e6169e7f1d93b3cf72ba031261363864fd238b6260c18203e25cc71c9')
@@ -4351,7 +4389,8 @@ export async function readPairedAdmission(){
   const revised=fs.existsSync(authorityRoot+'/owner-1634-b.json')?timingMandate(pinned):null
   const change=continuousMandate(pinned)
   assert(revised,'missing original timing mandate')
-  const version=extension1642
+  const revisionReceipt=supervisedMandate(pinned,change)
+  const version=extension1644
   const afterTiming=!!revised&&registry.registry.runId===timingId
   const afterCalibration=registry.registry.runId===calibrationId
   if(!afterCalibration&&!afterTiming&&registry.registrySha256!==prior.previous.registry.sha256||
@@ -4382,13 +4421,13 @@ export async function readPairedAdmission(){
   // This ceiling precedes the actual meter. Never substitute a floor for
   // the signed concurrent charge or for observed post-load memory.
   const fixed=(640+128+544+80)*mib
-  isolation.sharedCeiling=4408*mib
+  isolation.sharedCeiling=8192*mib
   isolation.priorRetained=prior.previous.retained
-  isolation.maximumAfterReserves=Math.floor((isolation.sharedCeiling-fixed-prior.previous.retained)/mib)*mib
+  isolation.maximumAfterReserves=Math.min(isolation.cap,Math.floor((isolation.sharedCeiling-fixed-prior.previous.retained)/mib)*mib)
   if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_'+isolationMaximum(version)+'_MiB')
   if(isolation.loader.over)resource.push('all_extra_sources_exceed_'+isolationMaximum(version)+'_MiB')
   if(isolation.minimumOver)resource.push('combined_sources_exceed_isolation')
-  if(!fs.existsSync(authorityRoot+'/isolation-meter.json'))issues.push('no_bound_isolation_peak')
+  if(!fs.existsSync(authorityRoot+'/isolation-meter-1644-d.json'))issues.push('no_bound_isolation_peak')
   const view=inventory.rows.filter(x=>x.check!=='bound-hash').length
   let licensed=0
   const required=pairedCostCoverage(coverage.parts)
@@ -4410,6 +4449,8 @@ export async function readPairedAdmission(){
     assert.equal(submitted.runId,name)
     assert.equal(submitted.programDigest,program)
     assert.equal(submitted.storageContract.revision,version)
+    assert.deepEqual(submitted.inputs.supervised,revisionReceipt.authority)
+    assert.deepEqual(submitted.inputs.supervisedReadback,machineReference(authorityRoot+'/owner-1644-d-readback.json'))
     assert.deepEqual(submitted.inputs.amendment,change.authority)
     assert.deepEqual(submitted.inputs.amendmentReadback,machineReference(authorityRoot+'/owner-1642-c-readback.json'))
     assert.equal(name,afterTiming?pairedId:timingId,'timing terminal required before learning')
@@ -4483,7 +4524,7 @@ export async function readPairedAdmission(){
   const needed=installation.find(t=>t.runId===nextPurpose)
   if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
   if(!timing&&!calibration&&!firstMeasurement&&!afterTiming)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
-  return {revision:version,ownerAuthorized:true,ledger:change.ledger.row,
+  return {revision:version,ownerAuthorized:true,ledger:revisionReceipt.ledger.row,
     states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
     phase:states[nextPurpose]==='prepared'?'ready_to_resume':'preparation_required',
     registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
@@ -4582,8 +4623,8 @@ function pairedInstallation(assessment){
   for(const key of ['D','G'])assert.equal(spent[key],assessment.afterTiming?126:120)
   assert.deepEqual(audit.operationWindow,b.operationWindow)
   for(const phase of ['first','last']){
-    const {stopReserveMs,nextAtomicMs}=b.operationWindow[phase]
-    assert([stopReserveMs,nextAtomicMs].every(n=>Number.isSafeInteger(n)&&n>0)&&stopReserveMs+nextAtomicMs<=840000)
+    assert.equal(b.storageContract.revision,extension1644)
+    assert.deepEqual(b.operationWindow[phase],supervisedWindow())
   }
   assert.deepEqual(audit.charge.unknown,[])
   for(const key of ['cpuMs','outerMs','packages','gpuJobs','D','G']){
@@ -4591,7 +4632,7 @@ function pairedInstallation(assessment){
     assert([other,value].every(x=>Number.isSafeInteger(x)&&x>=0))
     const future=first?2:1
     const maximum={cpuMs:3000000,outerMs:18000000,packages:10,gpuJobs:20,D:320,G:320}
-    const revised=b.storageContract.revision===extension1642
+    const revised=isContinuous(b.storageContract.revision)
     const updates=revised?shape.budget:(first?16:10)
     const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:updates,G:updates}
     assert(other+value+next[key]<=maximum[key],'combined budget '+key)
@@ -4607,8 +4648,8 @@ function pairedInstallation(assessment){
       const known=audit.known[i]
       assert.deepEqual(known.schedule,pairedClockSchedule(phase,id))
       assert(known.lowerMs>0&&known.lowerMs<=audit.times[i].ms&&known.unknownMs===null)
-      assert.equal(known.stopReserveMs,b.operationWindow[phase].stopReserveMs)
-      assert.equal(known.nextAtomicMs,b.operationWindow[phase].nextAtomicMs)
+      assert.deepEqual(known.control,b.operationWindow[phase])
+      assert(!Object.hasOwn(known,'nextAtomicMs')&&!Object.hasOwn(known,'stopReserveMs'))
     }
   }else{
     assert(assessment.afterTiming&&b.purpose==='ordinary_learning')
@@ -4962,7 +5003,13 @@ export async function independenceStudy(mode,api){
       const unknown=arms.flatMap(k=>['D','G'].filter(key=>byArm[k][key]===null).map(key=>k+'-'+key))
       const cleanup=tracked.filter(k=>dispatch[k]!=='not_dispatched').every(k=>dispatch[k]==='dispatched'&&
         fs.existsSync(file(k,'sealed'))&&read(file(k,'sealed')).owned.cleanup===true)
-      accounting={purpose:b.purpose,byArm,updates:{D,G,unknown},cleanup}
+      const journal=studyStatus(dir,arms,finalEnd,firstEnd)
+      const charge=chargedUpdates(journal.updates,shape.budget,!cleanup||Object.values(dispatch).includes('unknown'))
+      if(!failure){
+        assert(!charge.locked&&cleanup)
+        assert.deepEqual(charge.confirmed,{D,G})
+      }
+      accounting={purpose:b.purpose,byArm,updates:{D,G,unknown},cleanup,charge}
     }
     write(terminal,{runId:id,...accounting,status,executionState:status,record,package:ref(dir+'/package.json'),
       error:failure?.message??null,trainingGranted:false,evidence,dispatch,reason,

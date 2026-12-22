@@ -262,7 +262,7 @@ function pairedDisplay(root,study){
   if(pkg.policyText===undefined)return study
   check(typeof pkg.policyText==='string'&&pkg.policy?.sha256===sha(Buffer.from(pkg.policyText)),'policy_invalid')
   const policy=JSON.parse(pkg.policyText)
-  check(policy.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C','policy_invalid')
+  check(['WORLD-BASELINE-001/M02/1642-C','WORLD-BASELINE-001/M02/1644-D'].includes(policy.storageContract?.revision),'policy_invalid')
   const {segments,runId,arms}=policy
   check(study.schedule.prior===126&&runId==='independence-164-v9'&&pkg.runId===runId&&
     isDeepStrictEqual(arms,['F','J'])&&Array.isArray(segments)&&segments.length===2&&

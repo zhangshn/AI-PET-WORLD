@@ -682,7 +682,7 @@ def main():
     if independent and ID in w.DUAL_IDS:
         short=ID==w.ID_TIMING
         paired_policy=c.read(POLICY)
-        if short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642):
+        if short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS):
             receipt_file=c.PAIRED_RECORDS/("accepted-"+("measurement" if short else "ordinary")+"-1634-b.json")
             acceptance=c.binding(receipt_file)
             accepted=c.read(receipt_file)["body"]
@@ -714,8 +714,11 @@ def main():
     need(0<w.deadline-time.time()<=(300 if cpu else 840),"deadline")
     need(ticket["phase"]==phase and ticket["policy"]==c.binding(POLICY) and ticket["runId"]==ID,"ticket")
     pkg=read(ticket["package"])
-    if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642)):
+    if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS)):
         need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
+        if paired_policy["storageContract"]["revision"]==c.EXTENSION_1644 and phase in ("first","last"):
+            w.deadline=w.supervised_deadline(ticket,paired_policy["operationWindow"][phase],w.deadline)
+            need(time.time()<w.deadline,"supervised stop requested")
     need(pkg["policy"]==ticket["policy"] and pkg["runId"]==ID,"package")
     if phase!="cpu":
         prev=read(ticket["previous"])

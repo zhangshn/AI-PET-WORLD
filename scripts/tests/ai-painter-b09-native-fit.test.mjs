@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      43815,'ade475cfed732da6b80a218bbb71c9b82db94d9d67ca1600fd41c5c29936e84a'],
+      44107,'df9f89e71eaa6a7697920a14e2b6f4a088f37ca51a3ec0356dc946a5734d1fbb'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      45213,'24630857f1d07f98ad9e3a7aa464249ebf55c660746ee2b0381d0cffb307d85e']
+      46263,'273de78a9efaaa5f36cf13d1d2574a0bbe8e39ba31bfba1b846946a6b80f64b3']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -3713,4 +3713,30 @@ test('1642-C preserves failures as data, protects bamboo, adjacent subjects, hol
     copy.changes[0][k]=v
     assert.throws(()=>verifyContinuation(copy,arms,true))
   }
+})
+
+test('1644-D binds simultaneous reservations and enforces supervisor deadlines',async()=>{
+  const {pairedAllocation,chargedUpdates}=await import('../lib/ai-painter-independence.mjs')
+  const {supervisedWindow,supervisedDeadline}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const rev='WORLD-BASELINE-001/M02/1644-D',m=2**20
+  const measurement={logical:4096*m,physical:1922357912,retained:1005615092,calibrationBytes:640*m}
+  for(const run of ['independence-164-timing-v1','independence-164-v9']){
+    const limit=pairedAllocation(measurement,run,rev)
+    assert.equal(limit.isolation,4096*m)
+    assert.equal(limit.shared,6456*m)
+    assert.equal(limit.calibration,640*m)
+    for(const patch of [{physical:4096*m+1},{calibrationBytes:640*m-1},{retained:969*m}]){
+      assert.throws(()=>pairedAllocation({...measurement,...patch},run,rev))
+    }
+  }
+  const end=new Date(9000).toISOString(),plan=supervisedWindow()
+  assert.deepEqual(supervisedDeadline(plan,end,3000),{request:7500,jobStop:8000,escalate:8750,confirm:9000})
+  assert.throws(()=>supervisedDeadline(plan,end,7500))
+  assert.throws(()=>supervisedDeadline({...plan,stopReserveMs:0},end,3000))
+  const held=chargedUpdates({D:3,G:2,unknown:['first/F/13-G']},6)
+  assert.deepEqual(held.accounted,{D:3,G:3})
+  assert.deepEqual(held.held,{D:0,G:1})
+  assert.equal(held.locked,true)
+  assert.deepEqual(chargedUpdates({D:3,G:2,unknown:[]},6,true).held,{D:3,G:4})
+  assert.deepEqual(chargedUpdates({D:4,G:3,unknown:[]},6).accounted,{D:4,G:3})
 })

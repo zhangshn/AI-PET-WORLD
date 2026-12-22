@@ -372,9 +372,27 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
 }
 
 // Only consume stages that both installation and the signed schedule declare.
+const supervisedRevision='WORLD-BASELINE-001/M02/1644-D'
+const continuousRevisions=['WORLD-BASELINE-001/M02/1642-C',supervisedRevision]
+
+// Match runOwnedWorker's 500 ms poll, 1000 ms cleanup and 250 ms
+// retained-handle escalation. These are deadlines, not latency estimates.
+export function supervisedWindow(){
+  return {mode:'supervised_cancel_no_partial_commit',requestBeforeMs:1500,
+    jobStopBeforeMs:1000,escalateBeforeMs:250,confirm:'closed_empty_job_guard_released'}
+}
+
+export function supervisedDeadline(window,deadlineUtc,now){
+  assert.deepEqual(window,supervisedWindow())
+  const end=Date.parse(deadlineUtc)
+  assert(Number.isSafeInteger(now)&&end-now>window.requestBeforeMs&&end-now<=840000,'no cancellation window')
+  return {request:end-window.requestBeforeMs,jobStop:end-window.jobStopBeforeMs,
+    escalate:end-window.escalateBeforeMs,confirm:end}
+}
+
 export function independentStages(segments,stages,plan){
   assert(Array.isArray(segments)&&[1,2].includes(segments.length))
-  if(plan?.runId==='independence-164-v9'&&plan.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C'){
+  if(plan?.runId==='independence-164-v9'&&continuousRevisions.includes(plan.storageContract?.revision)){
     assert.deepEqual(segments,plan.segments)
     assert(segments.length===2&&Array.from(segments).every(Number.isSafeInteger)&&
       segments[0]>=2&&segments[1]>0&&segments[0]+segments[1]<=97)
@@ -476,7 +494,7 @@ export function pairedStudyPredecessor(previous,plan){
     assert.equal(registry.runId,'independence-164-v6')
     return
   }
-  const revised=[extension1634,'WORLD-BASELINE-001/M02/1642-C'].includes(plan.storageContract.revision)
+  const revised=[extension1634,...continuousRevisions].includes(plan.storageContract.revision)
   if(plan.runId===timingId)assert(revised&&plan.storageContract.calibration>0)
   if(!revised||plan.runId===calibrationId)assert.equal(plan.storageContract.revision,extension1625)
   assert.equal(plan.inputs.precedingTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8/terminal.json')
@@ -612,6 +630,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       refreshWindow()
       ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
     }
+    const supervised=comparison&&!cpu&&!review&&b.storageContract?.revision===supervisedRevision
+    if(supervised)ticket.control=supervisedDeadline(b.operationWindow[name],ticket.deadlineUtc,Date.now())
     write(location+'/ticket.json',ticket)
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu||review?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
@@ -628,10 +648,22 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const out=await dispatchWithReceipts(()=>{
       assert(!cancelled(name),'stop during dispatch')
       refreshWindow()
+      if(supervised){
+        const now=Date.now()
+        assert.deepEqual(ticket.control,supervisedDeadline(b.operationWindow[name],ticket.deadlineUtc,now))
+        timeout=Math.min(timeout,ticket.control.confirm-now)
+        assert(timeout>b.operationWindow[name].requestBeforeMs,'no cancellation window')
+      }
       return runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
-        abortReason:()=>cancelled(name)?'stop':null})
+        abortReason:()=>cancelled(name)?'stop':supervised&&Date.now()>=ticket.control.request?'supervised_deadline':null})
     },write,location,comparison?recordTime:null)
     write(location+'/ownership.json',out)
+    if(supervised){
+      const receipt=out.ownedReceipt
+      assert(receipt.ownerClosed&&receipt.cleanupConfirmed&&receipt.guardReleaseConfirmed&&
+        receipt.proof.activeProcessesAfterCleanup===0&&!receipt.firstStop&&!receipt.termination&&
+        Date.now()<=ticket.control.confirm,'supervised result unconfirmed or late')
+    }
     const owned=checkedOwner(out.ownedReceipt,cmd,exe.sha256,process.pid)
     assert.equal(owned.exitCode,0)
     const result=read(location+'/result.json')
@@ -674,7 +706,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       publishFileAtomic(file,bytes,{exclusive:true})
       return {key,table,digest,file:ref(file)}
     })
-    const display=b.runId==='independence-164-v9'&&b.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C'?
+    const display=b.runId==='independence-164-v9'&&continuousRevisions.includes(b.storageContract?.revision)?
       {policyText:fs.readFileSync(policy,'utf8')}:{}
     if(display.policyText!==undefined)assert.deepEqual(ref(policy),pin)
     write(pkg,{policy:pin,runId:id,variants,...display,...admission?{admission}:{}})
