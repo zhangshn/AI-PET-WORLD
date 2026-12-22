@@ -254,6 +254,22 @@ function reconcileStudy(records,errors,study){
   return records
 }
 
+// Use the policy recorded with the accepted package, never a depth
+// supplied by an observation. Historical paired records predate 1642-C.
+function pairedDisplay(root,study){
+  if(study.schedule.prior!==126)return study
+  const pkg=JSON.parse(read(root,pairedResearchRoot+'/package.json',2**20).bytes)
+  if(pkg.policyText===undefined)return study
+  check(typeof pkg.policyText==='string'&&pkg.policy?.sha256===sha(Buffer.from(pkg.policyText)),'policy_invalid')
+  const policy=JSON.parse(pkg.policyText)
+  check(policy.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C','policy_invalid')
+  const {segments,runId,arms}=policy
+  check(study.schedule.prior===126&&runId==='independence-164-v9'&&pkg.runId===runId&&
+    isDeepStrictEqual(arms,['F','J'])&&Array.isArray(segments)&&segments.length===2&&
+    segments.every(Number.isSafeInteger)&&segments[0]>=2&&segments[1]>0&&segments[0]+segments[1]<=97,'schedule_invalid')
+  return {...study,schedule:{...study.schedule,ends:[segments[0],segments[0]+segments[1]]}}
+}
+
 function readStudy(projectRoot,study){
   let root,doc,sourceSha256
   const source=study.root+'/observation.json'
@@ -262,6 +278,9 @@ function readStudy(projectRoot,study){
     const result=read(root,source,1024*1024)
     sourceSha256=result.sha256
     doc=JSON.parse(result.bytes)
+    if(study.root===pairedResearchRoot){
+      try{study=pairedDisplay(root,study)}catch{throw Error('research_policy_invalid')}
+    }
     check(doc.schema==='ai-painter-research-observation-v1'&&doc.taskId===taskId&&
       Array.isArray(doc.records)&&doc.records.length<=Object.keys(study.kinds).length,'source_invalid')
   }catch(error){
@@ -473,7 +492,7 @@ function verifyRecord(root,item,study,observations){
   const {root:researchRoot,kinds,imageLimit}=study
   const {runId,kind,status,updatedAtUtc,phase,modelVersion,dataIdentity,startedAtUtc,
     elapsedSeconds,updates,budget,errorCode,terminal,...other}=item
-  check(studyOf(runId)===study&&kind===kinds[runId],'identity_conflict')
+  check(studyOf(runId)?.kinds===kinds&&studyOf(runId)?.root===researchRoot&&kind===kinds[runId],'identity_conflict')
   check(['running','completed','failed_closed','stopped','blocked'].includes(status)&&text(phase),'status_invalid')
   check(utc(updatedAtUtc)&&(startedAtUtc===null||utc(startedAtUtc)&&Date.parse(startedAtUtc)<=Date.parse(updatedAtUtc))&&
     (elapsedSeconds===null||Number.isFinite(elapsedSeconds)&&elapsedSeconds>=0),'timing_invalid')

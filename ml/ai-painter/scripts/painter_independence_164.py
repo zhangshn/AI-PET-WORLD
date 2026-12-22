@@ -85,11 +85,12 @@ def stage_bounds(policy,phase):
     return 10+sum(segments[:i]),10+sum(segments[:i+1])
 
 
-def segment_schedule(segments,arms):
+def segment_schedule(segments,arms,continuous=False):
     """Only count draws that the bound worker will actually make, per arm for GPU stages."""
     need(type(segments) is list and 1<=len(segments)<=2 and all(type(n) is int for n in segments)
-         and (segments==[0] or all(1<=n<=10 for n in segments)),"segment depth")
-    points={k for k in POINTS if k<=10+sum(segments)}
+         and ((arms==["F","J"] and len(segments)==2 and segments[0]>=2 and segments[1]>=1 and sum(segments)<=97)
+              if continuous else (segments==[0] or all(1<=n<=10 for n in segments))),"segment depth")
+    points={10,11} if continuous else {k for k in POINTS if k<=10+sum(segments)}
     calls=dict(entrance=[27,3,34],reload=[13,0,17],cpu=[15,0,19],review=[1,0,1],
                verify=[15+13*len(arms),0,19+17*len(arms)])
     start=10
@@ -98,7 +99,7 @@ def segment_schedule(segments,arms):
             calls["next"]=[13,0,17]
         end=start+n
         if n:
-            points.update((start+1,end))
+            points.update((end,) if continuous else (start+1,end))
         ordinary=sum(start<k<end for k in points)
         calls[stage]=[2*n+13+8*ordinary,3*n,3*n+17+10*ordinary] if n else [0,0,0]
         start=end
@@ -1769,11 +1770,12 @@ PAIRED_REVISION = "WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED"
 def paired_schedule(policy):
     """Validate the complete two-arm schedule independently of receipt values."""
     short=policy.get("runId")==w.ID_TIMING
-    segments=[2,1] if short else [4,1]
-    points,calls=segment_schedule(segments,["F","J"])
+    segments=c.paired_segments(policy)
+    continuous=not short and policy.get("storageContract",{}).get("revision")==c.EXTENSION_1642
+    points,calls=segment_schedule(segments,["F","J"],continuous)
     expected=dict(runId=w.ID_TIMING if short else PAIRED_ID,revision=c.EXTENSION_1634 if short else PAIRED_REVISION,
                   mode="paired",segments=segments,arms=["F","J"],budget=2*sum(segments),pairsPerArm=sum(segments),
-                  observations=points,stops=[12,13] if short else [14,15])
+                  observations=points,stops=[10+segments[0],10+sum(segments)])
     need(all(c.encoded(policy.get(k))==c.encoded(v) for k,v in expected.items()),"paired study schedule")
     bound=policy.get("calls")
     need(type(bound) is dict and c.encoded(bound.get("schedule"))==c.encoded(calls) and
@@ -2197,9 +2199,9 @@ def endpoint_frame(row,anchor,policy=None):
     return frame,values
 
 
-def entrance_counts(start,arm):
+def entrance_counts(start,arm,policy=None):
     if w.ID in w.SEGMENTED:
-        need((start in (10,12 if w.ID==w.ID_TIMING else 14) if w.ID in w.DUAL_IDS else 10<=start<=20) and arm in CONTINUE_ARMS,"1503 arm entry")
+        need((start in (10,10+c.paired_segments(policy)[0] if policy is not None else (12 if w.ID==w.ID_TIMING else 14)) if w.ID in w.DUAL_IDS else 10<=start<=20) and arm in CONTINUE_ARMS,"1503 arm entry")
         return dict(G=27,D=3,native=34) if start==10 else dict(G=13,D=0,native=17)
     need(start in (10,20) and arm in ARMS,"arm entry")
     if start==20:
@@ -2282,7 +2284,7 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
     w.research_room(reserve=72*c.MIB)
     entrance=call_scope(arm,"entrance")
     cores={}
-    expected_entrance=entrance_counts(start,arm)
+    expected_entrance=entrance_counts(start,arm,policy)
     if start==10:
         with count_networks(trial,entrance,expected_entrance):
             select_transform(trial,arm)
@@ -2427,7 +2429,7 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     return result,dev
 
 
-def verify_continuation(gate,first,expected_arms):
+def verify_continuation(gate,first,expected_arms,continuous=False):
     keys={"both","failure","storage","jobs","time","cumulative","cpu","finite","learning","neighbors",
           "stable","state","signal","cleanup","unconsumed","active"}
     need(gate["eligible"] is True and gate["first"]==first and set(gate["gates"])==keys and
@@ -2435,7 +2437,14 @@ def verify_continuation(gate,first,expected_arms):
     if expected_arms is None:
         need(w.ID not in w.SEGMENTED,"rock continuation scope")
         return
-    need(list(expected_arms) in (["J"],["F","J"]) and gate.get("rockFailures")==[],
+    regressions=[]
+    if continuous:
+        changes=gate.get("changes")
+        need(list(expected_arms)==["F","J"] and gate.get("observationOnly") is True
+             and isinstance(changes,list) and len(changes)==4 and all(
+                 isinstance(row,list) and len(row)==7 and all(type(v) in (float,int) and -1<=v<=1 for v in row)
+                 and row[0]<=8/255 and all(v<=4/255 for v in row[3:]) for row in changes),"continuous protection")
+    need(list(expected_arms) in (["J"],["F","J"]) and (continuous or gate.get("rockFailures")==[]),
          "rock continuation decision")
     rows=gate.get("measured")
     need(isinstance(rows,list) and len(rows)==len(expected_arms),"rock continuation arms")
@@ -2455,8 +2464,13 @@ def verify_continuation(gate,first,expected_arms):
                      "rock continuation evidence")
                 by_site[key,scale]=value
             for scale in (1,4):
-                need(not all(by_site[k,scale]<-1/255 for k in ("036","038")),
-                     "rock continuation regression "+arm+" "+anchor+" "+str(scale))
+                if all(by_site[k,scale]<-1/255 for k in ("036","038")):
+                    need(continuous,"rock continuation regression "+arm+" "+anchor+" "+str(scale))
+                    regressions.append(dict(arm=arm,anchor=anchor,scale=scale,
+                                            increase036=-by_site["036",scale],increase038=-by_site["038",scale]))
+    if continuous:
+        need(all(row.get("protected") is True for row in rows) and gate.get("rockFailures")==regressions,
+             "continuous observations")
 
 
 def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result):
@@ -2472,8 +2486,9 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
         decision=w.RUN/"continuation.json"
         c.bound(ticket["continuation"],decision)
         gate=read(ticket["continuation"])
-        verify_continuation(gate,ticket["previous"],policy["arms"] if w.ID in w.SEGMENTED else None)
-    if w.ID in w.DUAL_IDS and policy.get("storageContract",{}).get("revision")==c.EXTENSION_1634:
+        verify_continuation(gate,ticket["previous"],policy["arms"] if w.ID in w.SEGMENTED else None,
+                            w.ID==PAIRED_ID and policy.get("storageContract",{}).get("revision")==c.EXTENSION_1642)
+    if w.ID in w.DUAL_IDS and policy.get("storageContract",{}).get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642):
         need(w.update_clock is None,"clock reused")
         w.update_clock=w.UpdateClock(policy,phase,w.receipt)
     parent=w.folder

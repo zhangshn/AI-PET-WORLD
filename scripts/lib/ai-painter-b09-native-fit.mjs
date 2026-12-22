@@ -372,9 +372,13 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
 }
 
 // Only consume stages that both installation and the signed schedule declare.
-export function independentStages(segments,stages){
+export function independentStages(segments,stages,plan){
   assert(Array.isArray(segments)&&[1,2].includes(segments.length))
-  assert(segments.length===1&&segments[0]===0||
+  if(plan?.runId==='independence-164-v9'&&plan.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C'){
+    assert.deepEqual(segments,plan.segments)
+    assert(segments.length===2&&Array.from(segments).every(Number.isSafeInteger)&&
+      segments[0]>=2&&segments[1]>0&&segments[0]+segments[1]<=97)
+  }else assert(segments.length===1&&segments[0]===0||
     Array.from(segments).every(n=>Number.isInteger(n)&&n>0&&n<=10))
   const expected=['first','last'].slice(0,segments.length)
   assert.deepEqual(stages,expected)
@@ -472,7 +476,7 @@ export function pairedStudyPredecessor(previous,plan){
     assert.equal(registry.runId,'independence-164-v6')
     return
   }
-  const revised=plan.storageContract.revision===extension1634
+  const revised=[extension1634,'WORLD-BASELINE-001/M02/1642-C'].includes(plan.storageContract.revision)
   if(plan.runId===timingId)assert(revised&&plan.storageContract.calibration>0)
   if(!revised||plan.runId===calibrationId)assert.equal(plan.storageContract.revision,extension1625)
   assert.equal(plan.inputs.precedingTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8/terminal.json')
@@ -510,7 +514,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const {id,dir,worker,policy,installation,hd}=config
   const comparison=hd?.independent===true
   const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
-  const phases=comparison?independentStages(b.segments,hd.stages):hd?['A','B']:['first','last']
+  const phases=comparison?independentStages(b.segments,hd.stages,b):hd?['A','B']:['first','last']
   const registry=async()=>{
     const seen=await readCurrentExecutionRegistry(root)
     assert(seen.ok,seen.errorCode)
@@ -670,7 +674,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       publishFileAtomic(file,bytes,{exclusive:true})
       return {key,table,digest,file:ref(file)}
     })
-    write(pkg,{policy:pin,runId:id,variants,...admission?{admission}:{}})
+    const display=b.runId==='independence-164-v9'&&b.storageContract?.revision==='WORLD-BASELINE-001/M02/1642-C'?
+      {policyText:fs.readFileSync(policy,'utf8')}:{}
+    if(display.policyText!==undefined)assert.deepEqual(ref(policy),pin)
+    write(pkg,{policy:pin,runId:id,variants,...display,...admission?{admission}:{}})
     const recordPreparation=()=>write(dir+'/preparation-time.json',{
       start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     try{

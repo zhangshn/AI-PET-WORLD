@@ -658,7 +658,7 @@ def independent_identity(directory,pin):
                 short=name==w.ID_TIMING
                 p=c.read(path)
                 need(p.get("revision")== (c.EXTENSION_1634 if short else c.PAIRED_STORAGE["revision"]) and p.get("arms")==["F","J"] and
-                     c.encoded(p.get("segments"))==c.encoded([2,1] if short else [4,1]) and p.get("storageContract")==c.paired_storage_contract(p) and
+                     c.encoded(p.get("segments"))==c.encoded(c.paired_segments(p)) and p.get("storageContract")==c.paired_storage_contract(p) and
                      p.get("factor")=="relative-footprint-luma-v1" and p.get("formalTraining") is False and
                      p.get("publish") is False,"unsupported paired policy")
             return name
@@ -682,7 +682,7 @@ def main():
     if independent and ID in w.DUAL_IDS:
         short=ID==w.ID_TIMING
         paired_policy=c.read(POLICY)
-        if short or paired_policy["storageContract"].get("revision")==c.EXTENSION_1634:
+        if short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642):
             receipt_file=c.PAIRED_RECORDS/("accepted-"+("measurement" if short else "ordinary")+"-1634-b.json")
             acceptance=c.binding(receipt_file)
             accepted=c.read(receipt_file)["body"]
@@ -714,7 +714,7 @@ def main():
     need(0<w.deadline-time.time()<=(300 if cpu else 840),"deadline")
     need(ticket["phase"]==phase and ticket["policy"]==c.binding(POLICY) and ticket["runId"]==ID,"ticket")
     pkg=read(ticket["package"])
-    if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision")==c.EXTENSION_1634):
+    if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,c.EXTENSION_1642)):
         need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
     need(pkg["policy"]==ticket["policy"] and pkg["runId"]==ID,"package")
     if phase!="cpu":

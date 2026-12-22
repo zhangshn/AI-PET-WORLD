@@ -19,7 +19,10 @@ assert(layout===null||['independence-164-v9','independence-164-timing-v1'].inclu
 const id=layout??'independence-164-v8',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
 const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
-const taskId='WORLD-BASELINE-001',shape=layout?
+const extension1642='WORLD-BASELINE-001/M02/1642-C'
+const issuedOrdinary=layout==='independence-164-v9'&&fs.existsSync(policy)?JSON.parse(fs.readFileSync(policy)):null
+const continuous=issuedOrdinary?.storageContract?.revision===extension1642
+const taskId='WORLD-BASELINE-001',shape=continuous?continuousShape(issuedOrdinary.segments):layout?
   researchShape('paired',layout==='independence-164-v9'?[4,1]:[2,1]):researchShape('single',[10,10])
 const {arms,observations:points,stops:[firstEnd,finalEnd=firstEnd]}=shape
 const stages=shape.segments.length===2?['first','last']:['first']
@@ -194,7 +197,8 @@ export function pairedSchedule(binding){
   const short=binding.runId===timingId
   assert(short||binding.runId===pairedId)
   assert.equal(binding.revision,short?extension1634:pairedRevision)
-  const plan=researchShape('paired',short?[2,1]:[4,1])
+  const plan=!short&&binding.storageContract?.revision===extension1642?
+    continuousShape(binding.segments):researchShape('paired',short?[2,1]:[4,1])
   for(const [key,value] of Object.entries(plan))assert.deepEqual(binding[key],value,key)
   assert.deepEqual(binding.calls.instanceTrace,objectRequest)
   const cpu=expectedCalls(0)
@@ -443,6 +447,16 @@ function validResearchSegments(mode,segments){
   if(mode==='observe')return segments.length===1&&segments[0]===0
   return ['single','paired'].includes(mode)&&[1,2].includes(segments.length)&&
     [...segments].every(n=>Number.isInteger(n)&&n>0&&n<=10)
+}
+
+// Two serial jobs, four full observations per arm. Depth is selected only
+// after timing, then pinned by the policy. A split is never a new B10 start.
+export function continuousShape(segments){
+  assert(Array.isArray(segments)&&segments.length===2&&segments.every(Number.isSafeInteger))
+  const [first,last]=segments,total=first+last
+  assert(first>=2&&last>=1&&total<=97,'continuous depth')
+  const stops=[10+first,10+total]
+  return {mode:'paired',segments,arms:['F','J'],observations:[10,11,...stops],stops,pairsPerArm:total,budget:2*total}
 }
 
 export function researchShape(mode,segments){
@@ -800,8 +814,8 @@ const calibrationId='independence-164-calibration-v1'
 const extension1634='WORLD-BASELINE-001/M02/1634-B'
 const timingId='independence-164-timing-v1'
 function isolationMaximum(revision){
-  assert([extension1625,extension1634].includes(revision))
-  return revision===extension1634?2048:1024
+  assert([extension1625,extension1634,extension1642].includes(revision))
+  return revision===extension1642?2816:revision===extension1634?2048:1024
 }
 
 const authorityRoot=work+'-NATURAL-1617-PAIRED'
@@ -810,7 +824,7 @@ const authorityReadback='f86d513137ac737b46c8fbfbd76332a77faf62d47d22d68684ed2ae
 
 export function pairedAllocation(measurement,runId,revision=extension1625){
   const maximum=isolationMaximum(revision)
-  const dedicated=revision===extension1634?timingId:calibrationId
+  const dedicated=revision===extension1625?calibrationId:timingId
   assert([pairedId,dedicated].includes(runId),'unregistered purpose')
   const {logical,physical,retained,calibrationBytes}=measurement
   assert.deepEqual(Object.keys(measurement).sort(),['calibrationBytes','logical','physical','retained'])
@@ -821,7 +835,8 @@ export function pairedAllocation(measurement,runId,revision=extension1625){
   assert(I<=maximum&&C<=640&&(!C||calibrationBytes>=97*mib),'isolation or calibration bound')
   assert(runId!==dedicated||C>0,'no calibration reservation')
   // Round up once, without counting a previous package or the record space twice.
-  const shared=(1792+C+Math.max(0,I-72))*mib
+  if(revision===extension1642)assert.equal(calibrationBytes,640*mib,'protected timing reserve')
+  const shared=Math.min(4408,1792+C+Math.max(0,I-72))*mib
   assert(shared<=(2360+maximum)*mib&&retained+(128+80+544+C+I)*mib<=shared,'cumulative bound')
   return {...pairedStorage,revision,shared,isolation:I*mib,isolationMaximum:maximum*mib,
     package:(runId===pairedId?544:C)*mib,calibration:C*mib,learning:544*mib}
@@ -947,10 +962,11 @@ export function pairedCostCoverage(parts){
 }
 
 // Counts are requirements. Only intervals bound to a specific managed process can satisfy them.
-export function pairedClockSchedule(phase,runId){
+export function pairedClockSchedule(phase,runId,segments){
   const index=['first','last'].indexOf(phase)
   assert(index>=0&&[timingId,pairedId].includes(runId))
-  const {start,end}=researchEndpoint(researchShape('paired',runId===timingId?[2,1]:[4,1]),phase)
+  const plan=runId===pairedId&&segments?continuousShape(segments):researchShape('paired',runId===timingId?[2,1]:[4,1])
+  const {start,end}=researchEndpoint(plan,phase)
   const output=[]
   const add=(arm,pair,names)=>names.split(' ').forEach(name=>output.push({name,arm,pair,
     gpu:!['intentD','intentG','confirmedD','confirmedG','publish'].includes(name)}))
@@ -959,7 +975,7 @@ export function pairedClockSchedule(phase,runId){
     for(let n=start+1;n<=end;n++){
       add(arm,n,'fit snapshotD intentD adamwD confirmedD fitAfterD snapshotG intentG adamwG confirmedG fitAfterG deltaD deltaG projection')
       if(n===end)add(arm,n,'endObservation')
-      else if(n===start+1)add(arm,n,'ordinaryObservation')
+      else if(plan.observations.includes(n))add(arm,n,'ordinaryObservation')
       add(arm,n,'progress')
     }
     add(arm,end,'serialize publish reloadReplay')
@@ -987,7 +1003,7 @@ function clockProof(proof,context){
   assert(end>start&&end-start<=BigInt(wholeMs)*1000000n,'external interval')
   let cursor=start,total=0n
   const samples={},counts={}
-  const expected=pairedClockSchedule(phase,runId)
+  const expected=pairedClockSchedule(phase,runId,context.segments)
   assert.equal(proof.rows.length,expected.length)
   for(const [i,{name,arm,pair,gpu}] of expected.entries()){
     const row=proof.rows[i]
@@ -1014,7 +1030,7 @@ function clockProof(proof,context){
 }
 
 // The upper bounds are independently authenticated inputs, never inferred from the sample maxima.
-export function projectPairedClock(proof,context,bounds){
+export function projectPairedClock(proof,context,bounds,segments){
   assert.equal(context.runId,timingId)
   const measured=clockProof(proof,context)
   const {sourceId,targetId,identity,ceilings,fixedMs,expansionMs,branches}=bounds
@@ -1025,7 +1041,7 @@ export function projectPairedClock(proof,context,bounds){
   assert.deepEqual(Object.keys(ceilings).sort(),Object.keys(measured.samples).sort())
   const valid=n=>Number.isSafeInteger(n)&&n>0
   assert(valid(fixedMs)&&fixedMs>=measured.uncoveredMs&&valid(expansionMs))
-  const target=pairedClockSchedule(context.phase,pairedId)
+  const target=pairedClockSchedule(context.phase,pairedId,segments)
   let componentMs=fixedMs,crossMs=measured.wholeMs+fixedMs+expansionMs
   const projection={}
   for(const [key,list] of Object.entries(measured.samples)){
@@ -1120,7 +1136,7 @@ function pairedLimits(plan,remaining,storage,measured,causes){
   try{pairedSchedule(plan)}catch{causes.push('binding')}
   const {retained,elapsedMs,isolation,bytes}=remaining
   let limits=pairedStorage
-  if([extension1625,extension1634].includes(allocation?.revision)){
+  if([extension1625,extension1634,extension1642].includes(allocation?.revision)){
     try{
       const meter=remaining.measurement
       assert.equal(meter.retained,retained)
@@ -1158,8 +1174,12 @@ export function successorOptions(cost,remaining){
   const enough=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=b&&b>0
   const options=Array.from(cost,plan=>{
     const {mode,segments,jobsMs,peak,production,review,closing,evidence,safety}=plan??{}
-    if(!validResearchSegments(mode,segments))return {mode,segments,evidence,causes:['shape']}
-    const shape=researchShape(mode,[...segments])
+    const revised=plan?.runId===pairedId&&plan.storageContract?.revision===extension1642
+    let shape
+    try{
+      if(revised)assert.equal(mode,'paired')
+      shape=revised?continuousShape(segments):researchShape(mode,segments)
+    }catch{return {mode,segments,evidence,causes:['shape']}}
     const encodings=selectedEncodings(plan,shape)
     const layout=stageLayout(shape.segments.length)
     const timed=[production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)
@@ -1179,7 +1199,7 @@ export function successorOptions(cost,remaining){
     const needsIsolation=paired||plan.artifacts?.instanceTrace?.schema===objectRequest.schema||Object.hasOwn(remaining,'isolation')
     const measured=needsIsolation?measuredIsolation(remaining.isolation??{}):null
     if(paired)pairedLimits(plan,remaining,storage,measured,causes)
-    if(!storage||!enough(bytes,peak)||peak>(paired?pairedStorage.package:256*mib)||
+    if(!storage||!enough(bytes,peak)||peak>(paired?(plan.runId===timingId?640*mib:pairedStorage.package):256*mib)||
       peak<storage.minimum)causes.push('storage')
     // The package cap applies to its own peak. The remaining shared bytes
     // must also cover one new isolation, beyond the retained historical runs.
@@ -3678,7 +3698,8 @@ export function verifyFrozenState(row,expectedParent){
 // The GPU and independent CPU reader must describe the same ordered frames.
 // Derive paths and points from the plan, never from either result's file list.
 export function verifyReviewedArm(root,plan,stage,k,source,a){
-  assert(selectedEncodings(plan,researchShape(plan.mode,plan.segments)),'invalid research encoding')
+  assert(selectedEncodings(plan,plan.runId===pairedId&&plan.storageContract?.revision===extension1642?
+    continuousShape(plan.segments):researchShape(plan.mode,plan.segments)),'invalid research encoding')
   const {start,end,tag}=researchEndpoint(plan,stage)
   const steps=plan.observations.filter(n=>start<n&&n<=end)
   assert(['F','J'].includes(k)&&plan.arms.includes(k))
@@ -3812,7 +3833,7 @@ function verify(phase,row){
   if(layout){
     assert.deepEqual(row.clock,machineReference(file(phase,'update-clock')))
     assert.deepEqual(unexpectedUpdates(dir,arms,finalEnd,firstEnd),[])
-    clockProof(read(checked(row.clock)),{phase,runId:id,identity:read(policy).clockIdentity,
+    clockProof(read(checked(row.clock)),{phase,runId:id,segments:continuous?shape.segments:undefined,identity:read(policy).clockIdentity,
       ticket:machineReference(file(phase,'ticket')),pid:row.pid,wholeMs:read(file(phase,'elapsed')).chargedMs})
   }
 }
@@ -3837,7 +3858,7 @@ export function dispatchState(location){
 export function studyStatus(location,armNames,stopAt=30,split=20){
   assert(Array.isArray(armNames)&&armNames.length&&new Set(armNames).size===armNames.length)
   assert(armNames.every(k=>k==='J'||k==='F'))
-  assert(Number.isInteger(stopAt)&&stopAt>=10&&stopAt<=30&&Number.isInteger(split)&&split>=10&&split<=stopAt)
+  assert(Number.isInteger(stopAt)&&stopAt>=10&&stopAt<=(continuous?finalEnd:30)&&Number.isInteger(split)&&split>=10&&split<=stopAt)
   const runId=location.split('/').at(-1),exists=k=>fs.existsSync(location+'/'+k)
   const consumed=exists('package.json')||exists('controller-started.json')||exists('cpu/dispatch-intent.json')
   const gpuClaimed=exists('controller-started.json')
@@ -3922,12 +3943,25 @@ function pairedRockFailures(row){
   return failures
 }
 
-export function verifyContinuation(gate,expectedArms=arms){
+export function continuousStability(changes){
+  // Rock body MAE is observational. Keep bamboo, map and holds protected.
+  return Array.isArray(changes)&&changes.length===4&&changes.every(row=>
+    Array.isArray(row)&&row.length===7&&row.every(v=>Number.isFinite(v)&&Math.abs(v)<=1)&&row[0]<=8/255&&row.slice(3).every(v=>v<=4/255))
+}
+
+export function verifyContinuation(gate,expectedArms=arms,observeRocks=false){
   assert.equal(gate.eligible,true)
   assert.deepEqual(Object.keys(gate.gates).sort(),[...stageKeys].sort())
   assert(stageKeys.every(k=>gate.gates[k]===true))
-  assert.deepEqual(gate.rockFailures,[])
-  assert.deepEqual(continuationRockFailures(gate.measured,expectedArms),[])
+  const failures=continuationRockFailures(gate.measured,expectedArms)
+  if(observeRocks){
+    assert.deepEqual(expectedArms,['F','J'])
+    assert(gate.observationOnly===true&&continuousStability(gate.changes)&&gate.measured.every(x=>x.protected===true))
+    assert.deepEqual(gate.rockFailures,failures)
+  }else{
+    assert.deepEqual(gate.rockFailures,[])
+    assert.deepEqual(failures,[])
+  }
 }
 
 export function reviseContinuation(audit,elapsed,armRows,readStep){
@@ -4184,6 +4218,27 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   return body.files.length
 }
 
+function continuousMandate(pinned){
+  const change=pinned('owner-1642-c','223f4f287c82f267bc83b2faaa59ead02bbc736ef639d306541475ccef34707e')
+  const receipt=pinned('owner-1642-c-readback','d696ac6e6169e7f1d93b3cf72ba031261363864fd238b6260c18203e25cc71c9')
+  assert(change.ownerAuthorized&&receipt.ownerAuthorized&&change.task===taskId)
+  assert.equal(change.revision,extension1642)
+  assert.equal(change.priorRevision,extension1634)
+  assert.equal(receipt.revision,extension1642)
+  assert.deepEqual(change.prior.authority,machineReference(authorityRoot+'/authority-1634-b-readback.json'))
+  assert.deepEqual(receipt.authority,machineReference(authorityRoot+'/owner-1642-c.json'))
+  assert.equal(receipt.ledger.count,1)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const event=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?').get(receipt.ledger.row,taskId)
+    assert.equal(event.sha,receipt.ledger.sha)
+    const payload=JSON.parse(event.payload_json)
+    assert.deepEqual(receipt.ledger.receipt.eventIds,[payload.eventId])
+    assert(payload.evidenceReferences.some(x=>x.logicalPath===receipt.authority.path&&x.sha256===receipt.authority.sha256))
+  }finally{db.close()}
+  return receipt
+}
+
 function timingMandate(pinned){
   const receipt=pinned('authority-1634-b-readback','792709bd1afda701ce7cfcf877fa4fb84a9dc0a45a6bed3976c04ae99cf51338')
   const delta=pinned('owner-1634-b','4af59df1572928bd51311e7983dbe772e9ede1922c2823b4ad9d2c7cd91d032d')
@@ -4294,7 +4349,9 @@ export async function readPairedAdmission(){
   assert(registry.ok,registry.errorCode)
   const issues=[]
   const revised=fs.existsSync(authorityRoot+'/owner-1634-b.json')?timingMandate(pinned):null
-  const version=revised?extension1634:extension1625
+  const change=continuousMandate(pinned)
+  assert(revised,'missing original timing mandate')
+  const version=extension1642
   const afterTiming=!!revised&&registry.registry.runId===timingId
   const afterCalibration=registry.registry.runId===calibrationId
   if(!afterCalibration&&!afterTiming&&registry.registrySha256!==prior.previous.registry.sha256||
@@ -4322,6 +4379,12 @@ export async function readPairedAdmission(){
   if(forecast.entryShortfallBytes)resource.push('spatial_entry_insufficient_RAM')
   isolation.checkoutAndLoader=tracked+isolation.loader.projected
   isolation.minimumOver=Math.max(0,isolation.checkoutAndLoader-isolation.cap)
+  // This ceiling precedes the actual meter. Never substitute a floor for
+  // the signed concurrent charge or for observed post-load memory.
+  const fixed=(640+128+544+80)*mib
+  isolation.sharedCeiling=4408*mib
+  isolation.priorRetained=prior.previous.retained
+  isolation.maximumAfterReserves=Math.floor((isolation.sharedCeiling-fixed-prior.previous.retained)/mib)*mib
   if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_'+isolationMaximum(version)+'_MiB')
   if(isolation.loader.over)resource.push('all_extra_sources_exceed_'+isolationMaximum(version)+'_MiB')
   if(isolation.minimumOver)resource.push('combined_sources_exceed_isolation')
@@ -4346,6 +4409,10 @@ export async function readPairedAdmission(){
     const submitted=read(location)
     assert.equal(submitted.runId,name)
     assert.equal(submitted.programDigest,program)
+    assert.equal(submitted.storageContract.revision,version)
+    assert.deepEqual(submitted.inputs.amendment,change.authority)
+    assert.deepEqual(submitted.inputs.amendmentReadback,machineReference(authorityRoot+'/owner-1642-c-readback.json'))
+    assert.equal(name,afterTiming?pairedId:timingId,'timing terminal required before learning')
     assert.deepEqual(submitted.inputs.authority,machineReference(authorityRoot+'/owner-1625-a.json'))
     assert.equal(submitted.taskId,taskId)
     assert.equal(submitted.formalTraining,false)
@@ -4416,7 +4483,7 @@ export async function readPairedAdmission(){
   const needed=installation.find(t=>t.runId===nextPurpose)
   if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
   if(!timing&&!calibration&&!firstMeasurement&&!afterTiming)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
-  return {revision:version,ownerAuthorized:true,ledger:revised?.receipt.ledger.row??readback.ledger.row,
+  return {revision:version,ownerAuthorized:true,ledger:change.ledger.row,
     states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
     phase:states[nextPurpose]==='prepared'?'ready_to_resume':'preparation_required',
     registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
@@ -4524,7 +4591,9 @@ function pairedInstallation(assessment){
     assert([other,value].every(x=>Number.isSafeInteger(x)&&x>=0))
     const future=first?2:1
     const maximum={cpuMs:3000000,outerMs:18000000,packages:10,gpuJobs:20,D:320,G:320}
-    const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:first?16:10,G:first?16:10}
+    const revised=b.storageContract.revision===extension1642
+    const updates=revised?shape.budget:(first?16:10)
+    const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:updates,G:updates}
     assert(other+value+next[key]<=maximum[key],'combined budget '+key)
   }
   assert(spent.cpuMs>=1154783&&spent.outerMs>=4383217)
@@ -4538,7 +4607,8 @@ function pairedInstallation(assessment){
       const known=audit.known[i]
       assert.deepEqual(known.schedule,pairedClockSchedule(phase,id))
       assert(known.lowerMs>0&&known.lowerMs<=audit.times[i].ms&&known.unknownMs===null)
-      assert(known.stopReserveMs>0&&known.stopReserveMs+known.nextAtomicMs<=840000&&known.nextAtomicMs>0)
+      assert.equal(known.stopReserveMs,b.operationWindow[phase].stopReserveMs)
+      assert.equal(known.nextAtomicMs,b.operationWindow[phase].nextAtomicMs)
     }
   }else{
     assert(assessment.afterTiming&&b.purpose==='ordinary_learning')
@@ -4558,7 +4628,7 @@ function pairedInstallation(assessment){
         assert(evidence&&checked(evidence),'missing ceiling basis')
       }
       const target=projectPairedClock(source,{runId:timingId,identity:b.clockIdentity,phase,ticket:result.ticket,
-        pid:result.pid,wholeMs:read(location+'elapsed.json').chargedMs},basis)
+        pid:result.pid,wholeMs:read(location+'elapsed.json').chargedMs},basis,continuous?shape.segments:undefined)
       assert.deepEqual(target,audit.projections[i])
       assert.equal(target.targetBudgetMs,audit.times[i].ms)
     }
@@ -4694,7 +4764,7 @@ export async function independenceStudy(mode,api){
   function stageDecision(){
     assert(continuation,'no continuation issued')
     const gate=read(checked(continuation))
-    verifyContinuation(gate)
+    verifyContinuation(gate,arms,continuous)
     return continuation
   }
   function recheck(phase,elapsed){
@@ -4845,15 +4915,16 @@ export async function independenceStudy(mode,api){
     })
     const rockFailures=continuationRockFailures(measured)
     const gates={...estimate.gates,finite:changes.flat().every(Number.isFinite),
-      learning:measured.some(x=>x.learning),neighbors:measured.every(x=>x.protected),
-      stable:rockFailures.length===0&&changes.every(x=>x.slice(0,3).filter(y=>y>0.02).length<2&&x.slice(0,3).every(y=>y<=8/255)&&x.slice(3).every(y=>y<=4/255)),
+      learning:continuous||measured.some(x=>x.learning),neighbors:measured.every(x=>x.protected),
+      stable:continuous?continuousStability(changes):rockFailures.length===0&&changes.every(x=>x.slice(0,3).filter(y=>y>0.02).length<2&&x.slice(0,3).every(y=>y<=8/255)&&x.slice(3).every(y=>y<=4/255)),
       state:arms.every(k=>row.arms[k].checkedReload&&row.arms[k].probe.passed),
       signal:arms.every(k=>row.arms[k].after.G.some((x,i)=>x.weight!==row.arms[k].before.G[i].weight)),
       cleanup:read(seal.path).owned.cleanup===true,unconsumed:!fs.existsSync(file('last','ticket')),
       active:!fs.existsSync(dir+'/cancel')}
     const eligible=Object.values(gates).every(Boolean)
     reason=gateReason(gates)
-    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes,measured,rockFailures,reason,semantic:'UNKNOWN',acceptance:false})
+    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes,measured,rockFailures,
+      learningObserved:measured.some(x=>x.learning),observationOnly:continuous,reason,semantic:'UNKNOWN',acceptance:false})
     if(eligible)continuation=machineReference(dir+'/continuation.json')
     if(!gates.active||!gates.finite||!gates.state||!gates.cleanup||!gates.unconsumed)throw new Error(reason)
     return eligible

@@ -42,6 +42,44 @@ def projection_case():
     return net,evidence,local,raw
 
 
+class TestContinuousStudy(unittest.TestCase):
+    def test_depth_schedule_and_storage(self):
+        c=study.c
+        rev=c.EXTENSION_1642
+        policy=dict(runId=study.PAIRED_ID,storageContract=dict(revision=rev),segments=[49,48])
+        arms=["F","J"]
+        points,calls=study.segment_schedule(c.paired_segments(policy),arms,True)
+        self.assertEqual(points,[10,11,59,107])
+        self.assertEqual(calls["last"],[109,144,161])
+        for bad in [[1,96],[50,48],[97,0],[5,True],[49,48,1]]:
+            with self.assertRaises(Exception):
+                c.paired_segments(dict(policy,segments=bad))
+        for run in (study.PAIRED_ID,c.TIMING_ID):
+            meter=dict(logical=2057*c.MIB,physical=0,retained=1005408766,calibrationBytes=640*c.MIB)
+            self.assertEqual(c.paired_allocation(meter,run,rev)["shared"],4408*c.MIB)
+            for key,n in (("physical",2057*c.MIB+1),("logical",2816*c.MIB),("calibrationBytes",639*c.MIB)):
+                with self.assertRaises(Exception):
+                    c.paired_allocation(dict(meter,**{key:n}),run,rev)
+
+    def test_observe_rocks_but_verify_both_arms(self):
+        arms=["F","J"]
+        gate=continuation_fixture("first",arms)
+        gate.update(observationOnly=True,changes=[[0,.07,.07,0,0,0,0] for _ in range(4)])
+        for row in gate["measured"]:
+            row["protected"]=True
+            for item in row["vsB10"]["tests"]:
+                item["reduction"]=0 if item["key"]=="002" else -.07
+            for scale in (1,4):
+                gate["rockFailures"].append(dict(arm=row["arm"],anchor="vsB10",scale=scale,increase036=.07,increase038=.07))
+        study.verify_continuation(gate,"first",arms,True)
+        for bad in [dict(rockFailures=[]),dict(observationOnly=False),dict(changes=[[0,0,0,0,0,.02,0]]*4)]:
+            with self.assertRaises(Exception):
+                study.verify_continuation(dict(gate,**bad),"first",arms,True)
+        gate["measured"][1]["protected"]=False
+        with self.assertRaises(Exception):
+            study.verify_continuation(gate,"first",arms,True)
+
+
 class TestSpatialStudy(unittest.TestCase):
     def test_ownership_before_readout_and_both_terrain_paths_after(self):
         net,ev,local,raw=projection_case()

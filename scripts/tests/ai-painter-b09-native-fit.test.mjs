@@ -106,7 +106,7 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      43778,'24340c9bcce9154468abad78fd564dde5df3ee54eb6f4d9871d1cbab37fbd37a'],
+      43815,'ade475cfed732da6b80a218bbb71c9b82db94d9d67ca1600fd41c5c29936e84a'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
       45213,'24630857f1d07f98ad9e3a7aa464249ebf55c660746ee2b0381d0cffb307d85e']
   ]
@@ -3568,6 +3568,8 @@ test('1634-B timing evidence distinguishes measured pairs from projected pairs a
     const {measured,projection,crossMs}=check()
     assert.equal(measured.counts.adamwD,phase==='first'?4:2)
     assert.equal(projection.adamwD.count,phase==='first'?8:2)
+    const long=projectPairedClock(proof,context,bounds,[49,48])
+    for(const key of ['adamwD','adamwG'])assert.equal(long.projection[key].count,phase==='first'?98:96)
     assert.equal(measured.counts.optimizedCheckpoint,2)
     bounds.expansionMs+=763636-crossMs
     assert.equal(check().withMargin,840000)
@@ -3660,4 +3662,55 @@ test('1634-B restricted source grants cannot be replayed by an elevated desktop 
   assert.throws(()=>checkPairedReader(body,[body.workerPrincipal],'"label","S-1-16-12288"'))
   assert.throws(()=>checkPairedReader(body,['S-1-5-21-456'],low))
   assert.throws(()=>checkPairedReader({...body,workerIntegrity:'S-1-16-12288'},[body.workerPrincipal],low))
+})
+
+test('1642-C continuous schedule, two independent arm budgets and real aggregate ceiling',async()=>{
+  const {continuousShape,pairedAllocation,researchEndpoint,pairedClockSchedule}=await import('../lib/ai-painter-independence.mjs')
+  const id='independence-164-v9',m=2**20,rev='WORLD-BASELINE-001/M02/1642-C'
+  const plan=continuousShape([49,48])
+  const {independentStages}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const binding={...plan,runId:id,storageContract:{revision:rev}}
+  assert.deepEqual(independentStages(plan.segments,['first','last'],binding),['first','last'])
+  assert.throws(()=>independentStages(plan.segments,['first','last']))
+  assert.throws(()=>independentStages([49,49],['first','last'],{...binding,segments:[49,49]}))
+  assert.deepEqual(plan.observations,[10,11,59,107])
+  assert.equal(plan.budget,194)
+  assert.equal(researchEndpoint(plan,'last').start,59)
+  for(const segments of [[50,48],[97,0],[49,48,1],[1,96],[2,1.5]])assert.throws(()=>continuousShape(segments))
+  const events=['first','last'].flatMap(k=>pairedClockSchedule(k,id,plan.segments))
+  for(const name of ['adamwD','adamwG'])for(const arm of ['F','J']){
+    assert.deepEqual(events.filter(x=>x.name===name&&x.arm===arm).map(x=>x.pair),Array.from({length:97},(_,i)=>11+i))
+  }
+  assert.equal(events.filter(x=>x.name==='ordinaryObservation').length,2)
+  const meter={logical:2057*m,physical:0,retained:1005408766,calibrationBytes:640*m}
+  for(const name of [id,'independence-164-timing-v1']){
+    const limits=pairedAllocation(meter,name,rev)
+    assert.equal(limits.shared,4408*m)
+    assert.equal(limits.isolationMaximum,2816*m)
+    for(const patch of [{physical:2057*m+1},{logical:2816*m},{calibrationBytes:640*m-1}])
+      assert.throws(()=>pairedAllocation({...meter,...patch},name,rev))
+  }
+})
+
+test('1642-C preserves failures as data, protects bamboo, adjacent subjects, holds and numerical checks',async()=>{
+  const {continuationRockFailures,verifyContinuation}=await import('../lib/ai-painter-independence.mjs')
+  const keys='both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active'.split(' ')
+  const gates=Object.fromEntries(keys.map(k=>[k,true]))
+  const arms=['F','J'],measured=continuationMeasurements(arms)
+  for(const row of measured){
+    row.protected=true
+    for(const t of row.vsZero.tests)t.reduction=t.key==='002'?0:-.09
+  }
+  const changes=Array.from({length:4},()=>[0,.09,.09,0,0,0,0])
+  const gate={eligible:true,measured,gates,changes,observationOnly:true,rockFailures:continuationRockFailures(measured,arms)}
+  assert.equal(gate.rockFailures.length,4)
+  verifyContinuation(gate,arms,true)
+  assert.throws(()=>verifyContinuation(gate,arms))
+  assert.throws(()=>verifyContinuation({...gate,rockFailures:[]},arms,true))
+  for(const key of keys)assert.throws(()=>verifyContinuation({...gate,gates:{...gates,[key]:false}},arms,true))
+  for(const [k,v] of [[0,.05],[2,NaN],[3,.02],[4,.02],[5,.02],[6,.02]]){
+    const copy=structuredClone(gate)
+    copy.changes[0][k]=v
+    assert.throws(()=>verifyContinuation(copy,arms,true))
+  }
 })

@@ -2,7 +2,6 @@ import { installWorkFixtures, withWorkFileIdentity } from './helpers/work-eviden
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -696,7 +695,7 @@ async function pairedStudyFiles(f,root,runId,bindChildren){
   return {read,store,publish,source,root,image,get controller(){return controller}}
 }
 
-async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false,timing=false,paired=timing,readout=false,single=readout,preparationFailed=false}={}){
+async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false,timing=false,paired=timing,continuous=false,readout=false,single=readout,preparationFailed=false}={}){
   const sources=await import('../../src/server/ai-console/controlled-research.mjs')
   const [root,runId]=timing?[sources.timingResearchRoot,'independence-164-timing-v1']:paired?[sources.pairedResearchRoot,'independence-164-v9']:
     readout?[sources.readoutResearchRoot,'independence-164-v8']:
@@ -711,10 +710,10 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const store=row=>{
     if(successor||repair||natural||full||single||paired){
       const reached=row.kind==='research_arm'?row.metrics.累计对数:single?10+row.updates:failed?null:10+depth
-      Object.assign(row.metrics,{已达深度:reached,计划深度:timing?13:paired?15:30,续段:failed||depth===(timing?2:paired?4:10)?'未执行':'已完成',
-        停止原因:failed?'首段失败':depth===(timing?2:paired?4:10)?'质量门未通过':null,结论:failed?'研究停止':'按已达到的深度评价'})
+      Object.assign(row.metrics,{已达深度:reached,计划深度:timing?13:continuous?107:paired?15:30,续段:failed||depth===(timing?2:continuous?49:paired?4:10)?'未执行':'已完成',
+        停止原因:failed?'首段失败':depth===(timing?2:continuous?49:paired?4:10)?'质量门未通过':null,结论:failed?'研究停止':'按已达到的深度评价'})
       if(single||paired){
-        const prior=paired?120:100
+        const prior=continuous?126:paired?120:100
         const {D,G}=row.metrics
         Object.assign(row.metrics,{新增D:D,新增G:G,累计D:prior+D,累计G:prior+G,未知更新:0,剩余D:320-prior-D,剩余G:320-prior-G})
       }
@@ -735,10 +734,10 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const update=failed?1:depth
   const counters={D:failed?2:depth,G:update}
   const preview=await files.image('preview',128,128)
-  const a=store({...pair,kind:'research_arm',budget:timing?3:paired?5:20,runId:runId+'-j',updates:update,
+  const a=store({...pair,kind:'research_arm',budget:timing?3:continuous?97:paired?5:20,runId:runId+'-j',updates:update,
     metrics:{...identity,...inputs,...counters,实验组:'J',累计对数:10+update},
     images:[{...preview,label:'J 组 · 164/002 高清原图'}],loss:{G:.4,D:.8}})
-  const b=single?null:store({...base,kind:'research_arm',budget:timing?3:paired?5:20,runId:runId+'-f',
+  const b=single?null:store({...base,kind:'research_arm',budget:timing?3:continuous?97:paired?5:20,runId:runId+'-f',
     ...failed?{status:'blocked',startedAtUtc:null,elapsedSeconds:null,errorCode:'not_dispatched',
       metrics:{...identity,实验组:'F',D:0,G:0,累计对数:null}}:
       {updates:depth,metrics:{...identity,...inputs,...counters,实验组:'F',累计对数:10+depth},
@@ -746,7 +745,7 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const offline=files.store({...base,kind:'offline_diagnostic',runId:runId+'-offline',metrics:{...identity,D:0,G:0}})
   const evaluation=files.store({...base,kind:'research_evaluation',runId:runId+'-eval',status:failed?'blocked':'completed',
     metrics:{...identity,D:0,G:0,结论:failed?'未评价':single?'单路前后测量':'两组同深度测量'}})
-  const main=store({...pair,kind:'research',budget:timing?6:paired?10:single?20:40,updates:a.updates+(b?.updates??0),
+  const main=store({...pair,kind:'research',budget:timing?6:continuous?194:paired?10:single?20:40,updates:a.updates+(b?.updates??0),
     metrics:{...identity,D:a.metrics.D+(b?.metrics.D??0),G:a.metrics.G+(b?.metrics.G??0)}})
   return {...files,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline].filter(Boolean)}
 }
@@ -1302,6 +1301,26 @@ for(const depth of [2,3])test('1634-B real-update timing projection with inherit
   assert.equal(saved.length,5)
   assert.deepEqual(ctx.observeResearch().eventIds,saved)
   assert.equal(f.rows(ctx).length,5)
+})
+
+for(const depth of [49,97])test('1642-C paired projections bind the signed depth and the timing predecessor at '+depth,async t=>{
+  const f=fixture(t),runId='independence-164-v9'
+  const timing=await independenceResearchFixture(f,{timing:true,depth:3})
+  const x=await independenceResearchFixture(f,{paired:true,continuous:true,depth})
+  const name='data/ai-painter/system-governance/ai-painter-'+runId+'.json'
+  const plan={runId,arms:['F','J'],segments:[49,48],storageContract:{revision:'WORLD-BASELINE-001/M02/1642-C'}}
+  const policy=f.write(name,plan)
+  f.write(x.root+'/package.json',{runId,policy,policyText:JSON.stringify(plan)})
+  x.publish(x.all)
+  assert.equal(x.read().available,false)
+  timing.publish(timing.all)
+  const data=x.read()
+  assert.equal(data.available,true,data.reasonCode)
+  const current=data.records.find(r=>r.runId===runId)
+  assert.equal(current.metrics.累计D,126+depth*2)
+  assert.equal(current.metrics.已达深度,10+depth)
+  f.write(x.root+'/package.json',{runId,policy,policyText:JSON.stringify({...plan,segments:[50,48]})})
+  assert.equal(x.read().available,false)
 })
 
 for(const depth of [4,5])test('v9 paired checkpoint, counters, offline catch-up and restart at '+(10+depth),async t=>{
