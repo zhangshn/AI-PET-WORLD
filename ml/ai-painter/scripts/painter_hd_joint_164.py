@@ -615,6 +615,8 @@ def failure_record(folder,phase,independent,error):
     record.update(phase=phase,calls=totals,callsByArm=scopes,updates={},counts=None)
     if w.ID==w.ID_CONTINUE:
         record["diagnosticCalls"]=getattr(w,"diagnostic_calls",{})
+        if getattr(error,"_painter_write_errors",None):
+            record["evidenceWriteErrors"]=list(error._painter_write_errors)
     if phase in ("first","last"):
         for arm in ("F","J"):
             root=folder/arm
@@ -787,7 +789,8 @@ def main():
         need(time.time()<w.deadline,"deadline")
         print(put(folder/"result.json",result)["sha256"],flush=True)
     except BaseException as error:
-        put(folder/"failure.json",failure_record(folder,phase,independent,error))
+        w.capture_failure(error,"failure.json",
+                          lambda:put(folder/"failure.json",failure_record(folder,phase,independent,error)))
         raise
 
 

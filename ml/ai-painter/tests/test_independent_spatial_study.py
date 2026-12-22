@@ -20,7 +20,48 @@ import painter_spatial_164 as spatial
 from ai_painter.complete_world.stage4_semantic_transport_v2 import FORMAL_CONDITION_CHANNEL_ORDER as ORDER
 
 
+def continuation_fixture(first,arms):
+    keys="both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active"
+    def branch():
+        return dict(tests=[dict(key=k,scale=s,reduction=.08 if k=="002" else 0)
+                           for k in ("002","036","038") for s in (1,4)])
+    return dict(first=first,eligible=True,gates=dict.fromkeys(keys.split(),True),rockFailures=[],
+                measured=[dict(arm=a,vsB10=branch(),vsZero=branch()) for a in arms])
+
+
+def projection_case():
+    net=torch.nn.ParameterList([torch.nn.Parameter(torch.tensor([[[[.16]],[[.22]],[[.34]]]])) for _ in range(109)])
+    def branch(indices):
+        return sum(net[i] for i in sorted(indices))/len(indices)
+    ground=branch(study.FIXED)
+    typed=branch(study.SHARED|study.ONLY)
+    raw=branch(study.ONLY)
+    effective=study.sj._footprint_chroma(raw,torch.logit(ground)+typed)
+    evidence=dict(terrainRgb=ground,objectResidualSum=typed+effective)
+    local=(None,ground,typed,effective)
+    return net,evidence,local,raw
+
+
 class TestSpatialStudy(unittest.TestCase):
+    def test_ownership_before_readout_and_both_terrain_paths_after(self):
+        net,ev,local,raw=projection_case()
+        sources=[(local[2],raw)]*2
+        with self.assertRaisesRegex(ValueError,"changed parameter ownership"):
+            study.partition(net,ev,local)
+        graph,added=study.partition(net,ev,local,sources)
+        self.assertEqual(graph,{k:sorted(v) for k,v in study.GROUPS.items()})
+        self.assertEqual(added,dict(fit=sorted(study.TERRAIN),native=sorted(study.TERRAIN)))
+        with self.assertRaisesRegex(ValueError,"missing readout source"):
+            study.partition(net,ev,local,sources[:1])
+        with self.assertRaisesRegex(ValueError,"dependency native"):
+            study.partition(net,ev,local[:3]+(local[3].detach(),),sources)
+        with self.assertRaisesRegex(ValueError,"dependency fit"):
+            study.partition(net,dict(ev,objectResidualSum=local[2]+raw),local,sources)
+        with self.assertRaisesRegex(ValueError,"dependency fit"):
+            study.partition(net,ev,local,[(local[2],raw+net[64]),sources[1]])
+        clean=dict(ev,objectResidualSum=local[2]+raw)
+        self.assertEqual(study.partition(net,clean,local[:3]+(raw,)),(graph,{}))
+
     def test_float_roundtrip_and_identity(self):
         rng=np.random.default_rng(10)
         x=rng.normal(size=(3,128,128)).astype("float32")
@@ -148,6 +189,77 @@ class TestSpatialStudy(unittest.TestCase):
         for parent in (None, {}, {"terrain": local}):
             with self.assertRaisesRegex(ValueError, "delta parent"):
                 study.decode(child, parent)
+
+    def test_observation_optional_zero_uses_smaller_whole_entry_only(self):
+        rng = np.random.default_rng(42)
+        noise = rng.random((3, 128, 128), dtype=np.float32)
+        noise[0, 0, 0] = -0.
+        ground = np.zeros_like(noise)
+        anchor = {"terrain002": ground, "002": noise, "native_remove002": ground}
+        scene = dict(anchor, native_remove002=noise)
+        original = study.encode(scene, anchor)
+        self.assertEqual(original, study.encode(scene, anchor, compact_zero=False))
+        small = study.encode(scene, anchor, compact_zero=True)
+        self.assertLess(len(small), len(original))
+        header = json.loads(small[4:4+int.from_bytes(small[:4], "little")])
+        self.assertEqual([row[2] for row in header], ["@terrain002", "@002", "002"])
+        restored = study.decode(small, anchor)
+        self.assertEqual(list(restored), list(scene))
+        for name in scene:
+            self.assertEqual(scene[name].tobytes(), restored[name].tobytes())
+        self.assertEqual(study.encode(scene, anchor), original)
+        with self.assertRaises(ValueError):
+            study.decode(small, dict(anchor, **{"002": ground}))
+        for bad in (None, {}, dict(anchor, **{"002": noise[:1]}),
+                    dict(anchor, **{"002": noise.astype(np.float64)}),
+                    dict(anchor, **{"002": noise * np.float32(np.nan)})):
+            with self.assertRaises(ValueError):
+                study.encode(scene, bad, compact_zero=True)
+        with self.assertRaises(ValueError):
+            study.encode(scene, anchor, compact_zero=1)
+
+    def test_observation_block_requires_exactly_one_bounded_stream(self):
+        img = np.zeros((3, 128, 128), np.float32)
+        blob = study.encode({"002": img})
+        n = 4 + int.from_bytes(blob[:4], "little")
+        item, = json.loads(blob[4:n])
+        block = blob[n:]
+
+        def record(data):
+            header = json.dumps([[*item[:3], len(data), item[4]]]).encode()
+            return len(header).to_bytes(4, "little") + header + data
+
+        for data in (block + zlib.compress(b""), block + b"x", block[:-1],
+                     zlib.compress(bytes(img.nbytes + 1)), zlib.compress(bytes(img.nbytes - 1))):
+            with self.subTest(size=len(data)), self.assertRaisesRegex(ValueError, "observation compression"):
+                study.decode(record(data))
+        with patch.object(zlib, "decompress", side_effect=AssertionError("unbounded expansion")):
+            self.assertEqual(study.decode(blob)["002"].tobytes(), img.tobytes())
+
+    def test_observation_rejects_invalid_table_before_expanding(self):
+        header = ["terrain", [3, 192, 256], "xy", 1, "0"*64]
+        large = [[str(i), *header[1:]] for i in range(114)]
+        self.assertGreater(len(large)*3*192*256*4, 64*1024**2)
+        for rows in ([], [header, header], [header, ["x", header[1], "xy", False, header[-1]]],
+                     [[header[0], [3., 192, 256], *header[2:]]], large):
+            text = json.dumps(rows).encode()
+            data = len(text).to_bytes(4, "little") + text + b"x"*len(rows)
+            with self.subTest(count=len(rows)), patch.object(zlib, "decompressobj", side_effect=AssertionError), \
+                    self.assertRaises(ValueError):
+                study.decode(data)
+        for data in (b"", b"abc", (65537).to_bytes(4, "little")+b" "*65537):
+            with self.assertRaises(ValueError):
+                study.decode(data)
+
+    def test_observation_checks_finite_values_even_with_matching_hash(self):
+        img = np.full((3, 128, 128), np.inf, np.float32)
+        # The two integer differences of a constant vanish away from the first cell.
+        raw = np.zeros(img.shape, np.uint32)
+        raw[:, 0, 0] = img.view(np.uint32)[:, 0, 0] << 1
+        block = zlib.compress(raw.reshape(-1).view(np.uint8).reshape(-1, 4).T.tobytes())
+        header = json.dumps([["002", list(img.shape), "xy", len(block), study.digest(img.tobytes())]]).encode()
+        with self.assertRaisesRegex(ValueError, "nonfinite observation"):
+            study.decode(len(header).to_bytes(4, "little") + header + block)
 
     def test_optimizer_bit_transform_is_exact_and_nonmutating(self):
         bits = np.array([0, 0x80000000, 1, 0x7f7fffff, 0xbf800000, 0xff7fffff], dtype=np.uint32)
@@ -386,17 +498,45 @@ class TestFullSpatialStudy(unittest.TestCase):
                 with self.subTest(change=change),self.assertRaises(ValueError):
                     study.verify_policy(dict(policy,**change))
 
+    def test_continuation_rechecks_rock_evidence_before_last_job(self):
+        for arms in (["J"],["F","J"]):
+            for arm in arms:
+                for anchor in ["vsZero","vsB10"]:
+                    for scale in [1,4]:
+                        gate=continuation_fixture("first",arms)
+                        pair=[r for r in gate["measured"][arms.index(arm)][anchor]["tests"]
+                              if r["scale"]==scale and r["key"]!="002"]
+                        pair[0]["reduction"]=-.014
+                        pair[1]["reduction"]=-1/255
+                        study.verify_continuation(gate,"first",arms)
+                        pair[1]["reduction"]-=1e-10
+                        with self.assertRaisesRegex(ValueError,"rock"):
+                            study.verify_continuation(gate,"first",arms)
+        for bad in [None,False,"0",float("nan"),float("inf"),-1.1]:
+            gate=continuation_fixture("first",["J"])
+            gate["measured"][0]["vsZero"]["tests"][0]["reduction"]=bad
+            with self.assertRaises(ValueError):
+                study.verify_continuation(gate,"first",["J"])
+        for mutate in [lambda x:x.pop(),lambda x:x.append(x[0]),
+                       lambda x:x[2].update(scale=True),lambda x:x[0].update(key="036")]:
+            gate=continuation_fixture("first",["J"])
+            mutate(gate["measured"][0]["vsB10"]["tests"])
+            with self.assertRaises(ValueError):
+                study.verify_continuation(gate,"first",["J"])
+        for bad in [dict(measured=[]),dict(rockFailures=[1]),dict(measured=[dict(arm="F")])]:
+            with self.assertRaises(ValueError):
+                study.verify_continuation(dict(continuation_fixture("first",["J"]),**bad),"first",["J"])
+
     def test_continuation_rejects_partial_old_or_nonboolean_gates(self):
-        keys="both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active"
-        gates=dict.fromkeys(keys.split(),True)
-        gate=dict(first="sealed first",eligible=True,gates=gates)
-        study.verify_continuation(gate,gate["first"])
+        gate=continuation_fixture("sealed first",["J"])
+        gates=gate["gates"]
+        study.verify_continuation(gate,gate["first"],["J"])
         for key in gates:
             for changed in [{k:v for k,v in gates.items() if k!=key},dict(gates,**{key:1}),dict(gates,**{key:False})]:
                 with self.subTest(key=key),self.assertRaises(ValueError):
-                    study.verify_continuation(dict(gate,gates=changed),gate["first"])
+                    study.verify_continuation(dict(gate,gates=changed),gate["first"],["J"])
         with self.assertRaises(ValueError):
-            study.verify_continuation(gate,"changed")
+            study.verify_continuation(gate,"changed",["J"])
 
     def test_four_full_children_are_lossless_and_reject_r1_layout(self):
         parent=self.snapshot(self.make("F",10))
@@ -790,7 +930,8 @@ class TestContinueStudy(unittest.TestCase):
     def frame(level,*,failed=False,expanded=True):
         world=np.full((3,192,256),level,dtype=np.float32)
         local=np.full((3,128,128),level,dtype=np.float32)
-        values=dict(terrain=np.zeros_like(world),fit=world,typed=np.zeros_like(world),base=world)
+        values=dict(terrain=np.zeros_like(world),fit=world,typed=np.zeros_like(world),base=world,
+                    terrain002=np.zeros_like(local))
         for name in ("002","036","038"):
             values[name]=local
             values["base"+name]=local
@@ -799,6 +940,12 @@ class TestContinueStudy(unittest.TestCase):
             if expanded or k.startswith("remove"):
                 values["ctl_"+k]=world
                 values["native_"+k]=local
+        if expanded:
+            values["native_originEast"]=local
+            values["native_moveEast"]=local
+            values["ground_originEast"]=np.zeros_like(local)
+            values["ground_move002"]=np.zeros_like(local)
+            values["ground_moveEast"]=np.zeros_like(local)
         if failed:
             values["native_remove002"]=local.copy()
             values["native_remove002"][:,81:102,20:31]+=.0051651234
@@ -816,6 +963,354 @@ class TestContinueStudy(unittest.TestCase):
             stops=[10+sum(segments[:i+1]) for i in range(len(segments))],observations=points,
             calls=dict(schedule=schedule,arrays=list(self.frame(0)),diagnostic=dict(appearance=12,compose=14)),
             inputs=dict(zones=self.zones_ref))
+
+    @staticmethod
+    def isolated_planes(meta, obj):
+        left, y, n, h = meta["rect"]
+        top = y+h-n
+        step = meta["step"]
+        view = SimpleNamespace(kind=obj["kind"], role=meta["role"], left=left, top=top)
+        x, y, w, height = meta["support"]
+        mask = np.zeros((n, n), bool)
+        mask[y:y+height, x:x+w] = True
+        count = np.zeros((768//step, 1024//step), np.int16)
+        count[top:top+n, left:left+n] = mask
+        return study.sj._planes(view, obj, step, mask, mask, count)
+
+    @staticmethod
+    def trace_inputs(meta, table):
+        left, top, side, _ = meta["codeRect"]
+        step = meta["step"]
+        y, x = np.indices((side, side))
+        x = (x+left)*step+step//2
+        y = (y+top)*step+step//2
+        inputs = np.zeros((23, side, side), np.float32)
+        for obj in table:
+            box = obj["footprint"]
+            mask = ((x >= box["x"]) & (x < box["x"]+box["width"]) &
+                    (y >= box["y"]) & (y < box["y"]+box["height"]))
+            inputs[9, mask] = 1
+            inputs[{"tree": 10, "rock": 11, "shrub": 12}[obj["kind"]], mask] = 1
+            if obj["objectId"] == meta["objectId"]:
+                inputs[14, mask] = 1
+        return inputs
+
+    def test_compact_trace_checks_sampled_support_and_activation(self):
+        table = [dict(kind="tree", objectId="test:002", value=2,
+                      footprint=dict(x=195, y=148, width=31, height=22))]
+        meta = study.rock_geometry("002", 4, [144, 60], table, compact=True)
+        n, m = 32*32, 32*48
+        fields = np.zeros(study.trace_size(meta)[0]//4, "<f4")
+        inputs = fields[:23*n].reshape(23, 32, 32)
+        inputs[:] = self.trace_inputs(meta, table)
+        permit, taper, strength, weight = fields[31*n+8*m:31*n+12*m].reshape(4, 48, 32)
+        plane = self.isolated_planes(meta, table[0])
+        permit[:] = plane["permit"]
+        taper[:] = plane["taper"]
+        strength.fill(.5)
+        weight[:] = taper*strength
+        verify = lambda: study.check_compact_transport(fields.tobytes(), meta, table)
+        verify()
+        # First core sample is (198,150) on the original grid.
+        for index, value in [((9, 14, 13), 0), ((10, 14, 13), 0), ((11, 14, 13), 1),
+                             ((12, 0, 0), 1), ((14, 14, 13), 2/255), ((14, 14, 12), 1),
+                             ((15, 0, 0), 1/255), ((16, 31, 31), 1)]:
+            old = inputs[index]
+            self.assertNotEqual(old, value)
+            inputs[index] = value
+            with self.assertRaisesRegex(ValueError, "instance trace input"):
+                verify()
+            inputs[index] = old
+        # Keep the local weight product consistent in each invalid trace.
+        for at, new_permission, new_taper in [((32, 16), 0, 0), ((32, 16), 1, .5),
+                                               ((0, 0), 1, 0), ((12, 16), 0, 0)]:
+            self.assertNotEqual((permit[at], taper[at]), (new_permission, new_taper))
+            before = permit[at], taper[at], weight[at]
+            permit[at], taper[at], weight[at] = new_permission, new_taper, new_taper*.5
+            with self.assertRaisesRegex(ValueError, "instance trace (permission|taper)"):
+                verify()
+            permit[at], taper[at], weight[at] = before
+        near = dict(kind="shrub", objectId="test:012", value=12,
+                    footprint=dict(x=164, y=141, width=11, height=21))
+        with self.assertRaisesRegex(ValueError, "instance trace permission"):
+            study.check_compact_transport(fields.tobytes(), meta, [near, *table])
+        verify()
+        for i, value in [(31*n, 1.e-8), (31*n+10*m, .501), (23*n+16*32+16, .5)]:
+            old = fields[i]
+            fields[i] = value
+            with self.assertRaisesRegex(ValueError, "instance trace (transport|strength)"):
+                verify()
+            fields[i] = old
+        verify()
+
+    def test_readout_projection_verifies_neutral_clipping_and_category_logits(self):
+        raw=torch.tensor([[.125,.125,.08,.2,0.],[-.125,.125,-.1,.05,0.],[0.,.125,.03,-.1,0.]])
+        ground=torch.tensor([[.5,.5,1.,.7,.5],[.5,.4,.25,.4,.5],[.5,.3,0.,.1,.5]])
+        total=torch.zeros_like(raw)
+        total[:,3]=torch.tensor([-.4,.6,.2])
+        z=torch.logit(ground.clamp(1e-5,1-1e-5))+total
+        expected=study.sj._footprint_chroma(raw[None,:,None,:],z[None,:,None,:])[0].numpy()
+        self.assertEqual(expected[0,0,0],.125)
+        self.assertFalse(expected[:,:,1].any())
+        def check(base, typed=total):
+            study.check_instance_chroma(raw[:,None].numpy(),ground[:,None].double().numpy(),
+                                        typed[:,None].numpy(),base)
+        check(expected)
+        with self.assertRaisesRegex(ValueError,"instance trace chroma"):
+            check(expected,torch.zeros_like(total))
+        for column,value,reason in [(0,.1250001,"chroma"),(1,1e-9,"neutral footprint"),
+                                    (3,.01,"chroma"),(4,1e-9,"neutral footprint")]:
+            changed=expected.copy()
+            changed[0,0,column]=value
+            with self.assertRaisesRegex(ValueError,"instance trace "+reason):
+                check(changed)
+
+    def test_joint_frozen_evidence_keeps_crown_code_signs_and_reference_frames(self):
+        policy=self.policy("single",[1])
+        policy["windows"]=self.zones["windows"]
+        policy["calls"]["instanceTrace"]=deepcopy(study.OBJECT_REQUEST)
+        self.assertTrue(study.rock_request(policy))
+        with self.assertRaisesRegex(ValueError,"requires a new study binding"):
+            study.verify_successor(policy)
+        table=[]
+        traces={(step,"rocks"):{} for step in (1,4)}
+        frames={k:np.zeros_like(v) for k,v in self.frame(0).items()}
+        for name in ("002","036","038","fit","terrain"):
+            frames[name].fill(.5)
+        rects={"002":[(146,30),(36,7)],"036":[(184,439),(45,109)],"038":[(363,496),(90,123)]}
+        for key,origins in rects.items():
+            frames["terrain"+key]=np.full_like(frames[key],.5)
+            kind="tree" if key=="002" else "rock"
+            table.append(dict(kind=kind,objectId="test:"+key,value=int(key),
+                              footprint=dict(zip(("x","y","width","height"),self.zones["footprints"][key]))))
+            for step,(left,top) in zip((1,4),origins):
+                n=128//step
+                h=n+n//2 if kind=="tree" else n
+                x,y=policy["windows"][key]
+                region=(x-4,y-4,136,136) if step==1 else (0,0,256,192)
+                row=traces[step,"rocks"][key]=dict(key=key,object_id="test:"+key,instance_value=int(key),
+                    step=step,role="object_"+kind,rect=(left,top,n,h),region=region)
+                for name,d in {**study.ROCK_FIELDS,**dict.fromkeys(study.ROCK_FRAME,3)}.items():
+                    shape=(n,n) if name in ("inputs","code") else (h,n) if name in study.TRANSPORT_FIELDS else region[3:1:-1]
+                    row[name]=torch.zeros(d,*shape,dtype=torch.bool if name=="permit" else torch.float32)
+                row["inputs"][0].fill_(37/255)
+                row["code"][7,0,1]=-.0
+                row["code"][2,n//2,n//2]=.125
+                meta=study.rock_geometry(key,step,[x,y],table,compact=True)
+                row["inputs"][9:] = torch.from_numpy(self.trace_inputs(meta, table)[9:])
+                if key=="002":
+                    row["inputs"][20,:,0]=1 if step==1 else 56/255
+                    if step==4:
+                        row["inputs"][20,:,1]=8/255
+                plane=self.isolated_planes(meta,table[-1])
+                row["permit"]=torch.from_numpy(plane["permit"])[None]
+                row["taper"]=torch.from_numpy(plane["taper"]).float()[None]
+                axes=tuple(torch.from_numpy(m).float()[None] for m in plane["kernel"])
+                row["transport"]=study.sj._transport(row["code"][None],axes)[0]
+                row["strength"]=torch.sigmoid(row["transport"][:1]-row["transport"][1:2])
+                row["weight"]=row["strength"]*row["taper"]
+                row["ground"].fill_(.5)
+                row["rgb"].fill_(.5)
+                out, src = study.sj._overlap(region, row["rect"])
+                alpha = row["weight"]
+                row["alpha"][:,out[0],out[1]] = alpha[:,src[0],src[1]]
+                value = row["transport"]*alpha/alpha.clamp_min(.25)
+                row["value"][:,out[0],out[1]] = value[:,src[0],src[1]]
+        original = np.zeros((23,768,1024), np.uint8)
+        original[0] = 37
+        original[15:17] = 121
+        original[20,:,146] = 255
+        for item in table:
+            f = item["footprint"]
+            for channel in (9, {"tree":10,"rock":11}[item["kind"]], 14):
+                original[channel,f["y"]:f["y"]+f["height"],f["x"]:f["x"]+f["width"]] = (
+                    item["value"] if channel == 14 else 255)
+        previous = dict(sha256="1"*64)
+        channels = {name:dict(continuous=i>=15,original=study.digest(original[i])) for i,name in enumerate(ORDER)}
+        row = dict(key="original", table=table, digest=study.digest(original),
+                   file=self.put(self.root/"original.z",zlib.compress(original)))
+        policy["inputs"].update(previousPolicy=previous,
+            parentPackage=self.put(self.root/"parent.json",dict(policy=previous,variants=[row])),
+            conditions=self.put(self.root/"conditions.json",dict(sample=policy["target"],channels=channels)))
+        del original
+        source=study.original_trace_conditions(policy,table)
+        self.assertEqual(list(source[4][20,23,36:39]), [56,8,0])
+        bad=deepcopy(policy)
+        bad["inputs"].pop("conditions")
+        with self.assertRaisesRegex(ValueError,"instance trace input binding"):
+            study.original_trace_conditions(bad,table)
+        with self.assertRaisesRegex(ValueError,"instance trace original table"):
+            study.original_trace_conditions(policy,table[:-1])
+        # Exercise the publication check without a prior digest to compare.
+        tree = traces[1,"rocks"]["002"]
+        x, y = self.zones["windows"]["002"]
+        def check(item, frame=frames):
+            return study.rock_patch(item,"002",1,[x,y],table,frame,compact=True,source=source)
+        check(tree)
+        for ch in (0,1,2,3,4,5,6,7,8,13,17,18,19,20,21,22):
+            altered = tree["inputs"].clone()
+            altered[ch,0,125] = 1/255
+            with self.assertRaisesRegex(ValueError, "instance trace input source"):
+                check(dict(tree,inputs=altered))
+        for name in ("alpha","value","typed","raw_base"):
+            altered = tree[name].clone()
+            altered[0,100,70] = .0625
+            with self.assertRaisesRegex(ValueError,"instance trace (alpha|feature|category|footprint)"):
+                check(dict(tree,**{name:altered}))
+        altered = tree["rgb"].clone()
+        altered[0,100,70] = .51
+        with self.assertRaisesRegex(ValueError,"instance trace composition"):
+            check(dict(tree,rgb=altered),dict(frames,**{"002":altered[:,4:132,4:132].numpy()}))
+        del source
+        study.w.folder=self.root/"cpu"
+        def save(prior=None):
+            return study.rock_evidence(policy,traces,frames,table,lambda:None,prior)
+        prior=save()
+        self.assertEqual(len(prior),6)
+        self.assertEqual(prior["002-1"]["rect"],[146,30,128,192])
+        self.assertEqual(prior["002-4"]["codeRect"],[36,23,32,32])
+        study.w.folder=self.root/"reload"
+        self.assertEqual(save(prior),prior)
+        study.verify_rock_evidence(policy,prior,frames,table)
+        # The raw footprint stays bound to common, even when the effective
+        # frame changes both the footprint and the resulting probability.
+        current=deepcopy(frames)
+        current["base002"][0,96,66]=.125
+        current["002"][0,96,66]=1/(1+np.exp(-.125))
+        t=traces[1,"rocks"]["002"]
+        base,rgb=t["base"].clone(),t["rgb"].clone()
+        base[0,100,70]=.125
+        rgb[0,100,70]=float(current["002"][0,96,66])
+        # Both the RGB and the hashes agree with the forged effective
+        # footprint. Zero input still cannot generate a red residual in J.
+        with patch.dict(t,base=base,rgb=rgb),self.assertRaisesRegex(ValueError,"instance trace neutral footprint"):
+            study.rock_evidence(policy,traces,current,table,lambda:None,prior,stage="J")
+        forged=deepcopy(prior)
+        forged["002-1"]["frame"].update(base=study.digest(current["base002"].tobytes()),
+                                         rgb=study.digest(current["002"].tobytes()))
+        with self.assertRaisesRegex(ValueError,"instance trace neutral footprint"):
+            study.verify_rock_evidence(policy,forged,current,table,prior,stage="J")
+        with self.assertRaisesRegex(ValueError,"instance trace common footprint"):
+            study.verify_rock_evidence(policy,forged,current,table,prior)
+        effective=study.rock_evidence(policy,traces,frames,table,lambda:None,prior,stage="J")
+        study.verify_rock_evidence(policy,effective,frames,table,prior,stage="J")
+        broken=deepcopy(prior)
+        # The outer receipt and payload agree but the category input is wrong.
+        before=study.read_rock_blob
+        def inconsistent(ref,filename,meta):
+            data=before(ref,filename,meta)
+            if meta["key"]=="002" and meta["step"]==1:
+                a=np.frombuffer(data,dtype="<f4").copy()
+                a[31*n0+12*m0+96*128+66]=.0625
+                data=a.tobytes()
+                broken["002-1"]["sha256"]=study.digest(data)
+            return data
+        n0,m0=128*128,128*192
+        with patch.object(study,"read_rock_blob",side_effect=inconsistent),self.assertRaisesRegex(
+                ValueError,"instance trace feature"):
+            study.verify_rock_evidence(policy,broken,frames,table)
+        def shifted(ref,filename,meta):
+            data=before(ref,filename,meta)
+            if meta["key"]=="038" and meta["step"]==4:
+                fields=np.frombuffer(data,"<f4").copy()
+                fields[21*32*32+1]=np.float32(1/255)
+                data=fields.tobytes()
+                broken["038-4"]["sha256"]=study.digest(data)
+            return data
+        broken=deepcopy(prior)
+        with patch.object(study,"read_rock_blob",side_effect=shifted),self.assertRaisesRegex(
+                ValueError,"instance trace input source"):
+            study.verify_rock_evidence(policy,broken,frames,table)
+        row=traces[1,"rocks"]["002"]
+        for field,idx,value in [("code",(7,0,1),0.),("code",(1,0,0),.5),("transport",(0,0,0),.625),
+                                ("inputs",(0,0,0),.5),("inputs",(1,0,0),-.0)]:
+            changed=row[field].clone()
+            changed[idx]=value
+            with patch.dict(row,{field:changed}),self.assertRaisesRegex(ValueError,"instance trace"):
+                save(prior)
+        with patch.dict(row,rect=(146,94,128,128)),self.assertRaisesRegex(ValueError,"instance trace"):
+            save(prior)
+        with patch.dict(policy["calls"]["instanceTrace"],subjects=["036","038"]),self.assertRaisesRegex(
+                ValueError,"instance trace contract"):
+            study.rock_request(policy)
+        self.assertFalse(study.w.folder.exists())
+
+    def test_frozen_instance_fields_bind_geometry_float_bits_and_independent_reload(self):
+        policy=self.policy("single",[10])
+        policy["windows"]=self.zones["windows"]
+        self.assertFalse(study.rock_request(policy))
+        policy["calls"]["instanceTrace"]=deepcopy(study.ROCK_REQUEST)
+        self.assertTrue(study.rock_request(policy))
+        frames=self.frame(.25)
+        for k in study.ROCK_KEYS:
+            frames["terrain"+k]=np.zeros_like(frames[k])
+        table=[]
+        traces={}
+        rects={1:{"036":(184,439),"038":(363,496)},4:{"036":(45,109),"038":(90,123)}}
+        for k in study.ROCK_KEYS:
+            box=self.zones["footprints"][k]
+            table.append(dict(kind="rock",objectId="original:"+k,value=int(k),
+                              footprint=dict(zip(("x","y","width","height"),box))))
+        for step in (1,4):
+            rows=traces[step,"rocks"]={}
+            p=128//step
+            for k in study.ROCK_KEYS:
+                x,y=policy["windows"][k]
+                region=(x-4,y-4,136,136) if step==1 else (0,0,256,192)
+                row=rows[k]=dict(role="object_rock",object_id="original:"+k,step=step,region=region,rect=rects[step][k]+(p,p),
+                                 key=k,instance_value=int(k))
+                local=True
+                for name,n in {**study.ROCK_FIELDS,**dict.fromkeys(study.ROCK_FRAME,3)}.items():
+                    if name=="value":
+                        local=False
+                    h,w=(p,p) if local else (region[3],region[2])
+                    row[name]=torch.zeros(n,h,w,dtype=torch.bool if name=="permit" else torch.float32)
+                for name,prefix in (("ground","terrain"),("typed_sum","typed"),("base","base"),("rgb","")):
+                    if step==1:
+                        row[name][:,4:132,4:132]=torch.from_numpy(frames[prefix+k])
+                    else:
+                        row[name]=torch.from_numpy(frames[prefix or "fit"]).clone()
+        def save(prior=None):
+            return study.rock_evidence(policy,traces,frames,table,lambda:None,prior)
+        study.w.folder=self.root/"cpu"
+        prior=save()
+        self.assertEqual(set(prior),{"036-1","036-4","038-1","038-4"})
+        study.w.folder=self.root/"reload"
+        self.assertEqual(save(prior),prior)
+        self.assertFalse(study.w.folder.exists())
+        study.verify_rock_evidence(policy,prior,frames,table)
+        row=traces[1,"rocks"]["036"]
+        other=deepcopy(table)
+        other[0]["objectId"]="alien:036"
+        with self.assertRaisesRegex(ValueError,"instance trace verification"):
+            study.verify_rock_evidence(policy,prior,frames,other)
+        with patch.dict(row,object_id="alien:036"),self.assertRaisesRegex(ValueError,"instance trace identity"):
+            save(prior)
+        with patch.dict(row,rgb=torch.full_like(row["rgb"],.5)),patch.dict(
+                frames,{"036":np.full_like(frames["036"],.5)}):
+            effective=save(prior)
+            self.assertNotEqual(effective["036-1"]["frame"],prior["036-1"]["frame"])
+            self.assertEqual(effective["036-1"]["blob"],prior["036-1"]["blob"])
+            study.verify_rock_evidence(policy,effective,frames,table,prior)
+            with self.assertRaisesRegex(ValueError,"instance trace verification"):
+                study.verify_rock_evidence(policy,prior,frames,table)
+
+        for field,value,reason in (("key","038","identity"),("step",4,"identity"),
+                                   ("instance_value",38,"identity"),("rect",(184,436,128,128),"extent"),
+                                   ("role","object_tree","identity"),("region",(185,439,136,136),"crop")):
+            with patch.dict(row,{field:value}),self.assertRaisesRegex(ValueError,"instance trace "+reason):
+                save(prior)
+        for field,value,reason in (("code",float("nan"),"nonfinite"),("weight",.1,"weighting"),
+                                   ("typed_sum",.8,"frame"),("rgb",.7,"frame"),("transport",.9,"readback")):
+            with patch.dict(row,{field:torch.full_like(row[field],value)}),self.assertRaisesRegex(
+                    ValueError,"instance trace "+reason):
+                save(prior)
+        with patch.dict(prior["036-1"],{"step":4}),self.assertRaisesRegex(ValueError,"instance trace reload"):
+            save(prior)
+        for invalid in (None,{},dict(study.ROCK_REQUEST,scales=[1]),dict(study.ROCK_REQUEST,subjects=["036"])):
+            with patch.dict(policy["calls"],{"instanceTrace":invalid}),self.assertRaisesRegex(
+                    ValueError,"instance trace contract"):
+                study.verify_successor(policy)
 
     def test_v7_cannot_dispatch_and_v8_requires_readout_without_input_enhancement(self):
         w=study.w
@@ -936,6 +1431,71 @@ class TestContinueStudy(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         study.verify_successor(dict(p,**change))
 
+    def test_east_strip_uses_distinct_world_pixels_and_matches_both_views(self):
+        zones=deepcopy(self.zones)
+        zones["footprints"]["013"]=[286,147,19,14]
+        frame=self.frame(0)
+        def check(**changes):
+            return study.neighbor_drift(dict(frame,**changes),zones,True)
+        moved=frame["native_moveEast"].copy()
+        moved[0,87:101,102:116]=.015
+        result=check(native_moveEast=moved)
+        self.assertEqual(result["failures"],[dict(name="moveEast",key="013",scale=1,
+                         count=196,drift=float(np.float32(.015))/3)])
+        with self.assertRaisesRegex(ValueError,"013"):
+            study.require_safe(result,"J zero")
+        self.assertFalse(check()["failures"])
+        self.assertFalse(study.neighbor_drift(self.frame(0,expanded=False),zones,False)["failures"])
+        renumber=frame["ctl_renumber"].copy()
+        renumber[:,0,0]=[.0001,.003,.00866470579]
+        strict,=check(ctl_renumber=renumber)["failures"]
+        self.assertLess(strict["peak"],1/255)
+        self.assertGreaterEqual(strict["fp32Peak"],1/255)
+        for key in ("native_originEast","native_moveEast","ground_originEast","ground_moveEast"):
+            missing=frame.copy()
+            del missing[key]
+            with self.assertRaises(ValueError):
+                study.neighbor_drift(missing,zones,True)
+            shifted=frame[key].copy()
+            shifted[0,0,87]=.1
+            with self.assertRaisesRegex(ValueError,"overlap"):
+                check(**{key:shifted})
+            shifted[0,0,87]=1e-5
+            with self.assertRaisesRegex(ValueError,"overlap"):
+                check(**{key:shifted})
+            shifted[0,0,87]=9.99e-6
+            self.assertFalse(check(**{key:shifted})["failures"])
+            shifted[0,0,127]=np.nan
+            with self.assertRaises(ValueError):
+                check(**{key:shifted})
+            with self.assertRaises(ValueError):
+                check(**{key:frame["fit"]})
+        for left,right in (("terrain002","ground_originEast"),("ground_move002","ground_moveEast")):
+            a,b=frame[left].copy(),frame[right].copy()
+            a[2,-1,40],a[2,-1,127]=.125,.25
+            b[2,-1,0],b[2,-1,87],b[2,-1,88]=.125,.25,.5
+            self.assertEqual(check(**{left:a,right:b}),check())
+            a[2,-1,127]=0
+            with self.assertRaisesRegex(ValueError,"overlap"):
+                check(**{left:a,right:b})
+            for key in (left,right):
+                missing=frame.copy()
+                del missing[key]
+                with self.assertRaises(ValueError):
+                    study.neighbor_drift(missing,zones,True)
+                with self.assertRaises(ValueError):
+                    check(**{key:frame[key].astype(np.float64)})
+        zones["footprints"]["013"]=[258,147,5,1]
+        west,east=(frame[k].copy() for k in ("native_move002","native_moveEast"))
+        west[0,87,114:119]=.03
+        east[0,87,74:79]=.03
+        failures=check(native_move002=west,native_moveEast=east)["failures"]
+        self.assertEqual([(r["name"],r["key"],r["count"]) for r in failures],
+                         [("move002","013",2),("moveEast","013",3)])
+        zones["windows"]["002"]=[860,60]
+        with self.assertRaises(ValueError):
+            check()
+
     def test_neighbor_limits_masks_input_errors_and_early_stop(self):
         threshold=1/255
         for value,normal,strict in ((np.nextafter(threshold,0),False,False),(threshold,False,True),
@@ -1007,23 +1567,102 @@ class TestContinueStudy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"cursor"):
                 study.pack(self.trial(arm,20,p),arm,parent)
 
-    def launch(self,mode,segments,*,fail=None):
+    def bind_common_fixture(self,policy,blob):
+        sources={key:self.put(self.root/("prior-"+key)/"frame-10.bin",blob) for key in ("cpu","gpu")}
+        self.enterContext(patch.object(study,"COMMON_SOURCES",sources))
+        policy["commonEncoding"]=study.COMMON_ENCODING
+        policy["inputs"].update(commonCpuFrame=deepcopy(sources["cpu"]),commonGpuFrame=deepcopy(sources["gpu"]))
+        study.verify_successor(policy)
+
+    def test_exact_common_binding_rejects_wrong_device_source_and_noncanonical_storage(self):
+        legacy=self.policy("observe",[0])
+        policy=deepcopy(legacy)
+        source=study.encode(self.frame(0))
+        self.bind_common_fixture(policy,source)
+        def store(data):
+            return study.common_payload(policy,"cpu",data,restore=False)
+        def load(data,p=policy,device="cpu"):
+            return study.common_payload(p,device,data,restore=True)
+        marker=store(source)
+        self.assertLess(len(marker),len(source))
+        self.assertEqual(load(marker),source)
+        self.assertEqual(load(source,legacy),source)
+        changed=source[:-1]+bytes([source[-1]^1])
+        self.assertEqual(store(changed),changed)
+        self.assertEqual(load(changed),changed)
+        different=study.encode(self.frame(.5))
+        self.assertEqual(load(store(different)),different)
+        for check in (lambda:load(marker,legacy),lambda:load(marker,device="gpu"),
+                      lambda:load(marker+b"x"),lambda:load(marker[:-1]),lambda:store(marker),
+                      lambda:load(source),lambda:study.decode(marker)):
+            with self.assertRaises(ValueError):
+                check()
+        for bad in (dict(policy,commonEncoding=None),dict(policy,commonEncoding=study.ZERO_ENCODING),
+                    dict(legacy,inputs=policy["inputs"]),dict(policy,inputs=legacy["inputs"]),
+                    dict(policy,inputs=dict(policy["inputs"],commonCpuFrame=policy["inputs"]["commonGpuFrame"]))):
+            with self.assertRaisesRegex(ValueError,"common"):
+                study.verify_successor(bad)
+        path=study.checked(policy["inputs"]["commonCpuFrame"])
+        path.write_bytes(changed)
+        for check in (lambda:load(marker),lambda:store(source),lambda:load(different)):
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_common_reference_reloads_with_frozen_checkpoint_and_effective_frame(self):
+        row=self.launch("observe",[0],encoding=study.FROZEN_ENCODING,
+                        zero_encoding=study.ZERO_ENCODING,common=True)["J"]
+        self.assertEqual(row["parent"],row["endStates"])
+        self.assertEqual(row["zero"],row["endpoint"])
+        self.assertEqual(row["calls"],dict(G=0,D=0,native=0))
+        self.assertFalse(list(self.root.rglob("*-intent.json")))
+        for device,folder in (("cpu","cpu"),("gpu","first/J")):
+            raw=(self.root/folder/"frame-10.bin").read_bytes()
+            ref=study.COMMON_SOURCES[device]
+            self.assertEqual(raw,f'{study.COMMON_ENCODING}\n{device}\n{ref["bytes"]}\n{ref["sha256"]}\n'.encode())
+        for item in (self.root/"reload/frame-J-zero.bin",self.root/"first/J/frame-zero.bin"):
+            self.assertFalse(item.read_bytes().startswith(study.COMMON_ENCODING.encode()))
+
+    def test_common_reference_keeps_both_trained_endpoints_decodable(self):
+        row=self.launch("single",[1,1],common=True)["J"]
+        self.assertEqual(row["end"],12)
+        for stage,step in (("first",11),("last",12)):
+            name=self.root/stage/"J"/f"frame-{step}.bin"
+            values=study.decode(name.read_bytes(),self.frame(0))
+            record=study.c.read(name.with_name(f"obs-{step}.json"))
+            self.assertEqual(record["hashes"],study.hashes(values))
+
+    def launch(self,mode,segments,*,fail=None,encoding=None,zero_encoding=None,common=False):
         """Real execute/entry/record/intervention and optimizer hooks, with identity forwards."""
         w=study.w
         policy=self.policy(mode,segments)
+        if encoding is not None:
+            policy["checkpointEncoding"]=encoding
+        if zero_encoding is not None:
+            policy["zeroEncoding"]=zero_encoding
         targets=("002","036","038")
         entry=self.root/"first"
         cpu=self.root/"cpu"
         cpu.mkdir()
         base=self.frame(0)
         np.savez(cpu/"masks.npz",core=np.ones(1))
-        np.savez(cpu/"parent.npz",**base)
+        np.savez_compressed(cpu/"parent.npz",**base)
+        with np.load(cpu/"parent.npz",allow_pickle=False) as saved:
+            self.assertEqual(set(saved.files),set(base))
+            for name,array in base.items():
+                copy=saved[name]
+                self.assertEqual((copy.dtype,copy.shape),(array.dtype,array.shape))
+                self.assertEqual(copy.tobytes(),array.tobytes())
         policy["inputs"].update(parentFrame=study.c.binding(cpu/"parent.npz"),
                                 parentResult=self.put(cpu/"source.json",dict(inputs={})))
         self.put(cpu/"result.json",dict(masks=study.c.binding(cpu/"masks.npz")))
-        prior=dict(common=self.put(cpu/"frame-10.bin",study.encode(base)),
+        blob=study.encode(base)
+        if common:
+            self.bind_common_fixture(policy,blob)
+        prior=dict(readoutTerrain=dict(fit=sorted(study.TERRAIN),native=sorted(study.TERRAIN)),
+                   common=self.put(cpu/"frame-10.bin",study.common_payload(policy,"cpu",blob,restore=False)),
                    neighbors=study.assess(policy,base),arrays=study.hashes(base))
-        def collect(r,t,s,v,i,u,check,expanded,calls,*,traces=None):
+        def collect(r,t,s,v,i,u,check,expanded,calls,*,traces=None,rocks=None):
+            self.assertIsNone(rocks)
             for _ in range(13 if expanded else 8):
                 t.g(torch.ones(1))
             calls["native"]+=17 if expanded else 10
@@ -1041,8 +1680,11 @@ class TestContinueStudy(unittest.TestCase):
                 completed=dict(D=start,G=start),ticket=dict(startPair=start,endPair=study.stage_bounds(policy,ticket["phase"])[1]))
         def restore(base,policy,arm,dev):
             t=self.trial(arm,10,policy)
+            if "checkpointEncoding" in policy:
+                t.lineage["checkpointEncoding"]=policy["checkpointEncoding"]
             return t,TestFullSpatialStudy.snapshot(t),study.c.state_digests(t)
         def child(base,lineage,parent,cp,step,dev):
+            self.assertEqual(lineage.get("checkpointEncoding"),encoding)
             arm=lineage["arm"]
             t=self.trial(arm,0,policy)
             t.lineage=lineage
@@ -1104,15 +1746,119 @@ class TestContinueStudy(unittest.TestCase):
         study.execute(runner,policy,None,{w.TARGET:None},None,dict(B=range(7)),None,ticket,None,result)
         if len(segments)==2:
             previous=self.put(entry/"sealed.json",dict(result=self.put(entry/"result.json",result)))
-            gates="both failure storage jobs time cumulative cpu finite learning neighbors stable state signal cleanup unconsumed active"
-            continuation=self.put(self.root/"continuation.json",
-                dict(first=previous,eligible=True,gates=dict.fromkeys(gates.split(),True)))
+            continuation=self.put(self.root/"continuation.json",continuation_fixture(previous,policy["arms"]))
             ticket.update(phase="last",previous=previous,continuation=continuation)
             w.folder=self.root/"last"
             w.folder.mkdir()
             w.call_scopes={}
             study.execute(runner,policy,None,{w.TARGET:None},None,dict(B=range(7)),None,ticket,None,result)
         return result["arms"]
+
+    def test_artifact_probe_preserves_primary_and_independent_metadata(self):
+        model=self.trial("J",10,self.policy("single",[1]))
+        study.select_transform(model,"J")
+        def inject(*args,event,failure_evidence,**kwargs):
+            event("complete","generator",[torch.zeros(1)])
+            failure_evidence["signal"]="probe declined"
+            raise RuntimeError("nonfinite gradient for synthetic probe")
+        driver=SimpleNamespace(stage0_objective=lambda *_:nullcontext(),training_precision=lambda *_:nullcontext())
+        runner=SimpleNamespace(jp=SimpleNamespace(COMPONENTS_IN_ORDER=["actualTotal"]),
+            driver=driver,profile=SimpleNamespace(zero_update_probe=inject))
+        study.w.calls=dict(G=0,D=0)
+        with patch.object(study.sj,"candidate",lambda *_:nullcontext()), \
+             patch.object(study.w,"store_failure",side_effect=OSError("private text")) as save:
+            try:
+                study.probe(runner,model,{},SimpleNamespace(check=lambda:None))
+            except RuntimeError as error:
+                record=worker.failure_record(self.root/"first","review-first",True,error)
+            else:
+                self.fail("probe returned")
+        save.assert_called_once()
+        self.assertEqual(record["message"],"nonfinite gradient for synthetic probe")
+        self.assertEqual(record["evidenceWriteErrors"],[dict(artifact="gradient-failure.pt",kind="OSError")])
+        self.assertNotIn("private text",str(record))
+        self.assertEqual(study.c.read(self.root/"first/probe-failure.json"),dict(signal="probe declined"))
+        self.assertFalse(list(self.root.rglob("*-intent.json")))
+
+    def test_artifact_pair_revokes_update_before_gradient_save(self):
+        w=study.w
+        model=self.trial("J",10,self.policy("single",[1]))
+        study.select_transform(model,"J")
+        class Protocol:
+            def observe_generator_gradients(self,hook):
+                self.hook=hook
+                return nullcontext()
+            def perform_pair(self,*args,**kwargs):
+                self.hook("complete","actualTotal",[torch.ones(1)])
+                raise RuntimeError("nonfinite gradient in pair")
+        w.step=11
+        w.guard=SimpleNamespace(check=lambda:None,authorized_step=11,peaks={},completed=dict(D=10,G=10))
+        driver=SimpleNamespace(training_precision=lambda *_:nullcontext(),stage0_objective=lambda *_:nullcontext())
+        model.reader_check=lambda:None
+        seen=[]
+        def save(raw):
+            seen.append((w.guard.authorized_step,list(raw)))
+            raise OSError("write failure")
+        with patch.multiple(w,create=True,driver=driver,profile=Protocol(),measure_update=lambda *_:[],store_failure=save):
+            with self.assertRaisesRegex(RuntimeError,"nonfinite gradient in pair") as caught:
+                w.fit_step(model,{"sampleId":w.TARGET,"split":"train"},None,joint=SimpleNamespace(failure=lambda x:x))
+        self.assertEqual(seen,[(None,["actualTotal"])])
+        self.assertEqual(w.guard.completed,dict(D=10,G=10))
+        self.assertEqual(caught.exception.__notes__,["Evidence unavailable: gradient-failure.pt (OSError)"])
+        self.assertFalse(list(self.root.rglob("*-intent.json")))
+
+    def test_artifact_missing_g_receipt_stays_unknown_after_optimizer_write_error(self):
+        original=self.put
+        hits=[]
+        def fail(path,*args,**kwargs):
+            if path.name=="11-G-confirmed.json":
+                hits.append(path.name)
+                raise RuntimeError("lost G confirmation")
+            if path.name=="failed-optimizers.pt.z":
+                hits.append(path.name)
+                raise OSError("private text")
+            return original(path,*args,**kwargs)
+        pin=self.root/"fixture-policy.json"
+        original(pin,self.policy("single",[1]))
+        with patch.object(self,"put",fail),patch.object(study,"put",fail),patch.object(worker,"POLICY",pin):
+            try:
+                self.launch("single",[1])
+            except RuntimeError as error:
+                record=worker.failure_record(self.root/"first","first",True,error)
+            else:
+                self.fail("lost receipt accepted")
+        self.assertEqual(hits,["11-G-confirmed.json","failed-optimizers.pt.z"])
+        self.assertEqual(record["message"],"lost G confirmation")
+        self.assertNotIn("private text",str(record))
+        self.assertEqual(record["evidenceWriteErrors"],[dict(artifact=hits[1],kind="OSError")])
+        self.assertIsNone(study.w.guard.authorized_step)
+        self.assertEqual(record["completedInMemory"],dict(D=11,G=11))
+        self.assertEqual(record["updates"]["J"],dict(startDepth=10,intents=dict(D=1,G=1),
+            confirmed=dict(D=1,G=0),depth=dict(D=11,G=None),unknown=[dict(key="G",step=11)]))
+        self.assertEqual(record["counts"],dict(D=11,G=None))
+        self.assertFalse(list(self.root.rglob("research.pt.z")))
+
+    def test_artifact_final_record_error_notes_interrupts_and_legacy_behavior(self):
+        w=study.w
+        primary=RuntimeError("primary stop")
+        def fail():
+            raise OSError("private text")
+        with self.assertRaises(RuntimeError) as caught:
+            try:
+                raise primary
+            except RuntimeError as error:
+                for name in ("probe-failure.json","failure.json"):
+                    w.capture_failure(error,name,fail)
+                raise
+        self.assertIs(caught.exception,primary)
+        self.assertEqual(primary.__notes__,["Evidence unavailable: probe-failure.json (OSError)",
+                                           "Evidence unavailable: failure.json (OSError)"])
+        for stop in (KeyboardInterrupt,SystemExit):
+            with self.assertRaises(stop):
+                w.capture_failure(primary,"failure.json",lambda:(_ for _ in ()).throw(stop()))
+        with patch.object(w,"ID","independence-164-v5"),self.assertRaises(OSError):
+            w.capture_failure(primary,"failure.json",fail)
+        self.assertEqual(len(primary.__notes__),2)
 
     def test_cpu_failure_keeps_original_and_no_gpu_or_intent(self):
         with self.assertRaisesRegex(ValueError,"CPU effective J.*012"):
@@ -1139,14 +1885,220 @@ class TestContinueStudy(unittest.TestCase):
         self.assertEqual(study.c.read(folder/"obs-11.json")["neighbors"]["worst"]["key"],"012")
         self.assertFalse((folder/"12-D-intent.json").exists())
 
+    def test_observation_rejects_unchanged_clocks_with_changed_state(self):
+        p=self.policy("observe",[0])
+        trial=self.trial("J",10,p)
+        parent=study.c.state_digests(trial)
+        original=study.signatures(trial)
+        ref={"path":"obs-zero.json"}
+        row=dict(arm="J",start=10,end=10,counts=trial.counts,initial=parent,parent=parent,
+                 endStates=parent,before=original,after=original,zero=ref,endpoint=ref,
+                 calls=dict(G=0,D=0,native=0),observed=[])
+        study.verify_frozen_state(row,parent)
+        for part in parent:
+            wrong=dict(parent,**{part:"0"*64})
+            for field in ("initial","parent","endStates"):
+                with self.assertRaisesRegex(ValueError,"frozen state"):
+                    study.verify_frozen_state(dict(row,**{field:wrong}),parent)
+        for key in ("G","D"):
+            altered=deepcopy(original)
+            altered[key][0]["moments"]="0"*64
+            with self.assertRaisesRegex(ValueError,"frozen state"):
+                study.verify_frozen_state(dict(row,after=altered),parent)
+        with self.assertRaisesRegex(ValueError,"frozen state"):
+            study.verify_frozen_state(dict(row,endpoint={"path":"obs-10.json"}),parent)
+
+    def test_frozen_checkpoint_encoding_is_opt_in_exact_and_observation_only(self):
+        p=self.policy("observe",[0])
+        order=dict(p,checkpointEncoding=study.FROZEN_ENCODING)
+        study.verify_successor(order)
+        for bad in (dict(p,checkpointEncoding=None),dict(p,checkpointEncoding="B10-bits-full-v3"),
+                    dict(self.policy("single",[1]),checkpointEncoding=study.FROZEN_ENCODING)):
+            with self.assertRaisesRegex(ValueError,"frozen encoding"):
+                study.verify_successor(bad)
+        old=self.trial("J",10,p)
+        study.select_transform(old,"J")
+        parent=TestFullSpatialStudy.snapshot(old)
+        with patch.object(study,"_frozen_wire",side_effect=AssertionError("unbound encoding")):
+            plain=study.pack(old,"J",parent)
+        trial=self.trial("J",10,order)
+        trial.lineage["checkpointEncoding"]=study.FROZEN_ENCODING
+        study.select_transform(trial,"J")
+        with patch.object(study,"_frozen_wire",wraps=study._frozen_wire) as bound:
+            raw=study.pack(trial,"J",parent)
+        bound.assert_called_once()
+        self.assertEqual(raw,bound.call_args.args[1])
+        fresh=self.trial("J",0,order)
+        fresh.lineage=deepcopy(trial.lineage)
+        state=study.unpack(raw,"J",fresh,parent)
+        study.install(fresh,state,10,"J")
+        self.assertEqual(study.signatures(fresh),study.signatures(trial))
+        self.assertEqual(study.c.state_digests(fresh),study.c.state_digests(trial))
+        with self.assertRaises(ValueError):
+            study.unpack(plain,"J",fresh,parent)
+        with self.assertRaises(ValueError):
+            study.unpack(raw,"J",old,parent)
+        for i in (0,1):
+            for name in ("exp_avg","exp_avg_sq"):
+                bad=deepcopy(parent)
+                bad["optimizers"][i]["state"][0][name][0]+=1.
+                with self.assertRaisesRegex(ValueError,"frozen tensor"):
+                    study.pack(trial,"J",bad)
+        for key in ("g","d"):
+            changed=next(getattr(trial,key).parameters())
+            with torch.no_grad():
+                changed[1]=0.
+            with self.assertRaisesRegex(ValueError,"frozen tensor"):
+                study.pack(trial,"J",parent)
+            with torch.no_grad():
+                changed[1]=-0.
+        for delta,base in ((torch.tensor([1],dtype=torch.int32),torch.zeros(1)),
+                           (torch.zeros(1,dtype=torch.int32),torch.tensor([float("inf")]))):
+            with self.assertRaisesRegex(ValueError,"frozen tensor"):
+                study.delta_tensor(delta,base,inverse=True,unchanged=True)
+
     def test_observe_never_writes_intents_and_roundtrips_without_training(self):
-        row=self.launch("observe",[0])["J"]
+        self.check_observation_roundtrip(None)
+
+    def test_frozen_run_choice_preserves_a_better_primary_and_reopens_both(self):
+        for data,shorter in ((bytes(1048576),True),(bytes(range(256))*4096,False)):
+            wire=bytes([len(data)%4])+zlib.compress(data,3)
+            result=study._frozen_candidates(data,wire)
+            self.assertEqual(len(result)<len(wire),shorter)
+            if not shorter:
+                self.assertIs(result,wire)
+            else:
+                self.assertIs(study._frozen_candidates(data,result),result)
+            self.assertEqual(zlib.decompress(result[1:]),data)
+
+    def test_frozen_run_bound_uses_longest_disjoint_spans_and_literal_tails(self):
+        minimum=29936544-369*4*63
+        self.assertEqual(study._FROZEN_RUN_MIN,minimum)
+        self.assertEqual(study._FROZEN_RUN_WIRE,3813609)
+        per,remainder=divmod(minimum,1476)
+        # Short decoys before the large runs must not displace any required span.
+        payload=bytearray((b"x"+bytes(64))*20)
+        for j in range(1476):
+            payload.extend(b"ab")
+            payload.extend(bytes(per+(j<remainder)))
+        payload.extend(b"x"*(32*1024**2-len(payload)))
+        fallback=bytes(study._FROZEN_RUN_WIRE+1)
+        for residue in range(4):
+            value=study._frozen_runs(payload,fallback)
+            self.assertIsNot(value,fallback)
+            self.assertLessEqual(len(value),study._FROZEN_RUN_WIRE)
+            self.assertEqual(value[0],len(payload)%4)
+            stream=zlib.decompressobj()
+            self.assertEqual(stream.decompress(value[1:],len(payload)+1),payload)
+            self.assertTrue(stream.eof)
+            self.assertFalse(stream.unused_data or stream.unconsumed_tail)
+            payload.pop()
+        with patch.object(study.zlib,"compressobj") as codec:
+            codec.return_value.compress.return_value=b"x"*80
+            codec.return_value.flush.return_value=b""
+            self.assertIs(study._frozen_runs(payload,fallback),fallback)
+            codec.assert_called_once()
+        # One fewer qualifying zero must retain the ordinary fallback.
+        payload[20*65+2]=1
+        self.assertIs(study._frozen_runs(payload,fallback),fallback)
+        self.assertIs(study._frozen_candidates(bytes(32*1024**2+1),fallback),fallback)
+
+    def test_frozen_wire_bound_preserves_literal_blocks_and_all_length_residues(self):
+        # Each aligned zero span loses at most two partial chunks per byte plane.
+        lost = 369*4*2*1023
+        self.assertEqual(study._FROZEN_BLANKS,(29936544-lost+1023)//1024)
+        self.assertEqual(study._FROZEN_WIRE,7195710)
+        limit=study._FROZEN_WIRE
+        # Simulate a primary stream above the threshold. Exercise fragmented
+        # zero runs and all four residues without creating files or checkpoints.
+        oversized=bytes(limit+1)
+        for tail in range(4):
+            with self.subTest(tail=tail):
+                data=bytearray(32*1024**2-tail)
+                for j in range(32768-study._FROZEN_BLANKS):
+                    data[5*j*1024]=1+j%255
+                if tail:
+                    data[0]=0
+                    data[-1]=255
+                wire=study._frozen_wire(data,oversized)
+                self.assertLessEqual(len(wire),limit)
+                self.assertEqual(wire[0],len(data)%4)
+                decoder=zlib.decompressobj()
+                self.assertEqual(decoder.decompress(wire[1:],len(data)+1),data)
+                self.assertTrue(decoder.eof)
+                self.assertFalse(decoder.unused_data or decoder.unconsumed_tail)
+                # One fewer blank chunk is outside the proved domain.
+                data[1024]=1
+                self.assertIs(study._frozen_wire(data,oversized),oversized)
+                del data,wire
+        boundary=bytes(limit)
+        self.assertIs(study._frozen_wire(bytes(32*1024**2),boundary),boundary)
+        self.assertIs(study._frozen_wire(bytes(32*1024**2+1),oversized),oversized)
+
+    def test_frozen_encoding_roundtrips_through_observation_and_reload(self):
+        self.check_observation_roundtrip(study.FROZEN_ENCODING)
+
+    def test_compact_zero_uses_device_local_parent_and_checks_the_encoding(self):
+        self.check_observation_roundtrip(None,"B10-zero-shorter-v1")
+
+    def test_compact_zero_rejects_unbound_or_decodable_noncanonical_frames(self):
+        p=self.policy("observe",[0])
+        bound=dict(p,zeroEncoding="B10-zero-shorter-v1")
+        study.verify_successor(bound)
+        for bad in (None,False,1,"B10-bits-frozen-v1",""):
+            with self.assertRaisesRegex(ValueError,"zero encoding"):
+                study.verify_successor(dict(p,zeroEncoding=bad))
+        with self.assertRaisesRegex(ValueError,"zero encoding"):
+            study.compact_zero_enabled(dict(bound,runId=study.ID))
+        flat=np.zeros((3,128,128),np.float32)
+        noise=np.random.default_rng(30).random(flat.shape,dtype=np.float32)
+        anchor={"terrain002":flat,"002":noise}
+        legacy=study.encode(anchor,anchor)
+        compact=study.encode(anchor,anchor,compact_zero=True)
+        self.assertLess(len(compact),len(legacy))
+        with self.assertRaisesRegex(ValueError,"reordered zero baseline"):
+            study.encode(anchor,dict(reversed(anchor.items())),compact_zero=True)
+        row=dict(step=10,baseline="effective",zeroEncoding=bound["zeroEncoding"],
+                 arrays=self.put(self.root/"compact.bin",compact))
+        self.assertEqual(study.hashes(study.read_effective_zero(bound,row,anchor)),study.hashes(anchor))
+        longer=self.put(self.root/"long.bin",legacy)
+        self.assertEqual(study.hashes(study.decode(legacy,anchor)),study.hashes(anchor))
+        for bad,record in ((p,row),(bound,dict(row,arrays=longer)),(bound,dict(row,step=11)),
+                           (bound,dict(row,baseline="common")),(bound,dict(row,zeroEncoding=None)),
+                           (bound,{k:v for k,v in row.items() if k!="zeroEncoding"})):
+            with self.assertRaisesRegex(ValueError,"zero encoding"):
+                study.read_effective_zero(bad,record,anchor)
+
+    def check_observation_roundtrip(self,encoding,zero_encoding=None):
+        row=self.launch("observe",[0],encoding=encoding,zero_encoding=zero_encoding)["J"]
+        for folder,name,parent in (("reload","J-zero","cpu"),("first/J","zero","first/J")):
+            obs=json.loads((self.root/folder/("obs-"+name+".json")).read_bytes())
+            self.assertEqual("zeroEncoding" in obs,zero_encoding is not None)
+            self.assertEqual(obs.get("zeroEncoding"),zero_encoding)
+            anchor=study.decode((self.root/parent/"frame-10.bin").read_bytes())
+            raw=study.checked(obs["arrays"]).read_bytes()
+            values=study.decode(raw,anchor)
+            self.assertEqual(raw,study.encode(values,anchor,compact_zero=zero_encoding is not None))
+        self.assertNotIn("zeroEncoding",json.loads((self.root/"first/J/obs-10.json").read_bytes()))
         self.assertEqual(row["before"],row["after"])
         self.assertEqual(row["parent"],row["endStates"])
         self.assertEqual(row["zero"],row["endpoint"])
         self.assertEqual(row["calls"],dict(G=0,D=0,native=0))
         self.assertEqual(row["reloadCalls"],dict(G=13,D=0,native=17))
         self.assertFalse(list(self.root.rglob("*-intent.json")))
+
+    def test_compact_zero_precedes_paired_learning_without_recoding_trained_frames(self):
+        encoding="B10-zero-shorter-v1"
+        result=self.launch("paired",[1],zero_encoding=encoding)
+        for arm,row in result.items():
+            for tag in ("baseline","zero","endpoint"):
+                obs=study.read(row[tag])
+                self.assertEqual("zeroEncoding" in obs,tag=="zero")
+                if tag=="zero":
+                    self.assertEqual(obs["zeroEncoding"],encoding)
+            self.assertEqual(row["end"],11)
+            self.assertTrue(row["checkedReload"])
+            self.assertEqual(study.read(row["endpoint"])["arm"],arm)
 
     def test_single_short_stage_reloads_full_effective_endpoint(self):
         row=self.launch("single",[1])["J"]
@@ -1210,6 +2162,33 @@ class TestSpatialObservationGeometry(unittest.TestCase):
             facts[ORDER.index("object_instance")][box] = obj["value"]
         return facts
 
+    def test_control_bytes_exact_cpu_slices_and_source_immutability(self):
+        values = torch.arange(256, dtype=torch.uint8).repeat(23, 768, 4)
+        packed = spatial._ObservationFacts(values)
+        reference = values[0].float()/255
+        self.assertTrue(torch.equal(packed[0], reference))
+        for x, y in ((0, 0), (195, 148), (235, 148), (896, 640)):
+            crop = packed[None, :, y:y+128, x:x+128]
+            self.assertEqual(crop.dtype, torch.float32)
+            self.assertEqual(crop.shape, (1, 23, 128, 128))
+            self.assertTrue(torch.equal(crop, reference[y:y+128, x:x+128].expand_as(crop)))
+            crop.zero_()
+            self.assertTrue(torch.equal(packed[22], reference))
+        changed = values.clone()
+        changed[7, 767, 1023] = 0
+        edit = spatial._ObservationFacts(changed, packed)
+        for i in range(23):
+            self.assertEqual(edit._planes[i] is packed._planes[i], i != 7)
+        self.assertEqual(edit._planes[7].untyped_storage().nbytes(), 768*1024)
+        changed[7, 767, 1023] = 255
+        self.assertEqual(edit[7][-1, -1].item(), 0.)
+        self.assertEqual(packed[7][-1, -1].item(), 1.)
+        with self.assertRaisesRegex(ValueError, "native control crop"):
+            edit[None, :2, :, :]
+        for invalid in (values[1:], values[:, 1:], values[:, :, 1:], values.view(torch.int8)):
+            with self.assertRaisesRegex(ValueError, "native control bytes"):
+                spatial._ObservationFacts(invalid)
+
     def test_dual_phase_keeps_deletions_and_both_sides_of_move(self):
         tree = self.row("002", "tree", 195, 148, 31, 22)
         rocks = [self.row("036", "rock", 241, 494, 15, 20),
@@ -1237,6 +2216,18 @@ class TestSpatialObservationGeometry(unittest.TestCase):
              patch.object(spatial, "checked", side_effect=lambda source: source):
             inputs = spatial.prepare(dict(variants=variants), ORDER, regimes, {}, policy, {}, "dual")
         controls = inputs["controls"]["B"]
+        self.assertIsInstance(inputs["B"]["002"]["scene"]["facts"], torch.Tensor)
+        for key, control in controls.items():
+            packed = control["scene"]["facts"]
+            self.assertIsInstance(packed, spatial._ObservationFacts)
+            expected = torch.from_numpy(self.planes(tables[key]))
+            self.assertEqual(sum(p.numel()*p.element_size() for p in packed._planes), expected.numel())
+            for i in range(23):
+                self.assertTrue(torch.equal(packed[i], expected[i].float()/255), (key, i))
+            x, y, w, h = control["region"]
+            for shift in ((0, 40) if key == "move002" else (0,)):
+                area = (None, slice(None), slice(y, y+h), slice(x+shift, x+shift+w))
+                self.assertTrue(torch.equal(packed[area], expected[area].float()/255), (key, shift))
         self.assertEqual(tuple(controls), study.CONTROLS)
         self.assertFalse(inputs["controls"]["A"])
         parent = SimpleNamespace(validate_sample_ecology=lambda sample: sample)

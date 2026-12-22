@@ -1,8 +1,11 @@
 // One fixed, independently budgeted continuation in the existing research controller.
 import fs from 'node:fs'
+import path from 'node:path'
+import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {inflateSync} from 'node:zlib'
+import {isDeepStrictEqual} from 'node:util'
 import {managedStudy,checkLineage,fileDigest} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
@@ -31,42 +34,95 @@ const at=()=>new Date().toISOString(),file=(stage,k)=>dir+'/'+stage+'/'+k+'.json
 const group=(arm,k)=>dir+'/'+(k<=firstEnd?'first':'last')+'/'+arm+'/'
 const member=(arm,k)=>group(arm,k)+'obs-'+k+'.json'
 const mib=2**20
+const rockLimit=16*1024
+function instanceBudget(audit){
+  if(!Object.hasOwn(audit,'instanceTrace'))return 0
+  assert.equal(audit.runId,id)
+  assert.deepEqual(audit.instanceTrace,rockRequest)
+  return instanceTraceBytes(audit.instanceTrace)
+}
+function stageLayout(count,second=false){
+  assert([1,2].includes(count)&&typeof second==='boolean'&&(!second||count===2))
+  // Each job computes and seals. Only a continuation has a re-entry point.
+  return {jobs:count-Number(second),points:count===1?2:5,skip:second?2:0}
+}
+function windowCostMs(count,review,closing,job=840000){
+  const total=count*(job+review)+closing
+  return [count,review,closing,job,total].every(n=>Number.isSafeInteger(n)&&n>=0)?total:Infinity
+}
+// Recompute from the original review start. File checks and durable writes
+// spend review time. A GPU job always needs its complete allocation.
+export function dispatchWindowMs(count,phase,elapsed,started,review,closing,trainSeconds){
+  const reviewing=phase==='review-first'||phase==='review-last'
+  const stage=reviewing?phase.slice(7):phase
+  assert(['first','last'].includes(stage))
+  const {jobs}=stageLayout(count,stage==='last')
+  assert([elapsed,started,review,closing,trainSeconds].every(n=>Number.isSafeInteger(n)&&n>=0))
+  assert(started<=elapsed&&review>0&&closing>0&&review*count+closing<=300000&&trainSeconds<=1800)
+  const timeout=reviewing?review-(elapsed-started):840000
+  assert(timeout>0,'review window exhausted before dispatch')
+  const need=reviewing?windowCostMs(1,timeout,closing,0):windowCostMs(jobs,review,closing)
+  assert(need<=trainSeconds*1000-elapsed,'insufficient dispatch and closing window')
+  return timeout
+}
+function secondsUp(seconds){
+  const ms=Math.round(1000*seconds)
+  return seconds===ms/1000?ms:Math.ceil(1000*seconds)
+}
+function jobFits(ms,job=840000){
+  return Number.isSafeInteger(ms*11)&&ms>0&&Math.ceil(ms*11/10)<=job
+}
+function timingVerified(row,limit){
+  // Older receipts carry seconds at source precision, with no integer ms field.
+  if(!Object.hasOwn(row,'ms'))return row.withMargin>=row.total*11/10&&row.withMargin<=limit
+  const ms=row.ms
+  if(!Number.isSafeInteger(ms)||row.total!==ms/1000)return false
+  return jobFits(ms,limit*1000)&&row.withMargin>=Math.ceil(ms*11/10)/1000&&row.withMargin<=limit
+}
 export function budgetGate(limits,audit,used,elapsed=0,second=false){
-  const current=audit.runId===id,full=current||audit.runId==='independence-164-v6',scoped=full||audit.runId==='independence-164-v5'
-  const contract=current?storage:full?r2Storage:legacyStorage
+  assert(!Object.hasOwn(audit,'runId')||audit.runId===id||retained.includes(audit.runId),'unregistered study budget')
+  const traceBytes=instanceBudget(audit)
+  const current=audit.runId===id,previous=audit.runId==='independence-164-v7'
+  const full=current||previous||audit.runId==='independence-164-v6',scoped=full||audit.runId==='independence-164-v5'
+  const contract=current||previous?storage:full?r2Storage:legacyStorage
   const history=scoped?used.history:0
   if(scoped){
     assert.deepEqual(audit.storageContract,contract)
     assert.equal(limits.artifactMiB*mib,contract.package)
-    assert(Number.isSafeInteger(history)&&history>=(current?247106352:full?157436598:113203891))
+    assert(Number.isSafeInteger(history)&&history>=(current?247106352:previous?243906298:full?157436598:113203891))
     used=used.current
     assert(used>=contract.records)
   }
   assert(Number.isSafeInteger(used)&&used>=0&&Number.isFinite(elapsed)&&elapsed>=0)
-  assert(audit.times.length===2&&audit.storage.length>=5)
+  // Never infer the authorized segment count from an audit's array length.
+  const count=current?shape.segments.length:2
+  const {jobs,points,skip}=stageLayout(count,second)
+  assert(audit.times.length===count&&audit.storage.length===points)
   assert(audit.times.every(x=>Number.isFinite(x.total)&&x.total>0&&Number.isFinite(x.withMargin)))
   assert(audit.storage.every(x=>Number.isSafeInteger(x.nominal)&&x.nominal>=0&&Number.isSafeInteger(x.peak)&&x.peak>=x.nominal))
   const reserve=72*mib,ceiling=limits.artifactMiB*mib
-  const projection=audit.storage.slice(0,5).map((x,i)=>{
+  const projection=audit.storage.map((x,i)=>{
     const initial=second?audit.storage[1].nominal:0
+    const nominal=x.nominal+traceBytes
     const predicted=used+Math.ceil(1.10*Math.max(0,x.nominal-initial))
     // R2 keeps the driver's last heartbeat possible even during checkpoint publication.
     const margin=!full&&[1,4].includes(i)?mib:reserve
-    return {point:x.point,bytes:Math.max(x.peak,predicted+margin,full?Math.ceil(1.1*x.nominal)+contract.records+mib+reserve:0)}
-  }).slice(second?2:0)
+    return {point:x.point,bytes:Math.max(x.peak+Math.ceil(traceBytes*11/10),predicted+margin,full?Math.ceil(1.1*nominal)+contract.records+mib+reserve:0)}
+  }).slice(skip)
   const times=audit.times.slice(second?1:0)
-  const gates={both:limits.jobs===2&&times.length===(second?1:2)&&projection.length===(second?3:5),
+  const window=windowCostMs(times.length,audit.cpuAllocationMs?.review??0,audit.cpuAllocationMs?.closing??0,limits.jobSeconds*1000)
+  const gates={both:limits.jobs===2&&times.length===jobs&&projection.length===points-skip,
     failure:limits.failureMiB===64&&reserve>limits.failureMiB*mib,storage:projection.every(x=>x.bytes<=ceiling),
-    jobs:times.every(x=>x.withMargin>=1.10*x.total-1e-6&&x.withMargin<=limits.jobSeconds),
-    time:elapsed+times.length*(limits.jobSeconds+(audit.cpuAllocationMs?.review??0)/1000)<=limits.trainSeconds}
+    jobs:times.every(x=>timingVerified(x,limits.jobSeconds)),
+    time:secondsUp(elapsed)+window<=limits.trainSeconds*1000}
   if(scoped)gates.cumulative=projection.every(x=>withinRoom(contract,x.bytes,history))
   if(audit.cpuAllocationMs){
     const {spent,production,review,closing}=audit.cpuAllocationMs
     gates.cpu=[spent,production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)&&
-      spent+production+review*2+closing<=limits.cpuSeconds*1000&&production>=audit.cpuCalibration.preparation&&
+      spent+production+review*audit.times.length+closing<=limits.cpuSeconds*1000&&production>=audit.cpuCalibration.preparation&&
       review>=audit.cpuCalibration.review
   }
-  return {gates,projection,elapsed,used,...scoped?{history,shared:contract.shared,confirmation:contract.confirmation}:{},reserve,ceiling,eligible:Object.values(gates).every(Boolean)}
+  return {gates,projection,elapsed,used,...traceBytes?{traceBytes}:{},...scoped?{history,shared:contract.shared,confirmation:contract.confirmation}:{},reserve,ceiling,eligible:Object.values(gates).every(Boolean)}
 }
 const revision='WORLD-BASELINE-001/M02/NATURAL-1503-CONTINUE'
 const retained=['independence-164-v1','independence-164-v2','independence-164-v3','independence-164-v4','independence-164-v5','independence-164-v6','independence-164-v7']
@@ -121,6 +177,11 @@ export function checkPreparationReceipt(x,phase){
   assert.equal(x.executionState,'completed','CPU terminal cannot be registered')
   assert.deepEqual(x.calls,x.runId===id&&phase==='reload'?{G:28,D:0,native:36}:expectedCalls(0))
   assert.equal(x.forwards,x.calls.G)
+  if(x.runId===id){
+    const terrain=[64,65,66,67,68,69,70,71,72,73,74,75,86,87,88,89,90,91]
+    assert.deepEqual(x.graph.terrain,terrain)
+    assert.deepEqual(x.readoutTerrain,phase==='reload'?{fit:terrain,native:terrain}:undefined)
+  }
 }
 const controls=['remove002','move002','size002','remove036','remove038','renumber','type002']
 export function expectedCalls(pairs,ordinary=0){
@@ -138,19 +199,38 @@ function verifyArrays(hashes,expanded){
 // Decode only sealed, lossless CHW observations. The evaluation regions never
 // enter a model input. Distinct sites, not channels, determine applicability.
 export function decodeObservation(raw,hashes,parent){
-  let pos=4+raw.readUInt32LE(0)
-  const entries=JSON.parse(raw.subarray(4,pos)),out=Object.create(null)
+  const start=4+raw.readUInt32LE(0)
+  assert(start>4&&start<=4+65536&&start<=raw.length,'observation header')
+  const entries=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(4,start)))
+  assert(Array.isArray(entries)&&entries.length,'empty observation')
+  let end=start,expanded=0
+  const names=new Set()
+  for(const entry of entries){
+    assert(Array.isArray(entry)&&entry.length===5,'observation entry')
+    const [name,shape,mode,length,digest]=entry
+    assert(typeof name==='string'&&name&&!names.has(name)&&typeof mode==='string'&&mode)
+    assert(Object.hasOwn(hashes,name)&&typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest)&&digest===hashes[name])
+    names.add(name)
+    assert(Array.isArray(shape)&&shape.length===3&&shape[0]===3)
+    const [,h,w]=shape
+    assert((h===128&&w===128)||(h===192&&w===256))
+    assert(Number.isSafeInteger(length)&&length>0)
+    end+=length
+    expanded+=12*h*w
+    assert(end<=raw.length&&expanded<=64*mib,'observation size')
+  }
+  assert(end===raw.length&&names.size===Object.keys(hashes).length)
+  let pos=start
+  const out=Object.create(null)
   for(const [name,shape,mode,length,digest] of entries){
     const [c,h,w]=shape,n=h*w,total=c*n
-    assert(shape.length===3&&c===3&&((h===128&&w===128)||(h===192&&w===256)))
-    assert(!out[name]&&digest===hashes[name]&&Number.isSafeInteger(length)&&length>0)
-    const bytes=inflateSync(raw.subarray(pos,pos+length),{maxOutputLength:4*total})
-    assert.equal(bytes.length,4*total)
+    const {engine,buffer:bytes}=inflateSync(raw.subarray(pos,pos+length),{info:true,maxOutputLength:4*total})
+    assert(bytes.length===4*total&&engine.bytesWritten===length,'observation compression')
     pos+=length
     const east=mode.startsWith('east:')
     const base=mode==='xy'?null:mode.startsWith('@')?parent?.[mode.slice(1)]:out[east?mode.slice(5):mode]
-    if(mode!=='xy')assert.equal(base?.length,total)
-    const anchor=base&&new Uint32Array(base.buffer)
+    if(mode!=='xy')assert(base instanceof Float32Array&&base.length===total&&base.every(Number.isFinite))
+    const anchor=base&&new Uint32Array(base.buffer,base.byteOffset,total)
     const bits=new Uint32Array(total)
     for(let i=0;i<total;i++){
       const z=bytes[i]|bytes[i+total]<<8|bytes[i+2*total]<<16|bytes[i+3*total]<<24
@@ -201,35 +281,60 @@ export function driftViolation(value,reindex=false){
   assert(Number.isFinite(value)&&value>=0)
   return reindex?value>=1/255:value>1/255
 }
+function verifyEastOverlap(frame){
+  for(const [left,right] of [['002','native_originEast'],['native_move002','native_moveEast'],
+    ['terrain002','ground_originEast'],['ground_move002','ground_moveEast']]){
+    const west=frame[left],east=frame[right]
+    for(const plane of [west,east])assert(plane instanceof Float32Array&&
+      plane.length===3*128*128&&plane.every(Number.isFinite),'invalid east control '+right)
+    for(let row=0;row<east.length;row+=128)for(let i=row;i<row+88;i++)
+      assert(Math.abs(Math.fround(west[i+40]-east[i]))<Math.fround(1e-5),'native east overlap mismatch '+right)
+  }
+}
+
 function neighborDrift(frame,{windows,footprints},expanded){
-  for(const key of ['002','036','038','012'])assert(footprints[key])
+  assert.deepEqual(Object.keys(footprints).sort(),Array.from({length:52},(_,i)=>String(i+1).padStart(3,'0')))
   for(const box of Object.values(footprints)){
     const [x,y,w,h]=box
     assert(box.length===4&&box.every(Number.isSafeInteger)&&x>=0&&y>=0&&w>0&&h>0&&x+w<=1024&&y+h<=768)
   }
   const failures=[]
   let max=0,worst=null,checks=0
-  for(const name of controls.filter(k=>expanded||k.startsWith('remove'))){
+  const names=expanded?[...controls,'moveEast']:controls.filter(k=>k.startsWith('remove'))
+  for(const name of names){
+    const east=name==='moveEast'
     const target=name.endsWith('036')?'036':name.endsWith('038')?'038':'002'
-    const [x0,y0]=windows[target]
-    assert(Number.isInteger(x0)&&Number.isInteger(y0)&&x0>=0&&y0>=0&&x0<=896&&y0<=640)
-    for(const scale of [1,4]){
-      const a=frame[scale===1?target:'fit'],b=frame[(scale===1?'native_':'ctl_')+name]
-      assert(a.length===(scale===1?128*128:256*192)*3&&b.length===a.length)
+    const [left,y0]=windows[target]
+    const x0=east?left+40:left
+    assert(Number.isInteger(left)&&Number.isInteger(y0)&&left>=0&&y0>=0&&x0<=896&&y0<=640)
+    const views=[[1,frame[east?'native_originEast':target],frame['native_'+name]]]
+    if(!east)views.push([4,frame.fit,frame['ctl_'+name]])
+    for(const [scale,a,b] of views){
+      for(const data of [a,b])assert(data instanceof Float32Array&&
+        data.length===(scale===1?128*128:256*192)*3&&data.every(Number.isFinite),'invalid control '+name)
+      if(east)verifyEastOverlap(frame)
       if(name==='renumber'){
-        let peak=0
-        const n=a.length/3
-        for(let i=0;i<n;i++)peak=Math.max(peak,(Math.abs(a[i]-b[i])+Math.abs(a[i+n]-b[i+n])+Math.abs(a[i+n*2]-b[i+n*2]))/3)
-        if(driftViolation(peak,true))failures.push({name,key:'all',scale,peak})
+        let peak=0,fp32Peak=0
+        const n=a.length/3,f=Math.fround
+        for(let i=0;i<n;i++){
+          const r=Math.abs(a[i]-b[i]),g=Math.abs(a[i+n]-b[i+n]),blue=Math.abs(a[i+n*2]-b[i+n*2])
+          peak=Math.max(peak,(r+g+blue)/3)
+          const rg=f(f(r)+f(g))
+          fp32Peak=Math.max(fp32Peak,f(f(rg+f(blue))/3))
+        }
+        if(driftViolation(peak,true)||driftViolation(fp32Peak,true))
+          failures.push({name,key:'all',scale,peak,fp32Peak})
       }
     }
+    // The west interior already owns the shared 64 valid columns.
+    const start=x0+(east?116-40:12)
     for(const [key,[x,y,w,h]] of Object.entries(footprints)){
       if(key===target)continue
-      for(const scale of [1,4]){
-        const a=frame[scale===1?target:'fit'],b=frame[(scale===1?'native_':'ctl_')+name],n=a.length/3
+      for(const [scale,a,b] of views){
+        const n=a.length/3
         let sum=0,count=0
         for(let v=y;v<y+h;v++)for(let u=x;u<x+w;u++){
-          if(scale===1&&(u<x0+12||v<y0+12||u>=x0+116||v>=y0+116))continue
+          if(scale===1&&(u<start||v<y0+12||u>=x0+116||v>=y0+116))continue
           const i=scale===1?(v-y0)*128+u-x0:(v>>2)*256+(u>>2)
           for(let j=i;j<a.length;j+=n)sum+=Math.abs(a[j]-b[j])
           count++
@@ -275,10 +380,15 @@ export function learningEvidence(before,after){
 }
 
 // Alternatives are only for non-consuming preflight, never a ticket change.
+function validResearchSegments(mode,segments){
+  if(!Array.isArray(segments))return false
+  if(mode==='observe')return segments.length===1&&segments[0]===0
+  return ['single','paired'].includes(mode)&&[1,2].includes(segments.length)&&
+    [...segments].every(n=>Number.isInteger(n)&&n>0&&n<=10)
+}
+
 export function researchShape(mode,segments){
-  assert(['observe','single','paired'].includes(mode))
-  if(mode==='observe')assert.deepEqual(segments,[0])
-  else assert([1,2].includes(segments.length)&&segments.every(n=>Number.isInteger(n)&&n>0&&n<=10))
+  assert(validResearchSegments(mode,segments))
   const arms=mode==='paired'?['F','J']:['J']
   const end=segments.reduce((a,n)=>a+n,10)
   const stops=segments.map((_,i)=>10+segments.slice(0,i+1).reduce((a,b)=>a+b,0))
@@ -286,25 +396,339 @@ export function researchShape(mode,segments){
     .filter(n=>n<=end).sort((a,b)=>a-b)
   return {mode,segments,arms,observations,stops,pairsPerArm:end-10,budget:(end-10)*arms.length}
 }
+// CPU preparation, GPU entrance and replay have separate counters. The
+// endpoint of an observation-only job is the switched frame, even at B10.
+export function researchEndpoint(plan,phase){
+  const index=['first','last'].indexOf(phase)
+  assert(index>=0&&index<plan.stops.length,'unregistered segment')
+  const start=index?plan.stops[0]:10,end=plan.stops[index]
+  assert.equal(end-start,plan.segments[index])
+  const ordinary=plan.observations.filter(n=>start<n&&n<end).length
+  if(plan.mode==='observe'){
+    assert(index===0&&end===10&&plan.stops.length===1)
+    return {start,end,tag:'zero',calls:{G:0,D:0,native:0}}
+  }
+  assert(end>start)
+  return {start,end,tag:String(end),calls:expectedCalls(end-start,ordinary)}
+}
+
+// Same full-frame fallback and checkpoint as the pinned feasibility receipt.
+// Apply only to the three-subject estimate using this cost basis.
+const objectStorageFloor={frame:3171459,checkpoint:23059987,other:6*mib}
+
+// Non-consuming floor only. The bound peak, transient publication costs
+// and all cumulative checks still apply. Count the two shared B10 frames,
+// each arm's CPU and GPU effective zeros, and all reached GPU observations.
+function plannedStorage(plan,sizes){
+  const {frame,checkpoint,trace,other,records}=sizes??{}
+  if(![frame,checkpoint,other,records].every(n=>Number.isSafeInteger(n)&&n>0)||
+    !Number.isSafeInteger(trace)||trace<0)return null
+  if(Object.hasOwn(sizes,'instanceTrace')){
+    const request=sizes.instanceTrace
+    if(!isDeepStrictEqual(request,rockRequest)&&!isDeepStrictEqual(request,objectRequest))return null
+    if(trace<instanceTraceBytes(request))return null
+    if(request.schema===objectRequest.schema&&(records!==storage.records||
+      frame<objectStorageFloor.frame||checkpoint<objectStorageFloor.checkpoint||
+      other<objectStorageFloor.other))return null
+  }
+  const frames=2+plan.arms.length*(plan.observations.length+1)
+  const checkpoints=plan.arms.length*plan.segments.length
+  const nominal=frames*frame+checkpoints*checkpoint+trace+other
+  if(!Number.isSafeInteger(nominal*11))return null
+  const minimum=Math.ceil(nominal*11/10)+records+73*mib
+  return Number.isSafeInteger(minimum)?{frames,checkpoints,minimum}:null
+}
+
+// Both Node test reporters appear in the retained receipts. Only direct
+// children of the original temporary directory are eligible for this audit.
+export function retainedResearchRoots(logs,parent){
+  const roots=new Set()
+  for(const log of logs)for(const line of log.split(/\r?\n/)){
+    if(!line.includes('retained private '))continue
+    const entry=/^(?:ℹ|#) retained private (?:fixture|recovery evidence): ([^;]+)(?:; accounted I\/O: \d+\/\d+ bytes)?$/.exec(line)
+    assert(entry,'unrecognized retention receipt')
+    const folder=entry[1].replaceAll('\\\\','\\')
+    const name=path.basename(folder)
+    assert(/^[a-z0-9-]+-[a-zA-Z0-9]{6}$/.test(name)&&folder===path.join(parent,name),'invalid fixture root')
+    roots.add(folder)
+  }
+  return [...roots].sort()
+}
+
+// Meter legacy evidence only. Do not open symbolic link destinations or
+// subtract hard-linked files. Live research writes still reject links.
+export function retainedResearchBytes(roots){
+  const paths=new Set()
+  for(const root of roots){
+    const stat=fs.lstatSync(root)
+    assert(stat.isDirectory()&&!stat.isSymbolicLink(),'missing or linked root')
+    paths.add(fs.realpathSync.native(root))
+  }
+  for(const root of paths){
+    let base=path.dirname(root)
+    while(base!==path.dirname(base)){
+      assert(!paths.has(base),'overlapping research roots')
+      base=path.dirname(base)
+    }
+  }
+  const todo=[...paths]
+  let bytes=0,links=0,files=0
+  while(todo.length){
+    const root=todo.pop()
+    for(const name of fs.readdirSync(root)){
+      const file=path.join(root,name)
+      const stat=fs.lstatSync(file)
+      if(stat.isSymbolicLink())links++
+      else if(stat.isDirectory()){todo.push(file);continue}
+      else{assert(stat.isFile(),'unknown file type');files++}
+      bytes+=stat.size
+      assert(Number.isSafeInteger(bytes))
+    }
+  }
+  return {roots:paths.size,bytes,links,files}
+}
+
+// Non-consuming forecast for the verified v8 closure. The old offset
+// includes programme snapshots outside the record directory. Preserve it
+// and the entire record allocation, even when a few bytes are unused.
+export function successorStorage({runs,review,scratch,fixtures,work:workBytes},sizes){
+  const history=storage.history,records=storage.records
+  const recordsLeft=storage.priorRecords+records-workBytes
+  const retained=runs+review+scratch+fixtures+history+records
+  assert([runs,review,scratch,fixtures,workBytes,retained].every(v=>Number.isSafeInteger(v)&&v>0))
+  assert(recordsLeft>=0&&sizes.records===records)
+  const bound=storage.shared,ceiling=1280*mib,confirmation=storage.confirmation
+  const bytes=bound-retained-confirmation
+  const minimum={},short={}
+  let evaluated=0
+  function measure(mode,segments){
+    const cost=plannedStorage(researchShape(mode,segments),sizes)
+    assert(cost,'missing footprint estimate')
+    minimum[mode]=Math.min(minimum[mode]??Infinity,cost.minimum)
+    evaluated++
+  }
+  measure('observe',[0])
+  for(const mode of ['single','paired'])for(let n=1;n<=10;n++){
+    measure(mode,[n])
+    for(let m=1;m<=10;m++)measure(mode,[n,m])
+  }
+  for(const [key,peak] of Object.entries(minimum))short[key]=Math.max(0,peak-bytes)
+  return {retained,bound,ceiling,confirmation,bytes,recordsLeft,minimum,short,evaluated,approval:false}
+}
+
+// Forecast a *new* isolated checkout's scratch from the four retained
+// measurements. Historical scratch (including every cache) remains charged.
+// The optional cache-free case is a sensitivity check, never a measured run.
+function measuredIsolation({scratch,samples,peak}={}){
+  // Same order as the four non-absent roots in the pinned storage receipt.
+  const floors=[55567683,55511700,55515982,55509285]
+  if(!Array.isArray(samples)||samples.length!==floors.length||
+    !Number.isSafeInteger(scratch)||peak!==undefined&&(!Number.isSafeInteger(peak)||peak<=0))return null
+  let sum=0,full=peak??0,disabled=0
+  for(const [i,sample] of samples.entries()){
+    if(!Array.isArray(sample)||sample.length!==2)return null
+    const [total,cache]=sample
+    if(!Number.isSafeInteger(total)||total<floors[i]||!Number.isSafeInteger(cache)||cache<=0||cache>=total)return null
+    sum+=total
+    full=Math.max(full,total)
+    disabled=Math.max(disabled,total-cache)
+  }
+  return sum===scratch?{full,disabled}:null
+}
+
+// Read-only sensitivity for one frozen zero-step checkpoint. Neither sparse
+// bound covers every input. Never feed these rows back into plannedStorage.
+function frozenObservation(sizes,meter,isolation,rawFrame){
+  const cost=plannedStorage(researchShape('observe',[0]),sizes)
+  assert(cost&&cost.checkpoints===1&&cost.minimum===meter.minimum.observe)
+  const {records,other,trace}=sizes
+  const staging=mib,protection=72*mib
+  function row(frame,checkpoint){
+    const files=cost.frames*frame+checkpoint+trace+other
+    const margin=Math.ceil(files*11/10)-files
+    const total=files+margin+records+staging+protection+isolation
+    assert(Number.isSafeInteger(files*11)&&Number.isSafeInteger(total))
+    return {frame,checkpoint,files,margin,total,short:Math.max(0,total-meter.bytes),
+      ceilingBalance:meter.ceiling-meter.retained-meter.confirmation-total}
+  }
+  const aligned=12+26286*20+(32768-26286)*1029
+  const spans=369*4,literals=32*mib-(29936544-spans*63)
+  const runs=12+literals+5*(Math.floor(literals/65535)+spans+1)+20*spans+32*mib/512
+  function cases(frame){
+    return {fallback:row(frame,sizes.checkpoint),aligned:row(frame,aligned),runs:row(frame,runs)}
+  }
+  const historicalFrame=cases(sizes.frame)
+  assert.equal(historicalFrame.fallback.total,cost.minimum+isolation)
+  return {frames:cost.frames,trace,other,records,staging,protection,isolation,
+    historicalFrame,expanded:cases(rawFrame),approval:false}
+}
+
+export function isolatedStorage(inputs,sizes,samples,expanded){
+  const measured=measuredIsolation({scratch:inputs.scratch,samples})
+  assert(measured,'missing or inconsistent isolation evidence')
+  const {full,disabled}=measured
+  assert(Number.isSafeInteger(expanded)&&expanded>=sizes.frame&&expanded<=64*mib)
+  const rawFrameBytes=expanded+65536
+  const estimate=successorStorage(inputs,sizes)
+  const raw=successorStorage(inputs,{...sizes,frame:rawFrameBytes})
+  function forecast(meter,bytes){
+    const result={bytes}
+    for(const [mode,minimum] of Object.entries(meter.minimum)){
+      const total=minimum+bytes
+      assert(Number.isSafeInteger(total))
+      result[mode]={total,short:Math.max(0,total-meter.bytes),
+        ceilingBalance:meter.ceiling-meter.retained-meter.confirmation-total}
+    }
+    return result
+  }
+  return {count:samples.length,scratch:inputs.scratch,samples:samples.map(row=>[...row]),
+    ...(isDeepStrictEqual(sizes.instanceTrace,objectRequest)?
+      {frozen:frozenObservation(sizes,estimate,full,rawFrameBytes)}:{}),
+    rawFrameBytes,withCache:forecast(estimate,full),
+    withoutCache:forecast(estimate,disabled),rawWithoutCache:forecast(raw,disabled),approval:false}
+}
+
+// This is a read-only estimate anchored to the v8 closing receipt. It
+// does not widen v8's contract or create an identity for the next study.
+function readSuccessorStorage(){
+  const base=work+'/NATURAL-1503-CONTINUE/'
+  let section='closure'
+  try{
+    const load=(name,sha256)=>read(checked({path:base+name+'.json',sha256}))
+    const closed=closedReadout()
+    const catalog=load('attribution/storage','8e957b07495d2fcb00595894f7dddd9aff7437b7ffb125e8c466a76d138b885a')
+    const sample=load('instance-trace/feasibility','2a8f8973b06c413aec48953756c8423ca09f4910672aad05063f8eb0875f48af')
+    assert.equal(closed.runId,id)
+    assert.deepEqual(catalog.contract,storage)
+    assert.equal(closed.account.ceiling.bytes,1280*mib)
+    assert.equal(read(checked(closed.registry)).activeExecution,null)
+    for(const file of closed.files)checked(file)
+    section='receipts'
+    const logs=[
+      'console/full','console/initial','console/successor','console/v4-regression','stage4','stage4R1','targeted5','tests','testsR1',
+      ...['console1','console2','console3','console4','stage4R2','testsR2'].map(n=>'NATURAL-1483-R2/'+n),
+      ...['creation/special','instance-trace/liveCore','instance-trace/liveCoreQuiet','instance-trace/liveTests',
+        'instance-trace/p1Node','instance-trace/p2Node','readout/hostCore','readout/hostTests','readout/hostTestsQuiet']
+        .map(n=>'NATURAL-1503-CONTINUE/'+n)
+    ].map(n=>n+'.out').sort().map(name=>[name,fs.readFileSync(work+'/'+name)])
+    const digest=sha(JSON.stringify(logs.map(([name,bytes])=>[name,sha(bytes)])))
+    assert.equal(digest,'a158316f9327a9d777c154acf7513913a654b1acc658b031a5b1f90acf2cb265')
+    const fixtures=retainedResearchRoots(logs.map(([,b])=>b.toString('utf8')),tmpdir())
+    assert.equal(fixtures.length,2189)
+    section='retained'
+    const studies=[...retained,id].map(run=>dir.replace(id,run))
+    const scratch=catalog.trialsRead.filter(t=>!t.absent)
+    const groups={fixtures,scratch:scratch.map(t=>t.dir),review:[catalog.reviewRoot],runs:studies,work:[work]}
+    const measured={}
+    for(const [key,roots] of Object.entries(groups)){
+      const result=retainedResearchBytes(roots)
+      assert.equal(result.roots,roots.length)
+      assert.equal(result.links,key==='scratch'?scratch.reduce((sum,r)=>sum+r.links,0):0)
+      measured[key]=result
+    }
+    const totals=Object.fromEntries(Object.entries(measured).map(([key,t])=>[key,t.bytes]))
+    assert(totals.fixtures>=160620524&&totals.scratch>=catalog.temp&&totals.review>=catalog.isolated)
+    assert(totals.runs>=catalog.currentRuns.reduce((a,b)=>a+b)&&totals.work>=catalog.workRoot)
+    section='estimate'
+    assert.equal(sample.frame,objectStorageFloor.frame)
+    assert.equal(sample.cp,objectStorageFloor.checkpoint)
+    const sizes={...objectStorageFloor,trace:sample.trace,records:storage.records}
+    const estimate=successorStorage(totals,sizes)
+    const trace=instanceTraceBytes(objectRequest)
+    const {minimum,short,evaluated}=successorStorage(totals,{...sizes,trace,instanceTrace:objectRequest})
+    section='isolation'
+    const samples=scratch.map(t=>{
+      const root=retainedResearchBytes([t.dir])
+      const cache=retainedResearchBytes([path.join(t.dir,'node-compile-cache')])
+      assert(root.bytes>=t.logicalBytes&&root.links===t.links&&cache.links===0&&cache.files>0)
+      return [root.bytes,cache.bytes]
+    })
+    const frames=closed.files.filter(f=>f.path.includes('/frame-')&&f.path.endsWith('.bin'))
+    assert.equal(frames.length,10)
+    const expanded=Math.max(...frames.map(f=>{
+      const raw=fs.readFileSync(f.path)
+      assert.equal(sha(raw),f.sha256)
+      const end=4+raw.readUInt32LE(0)
+      assert(end<=raw.length&&end<=65540)
+      const entries=JSON.parse(raw.subarray(4,end))
+      return entries.reduce((sum,[,[c,h,w]])=>{
+        assert(c===3&&(h===128&&w===128||h===192&&w===256))
+        return sum+4*c*h*w
+      },0)
+    }))
+    const isolation=isolatedStorage(totals,{...sizes,trace,instanceTrace:objectRequest},samples,expanded)
+    const proposal={schema:objectRequest.schema,trace,minimum,short,evaluated,isolation,approval:false}
+    assert.equal(read(checked(closed.registry)).activeExecution,null)
+    return {source:id,verified:true,receiptDigest:digest,measured,sizes,...estimate,proposal}
+  }catch{
+    return {source:id,verified:false,reason:section,approval:false}
+  }
+}
+
+// Cost proposals have no authority to select an execution identity. Preserve
+// codec choices and reject an incompatible proposal before ranking it.
+function selectedEncodings(plan,shape){
+  const selected={}
+  if(Object.hasOwn(plan,'checkpointEncoding')){
+    if(plan.checkpointEncoding!=='B10-bits-frozen-v1'||shape.mode!=='observe')return null
+    for(const key of ['arms','observations','stops','pairsPerArm','budget']){
+      if(Object.hasOwn(plan,key)&&!isDeepStrictEqual(plan[key],shape[key]))return null
+    }
+    selected.checkpointEncoding=plan.checkpointEncoding
+  }
+  if(Object.hasOwn(plan,'zeroEncoding')){
+    if(plan.zeroEncoding!==zeroEncoding)return null
+    selected.zeroEncoding=plan.zeroEncoding
+  }
+  const inputs=plan.inputs??{}
+  if(Object.hasOwn(plan,'commonEncoding')){
+    if(plan.commonEncoding!==commonEncoding||
+      !isDeepStrictEqual(inputs.commonCpuFrame,commonSources.cpu)||
+      !isDeepStrictEqual(inputs.commonGpuFrame,commonSources.gpu))return null
+    selected.commonEncoding=plan.commonEncoding
+    selected.inputs=structuredClone({commonCpuFrame:inputs.commonCpuFrame,commonGpuFrame:inputs.commonGpuFrame})
+  }else if(Object.hasOwn(inputs,'commonCpuFrame')||Object.hasOwn(inputs,'commonGpuFrame'))return null
+  return selected
+}
+
 export function successorOptions(cost,remaining){
   const {cpuMs,windowMs,bytes,slots,unknown}=remaining
   const enough=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=b&&b>0
-  const options=cost.map(plan=>{
-    const {mode,segments,jobsMs,peak,production,review,closing,evidence,safety}=plan
-    const shape=researchShape(mode,segments)
-    const required=production+review*segments.length+closing
+  const options=Array.from(cost,plan=>{
+    const {mode,segments,jobsMs,peak,production,review,closing,evidence,safety}=plan??{}
+    if(!validResearchSegments(mode,segments))return {mode,segments,evidence,causes:['shape']}
+    const shape=researchShape(mode,[...segments])
+    const encodings=selectedEncodings(plan,shape)
+    const layout=stageLayout(shape.segments.length)
+    const timed=[production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)
+    const required=timed?production+review*layout.jobs+closing:null
     const causes=[]
+    if(!encodings)causes.push('encoding')
     if(!evidence||!Array.isArray(jobsMs)||jobsMs.length!==segments.length||
-      !jobsMs.every(ms=>Number.isSafeInteger(ms)&&ms>0))causes.push('unmeasured')
-    else if(jobsMs.some(ms=>Math.ceil(ms*11/10)>840000))causes.push('job')
+      ![...jobsMs].every(ms=>Number.isSafeInteger(ms)&&ms>0))causes.push('unmeasured')
+    else if(jobsMs.some(ms=>!jobFits(ms)))causes.push('job')
     if(!shape.arms.every(k=>safety?.[k]===true))causes.push('zero')
-    if(!enough(Math.min(windowMs,1800000),segments.length*(840000+review)+closing))causes.push('window')
-    if(![production,review,closing].every(n=>Number.isSafeInteger(n)&&n>0)||
-      !enough(Math.min(cpuMs,300000),required))causes.push('cpu')
-    if(!enough(bytes,peak)||peak<72*mib)causes.push('storage')
+    const windowCost=timed?windowCostMs(layout.jobs,review,closing):null
+    if(!enough(windowMs,windowCost)||windowCost>1800000)causes.push('window')
+    if(!enough(cpuMs,required)||required>300000)causes.push('cpu')
+    const storage=plannedStorage(shape,plan.artifacts)
+    if(!storage||!enough(bytes,peak)||peak>256*mib||peak<storage.minimum)causes.push('storage')
+    // The package cap applies to its own peak. The remaining shared bytes
+    // must also cover one new isolation, beyond the retained historical runs.
+    if(storage&&(plan.artifacts.instanceTrace?.schema===objectRequest.schema||Object.hasOwn(remaining,'isolation'))){
+      const measured=measuredIsolation(remaining.isolation??{})
+      const combined=measured&&Number.isSafeInteger(peak)&&peak>0?peak+measured.full:null
+      storage.isolation=measured?.full??null
+      storage.combined=Number.isSafeInteger(combined)?combined:null
+      if(!enough(bytes,storage.combined))causes.push('isolation')
+    }
     if(!enough(slots,1))causes.push('consumed')
-    if(unknown!==0&&shape.budget)causes.push('unknown')
-    return {...shape,causes,jobsMs,evidence,required,peak}
+    for(const [name,minimum] of [['gpuJobs',segments.length],['D',shape.budget],['G',shape.budget]]){
+      const count=remaining[name]
+      if(!Number.isSafeInteger(count)||count<minimum)causes.push(name)
+    }
+    if(unknown!==0)causes.push('unknown')
+    return {...shape,...encodings,causes,jobsMs,evidence,required,windowMs:windowCost,storagePoints:layout.points,peak,storage}
   })
   const next=options.filter(x=>!x.causes.length).sort((a,b)=>
     b.arms.length-a.arms.length||b.pairsPerArm-a.pairsPerArm||
@@ -321,11 +745,11 @@ export function successorDecision(state){
     candidates.push({key,cause,proof:proof??null})
   }
   offer('safety-replay',null)
-  offer('components',rockSupport===0?null:'no-direct-counterexample')
+  offer('components',rockSupport===0||state.rockRegression===true?null:'no-direct-counterexample')
   offer('geometry',null)
   offer('protection',unsafe?null:'no-drift')
   offer('preflight',null)
-  offer('managed',!known?'unknown-update':!plans?.next?'no-eligible-shape':null)
+  offer('managed',known!==true?'unknown-update':!plans?.next?'no-eligible-shape':null)
   offer('independent',null)
   offer('engineering',null)
   offer('delivery',null)
@@ -340,12 +764,638 @@ export function successorEvidence(frames){
   return {...learningEvidence(first,end),trail,firstFailure,protected:!firstFailure}
 }
 
+const rockSubjects=['036','038']
+const rockFields={inputs:23,code:8,transport:8,permit:1,taper:1,strength:1,weight:1,
+  value:8,alpha:1,typed:3,raw_base:3}
+const rockRequest={schema:'frozen-rock-fields-v2',subjects:rockSubjects,scales:[1,4],
+  role:'object_rock',fields:Object.entries(rockFields)}
+
+const objectRequest={schema:'frozen-object-fields-v3',subjects:['002',...rockSubjects],scales:[1,4],
+  roles:['object_tree','object_rock','object_rock'],sites:[[8170,483],[2444,156],[1890,120]],fields:Object.entries(rockFields)}
+
+function compactTrace(request){
+  const compact=request?.schema===objectRequest.schema
+  assert.deepEqual(request,compact?objectRequest:rockRequest)
+  return compact
+}
+
+function fieldPixels(field,n,m){
+  return ['transport','permit','taper','strength','weight'].includes(field)?m:n
+}
+
+function traceLayout(side,crown,sites){
+  const n=side**2,m=crown?n*3/2:n
+  const bytes=4*Object.entries(rockFields).reduce((s,[key,k])=>s+k*fieldPixels(key,n,m),0)
+  const packed=sites===undefined?bytes:bytes-4*31*n+24*n+32*sites
+  return {n,m,bytes,packed}
+}
+
+// Includes each stream's compression bound and all eight retained receipts.
+export function instanceTraceBytes(request){
+  const compact=compactTrace(request)
+  let total=8*rockLimit
+  for(const [i] of request.subjects.entries()){
+    for(const [j,step] of request.scales.entries()){
+      const crown=compact&&request.roles[i]==='object_tree'
+      total+=traceLayout(128/step,crown,compact?request.sites[i][j]:undefined).packed+65536
+    }
+  }
+  return total
+}
+
+function unpackFields(data,side,support,bytes){
+  if(!support)return data
+  const [l,t,w,h]=support,n=side*side
+  const raw=Buffer.alloc(bytes)
+  for(let i=0;i<23*n;i++)raw.writeFloatLE(data[i]/255,4*i)
+  let cursor=24*n
+  for(let i=0;i<8*n;i++){
+    const x=i%side,y=Math.floor(i/side)%side
+    const sign=(data[23*n+(i>>3)]>>(i&7))&1
+    const at=4*(23*n+i)
+    if(l<=x&&x<l+w&&t<=y&&y<t+h){
+      const bits=data.readUInt32LE(cursor)
+      assert.equal(bits>>>31,sign,'instance trace code sign')
+      assert(Math.abs(data.readFloatLE(cursor))<=1)
+      raw.writeUInt32LE(bits,at)
+      cursor+=4
+    }else raw.writeUInt32LE(sign*0x80000000,at)
+  }
+  assert.equal(data.length-cursor,bytes-124*n)
+  data.copy(raw,124*n,cursor)
+  return raw
+}
+
+// Project each rectangle on this lattice before testing support and ownership.
+// Only candidates whose private patch touches this trace can contribute.
+function traceSupports(table,rect,step){
+  const [left,top,side,height]=rect
+  const axis=(start,span,extent)=>{
+    const a=Math.ceil((start-Math.floor(step/2))/step)
+    const b=Math.floor((start+span-1-Math.floor(step/2))/step)
+    assert(0<=a&&a<=b&&b<extent/step,'instance trace permission core')
+    return [a,b,Math.floor((a+b)/2)-side/2]
+  }
+  const supports=[]
+  for(const {kind,footprint:p,objectId} of table){
+    const rank=['tree','rock','shrub','grass_detail'].indexOf(kind)
+    assert(rank>=0,'instance trace permission role')
+    const role=Math.min(rank,2),radius=[32,16,24][role]/step
+    const [x0,x1,u]=axis(p.x,p.width,1024)
+    const [y0,y1,v]=axis(p.y,p.height,768)
+    if(x1+radius<left||x0-radius>=left+side||y1+radius<top||y0-radius>=top+height)continue
+    supports.push({objectId,role,radius,x0,x1,y0,y1,u,v})
+  }
+  return supports
+}
+
+function tracePermission(supports,id,step,side,x,y,air){
+  if(x<0||x>=1024/step||y<0||y>=768/step)return false
+  let winner,own,best=0
+  for(const obj of supports){
+    if(x<obj.u||y<obj.v||x>=obj.u+side||y>=obj.v+side)continue
+    const d=Math.max(0,obj.x0-x,x-obj.x1,obj.y0-y,y-obj.y1)
+    if(d>obj.radius)continue
+    if(obj.objectId===id)own=obj
+    if(!winner||d*winner.radius<best*obj.radius||
+        (d*winner.radius===best*obj.radius&&obj.role<winner.role)){
+      winner=obj
+      best=d
+    }
+  }
+  return winner?own?.role===winner.role:air
+}
+
+// The appearance crop is square, even when propagation includes a crown.
+// In the 23-channel private view, only the instance mask is subject-relative.
+// Footprints and typed masks must still describe all objects in the crop.
+function verifyInstanceInputs(inputs,supports,id,left,top,side){
+  const n=side*side,role=new Uint8Array(n),subject=new Uint8Array(n)
+  for(const obj of supports){
+    const first=Math.max(left,obj.x0),last=Math.min(left+side-1,obj.x1)
+    for(let y=Math.max(top,obj.y0);y<=Math.min(top+side-1,obj.y1);y++){
+      for(let x=first;x<=last;x++){
+        const i=(y-top)*side+x-left
+        assert(!role[i],'instance trace input overlap')
+        role[i]=obj.role+1
+        if(obj.objectId===id)subject[i]=1
+      }
+    }
+  }
+  for(let i=0;i<n;i++){
+    assert(inputs[9*n+i]===Number(role[i]!==0)&&
+      inputs[10*n+i]===Number(role[i]===1)&&inputs[11*n+i]===Number(role[i]===2)&&
+      inputs[12*n+i]===Number(role[i]===3),'instance trace input occupancy')
+    assert(inputs[14*n+i]===subject[i],'instance trace input identity')
+    assert(inputs[15*n+i]===0&&inputs[16*n+i]===0,'instance trace input coordinates')
+  }
+}
+
+// Independently reconstruct both samples from the square appearance code.
+// The propagation rectangle can start half a patch above the code.
+function verifyInstanceTransport({inputs,code,transport,strength,permit,taper},rect,step,footprint,table,id){
+  const [left,top,side,height]=rect,extra=height-side
+  const n=side*side,m=side*height
+  const a=footprint.width/2,b=footprint.height/2
+  const cx=footprint.x+a,cy=footprint.y+b
+  const radius=4*(extra?8:4)+2
+  const rx=a+radius,ry=b+radius
+  const up=extra?Math.max(ry,Math.min(120,b+5*a)):ry
+  // The horizontal kernel uses FP32 coordinates. The vertical branch
+  // selects its extent in double precision before upload to the CPU.
+  const f=Math.fround
+  function weights(origin,query){
+    const index=(query/step)-origin-.5,first=Math.floor(index)
+    const result=[]
+    for(let j=first;j<=first+1;j++){
+      if(j<0||j>=side)continue
+      const weight=f(1-Math.abs((origin+j+.5)*step-query)/step)
+      if(weight>0)result.push([j,weight])
+    }
+    return result
+  }
+  const cols=Array.from({length:side},(_,x)=>{
+    const u=f(((left+x+.5)*step-cx)/rx)
+    return [rx-3,a].map(span=>weights(left,f(cx+f(u*span))))
+  })
+  const rows=Array.from({length:height},(_,y)=>{
+    const dy=(top+y+.5)*step-cy,v=dy/(dy<0?up:ry)
+    return [ry-3,b].map(span=>weights(top+extra,cy+v*span))
+  })
+  const supports=traceSupports(table,rect,step)
+  const fade=z=>{
+    const t=Math.min(1,Math.max(0,(1-z*z)/.68))
+    return t*t*(3-2*t)
+  }
+  const joint=new Float64Array(8)
+  for(let i=0;i<m;i++){
+    const x=left+i%side,y=top+Math.floor(i/side),py=(y+.5)*step
+    const u=f(((x+.5)*step-cx)/rx),v=(py-cy)/(py<cy?up:ry)
+    const air=extra>0&&Math.abs(u)<1&&v> -1&&py<footprint.y
+    const allowed=tracePermission(supports,id,step,side,x,y,air)
+    assert(permit[i]===Number(allowed),'instance trace permission')
+    assert(taper[i]===(allowed?f(fade(u)*fade(v)):0),'instance trace taper')
+    const xx=cols[i%side],yy=rows[Math.floor(i/side)]
+    let squares=0
+    for(let c=0;c<8;c++){
+      let value=0,source=false
+      for(let j=0;j<2;j++)for(const [y,wy] of yy[j])for(const [x,wx] of xx[j]){
+        const entry=code[c*n+y*side+x]
+        source||=entry!==0
+        value+=entry*wy*wx
+      }
+      if(!source)assert.equal(Math.abs(transport[c*m+i]),0,'instance trace transport without source')
+      joint[c]=value
+      squares+=value*value
+    }
+    const denom=Math.sqrt(.01+squares/8)
+    for(let c=0;c<8;c++)
+      assert(Math.abs(transport[c*m+i]-joint[c]/denom)<=1e-5,'instance trace transport')
+    const expected=1/(1+Math.exp(transport[m+i]-transport[i]))
+    assert(Math.abs(strength[i]-expected)<=4*2**-23,'instance trace strength')
+  }
+  verifyInstanceInputs(inputs,supports,id,left,top+extra,side)
+}
+
+// Recompute J from the unprojected common plane, including other roles
+// sharing the crop. A valid final sigmoid alone cannot establish this link.
+function verifyInstanceChroma(raw,{ground,typed_sum:total,base}){
+  const n=raw.length/3,luma=[.2126,.7152,.0722]
+  const low=Math.fround(1e-5),high=Math.fround(1-1e-5)
+  for(let i=0;i<n;i++){
+    const green=raw[i+n]
+    if(raw[i]===green&&green===raw[i+2*n]){
+      assert(base[i]===0&&base[i+n]===0&&base[i+2*n]===0,'instance trace neutral footprint')
+      continue
+    }
+    let weight=0,shift=0,limit=0
+    for(let c=0;c<3;c++){
+      const j=i+c*n,g=Math.min(high,Math.max(low,ground[j]))
+      const z=Math.log(g/(1-g))+total[j]
+      const p=1/(1+Math.exp(Math.abs(z)))
+      const normal=luma[c]*p*(1-p)
+      weight+=normal
+      shift+=normal*(raw[j]-green)
+      limit=Math.max(limit,Math.abs(raw[j]))
+    }
+    shift/=Math.max(weight,1e-12)
+    const peak=Math.max(Math.abs(raw[i]-green-shift),Math.abs(shift),Math.abs(raw[i+2*n]-green-shift))
+    const scale=Math.min(1,limit/Math.max(peak,1e-12))
+    for(let j=i;j<3*n;j+=n){
+      const expected=(raw[j]-green-shift)*scale
+      assert(Math.abs(base[j])<=limit&&Math.abs(base[j]-expected)<1e-5,'instance trace chroma')
+    }
+  }
+}
+
+function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage){
+  const [x,y,side]=meta.window,[left,top,,height]=meta.rect
+  const {value,alpha,weight,typed,transport,raw_base:rawBase}=fields
+  const {ground,typed_sum:total,base,rgb}=frame
+  const n=side*side,m=side*height,step=meta.step
+  const peers=table.filter(t=>t.objectId!==meta.objectId&&'object_'+t.kind===meta.role)
+  const radius=meta.role==='object_tree'?32:16
+  const possible=(col,row)=>peers.some(({footprint:p,kind})=>{
+    const i=col*step+Math.floor(step/2),j=row*step+Math.floor(step/2)
+    if(i>=p.x-radius&&i<p.x+p.width+radius&&j>=p.y-radius&&j<p.y+p.height+radius)return true
+    if(kind!=='tree')return false
+    const a=p.width/2,b=p.height/2,dx=(col+.5)*step-p.x-a,dy=(row+.5)*step-p.y-b
+    const up=Math.max(b+radius+2,Math.min(120,b+5*a))
+    return Math.abs(dx)<a+radius+2&&dy> -up&&dy< -b
+  })
+  assert.equal(sha(rawBase),commonBase,'instance trace footprint')
+  if(stage==='J')verifyInstanceChroma(rawBase,frame)
+  for(let i=0;i<n;i++){
+    const col=x+i%side,row=y+Math.floor(i/side),u=col-left,v=row-top
+    const inside=u>=0&&u<side&&v>=0&&v<height,src=v*side+u
+    const w=inside?weight[src]:0,a=alpha[i],isolated=!possible(col,row)
+    assert(a>=w&&a<=1&&(!isolated||a===w),'instance trace alpha')
+    for(let c=0;c<8;c++){
+      const z=inside?transport[c*m+src]:0
+      const expected=Math.fround(Math.fround(w*z)/Math.max(.25,w))
+      const actual=value[c*n+i]
+      assert((a>0||actual===0)&&(!isolated||actual===expected),'instance trace feature')
+    }
+    let direct=a===0
+    for(let j=i;j<3*n;j+=n){
+      assert(Math.abs(typed[j])<=a&&(!a||typed[j]===total[j]),'instance trace category')
+      assert(ground[j]>=0&&ground[j]<=1&&rgb[j]>=0&&rgb[j]<=1,'instance trace RGB')
+      direct=direct&&base[j]===0&&total[j]===0&&ground[j]===rgb[j]
+    }
+    if(direct)continue
+    for(let j=i;j<3*n;j+=n){
+      const g=Math.max(1e-5,Math.min(1-1e-5,ground[j]))
+      const z=Math.log(g/(1-g))+total[j]+base[j]
+      assert(Math.abs(1/(1+Math.exp(-z))-rgb[j])<1e-5,'instance trace composition')
+    }
+  }
+}
+
+export function verifyRockEvidence(request,rows,stage,folder,frame,zones,table,common,binding){
+  const compact=compactTrace(request)
+  const original=compact?originalTraceConditions(binding,table):null
+  assert(Buffer.byteLength(JSON.stringify(rows))<=rockLimit)
+  assert(['common','F','J'].includes(stage))
+  assert.deepEqual(Object.keys(rows).sort(),request.subjects.flatMap(k=>[k+'-1',k+'-4']))
+  for(const [i,key] of request.subjects.entries()){
+    const role=compact?request.roles[i]:request.role,crown=role==='object_tree'
+    const matches=table.filter(row=>row.objectId.split(':').at(-1)===key)
+    assert.equal(matches.length,1)
+    const [{objectId,value,kind,footprint:f}]=matches
+    assert.equal('object_'+kind,role)
+    assert.equal(table.filter(x=>x.value===value).length,1)
+    assert.deepEqual([f.x,f.y,f.width,f.height],zones.footprints[key])
+    const [x,y]=zones.windows[key]
+    for(const step of [1,4]){
+      const side=128/step,tag=key+'-'+step,row=rows[tag]
+      const sites=compact?request.sites[i][request.scales.indexOf(step)]:undefined
+      const {n,m,bytes,packed}=traceLayout(side,crown,sites)
+      // Independent of the worker's integer bounds. Enumerate the actual
+      // occupied centers, then expand in the original, unpartitioned view.
+      const axis=(start,length,limit)=>{
+        const cells=[]
+        for(let k=0;k<limit/step;k++){
+          const center=k*step+Math.floor(step/2)
+          if(center>=start&&center<start+length)cells.push(k)
+        }
+        assert(cells.length)
+        const origin=Math.floor((cells[0]+cells.at(-1))/2)-side/2
+        const radius=(crown?8:4)*4/step
+        const left=Math.max(0,cells[0]-radius),right=Math.min(limit/step,cells.at(-1)+radius+1)
+        return [origin,left-origin,right-left]
+      }
+      const [u,l,w]=axis(f.x,f.width,1024),[v,t,h]=axis(f.y,f.height,768)
+      const extra=crown?side/2:0,rect=[u,v-extra,side,side+extra]
+      const support=compact?[l,t,w,h]:undefined
+      if(compact)assert(w*h===sites&&l>=0&&t>=0&&l+w<=side&&t+h<=side)
+      const path=folder+'/rock-common-'+tag+'.f32.z'
+      assert.equal(row.blob.path,path)
+      const blob=machineReference(path)
+      assert(blob.bytes>0&&blob.bytes<=packed+65536)
+      const {buffer:data,engine}=inflateSync(fs.readFileSync(path),{info:true,maxOutputLength:packed})
+      assert.equal(engine.bytesWritten,blob.bytes)
+      assert.equal(data.length,packed)
+      const buffer=unpackFields(data,side,support,bytes)
+      const meta={key,role,objectId,instance:value,step,rect,window:[x/step,y/step,side,side],
+        ...compact?{codeRect:[u,v,side,side],support}:{},sha256:sha(buffer),bytes,blob}
+      const raw=new Float32Array(buffer.buffer,buffer.byteOffset,bytes/4)
+      assert(raw.every(Number.isFinite))
+      const fields={}
+      let start=0
+      for(const [field,channels] of request.fields){
+        const length=fieldPixels(field,n,m)*channels
+        fields[field]=raw.subarray(start,start+length)
+        start+=length
+      }
+      assert.equal(start,raw.length)
+      if(compact){
+        verifyInstanceTransport(fields,rect,step,f,table,objectId)
+        const source=compiledView(original,f,value,step)
+        assert.deepEqual(source.rect,meta.codeRect)
+        assert(sha(fields.inputs)===sha(source.inputs),'instance trace input source '+tag)
+      }
+      assert(fields.alpha.every(x=>0<=x&&x<=1))
+      for(let i=0;i<m;i++){
+        const {permit,taper,strength,weight}=fields
+        assert((permit[i]===0||permit[i]===1)&&weight[i]===Math.fround(taper[i]*strength[i]))
+        assert(0<=taper[i]&&taper[i]<=permit[i]&&0<=strength[i]&&strength[i]<=1)
+      }
+      const pixels={},cuts={}
+      for(const [name,prefix] of [['ground','terrain'],['typed_sum','typed'],['base','base'],['rgb','']]){
+        const source=frame[step===1?prefix+key:prefix||'fit']
+        assert.equal(source.length,3*(step===1?n:256*192))
+        const cut=new Float32Array(3*n)
+        for(let i=0;i<3*n;i++){
+          const index=step===1?i:(Math.floor(i/n)*192+y/step+Math.floor(i%n/side))*256+x/step+i%side
+          cut[i]=source[index]
+        }
+        assert(cut.every(Number.isFinite))
+        if(compact)cuts[name]=cut
+        pixels[name]=sha(cut)
+        assert.equal(row.frame[name],pixels[name],'instance trace frame '+name)
+      }
+      if(compact)verifyInstanceReadout(fields,meta,table,cuts,stage==='common'?pixels.base:common[tag].frame.base,stage)
+      assert.deepEqual(row,{...meta,frame:pixels})
+      if(stage!=='common'){
+        const source=common[tag]
+        assert.deepEqual(row,{...source,frame:{...source.frame,base:pixels.base,rgb:pixels.rgb}})
+      }
+    }
+  }
+}
+
+const zeroEncoding='B10-zero-shorter-v1'
+const commonEncoding='B10-common-exact-v1'
+const commonSources={
+  cpu:{path:'.runtime/ai-painter/learning-capacity-experiments/independence-164-v7/cpu/frame-10.bin',
+    sha256:'fde48b9bc176238e36d22995ffc63653675c32bd38bb7901ccedd370807714c0',bytes:2726538},
+  gpu:{path:'.runtime/ai-painter/learning-capacity-experiments/independence-164-v6/first/F/frame-10.bin',
+    sha256:'05a62ca32d466073ffbb3458a71c1564b355b70593667cd3180a51a2efc8972e',bytes:2752529}
+}
+
+export function verifyCommonEncoding(policyRow){
+  const inputs=policyRow.inputs??{}
+  if(!Object.hasOwn(policyRow,'commonEncoding')){
+    assert(!Object.hasOwn(inputs,'commonCpuFrame')&&!Object.hasOwn(inputs,'commonGpuFrame'),'unbound common source')
+    return false
+  }
+  assert.equal(policyRow.runId,id)
+  assert.equal(policyRow.commonEncoding,commonEncoding)
+  assert.deepEqual(inputs.commonCpuFrame,commonSources.cpu)
+  assert.deepEqual(inputs.commonGpuFrame,commonSources.gpu)
+  return true
+}
+
+// A wire reference has no path. Only the two pinned common-frame dictionaries
+// above may be opened by the controller. A changed frame retains all its bytes.
+export function commonFramePayload(device,wire,source,ref){
+  assert(['cpu','gpu'].includes(device)&&Buffer.isBuffer(wire)&&Buffer.isBuffer(source))
+  const prefix=Buffer.from(commonEncoding+'\n')
+  const tagged=b=>b.subarray(0,prefix.length).equals(prefix)
+  assert(!tagged(source)&&source.length===ref.bytes&&sha(source)===ref.sha256,'common dictionary mismatch')
+  if(!tagged(wire)){
+    assert(!wire.equals(source),'noncanonical common frame')
+    return wire
+  }
+  const expected=Buffer.from([commonEncoding,device,ref.bytes,ref.sha256,''].join('\n'))
+  assert(wire.equals(expected),'common reference mismatch')
+  return source
+}
+
+export function commonBytes(policyRow,device,item,wire){
+  assert(device==='cpu'||device==='gpu')
+  const path=device==='cpu'?dir+'/cpu/frame-10.bin':group(arms[0],10)+'frame-10.bin'
+  assert.deepEqual(item,{path,bytes:wire.length,sha256:sha(wire)},'current common frame identity')
+  if(!verifyCommonEncoding(policyRow))return wire
+  const ref=commonSources[device]
+  return commonFramePayload(device,wire,fs.readFileSync(checked(ref)),ref)
+}
+
+export function verifyZeroEncoding(policyRow,row){
+  const enabled=Object.hasOwn(policyRow,'zeroEncoding')
+  assert.equal(Object.hasOwn(row,'zeroEncoding'),enabled,'zero encoding receipt')
+  if(enabled){
+    assert.equal(policyRow.runId,id)
+    assert.equal(policyRow.zeroEncoding,zeroEncoding)
+    assert.equal(row.zeroEncoding,policyRow.zeroEncoding)
+    assert(row.baseline==='effective'&&row.step===10,'zero encoding scope')
+  }
+}
+
+// Independent of the worker's component_changes receipt. Compare hashes
+// only within one device, before scoring the effective treatment.
+export function verifyZeroComponents(policyRow,before,row,arm){
+  assert(policyRow.runId===id&&policyRow.factor==='post-readout-contrast-v1')
+  assert(['F','J'].includes(arm)&&policyRow.arms.includes(arm)&&row.arm===arm)
+  assert(row.step===10&&row.baseline==='effective'&&row.detail===false)
+  assert.deepEqual(row.switches,policyRow.switches[arm])
+  assert.deepEqual(row.switches,{detail:false,intrinsic:false,composition:true,readout:arm==='J'})
+  verifyZeroEncoding(policyRow,row)
+  const after=row.hashes,fields=policyRow.calls.arrays.slice().sort()
+  for(const set of [before,after]){
+    assert(set&&typeof set==='object')
+    assert.deepEqual(Object.keys(set).sort(),fields)
+    assert(Object.values(set).every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)))
+  }
+  for(const k of fields)if(/^(terrain|typed|soil_|ground_)/.test(k))
+    assert.equal(after[k],before[k],'zero-step component drift '+k)
+  const parts={}
+  for(const output of ['fit','002','036','038']){
+    const suffix=output==='fit'?'':output,name='base'+suffix
+    for(const k of [output,name,'typed'+suffix,'terrain'+suffix])assert(Object.hasOwn(before,k))
+    const rgbChanged=before[output]!==after[output]
+    const changed=before[name]===after[name]?[]:[name]
+    if(output==='fit'||output==='002')assert(rgbChanged&&changed.length,'inactive zero-step treatment '+output)
+    parts[output]={rgbChanged,changed}
+  }
+  assert.deepEqual(row.components,parts,'wrong zero-step component receipt')
+  return parts
+}
+
+const diagnosticChannels=['collision','object_footprints','object_tree','signed_distance_object_ground']
+
+// The signed 012 crops are interior. Pillow's 4:1 bilinear filter on bytes
+// uses a separable triangle and rounds after each pass. Discrete planes
+// instead use the original sample at (4x+2,4y+2).
+function diagnosticViews(variant,box){
+  const objects=variant.table.filter(o=>o.objectId.endsWith(':012'))
+  assert.equal(objects.length,1)
+  const [{footprint:f,value,kind}]=objects
+  assert.equal(kind,'shrub')
+  assert.deepEqual([f.x,f.y,f.width,f.height],box)
+  assert(Number.isSafeInteger(value)&&value>0&&value<255)
+  const raw=compiledConditions(variant)
+  return [1,4].map(step=>compiledView(raw,f,value,step))
+}
+
+function compiledConditions(variant){
+  assert.deepEqual(variant.file,machineReference(variant.file.path))
+  const plane=1024*768,length=23*plane
+  const {buffer:raw,engine}=inflateSync(fs.readFileSync(variant.file.path),{info:true,maxOutputLength:length})
+  assert.equal(engine.bytesWritten,variant.file.bytes)
+  assert.equal(raw.length,length)
+  assert.equal(sha(raw),variant.digest)
+  return raw
+}
+
+function originalTraceConditions(binding,table){
+  assert(binding?.inputs?.parentPackage&&binding.inputs.conditions,'instance trace input binding')
+  const pkg=read(checked(binding.inputs.parentPackage))
+  assert.deepEqual(pkg.policy,binding.inputs.previousPolicy,'instance trace predecessor')
+  const originals=pkg.variants.filter(row=>row.key==='original')
+  assert.equal(originals.length,1,'instance trace original')
+  const [original]=originals
+  const ordered=rows=>rows.toSorted((a,b)=>a.value-b.value)
+  assert.deepEqual(ordered(original.table),ordered(table),'instance trace original table')
+  const source=read(checked(binding.inputs.conditions))
+  assert.equal(source.sample,binding.target)
+  const channels=Object.entries(source.channels)
+  assert.equal(channels.length,23)
+  const raw=compiledConditions(original),plane=1024*768
+  for(const [i,[name,row]] of channels.entries()){
+    assert.equal(row.continuous,i>=15,'instance trace input type '+name)
+    assert.equal(sha(raw.subarray(i*plane,(i+1)*plane)),row.original,'instance trace input plane '+name)
+  }
+  return raw
+}
+
+function compiledView(raw,f,value,step){
+  const plane=1024*768
+  const taps=[1,3,5,7,7,5,3,1]
+  function continuous(offset){
+    let sum=0
+    for(let y=0;y<8;y++){
+      const start=offset+(y-2)*1024-2
+      let row=0
+      for(let x=0;x<8;x++)row+=taps[x]*raw[start+x]
+      sum+=taps[y]*((row+16)>>5)
+    }
+    return (sum+16)>>5
+  }
+  const side=128/step,half=Math.floor(step/2)
+  const origin=(start,span)=>{
+    const a=Math.ceil((start-half)/step),b=Math.floor((start+span-1-half)/step)
+    assert(a<=b)
+    return Math.floor((a+b)/2)-side/2
+  }
+  const left=origin(f.x,f.width),top=origin(f.y,f.height)
+  assert(left>0&&top>0&&left+side<1024/step&&top+side<768/step)
+  const n=side*side,inputs=new Float32Array(23*n)
+  for(let i=0;i<n;i++){
+    const x=(left+i%side)*step,y=(top+Math.floor(i/side))*step
+    for(let c=0;c<23;c++){
+      if(c===15||c===16)continue
+      const pos=c*plane+y*1024+x
+      const byte=step===4&&c>=17?continuous(pos):raw[pos+half*1025]
+      inputs[c*n+i]=c===14?Number(byte===value):byte/255
+    }
+  }
+  return {rect:[left,top,side,side],inputs}
+}
+
+function diagnosticDifference(from,to,channels){
+  const summarize=(a,b)=>{
+    let sum=0,peak=0,changed=0
+    for(let i=0;i<a.length;i++){
+      const d=Math.abs(a[i]-b[i])
+      sum+=d
+      peak=Math.max(peak,d)
+      if(d)changed++
+    }
+    return {size:b.length,sha256:sha(b),mae:sum/b.length,peak,changed}
+  }
+  const changed={},n=from.length/23
+  for(const [i,name] of channels.entries()){
+    const stats=summarize(from.subarray(i*n,i*n+n),to.subarray(i*n,i*n+n))
+    if(stats.changed)changed[name]=stats
+  }
+  return {...summarize(from,to),channels:changed}
+}
+
+// Compare both CPU readers against the compiled conditions, including
+// single-channel interventions. Reused inputs do not imply reused outputs.
+export function verifyPreparationDiagnostics(root,b,cpu,reload){
+  const source=read(checked(b.inputs.conditions)),channels=Object.keys(source.channels)
+  assert.equal(source.sample,b.target)
+  assert.equal(channels.length,23)
+  assert.deepEqual(channels.slice(14,17),['object_instance','coordinate_x','coordinate_y'])
+  for(const [i,name] of channels.entries())assert.equal(source.channels[name].continuous,i>=15)
+  const zones=read(checked(b.inputs.zones)),box=zones.footprints['012']
+  const [x,y]=zones.windows['002']
+  const reports=[cpu,reload].map((row,i)=>{
+    const phase=i?'reload':'cpu'
+    assert.equal(row.phase,phase)
+    assert.equal(row.runId,b.runId)
+    assert.deepEqual(row.channels,channels)
+    const file=root+'/'+phase+'/diagnostic-012.json'
+    assert.deepEqual(row.diagnostic,machineReference(file))
+    const report=read(file)
+    assert.equal(report.key,'012')
+    assert.deepEqual(report.box,box)
+    assert.deepEqual(report.calls,i?b.calls.diagnostic:{appearance:0,compose:0})
+    assert.deepEqual(report.switches,i?b.switches.J:{detail:false,intrinsic:false,composition:false,readout:false})
+    assert.deepEqual(Object.keys(report.scales).sort(),['1','4'])
+    return report.scales
+  })
+  const pkg=read(checked(b.inputs.parentPackage))
+  assert.equal(pkg.policy.sha256,b.inputs.previousPolicy.sha256)
+  const views=['original','remove002','move002'].map(key=>{
+    const rows=pkg.variants.filter(row=>row.key===key)
+    assert.equal(rows.length,1)
+    return diagnosticViews(rows[0],box)
+  })
+  for(const [i,step] of [1,4].entries()){
+    const [original,removed,moved]=views.map(pair=>pair[i])
+    const {rect,inputs:before}=original,after=removed.inputs
+    assert.deepEqual(removed.rect,rect)
+    assert.deepEqual(moved.rect,rect)
+    const diff=(a,candidate)=>diagnosticDifference(a,candidate,channels)
+    const expected={reference:diff(before,before),remove002:diff(before,after),move002:diff(before,moved.inputs)}
+    for(const scales of reports){
+      const row=scales[step]
+      assert.equal(row.role,'object_vegetation')
+      assert.deepEqual(row.rect,rect)
+      assert.deepEqual(row.region,step===1?[x-4,y-4,136,136]:[0,0,256,192])
+      for(const [key,summary] of Object.entries(expected))assert.deepEqual(row[key].fields.inputs,summary)
+    }
+    const row=reports[1][step],n=rect[2]**2
+    assert.deepEqual(Object.keys(row.channels).sort(),diagnosticChannels)
+    assert.deepEqual(Object.keys(expected.remove002.channels).sort(),diagnosticChannels)
+    for(const name of diagnosticChannels){
+      const start=channels.indexOf(name)*n,replaced=before.slice()
+      replaced.set(after.subarray(start,start+n),start)
+      assert.deepEqual(row.channels[name].fields.inputs,diff(before,replaced))
+    }
+    assert.deepEqual(row.reconstruction.fields.inputs,expected.reference)
+    const self=diff(after,after)
+    for(const key of ['combined','fixedCode'])assert.deepEqual(row[key].fields.inputs,expected.remove002)
+    for(const key of ['combinedVsActual','fixedVsActual'])assert.deepEqual(row[key].fields.inputs,self)
+  }
+}
+
 function preparedSafety(cpu,reload,policyRow){
+  assert.equal(cpu.runId,id)
+  assert.equal(reload.runId,id)
+  assert.deepEqual(cpu.graph,reload.graph)
+  verifyPreparationDiagnostics(dir,policyRow,cpu,reload)
   assert.deepEqual(cpu.common,reload.common)
   const zones=read(checked(policyRow.inputs.zones))
   assert.equal(checked(cpu.common),file('cpu','result').replace('result.json','frame-10.bin'))
-  const baseline=decodeObservation(fs.readFileSync(cpu.common.path),cpu.arrays)
+  const baseline=decodeObservation(commonBytes(policyRow,'cpu',cpu.common,fs.readFileSync(cpu.common.path)),cpu.arrays)
   assert.deepEqual(researchScores(baseline,zones).neighbors.failures,[])
+  const trace=Object.hasOwn(policyRow.calls,'instanceTrace')
+  const verify=(row,stage,frame)=>{
+    if(!trace){
+      assert(!Object.hasOwn(row,'instanceTrace'))
+      return
+    }
+    const [original]=boundVariants()
+    assert.equal(original.key,'original')
+    verifyRockEvidence(policyRow.calls.instanceTrace,row.instanceTrace,stage,
+      dir+'/cpu',frame,zones,original.table,cpu.instanceTrace,policyRow)
+  }
+  assert.deepEqual(cpu.instanceTrace,reload.instanceTrace)
+  verify(cpu,'common',baseline)
   assert.deepEqual(Object.keys(reload.effective).sort(),arms)
   for(const k of arms){
     const x=reload.effective[k]
@@ -354,66 +1404,1398 @@ function preparedSafety(cpu,reload,policyRow){
     assert.equal(x.arm,k)
     assert.equal(checked(x.arrays),dir+'/reload/frame-'+k+'-zero.bin')
     assert.deepEqual(read(dir+'/reload/obs-'+k+'-zero.json'),x)
+    verifyZeroComponents(policyRow,cpu.arrays,x,k)
     verifyArrays(x.hashes,true)
-    const scores=researchScores(decodeObservation(fs.readFileSync(x.arrays.path),x.hashes,baseline),zones)
+    const effective=decodeObservation(fs.readFileSync(x.arrays.path),x.hashes,baseline)
+    verify(x,k,effective)
+    const scores=researchScores(effective,zones)
     assert.deepEqual(scores.neighbors.failures,[])
+  }
+}
+
+// Only pure computations over already checked frames belong here. Keep source
+// reads, scoring, cancellation and all execution decisions outside this scope.
+function reviewRockDiagnostics(state,components,handlers){
+  const single=typeof components==='function'
+  const failures=[],partial={}
+  const analysis=processSuccessors(state,{...handlers,components(){
+    const parts=single?{components}:components
+    assert(parts&&Object.keys(parts).length)
+    for(const [part,compute] of Object.entries(parts)){
+      let value
+      try{
+        value=compute()
+      }catch(error){
+        if(!(error instanceof assert.AssertionError))throw error
+        failures.push({part,code:error.code,reason:error.message.replace(/\s+/g,' ').slice(0,240)})
+        continue
+      }
+      assert(value&&typeof value==='object'&&!value.then)
+      partial[part]=value
+    }
+    return single&&!failures.length?partial.components:partial
+  }})
+  if(failures.length){
+    analysis.candidates.find(x=>x.key==='components').cause='diagnostic-failed'
+    analysis.history=analysis.history.filter(x=>x.key!=='components')
+    return {...analysis,failures,partial}
+  }
+  return analysis
+}
+
+export function continuationRockReview(arm,common,zero,sequence,components,cancelled){
+  assert((arm==='F'||arm==='J')&&sequence.length&&typeof cancelled==='boolean')
+  let previous=10
+  const trail=sequence.map(({step,scores})=>{
+    assert(Number.isSafeInteger(step)&&step>previous)
+    previous=step
+    const failures=pairedRockFailures({arm,vsB10:learningEvidence(common,scores),vsZero:learningEvidence(zero,scores)})
+    return {step,failures}
+  })
+  const first=trail.find(x=>x.failures.length)??null
+  const review={trail,first,analysis:null}
+  if(!trail.at(-1).failures.length)return review
+  const end=sequence.at(-1).scores
+  review.analysis=reviewRockDiagnostics({
+    stop:cancelled,rockRegression:true,done:[],known:false,
+    actions:{components:'sealed common, effective zero and endpoint',geometry:'scored positions'}
+  },components,{
+    geometry:()=>end.cells.filter(c=>rockSubjects.includes(c.key)).map(({key,scale,body,edge})=>({
+      key,scale,body:body.sites,edge:edge.sites
+    }))
+  })
+  return review
+}
+
+// The minimum of sum |error + gain * detail| is at a breakpoint (or
+// constant). At most 16 samples. No coefficient or fitted image is retained.
+function gainError(errors,detail){
+  const loss=gain=>errors.reduce((sum,e,i)=>sum+Math.abs(e+gain*detail[i]),0)
+  let minimum=loss(0)
+  for(const [i,d] of detail.entries())if(d!==0){
+    const gain=-errors[i]/d
+    assert(Number.isFinite(gain))
+    minimum=Math.min(minimum,loss(gain))
+  }
+  return minimum
+}
+
+function objectCells(zones,key){
+  const origin=zones.windows[key]
+  assert(Array.isArray(origin)&&origin.length===2&&origin.every(v=>Number.isSafeInteger(v)&&v>=0&&v%4===0))
+  const [left,top]=origin
+  assert(left+128<=1024&&top+128<=768)
+  const pair=zones.cells.filter(c=>c.key===key)
+  assert.equal(pair.length,2)
+  function positions(scale){
+    const rows=pair.find(c=>c.scale===scale)?.positions
+    assert(Array.isArray(rows)&&rows.length)
+    return rows
+  }
+  const cells=new Map(),sites=new Set()
+  for(const [i,w,edge,r,g,b] of positions(1)){
+    assert(Number.isSafeInteger(i)&&i>=0&&i<16384&&!sites.has(i)&&w===1)
+    assert([r,g,b].every(v=>Number.isFinite(v)&&v>=0&&v<=1))
+    sites.add(i)
+    const x=i%128,y=Math.floor(i/128),dx=x%4,dy=y%4
+    const index=((top+y-dy)/4)*256+(left+x-dx)/4
+    if(!cells.has(index))cells.set(index,{first:i-dx-128*dy,samples:[]})
+    cells.get(index).samples.push({i,edge,rgb:[r,g,b]})
+  }
+  const seen=new Set()
+  for(const [i,w,edge,...values] of positions(4)){
+    assert(cells.has(i)&&!seen.has(i)&&w===cells.get(i).samples.length/16)
+    Object.assign(cells.get(i),{index:i,edge,reference:values.slice(0,3)})
+    seen.add(i)
+  }
+  assert.equal(seen.size,cells.size)
+  return [...cells.values()]
+}
+
+// Detail-only reviews can supply just cell indices and areas. Reviews
+// separating contours must also prove the edge mask at both resolutions.
+function contourCells(zones,key){
+  const cells=objectCells(zones,key)
+  for(const {edge,samples} of cells){
+    const count=samples.reduce((n,s)=>{
+      assert(s.edge===0||s.edge===1,'native contour flag')
+      return n+s.edge
+    },0)
+    assert.equal(edge,count/16,'contour projection')
+  }
+  return cells
+}
+
+function nativeDetail(frame,key,cells,sites){
+  const y=frame[key],ground=frame['terrain'+key],area=16384
+  assert(y?.length===3*area&&ground?.length===3*area)
+  let error=0,ac=0,fixed=0,required=0,actual=0
+  for(const {first,samples} of cells){
+    const n=samples.length
+    const goal=Array(n).fill(0),effect=Array(n).fill(0)
+    for(const [c,weight] of [.2126,.7152,.0722].entries()){
+      const offset=c*area
+      let mean=0
+      for(let r=0;r<4;r++)for(let col=0;col<4;col++){
+        const j=offset+first+128*r+col
+        assert(y[j]>=0&&y[j]<=1&&ground[j]>=0&&ground[j]<=1)
+        mean+=(y[j]-ground[j])/16
+      }
+      const errors=[],detail=[]
+      for(const [idx,{i,rgb}] of samples.entries()){
+        const j=offset+i,value=y[j]-ground[j],e=y[j]-rgb[c]
+        goal[idx]+=weight*(rgb[c]-ground[j])
+        effect[idx]+=weight*value
+        errors.push(e)
+        error+=Math.abs(e)
+        detail.push(value-mean)
+      }
+      ac+=gainError(errors,detail)
+      // Triangle inequality when the sum on these body sites is fixed.
+      fixed+=Math.abs(errors.reduce((a,b)=>a+b,0))
+    }
+    const energy=values=>{
+      const avg=values.reduce((a,b)=>a+b,0)/n
+      return values.reduce((s,x)=>s+(x-avg)**2,0)
+    }
+    required+=energy(goal)
+    actual+=energy(effect)
+  }
+  const floor=sum=>Math.max(0,sum/(3*sites)-1e-10)
+  return {mae:error/(3*sites),requiredRms:Math.sqrt(required/sites),objectRms:Math.sqrt(actual/sites),
+    gainFloor:floor(ac),fixedBodyMeanFloor:floor(fixed)}
+}
+
+// These native-only exclusions neither estimate a map correlation nor
+// change any continuation gate. References enter only after observation.
+export function rockCellReview(initial,effective,last,zones){
+  return rockSubjects.map(key=>{
+    const groups=objectCells(zones,key),sites=groups.reduce((n,g)=>n+g.samples.length,0)
+    const [common,zero,endpoint]=[initial,effective,last].map(f=>nativeDetail(f,key,groups,sites))
+    const limit=Math.min(common.mae,zero.mae)-1/255
+    return {key,sites,cells:groups.length,full:groups.filter(g=>g.samples.length===16).length,
+      common,zero,endpoint,limit,rejectGain:endpoint.gainFloor>=limit,
+      rejectFixedBodyMean:endpoint.fixedBodyMeanFloor>=limit}
+  })
+}
+
+// An offline bound for the post-readout composition only. Leave the
+// unprojected map footprint fixed, not its input-dependent chroma.
+const logistic=x=>1/(1+Math.exp(-x))
+function transferPixel(frame,key,j){
+  const n=key?16384:49152
+  const values=['terrain'+key,'typed'+key,'base'+key,key||'fit'].map(name=>{
+    const a=frame[name]
+    assert(a?.length===3*n&&Number.isFinite(a[j]),'incomplete transfer frame')
+    return a[j]
+  })
+  const [g,typed,base,pixel]=values
+  assert(g>=0&&g<=1&&pixel>=0&&pixel<=1&&Math.abs(base)<=1)
+  const q=Math.min(1-1e-5,Math.max(1e-5,g)),ground=Math.log(q/(1-q))
+  assert(Math.abs(logistic(ground+typed+base)-pixel)<1e-5,'transfer composition')
+  return {ground,typed,base,pixel}
+}
+
+function transferFloor(map,native,reference,terrain){
+  const derivative=x=>{const p=logistic(-Math.abs(x));return p*(1-p)}
+  let residual=0,weight=0,minimum=0,change=0
+  const range=map.map(({ground,typed,base},c)=>{
+    const types=[typed,0,...native[c].map(p=>p.typed)]
+    const grounds=terrain?[ground,...native[c].map(p=>p.ground)]:[ground]
+    const lo=Math.min(...types)+Math.min(...grounds),hi=Math.max(...types)+Math.max(...grounds)
+    const luma=[.2126,.7152,.0722][c]
+    const w=luma*derivative(ground+typed)
+    const a=luma*Math.min(derivative(lo),derivative(hi))
+    const b=luma*derivative(Math.max(lo,Math.min(hi,0)))
+    minimum+=a
+    weight+=w
+    residual+=base*w
+    change+=Math.abs(base)*Math.max(b-w,w-a)
+    return [lo+base,hi+base]
+  })
+  assert(minimum>1e-12&&Math.abs(residual)<1e-5*weight,'inconsistent footprint normal')
+  // Re-centering the observed chroma shifts all three channels by at most
+  // d. Clipping the re-centered vector to the original raw peak can move
+  // it by at most d again, since the infinity norm changes by at most d.
+  // If the original was already clipped, the new peak lies between the
+  // observed peak and the re-centered peak. Include the zero clamp.
+  const d=(Math.abs(residual)+change)/minimum,slack=2*d+2e-12
+  return range.reduce((sum,[l,h],j)=>sum+Math.max(0,logistic(l-slack)-reference[j],
+    reference[j]-logistic(h+slack)),0)/3
+}
+
+// Average over a physical 128-pixel square, independent of subject coverage.
+// Prefix sums are in map pixels. A fractional boundary cuts a constant cell.
+function localTerrainChange(zero,frame){
+  const prefix=new Float64Array(257*193*3)
+  for(let c=0;c<3;c++){
+    const first=c*257*193
+    for(let y=0;y<192;y++){
+      let row=0
+      for(let x=0;x<256;x++){
+        const i=c*49152+y*256+x,j=first+y*257+x+1
+        const g=frame.terrain[i],b=zero.terrain[i]
+        assert(g>=1e-5&&g<=1-1e-5&&b>=1e-5&&b<=1-1e-5,'invalid terrain probability')
+        row+=Math.log(g/(1-g))-Math.log(b/(1-b))
+        prefix[j+257]=prefix[j]+row
+      }
+    }
+  }
+  function integral(c,x,y){
+    const i=Math.min(255,Math.floor(x)),j=Math.min(191,Math.floor(y))
+    const u=x-i,v=y-j,n=(193*c+j)*257+i
+    return (1-v)*((1-u)*prefix[n]+u*prefix[n+1])+v*((1-u)*prefix[n+257]+u*prefix[n+258])
+  }
+  return (c,x,y)=>{
+    const l=Math.max(0,x/4-16),t=Math.max(0,y/4-16)
+    const r=Math.min(256,x/4+16),b=Math.min(192,y/4+16)
+    return (integral(c,r,b)-integral(c,r,t)-integral(c,l,b)+integral(c,l,t))/((r-l)*(b-t))
+  }
+}
+
+// Bound the whole coefficient box, including interior mixtures. A sampled
+// improvement may disprove exclusion, but never establishes acceptance.
+function driftBound(samples,mass,limit,dims){
+  const size=Array(dims).fill(0)
+  for(const {w,delta} of samples)for(let j=0;j<dims;j++)size[j]+=w*Math.abs(delta[j])
+  const half=Array(dims).fill(.5),pending=[[half,half]]
+  let lower=1,boxes=0
+  while(pending.length){
+    if(++boxes>4096)return {excluded:false,reason:'unresolved'}
+    const [mid,radius]=pending.pop()
+    const gradient=Array(dims).fill(0)
+    let direct=0,taylor=0,loss=0
+    for(const {w,delta,target,start,groundOnly} of samples){
+      let z=dims===2?groundOnly:start,span=0
+      for(let j=0;j<dims;j++){
+        z+=mid[j]*delta[j]
+        span+=radius[j]*Math.abs(delta[j])
+      }
+      const p=logistic(z),err=p-target
+      loss+=w*Math.abs(err)
+      direct+=w*Math.max(0,logistic(z-span)-target,target-logistic(z+span))
+      // |sigmoid''|/2 <= 1/(12 sqrt(3)). Use a supporting line for |error|.
+      taylor+=w*(Math.abs(err)-.049*span*span)
+      const slope=w*Math.sign(err)*p*(1-p)
+      for(let j=0;j<dims;j++)gradient[j]+=slope*delta[j]
+    }
+    let axis=0
+    for(let j=0;j<dims;j++){
+      taylor-=radius[j]*Math.abs(gradient[j])
+      if(radius[j]*size[j]>radius[axis]*size[axis])axis=j
+    }
+    const floor=Math.max(direct,taylor)/mass-1e-5-1e-10
+    assert(Number.isFinite(floor)&&floor<=loss/mass)
+    // Refine close exclusions when a box still hides a wide loss interval.
+    if(floor>=limit&&(floor-limit>=1e-4||loss/mass-floor<=5e-5)){
+      lower=Math.min(lower,floor)
+      continue
+    }
+    if(loss/mass<limit-1e-5)return {excluded:false,reason:'interior-mae'}
+    if(radius[axis]<1e-10)return {excluded:false,reason:'unresolved'}
+    const h=radius.slice()
+    h[axis]/=2
+    for(const sign of [-1,1]){
+      const c=mid.slice()
+      c[axis]+=sign*h[axis]
+      pending.push([c,h])
+    }
+  }
+  return {excluded:true,lower,boxes}
+}
+
+// A removal pair is a counterfactual, not a ground-truth empty background.
+// Keep the terrain change fixed, including any measured dependence on the edit.
+function responseStencils(f,key,scale,positions){
+  const hd=scale===1,w=hd?128:256,n=hd?16384:49152,suffix=hd?key:''
+  const removed=f[(hd?'native_':'ctl_')+'remove'+key]
+  const soil=f[(hd?'ground_':'soil_')+'remove'+key]
+  const terrain=f['terrain'+suffix]
+  assert(removed?.length===3*n&&soil?.length===3*n,'incomplete removal')
+  const points=new Map()
+  function point(i){
+    if(points.has(i))return points.get(i)
+    const data=[0,0,0]
+    for(const [c,luma] of [.2126,.7152,.0722].entries()){
+      const j=i+c*n,{pixel}=transferPixel(f,suffix,j)
+      assert([removed[j],soil[j]].every(x=>Number.isFinite(x)&&x>=0&&x<=1),'removal color')
+      data[0]+=luma*pixel
+      data[1]+=luma*removed[j]
+      data[2]+=luma*(terrain[j]-soil[j])
+    }
+    points.set(i,data)
+    return data
+  }
+  return positions.map(([i])=>{
+    point(i)
+    return [w,1].map(offset=>{
+      const lo=point(i-offset),hi=point(i+offset)
+      const [full,absent,ground]=hi.map((x,c)=>(x-lo[c])/2)
+      return {full,absent,ground,response:full-absent-ground}
+    })
+  })
+}
+
+function removalBounds(samples,limit){
+  let fixed=0,prior=0,total=0,delta=0
+  for(const {weight,full,absent,ground,target,initial} of samples){
+    const base=absent+ground,start=base+initial
+    fixed+=weight*Math.abs(base-target)
+    prior+=weight*Math.abs(start-target)
+    total+=weight*(full-base)**2
+    delta+=weight*(full-start)**2
+  }
+  // Cross-check each decomposition against the response stored at its stencil.
+  // A whole-response result must never silently use the update-only baseline.
+  let fullError=0,initialError=0,fullEnergy=0,updateEnergy=0
+  for(let i=samples.length-1;i>=0;i--){
+    const s=samples[i],change=s.response-s.initial
+    fullError+=s.weight*Math.abs(s.full-s.target-s.response)
+    initialError+=s.weight*Math.abs(s.full-s.target-change)
+    fullEnergy+=s.weight*s.response**2
+    updateEnergy+=s.weight*change**2
+  }
+  // A change of fixed RMS can reduce weighted MAE by at most that RMS.
+  function bound(error,energy){
+    const rms=Math.sqrt(energy),lower=Math.max(0,error-rms)
+    return {fixed:error,rms,needed:Math.max(0,error-limit),lower,excluded:lower>limit+1e-5}
+  }
+  const whole=bound(fixed,total),update=bound(prior,delta)
+  assert(Math.abs(whole.fixed-fullError)<1e-10&&Math.abs(update.fixed-initialError)<1e-10&&
+    Math.abs(whole.rms-Math.sqrt(fullEnergy))<1e-10&&Math.abs(update.rms-Math.sqrt(updateEnergy))<1e-10,
+  'inconsistent removal bounds')
+  return {whole,update}
+}
+
+export function objectResponseReview(common,zero,frame,zones){
+  assert.deepEqual(zones.cells.map(x=>x.key+'/'+x.scale).sort(),['002/1','002/4','036/1','036/4','038/1','038/4'])
+  const results=[]
+  for(const key of ['002',...rockSubjects]){
+    contourCells(zones,key)
+    const native=zones.cells.find(c=>c.key===key&&c.scale===1)
+    const map=zones.cells.find(c=>c.key===key&&c.scale===4)
+    for(const cell of [native,map]){
+      const {scale,positions}=cell
+      for(const row of positions){
+        assert(row.length===8&&row.slice(3,6).every(v=>v>=0&&v<=1)&&
+          row.slice(6).every(v=>Number.isFinite(v)&&Math.abs(v)<=.5),'reference gradient')
+      }
+      const frames=[common,zero,frame]
+      const scores=frames.map(f=>spatialScore(cell,f))
+      const [before,start,actual]=frames.map(f=>responseStencils(f,key,scale,positions))
+      function measure(name,weight){
+        const rows=[],samples=[]
+        let mass=0
+        for(const [i,p] of positions.entries()){
+          const w=weight(p)
+          if(!w)continue
+          rows.push([p[0],w,w,...p.slice(3)])
+          mass+=w
+          for(const axis of [0,1]){
+            samples.push({...actual[i][axis],weight:w,target:p[6+axis],common:before[i][axis].full,
+              zero:start[i][axis].full,initial:start[i][axis].response})
+          }
+        }
+        if(!mass)return null
+        for(const s of samples)s.weight/=2*mass
+        const mean=fn=>samples.reduce((sum,s)=>sum+s.weight*fn(s),0)
+        const error=key=>mean(s=>Math.abs(s[key]-s.target))
+        const limit=Math.min(error('common'),error('zero'))-.001
+        const metric=name==='interior'?spatialScore({...cell,positions:rows},frame).body:scores[2][name]
+        assert(Math.abs(error('full')-metric.error)<1e-10,'inconsistent gradient error')
+        return {sites:rows.length,area:mass*scale**2,correlation:metric.corr,limit,
+          common:error('common'),zero:error('zero'),actual:error('full'),removed:error('absent'),
+          terrainRms:Math.sqrt(mean(s=>s.ground**2)),...removalBounds(samples,limit)}
+      }
+      results.push({key,scale,body:measure('body',p=>p[1]),edge:measure('edge',p=>p[2]),
+        interior:measure('interior',p=>p[1]-p[2]),approval:false})
+    }
+  }
+  return results
+}
+
+// A retrospective counterexample, chosen after inspecting the archived
+// observations. The fixed pair is shared by all subjects and steps.
+// Only the removal, terrain and footprint enter the luminance control.
+function rectangleLuminance(frame,zones,key){
+  const [left,top]=zones.windows[key]
+  const rect=zones.footprints?.[key]
+  assert(Array.isArray(rect)&&rect.length===4&&rect.every(Number.isSafeInteger),'rectangle geometry')
+  const [x,y,w,h]=rect
+  assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=1024&&y+h<=768&&x<left+128&&y<top+128&&
+    x+w>left&&y+h>top,'rectangle geometry')
+  // Rectangular area and its bilinear lift are both separable. Use
+  // world grid coordinates so no crop edge changes the footprint.
+  function axis(start,end,origin){
+    const area=i=>Math.max(0,Math.min(end,4*i+4)-Math.max(start,4*i))/4
+    return Array.from({length:128},(_,j)=>{
+      const p=origin+j,t=(p+.5)/4-.5,i=Math.floor(t),f=t-i
+      return {hard:+(p>=start&&p<end),smooth:(1-f)*area(i)+f*area(i+1)}
+    })
+  }
+  const xs=axis(x,x+w,left),ys=axis(y,y+h,top)
+  const removed=frame['native_remove'+key],terrain=frame['terrain'+key],soil=frame['ground_remove'+key]
+  const n=16384,gray=new Float64Array(3*n),weights=[.2126,.7152,.0722]
+  let min=1,max=0
+  for(let i=0;i<n;i++){
+    const a=xs[i%128],b=ys[Math.floor(i/128)]
+    let base=0
+    for(let c=0;c<3;c++){
+      const j=i+c*n
+      assert([removed[j],terrain[j],soil[j]].every(v=>Number.isFinite(v)&&v>=0&&v<=1),'negative color')
+      base+=weights[c]*(removed[j]+(terrain[j]-soil[j]))
+    }
+    const value=base+(a.hard*b.hard+23*a.smooth*b.smooth)/256
+    assert(value>=0&&value<=1,'negative range')
+    min=Math.min(min,value)
+    max=Math.max(max,value)
+    gray[i]=gray[i+n]=gray[i+2*n]=value
+  }
+  return {luminance:{[key]:gray},range:[min,max]}
+}
+
+export function rectangleNegativeReview(common,zero,frame,zones){
+  const observations=objectResponseReview(common,zero,frame,zones)
+  return observations.filter(r=>r.scale===1).map(({key,body,edge,interior})=>{
+    const cell=zones.cells.find(c=>c.key===key&&c.scale===1)
+    const {luminance,range}=rectangleLuminance(frame,zones,key)
+    const views=[common,zero,luminance],scores=views.map(f=>spatialScore(cell,f))
+    function compare(rows,check){
+      const [before,start,negative]=rows
+      assert(Math.abs(before.error-check.common)<1e-10&&Math.abs(start.error-check.zero)<1e-10)
+      const correlationMargin=rows.every(r=>Number.isFinite(r.corr))?
+        negative.corr-Math.max(before.corr,start.corr)-.02:null
+      return {common:before,zero:start,negative,errorMargin:check.limit-negative.error,correlationMargin}
+    }
+    const positions=cell.positions.filter(p=>!p[2]).map(p=>[p[0],1,1,...p.slice(3)])
+    return {kind:'rectangle-negative',key,scale:1,range,approval:false,
+      body:compare(scores.map(r=>r.body),body),edge:compare(scores.map(r=>r.edge),edge),
+      interior:interior?compare(views.map(f=>spatialScore({...cell,positions},f).body),interior):null}
+  })
+}
+
+// The endpoints are the saved pixels. Only the two mixed cases are
+// synthesized. Small differences can include endpoint rounding.
+function orderEffects(totals,mass){
+  if(!mass)return null
+  const [zero,terrainOnly,objectOnly,actual]=totals.map(x=>x/mass)
+  const effect=(first,last)=>({first,last,average:(first+last)/2,oppositeSigns:first*last<0})
+  const terrain=effect(terrainOnly-zero,actual-objectOnly)
+  const object=effect(objectOnly-zero,actual-terrainOnly)
+  const change=actual-zero
+  assert(Math.abs(change-terrain.average-object.average)<1e-12)
+  return {zero,terrainOnly,objectOnly,actual,change,terrain,object}
+}
+
+function regionalEffects(points,width,region){
+  const rgb=[0,0,0,0],gradient=[0,0,0,0]
+  let sites=0,mass=0,pairs=0,pairMass=0
+  for(const [i,p] of points){
+    const w=p[region]
+    if(!w)continue
+    sites++
+    mass+=w
+    for(let k=0;k<4;k++)rgb[k]+=w*p.error[k]
+    // Each unordered pair contributes once, within the same region.
+    for(const offset of [1,width]){
+      if(offset===1&&i%width===width-1)continue
+      const q=points.get(i+offset)
+      if(!q?.[region])continue
+      const weight=Math.min(w,q[region])
+      pairs++
+      pairMass+=weight
+      for(let k=0;k<4;k++)gradient[k]+=weight*Math.abs(p.luma[k]-q.luma[k])
+    }
+  }
+  return {sites,mass,pairs,pairMass,mae:orderEffects(rgb,mass),lumaDifference:orderEffects(gradient,pairMass)}
+}
+
+export function terrainDriftReview(common,zero,frame,zones){
+  assert.deepEqual(zones.cells.map(x=>x.key+'/'+x.scale).sort(),['002/1','002/4','036/1','036/4','038/1','038/4'])
+  for(const f of [zero,frame])assert.equal(f.terrain?.length,3*49152)
+  const average=localTerrainChange(zero,frame),results=[]
+  for(const key of ['002',...rockSubjects]){
+    const cells=contourCells(zones,key)
+    for(const scale of [1,4]){
+      const native=scale===1,suffix=native?key:'',width=native?128:256,n=native?16384:49152
+      const [left,top]=native?zones.windows[key]:[0,0]
+      const samples=[],points=new Map()
+      let mass=0,sites=0
+      const scores={common:0,zero:0,actual:0,local:0}
+      function add(i,w,rgb,edge){
+        const error=[0,0,0,0],luma=[0,0,0,0]
+        points.set(i,{body:w,edge,interior:w-edge,error,luma})
+        const x=left+scale*(i%width+.5),y=top+scale*(Math.floor(i/width)+.5)
+        assert(rgb.length===3&&rgb.every(v=>Number.isFinite(v)&&v>=0&&v<=1))
+        sites++
+        for(const [c,target] of rgb.entries()){
+          const j=i+c*n,before=transferPixel(common,suffix,j)
+          const a=transferPixel(zero,suffix,j),b=transferPixel(frame,suffix,j)
+          const mean=average(c,x,y),delta=[mean,b.ground-a.ground-mean,b.typed-a.typed,b.base-a.base]
+          assert(delta.every(Number.isFinite))
+          const start=a.ground+a.typed+a.base,groundOnly=a.ground+b.typed+b.base
+          samples.push({start,groundOnly,target,delta,w})
+          const pixels=[a.pixel,logistic(b.ground+a.typed+a.base),logistic(groundOnly),b.pixel]
+          for(const [k,value] of pixels.entries()){
+            const residual=value-target
+            error[k]+=Math.abs(residual)/3
+            luma[k]+=[.2126,.7152,.0722][c]*residual
+          }
+          mass+=w
+          scores.common+=w*Math.abs(before.pixel-target)
+          scores.zero+=w*Math.abs(a.pixel-target)
+          scores.actual+=w*Math.abs(b.pixel-target)
+          scores.local+=w*Math.abs(logistic(b.ground+b.typed+b.base-mean)-target)
+        }
+      }
+      for(const cell of cells){
+        if(native)for(const sample of cell.samples)add(sample.i,1,sample.rgb,sample.edge)
+        else add(cell.index,cell.samples.length/16,cell.reference,cell.edge)
+      }
+      for(const name of Object.keys(scores))scores[name]/=mass
+      const limit=Math.min(scores.common,scores.zero)-1/255
+      const range=dims=>scores.actual<limit-1e-5?{excluded:false,reason:'observed-mae'}:
+        driftBound(samples,mass,limit,dims)
+      const orders=Object.fromEntries(['body','edge','interior'].map(name=>[name,regionalEffects(points,width,name)]))
+      assert.equal(orders.body.mass,orders.edge.mass+orders.interior.mass)
+      assert(Math.abs(orders.body.mae.zero-scores.zero)<1e-10&&Math.abs(orders.body.mae.actual-scores.actual)<1e-10)
+      results.push({key,scale,sites,limit,...scores,approval:false,terrain:range(2),combined:range(4),orders})
+    }
+  }
+  return results
+}
+
+export function mapTransferReview(common,zero,frame,zones){
+  return ['002',...rockSubjects].map(key=>{
+    const cells=objectCells(zones,key)
+    const score={common:0,zero:0,mae:0,meanMAE:0,typedFloor:0,terrainFloor:0}
+    let mass=0
+    for(const {first,samples,index,reference} of cells){
+      const n=samples.length
+      assert(reference.length===3&&reference.every(x=>Number.isFinite(x)&&x>=0&&x<=1))
+      const map=[],native=[]
+      for(const [c,target] of reference.entries()){
+        const i=index+c*49152
+        for(const [name,input] of [['common',common],['zero',zero]]){
+          const p=input.fit?.[i]
+          assert(input.fit?.length===3*49152&&Number.isFinite(p)&&p>=0&&p<=1)
+          score[name]+=n*Math.abs(p-target)/3
+        }
+        const pixel=transferPixel(frame,'',i)
+        map.push(pixel)
+        score.mae+=n*Math.abs(pixel.pixel-target)/3
+        const block=Array.from({length:16},(_,j)=>transferPixel(frame,key,first+128*Math.floor(j/4)+j%4+c*16384))
+        native.push(block)
+        score.meanMAE+=n*Math.abs(block.reduce((s,p)=>s+p.pixel,0)/16-target)/3
+      }
+      score.typedFloor+=n*transferFloor(map,native,reference,false)
+      score.terrainFloor+=n*transferFloor(map,native,reference,true)
+      mass+=n
+    }
+    for(const name in score)score[name]/=mass
+    const limit=Math.min(score.common,score.zero)-1/255
+    // Allow the existing reconstruction tolerance against exclusion.
+    for(const name of ['typedFloor','terrainFloor'])score[name]=Math.max(0,score[name]-1e-5)
+    return {key,cells:cells.length,limit,...score,rejectTyped:score.typedFloor>=limit,
+      rejectTerrain:score.terrainFloor>=limit}
+  })
+}
+
+// Each effect is the native body MAE derivative at the *same* starting
+// state, dotted with a descent direction or the actual AdamW displacement.
+// A tangent is not a prediction for a separately trained model.
+const nativeKeys=['002',...rockSubjects]
+const directions=['actualTotal','objectCoreRgb','objectSupportStructure','structuredObjective','wholeFrameFidelity']
+const indexRange=(start,length)=>Array.from({length},(_,i)=>start+i)
+const nativeGroups={
+  terrain:[...indexRange(64,12),...indexRange(86,6)],shared:[...indexRange(0,64),108],
+  object:indexRange(76,10),object_footprints:indexRange(92,4),object_tree:indexRange(96,4),
+  object_rock:indexRange(100,4),object_vegetation:indexRange(104,4)
+}
+const bySubject=fn=>Object.fromEntries(nativeKeys.map(k=>[k,fn(k)]))
+const flip=(a,b)=>(a<0&&b>0)||(a>0&&b<0)
+
+function measuredDirection(roles,key,measured){
+  function values(group){
+    const e=roles[group].effects[key]
+    assert.deepEqual(Object.keys(e.lossDirections).sort(),directions)
+    assert.equal(e.lossDirections.actualTotal,e.rawDescent.dot)
+    const v={raw:e.rawDescent.dot,projected:e.projectedDescent.dot,actual:e.actual.dot,decay:e.decay,...e.lossDirections}
+    assert(Object.values(v).every(Number.isFinite))
+    return v
+  }
+  const all=values('all')
+  const {raw,projected,actual,decay}=all
+  const parts=Object.keys(nativeGroups).map(values)
+  // Compare only disjoint partitions of the same dot product. Do not
+  // reconstruct the independent total gradient by adding the four losses.
+  for(const name of Object.keys(all)){
+    const sum=parts.reduce((s,p)=>s+p[name],0)
+    const magnitude=parts.reduce((s,p)=>s+Math.abs(p[name]),0)
+    assert(Math.abs(sum-all[name])<=1e-12*Math.max(1,magnitude),'inconsistent split '+name)
+  }
+  const groups={terrain:parts[0].actual,shared:parts[1].actual,objects:parts.slice(2).reduce((s,p)=>s+p.actual,0)}
+  return {raw,projected,actual,decay,groups,measured,lossDirections:roles.all.effects[key].lossDirections,
+    projectionFlip:flip(raw,projected),optimizerFlip:flip(projected,actual),responseFlip:flip(actual,measured)}
+}
+
+export function nativeUpdateReview(arm,rows,frames){
+  assert(['J','F'].includes(arm)&&rows.length>0&&rows.length<=20&&frames.length>=2)
+  const at=new Map()
+  for(const f of frames){
+    assert(f.arm===arm&&Number.isSafeInteger(f.step)&&f.step>(at.size?[...at.keys()].at(-1):9))
+    assert.equal(f.baseline,f.step===10?'effective':'trained')
+    assert(f.state&&nativeKeys.every(k=>Number.isFinite(f.mae[k])&&f.mae[k]>=0&&f.mae[k]<=1&&/^[a-f0-9]{64}$/.test(f.hashes[k])))
+    at.set(f.step,f)
+  }
+  assert(at.has(10)&&at.has(11)&&frames.at(-1).step===10+rows.length)
+  const steps=rows.map((r,i)=>{
+    const step=11+i
+    assert(r.step===step&&r.arm===arm)
+    assert.deepEqual(r.counts,{generator:step,discriminator:step})
+    assert.deepEqual(r.groups,nativeGroups)
+    assert.deepEqual(Object.keys(r.roles).sort(),['all',...Object.keys(nativeGroups)].sort())
+    assert.deepEqual(Object.keys(r.gradients).sort(),directions)
+    assert.deepEqual(Object.keys(r.local.globalGradients).sort(),directions)
+    for(const name of ['objectCoreRgb','objectSupportStructure','wholeFrameFidelity'])
+      assert.deepEqual(r.gradients[name],r.local.globalGradients[name])
+    assert.deepEqual(r.roles.all.raw,r.gradients.actualTotal)
+    assert.deepEqual(r.roles.all.projected,r.local.projected)
+    assert.deepEqual(r.G.gradient,r.local.projected)
+    assert.deepEqual(r.G.delta,r.roles.all.actual)
+    assert.deepEqual(r.G.moments,r.roles.all.moments)
+    for(const name of ['G','D']){
+      const update=r[name]
+      assert(update.delta&&update.previous&&update.moments)
+      for(const m of ['exp_avg','exp_avg_sq'])assert(update.previous[m]&&update.moments[m])
+      if(i)assert.deepEqual(rows[i-1][name].moments,update.previous)
+    }
+    assert.deepEqual(r.before,r.local.bodies)
+    const before=at.get(step-1),after=at.get(step)
+    if(after)assert.deepEqual(r.state,after.state)
+    const subjects=bySubject(key=>{
+      const initial=r.before[key]
+      assert(Number.isFinite(initial)&&initial>=0&&initial<=1&&/^[a-f0-9]{64}$/.test(r.local.prediction[key]))
+      if(before){
+        assert.equal(before.hashes[key],r.local.prediction[key])
+        // Independently scored float64 vs the training FP32 reduction on
+        // the identical bytes. Never use this check for a quality threshold.
+        assert(Math.abs(before.mae[key]-initial)<=2**-23)
+      }
+      const final=after?after.mae[key]:rows[i+1].before[key]
+      const measured=final-(before?before.mae[key]:initial)
+      return measuredDirection(r.roles,key,measured)
+    })
+    return {step,source:after?'observation':'next-training',subjects}
+  })
+  const first=limit=>steps.find(s=>rockSubjects.every(k=>s.subjects[k].measured>limit))?.step??null
+  return {arm,steps,firstBothWorse:first(0),firstBothOverLimit:first(1/255)}
+}
+
+// In this study only the total and structured derivatives receive the
+// local addend. Bound its effect on native MAE before the head projection.
+// No individual derivative, model input or optimizer setting is replaced.
+export function mapDirectionBounds(row,key,signals){
+  function norm(summary){
+    assert(summary?.n===2243023&&Number.isFinite(summary.norm)&&summary.norm>=0)
+    return summary.norm
+  }
+  const probe=norm(row.measurementGradients[key]),local=norm(row.local.roles.all.local)
+  return Object.fromEntries(['actualTotal','structuredObjective'].map(name=>{
+    const joint=norm(row.gradients[name]),map=norm(row.local.globalGradients[name]),dot=signals[name]
+    // Norms square FP32 then sum in FP64. Allow 1e-4 of the sum of
+    // magnitudes for FP32 squares and addition, FP64 sums (< 2^22
+    // entries) and reconstruction. Pad near zero independently.
+    const scale=local+map+joint
+    const pad=1e-4*(probe+1e-15)*(scale+1e-15)+1e-12
+    const radius=probe*local+pad
+    assert(Number.isFinite(dot)&&Number.isFinite(radius)&&Math.abs(dot)<=probe*joint+pad)
+    assert(Math.abs(map-joint)<=local+1e-4*scale+1e-12)
+    const range=[dot-radius,dot+radius]
+    assert(range.every(Number.isFinite)&&range[0]<=probe*map+pad&&range[1]>=-probe*map-pad)
+    return [name,range]
+  }))
+}
+
+function intersectDirections(...bounds){
+  const low=Math.max(...bounds.map(x=>x[0])),high=Math.min(...bounds.map(x=>x[1]))
+  assert(Number.isFinite(low)&&Number.isFinite(high)&&low<=high,'inconsistent direction evidence')
+  return [low,high]
+}
+
+// J = map + L before projection. For any t, bound the difference between
+// the local descent effect and t times the measured joint effect by
+// ||probe|| * ||L - t J||. Choices of t only affect tightness.
+function localDirection(l,g,j,p,d,limit=2){
+  const scale=l+g+j,pad=1e-4*(p+1e-15)*(scale+1e-15)+1e-12
+  assert([l,g,j,p].every(v=>Number.isFinite(v)&&v>=0)&&Number.isFinite(d))
+  assert(2*Math.max(l,g,j)<=scale+1e-4*scale+1e-12&&Math.abs(d)<=p*j+pad)
+  let range=[-p*l-pad,p*l+pad]
+  const product=(l*l+j*j-g*g)/2,center=j?product/(j*j):0
+  const offset=Math.sqrt(Math.max(0,l*l-product*center))
+  const normal=Math.sqrt(Math.max(0,(p*j)**2-d*d))
+  const side=normal?d*offset/(j*normal):0
+  for(const guess of [1,center,center-side,center+side]){
+    const t=Math.min(limit,Math.max(-limit,guess)),u=1-t
+    const square=u*l*l+t*g*g-u*t*j*j
+    // Bound the squared norms and FP32 vector addition before any
+    // cancellation. Include an absolute allowance at zero.
+    const error=1e-4*(Math.abs(u)*l*l+Math.abs(t)*(g+l)**2+Math.abs(u*t)*j*j)+1e-25
+    assert(square>=-error)
+    const radius=(p*1.00001+1e-15)*Math.sqrt(Math.max(0,square)+error)+pad
+    range=intersectDirections(range,[t*d-radius,t*d+radius])
+  }
+  return range
+}
+
+// compare() formed dot and cosine in FP64, summary() squared FP32.
+function probeLength(role,e,n){
+  const sizes=[]
+  for(const [field,source] of [['rawDescent','raw'],['projectedDescent','projected'],['actual','actual']]){
+    const vector=role[source],x=e[field]
+    assert(vector?.n===n&&Number.isFinite(vector.norm)&&vector.norm>=0)
+    assert(Number.isFinite(x?.dot)&&(x.cosine===null||Number.isFinite(x.cosine)&&Math.abs(x.cosine)<=1))
+    if(x.cosine===null||x.cosine===0)assert.equal(Math.abs(x.dot),0)
+    if(vector.norm<1e-10||x.cosine===0)continue
+    const size=x.cosine===null?0:x.dot/(x.cosine*vector.norm)
+    assert(Number.isFinite(size)&&size>=0)
+    sizes.push(size)
+  }
+  const high=Math.max(...sizes)
+  assert(sizes.length>=2&&high-Math.min(...sizes)<=1e-5*high+1e-12,'inconsistent probe length')
+  return high
+}
+
+export function sharedLocalBounds(row,key){
+  assert.deepEqual(row.groups,nativeGroups)
+  const all=row.roles?.all,base=row.local?.roles?.all
+  const signals=all?.effects?.[key]?.lossDirections,probe=row.measurementGradients?.[key]?.norm
+  assert(signals&&Number.isFinite(probe)&&base?.local&&row.local.globalGradients&&row.gradients,'missing local evidence')
+  const old=mapDirectionBounds(row,key,signals)
+  assert.deepEqual(all.raw,row.gradients.actualTotal)
+  assert.deepEqual(base.globalRaw,row.local.globalGradients.actualTotal)
+  const local=base.local.norm
+  const terms=Object.keys(old).map(name=>{
+    const joint=row.gradients[name].norm,map=row.local.globalGradients[name].norm
+    return localDirection(local,map,joint,probe,signals[name])
+  })
+  let count=0,p2=0,l2=0,g2=0,j2=0,dot=0
+  const sum=[0,0]
+  for(const name of Object.keys(nativeGroups)){
+    const part=row.roles[name],sample=row.local.roles[name]
+    assert(part?.raw&&sample?.local&&sample.globalRaw&&part.effects?.[key]?.lossDirections,'missing group evidence')
+    const e=part.effects[key],n=part.raw.n
+    assert(Number.isSafeInteger(n)&&n>0&&sample.local.n===n&&sample.globalRaw.n===n)
+    const p=probeLength(part,e,n),l=sample.local.norm,g=sample.globalRaw.norm,j=part.raw.norm
+    const d=e.rawDescent.dot,x=sample.localVsGlobal?.dot
+    assert.equal(d,e.lossDirections.actualTotal)
+    assert(Number.isFinite(x)&&Math.abs(x)<=l*g*1.00001+1e-12)
+    assert(Math.abs(g*g+l*l+2*x-j*j)<=1e-4*(g*g+l*l+j*j)+1e-24)
+    const bounds=localDirection(l,g,j,p*1.00001+1e-12,d)
+    sum[0]+=bounds[0]
+    sum[1]+=bounds[1]
+    count+=n
+    p2+=p*p
+    l2+=l*l
+    g2+=g*g
+    j2+=j*j
+    dot+=d
+  }
+  assert.equal(count,all.raw.n)
+  assert(Math.abs(dot-signals.actualTotal)<=1e-10*(1+probe*all.raw.norm))
+  for(const [squared,norm] of [[p2,probe],[l2,local],[g2,base.globalRaw.norm],[j2,all.raw.norm]]){
+    assert(Math.abs(Math.sqrt(squared)-norm)<=1e-5*norm+1e-11,'inconsistent group norms')
+  }
+  const range=intersectDirections(...terms,sum)
+  const result={local:range}
+  for(const [name,baseline] of Object.entries(old)){
+    const pad=1e-4*(probe+1e-15)*(local+row.local.globalGradients[name].norm+row.gradients[name].norm+1e-15)+1e-12
+    result[name]=intersectDirections(baseline,[signals[name]-range[1]-pad,signals[name]-range[0]+pad])
+  }
+  return result
+}
+
+export function reviewLocalDirections(row){
+  return bySubject(key=>{
+    try{
+      return {verified:true,...sharedLocalBounds(row,key)}
+    }catch(error){
+      if(!(error instanceof assert.AssertionError))throw error
+      return {verified:false,reason:error.message.replace(/\s+/g,' ').slice(0,200)}
+    }
+  })
+}
+
+// Let A=-.1*g, B=-.9*m_previous and M=-m_current. M=A+B.
+// Use the gradient as a common axis for M and the recorded displacement.
+// Their angular separation is at least the difference of the polar angles.
+function momentGeometry(part,prior,decay,stress){
+  const a=.1*part.projected.norm,b=.9*prior.moments.exp_avg.norm,m=part.moments.exp_avg.norm
+  const s=part.actual.norm,x=part.projectedDescentVsActual
+  assert([a,b,m,s].every(v=>Number.isFinite(v)&&v>1e-12),'degenerate moment')
+  assert(Number.isFinite(x?.cosine)&&Math.abs(x.cosine)<=1&&Number.isFinite(x.dot))
+  assert(Math.abs(x.dot-x.cosine*10*a*s)<=1e-5*10*a*s+1e-15)
+  const term=m*m+a*a-b*b,pad=1e-4*(m*m+a*a+b*b)+1e-25
+  const [low,high]=intersectDirections([-1,1],[(term-pad)/(2*a*m),(term+pad)/(2*a*m)])
+  const observed=Math.acos(x.cosine)
+  const angle=Math.max(0,Math.acos(high)-observed-1e-4,observed-Math.acos(low)-1e-4)
+  // Beyond a right angle the nearest point on the nonnegative ray is zero.
+  const distance=Math.max(0,s*Math.sin(Math.min(Math.PI/2,angle))-decay-1e-12)
+  const subjects=bySubject(key=>{
+    const effect=part.effects?.[key]
+    assert(effect&&Number.isFinite(effect.decay)&&part.projected.n===part.actual.n)
+    const p=probeLength(part,effect,part.actual.n)*1.00001+1e-12
+    assert(Math.abs(effect.decay)<=p*decay+1e-12)
+    const gradient=.1*effect.projectedDescent.dot
+    // localDirection bounds dot(q,L) given J=L+other. For B use J=-A=B-M.
+    // The current gradient can be much shorter than either moment.
+    // Larger t improves this bound while all cancellation costs remain included.
+    const current=localDirection(m,b,a,p,gradient,128)
+    const history=localDirection(b,m,a,p,-gradient,128)
+    const corrected=effect.actual.dot-effect.decay,radius=p*stress+1e-12
+    assert([corrected,radius].every(Number.isFinite))
+    return {gradient,history,current,corrected,sensitivity:[corrected-radius,corrected+radius]}
+  })
+  return {cosine:[low,high],angle,distance,stressDistance:Math.max(0,distance-stress),subjects}
+}
+
+export function reviewMomentDirections(row,previous,optimizer){
+  try{
+    assert.deepEqual(optimizer,{kind:'AdamW',lr:.0001,weight_decay:.01,betas:[.9,.999],
+      eps:1e-8,foreach:false,fused:false,initial:'empty'})
+    assert(previous&&previous.step===row.step-1&&previous.arm==='J'&&row.arm==='J','missing adjacent J step')
+    for(const r of [previous,row]){
+      assert(Number.isSafeInteger(r.step)&&r.step>=11&&r.step<=30)
+      assert.deepEqual(r.groups,nativeGroups)
+      assert.deepEqual(r.counts,{generator:r.step,discriminator:r.step})
+      assert(r.G?.moments&&r.D?.moments&&r.roles?.all)
+      assert.deepEqual(r.roles.all.moments,r.G.moments)
+      for(const group of ['all',...Object.keys(nativeGroups)]){
+        const part=r.roles[group],n=part?.projected?.n
+        assert(Number.isSafeInteger(n)&&n>0&&part.actual?.n===n&&part.moments)
+        assert([part.actual.norm,part.projected.norm].every(v=>Number.isFinite(v)&&v>=0))
+        for(const k of ['exp_avg','exp_avg_sq']){
+          const v=part.moments[k]
+          assert(v?.n===n&&Number.isFinite(v.norm)&&v.norm>=0&&/^[a-f0-9]{64}$/.test(v.sha256))
+        }
+      }
+    }
+    for(const k of ['G','D'])assert.deepEqual(row[k].previous,previous[k].moments)
+    assert(row.roles.all.raw&&row.roles.all.effects)
+    assert.deepEqual(row.roles.all.projected,row.G.gradient)
+    assert.deepEqual(row.roles.all.actual,row.G.delta)
+    const names=Object.keys(nativeGroups),all=row.roles.all
+    for(const r of [row,previous]){
+      const parts=names.map(k=>r.roles[k])
+      assert.equal(parts.reduce((v,x)=>v+x.projected.n,0),r.roles.all.projected.n)
+      for(const get of [x=>x.projected,x=>x.actual,x=>x.moments.exp_avg,x=>x.moments.exp_avg_sq]){
+        const total=get(r.roles.all).norm
+        assert(Math.abs(Math.hypot(...parts.map(p=>get(p).norm))-total)<=1e-5*total+1e-12)
+      }
+    }
+    for(const key of nativeKeys){
+      const probe=row.measurementGradients?.[key]
+      assert(probe?.n===all.actual.n&&Number.isFinite(probe.norm)&&probe.norm>=0)
+      const full=probeLength(all,all.effects[key]??{},probe.n)
+      const split=names.map(name=>{
+        const part=row.roles[name]
+        assert(part.raw&&part.effects?.[key])
+        return probeLength(part,part.effects[key],part.projected.n)
+      })
+      for(const size of [full,Math.hypot(...split)])
+        assert(Math.abs(size-probe.norm)<=1e-5*probe.norm+1e-12,'inconsistent moment probe')
+      for(const get of [e=>e.projectedDescent.dot,e=>e.actual.dot,e=>e.decay]){
+        const parts=names.map(name=>get(row.roles[name].effects[key]))
+        assert(parts.every(Number.isFinite))
+        assert(Math.abs(parts.reduce((a,b)=>a+b,0)-get(all.effects[key]))<=
+          1e-12*(1+parts.reduce((v,x)=>v+Math.abs(x),0)),'inconsistent moment effect')
+      }
+    }
+    const decay=row.G.decay?.norm
+    assert(Number.isFinite(decay)&&decay>=0&&row.G.decay.n===all.actual.n)
+    const stress=1e-6*(decay/(optimizer.lr*optimizer.weight_decay)+decay+all.actual.norm)+1e-12
+    const groups={}
+    for(const name of names){
+      assert.equal(row.roles[name].projected.n,previous.roles[name].projected.n)
+      try{
+        groups[name]={verified:true,...momentGeometry(row.roles[name],previous.roles[name],decay,stress)}
+      }catch(error){
+        if(!(error instanceof assert.AssertionError))throw error
+        groups[name]={verified:false,reason:error.message.slice(0,160)}
+      }
+    }
+    return {verified:true,stress,groups}
+  }catch(error){
+    if(!(error instanceof assert.AssertionError))throw error
+    return {verified:false,reason:error.message.slice(0,160)}
+  }
+}
+
+// Each grid site supplies its whole intersection with the strip, or none.
+function stripCoverage(strip,area,weights){
+  const pixels=Math.round(strip.above*area)
+  assert(Number.isFinite(strip.above)&&strip.above>=0&&strip.above<=1&&
+    Math.abs(strip.above*area-pixels)<1e-8,'nonintegral strip coverage')
+  assert((strip.peak>1/255)===(pixels>0)&&strip.mean+1e-12>=strip.above/255&&
+    strip.mean<=strip.above*strip.peak+(1-strip.above)/255+1e-12,'inconsistent strip coverage')
+  if(!weights)return {sites:area,pixels,minSites:pixels,maxSites:pixels}
+  const lo=new Int32Array(pixels+1).fill(weights.size+1),hi=new Int32Array(pixels+1).fill(-1)
+  lo[0]=hi[0]=0
+  for(const w of weights.values()){
+    for(let n=pixels;n>=w;n--)if(hi[n-w]>=0){
+      lo[n]=Math.min(lo[n],lo[n-w]+1)
+      hi[n]=Math.max(hi[n],hi[n-w]+1)
+    }
+  }
+  assert(hi[pixels]>=0,'unreachable strip coverage')
+  return {sites:weights.size,pixels,minSites:lo[pixels],maxSites:hi[pixels]}
+}
+
+// A visible crown can react while the physical strip removed by resizing hardly moves.
+// Work in native pixel units for geometry. A touched map cell is never exterior.
+export function sizeResponseReview(zones,variants,controls){
+  const [left,top]=zones.windows['002']
+  assert([left,top].every(n=>Number.isSafeInteger(n)&&n>=0&&n%4===0)&&left<=896&&top<=640)
+  function table(key){
+    const matches=variants.filter(v=>v.key===key)
+    assert.equal(matches.length,1)
+    return matches[0].table
+  }
+  const original=table('original'),smaller=table('size002')
+  const subjects=original.filter(r=>r.objectId.endsWith(':002'))
+  assert.equal(subjects.length,1)
+  const item=subjects[0],changed=smaller[original.indexOf(item)]
+  assert.deepEqual(smaller,original.map(r=>r===item?{...r,footprint:changed.footprint}:r))
+  const box=({footprint:{x,y,width,height}})=>[x,y,width,height]
+  const [x,y,w,h]=box(item),[u,v,a,b]=box(changed)
+  assert.deepEqual(box(item),zones.footprints['002'])
+  assert([...box(item),...box(changed)].every(Number.isSafeInteger))
+  assert(x>=left&&y>=top&&x+w<=left+128&&y+h<=top+128&&a>0&&b>0&&a<w&&b<h)
+  assert(2*x+w===2*u+a&&2*y+h===2*v+b,'not a concentric shrink')
+  const core=w*h,kept=a*b,band=core-kept
+  const project=i=>Math.floor((top+Math.floor(i/128))/4)*256+Math.floor((left+i%128)/4)
+  for(const row of original){
+    const [i,j,r,t]=box(row)
+    assert([i,j,r,t].every(Number.isSafeInteger)&&i>=0&&j>=0&&r>0&&t>0&&i+r<=1024&&j+t<=768)
+  }
+  const stripPixels=[],touched=new Set(),projection=new Map(),weights=new Map()
+  for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){
+    const cell=project((j-top)*128+i-left)
+    touched.add(cell)
+    if(i<u||i>=u+a||j<v||j>=v+b){
+      stripPixels.push([i+.5,j+.5])
+      weights.set(cell,(weights.get(cell)??0)+1)
+    }
+  }
+  const size=controls.size002.byScale,remove=controls.remove002.byScale
+  const far=size[4].zones.far
+  const valid=x=>Number.isFinite(x)&&x>=0&&x<=1
+  assert(Number.isSafeInteger(far.mass)&&far.mass>0&&far.mass<=49152&&valid(far.mean))
+  const scales={}
+  for(const s of [1,4]){
+    const cells=zones.cells.filter(c=>c.key==='002'&&c.scale===s)
+    assert.equal(cells.length,1)
+    const unit=s*s,seen=new Set()
+    let body=0,exterior=0,sites=0
+    for(const [i,weight] of cells[0].positions){
+      assert(Number.isSafeInteger(i)&&i>=0&&i<(s===1?16384:49152)&&!seen.has(i))
+      seen.add(i)
+      const pixels=weight*unit
+      assert(valid(weight)&&weight>0&&Number.isSafeInteger(pixels))
+      if(s===1)projection.set(project(i),(projection.get(project(i))??0)+1)
+      else assert.equal(projection.get(i),pixels,'inconsistent body projection')
+      const outside=s===1?i%128+left<x||i%128+left>=x+w||Math.floor(i/128)+top<y||Math.floor(i/128)+top>=y+h:
+        !touched.has(i)
+      if(outside){exterior+=pixels;sites++}
+      body+=pixels
+    }
+    if(s===4)assert.equal(seen.size,projection.size)
+    assert(body>0&&exterior>0,'missing exterior')
+    const z=size[s].zones,removed=remove[s].zones.sizeBand
+    for(const [r,mass] of [[z.body,body],[z.core,core],[z.resized,kept],[z.sizeBand,band],[removed,band]]){
+      assert(r.mass===mass/unit&&[r.mean,r.peak,r.terrain].every(valid)&&r.mean<=r.peak+1e-12)
+    }
+    const strip=z.sizeBand
+    assert.equal(z.core.peak,Math.max(strip.peak,z.resized.peak))
+    assert(Math.abs(z.core.mean*core-z.resized.mean*kept-strip.mean*band)<1e-8,'nonadditive response')
+    // A partially occupied cell can carry more visible area than physical area.
+    // Bound both by the overlapping body mass and by filling unused cell area at peak.
+    const spare=s===1?0:touched.size*unit-core
+    const upper=Math.min((body-exterior)*Math.min(z.core.peak,z.body.peak),
+      z.core.mean*core+spare*z.core.peak)
+    const lower=Math.max(0,(z.body.mean*body-upper-1e-8)/exterior)
+    assert(lower<=z.body.peak+1e-12)
+    // In the sealed renderer the inner ramp vanishes on and outside each
+    // physical edge. Inside is necessary but not sufficient for a contribution.
+    const centers=s===1?stripPixels:Array.from(weights.keys(),i=>[4*(i%256)+2,4*Math.floor(i/256)+2])
+    const possible=rows=>centers.filter(([i,j])=>rows.some(({footprint:f})=>
+      i>f.x&&i<f.x+f.width&&j>f.y&&j<f.y+f.height)).length
+    assert(valid(strip.residual)&&valid(removed.residual))
+    const net=strip.mean-far.mean
+    const gap=Math.abs(removed.residual-strip.residual)-removed.terrain-strip.terrain
+    scales[s]={bodySites:seen.size,exteriorSites:sites,exteriorPixels:exterior,stripMean:strip.mean,
+      farMean:far.mean,stripNet:net,stripResponds:net>1/255,stripTerrain:strip.terrain,
+      aboveThreshold:stripCoverage(strip,band,s===4?weights:null),
+      exteriorLower:lower,exteriorNetLower:lower-far.mean,
+      innerPossible:{original:possible(original),resized:possible(smaller)},
+      stripResidual:strip.residual,removalResidual:removed.residual,removalTerrain:removed.terrain,
+      removalMean:removed.mean,removalDistanceLower:Math.max(0,Math.max(gap,Math.abs(removed.mean-strip.mean))-1e-10)}
+  }
+  return {core,kept,band,touchedCells:touched.size,scales,semantic:'UNKNOWN',acceptance:false}
+}
+
+// The archived score is a separate, non-authorizing source. Verify both its
+// binding and the observations it describes even when a different review failed.
+export function readClosedSizeResponse(){
+  let stage='score'
+  try{
+    const root=work+'/NATURAL-1503-CONTINUE/validation/scores8/'
+    const index=read(checked({path:root+'index.json',
+      sha256:'24f817a719a7fb4526038e83d774debdbd4c57e4123fbf9d42aca2cbd7fdd8d6'}))
+    const archive=machineReference(root+'raw.json.z')
+    assert(archive.sha256===index.proof.sha256&&archive.bytes===index.proof.bytes&&archive.bytes<mib)
+    const raw=inflateSync(fs.readFileSync(archive.path),{maxOutputLength:mib})
+    assert(raw.length===index.rawBytes&&sha(raw)===index.digest)
+    const score=JSON.parse(raw)
+    stage='lineage'
+    const closed=closedReadout()
+    assert(closed.runId===id&&closed.execution==='completed'&&closed.policy.path===policy)
+    assert(score.run===id&&score.policy===closed.policy.sha256&&score.approval===false)
+    const b=read(checked(closed.policy)),zones=read(checked(b.inputs.zones))
+    const spatial=b.programs.find(p=>p.path==='ml/ai-painter/src/ai_painter/complete_world/spatial_joint_v1.py')
+    checked({path:work+'/NATURAL-1503-CONTINUE/bound8/'+spatial.path,sha256:spatial.sha256})
+    const entries=new Map(closed.files.map(f=>[f.path,f]))
+    function bind(path){
+      const item=entries.get(path)
+      assert(item&&score.sources[path]===item.sha256)
+      assert.deepEqual(machineReference(path),item)
+      return item
+    }
+    assert.deepEqual(bind(dir+'/terminal.json'),score.terminal)
+    const pkg=read(bind(dir+'/package.json').path)
+    assert.deepEqual(pkg.policy,closed.policy)
+    assert.equal(pkg.runId,id)
+    assert.deepEqual(index.frames,['common','zero',...points.slice(1).map(String)])
+    const rows=[]
+    for(const label of index.frames){
+      stage='observation '+label
+      const start=label==='common'||label==='zero',step=start?10:Number(label)
+      const location=label==='zero'?group('J',10)+'obs-zero.json':member('J',step)
+      const row=score.frames[label],record=bind(location),obs=read(location)
+      assert.deepEqual(row.record,record)
+      assert.equal(obs.step,step)
+      assert.equal(obs.arm,'J')
+      assert.equal(row.baseline,start?(label==='zero'?'effective':'common'):'trained')
+      for(const name of ['arrays','state','baseline','counts'])assert.deepEqual(row[name],obs[name])
+      assert.deepEqual(obs.counts,{generator:step,discriminator:step})
+      assert.deepEqual(bind(obs.arrays.path),row.arrays)
+      if(!start&&!shape.stops.includes(step)){
+        assert.deepEqual(row.controls.size002.byScale,{1:null,4:null})
+        rows.push({label,status:'UNKNOWN'})
+        continue
+      }
+      stage='size '+label
+      const result=sizeResponseReview(zones,pkg.variants,row.controls)
+      rows.push({label,record,arrays:row.arrays,result})
+    }
+    return {verified:true,source:index.digest,rows,acceptance:false}
+  }catch{
+    return {verified:false,stage,acceptance:false}
+  }
+}
+
+function closedReadout(){
+  const path=work+'/NATURAL-1503-CONTINUE/readout/closed.json'
+  return read(checked({path,sha256:'93d7e7e5b8cd77cb892f59544ac3a7528c08f9540713a7abc5273a18ce4ab820'}))
+}
+
+// Independent of the storage inventory: losing a temporary log cannot
+// erase the update measurements. Losing a measurement cannot free space.
+// Optional offline diagnostic only. It shares the sealed observation and
+// update checks; no new work is issued by this path or by the default read.
+export function readClosedTerrainDrift(){
+  return closedFrameReview(terrainDriftReview)
+}
+
+export function readClosedObjectResponse(){
+  return closedFrameReview(objectResponseReview)
+}
+
+export function readClosedRectangleNegative(){
+  return closedFrameReview(rectangleNegativeReview)
+}
+
+function closedFrameReview(analyze){
+  const status=studyStatus(dir,arms,finalEnd,firstEnd)
+  const result=readNativeUpdates(status,analyze)
+  return result.verified?{source:id,verified:true,rows:result.analysis,approval:false}:
+    {...result,approval:false}
+}
+
+function readNativeUpdates(status,analyze){
+  let reason='closure'
+  try{
+    const closed=closedReadout()
+    assert(closed.runId===id&&closed.execution==='completed'&&closed.policy.path===policy)
+    assert.deepEqual(status.updates,{D:20,G:20,unknown:[]})
+    assert.deepEqual(closed.updates.unknown,[])
+    const b=read(checked(closed.policy))
+    assert.deepEqual(b.observations,points)
+    assert.deepEqual(b.arms,['J'])
+    assert.deepEqual(b.segments,shape.segments)
+    for(const name of ['painter_hd_joint_164.py','painter_b09_native_164.py']){
+      const source=b.programs.find(item=>item.path==='ml/ai-painter/scripts/'+name)
+      checked({path:work+'/NATURAL-1503-CONTINUE/bound8/'+source.path,sha256:source.sha256})
+    }
+    const entries=new Map(closed.files.map(f=>[f.path,f]))
+    const readBytes=path=>{
+      const f=entries.get(path)
+      assert(f&&f.bytes>0&&f.bytes<=8*mib)
+      const data=fs.readFileSync(checked(f))
+      assert(data.length===f.bytes&&sha(data)===f.sha256)
+      return data
+    }
+    reason='frames'
+    const zones=read(checked(b.inputs.zones))
+    function observe(name,anchor){
+      const obs=JSON.parse(readBytes(name))
+      assert.deepEqual(obs.arrays,entries.get(obs.arrays.path))
+      const wire=readBytes(obs.arrays.path)
+      const frame=decodeObservation(anchor?wire:commonBytes(b,'gpu',obs.arrays,wire),obs.hashes,anchor)
+      return {obs,frame}
+    }
+    const common=observe(member('J',10))
+    assert(common.obs.baseline==='common'&&common.obs.step===10)
+    if(analyze){
+      assert.equal(common.obs.arm,'J')
+      assert.deepEqual(common.obs.counts,{generator:10,discriminator:10})
+    }
+    const analysis=[]
+    let zero
+    const frames=points.map(step=>{
+      const {obs,frame}=observe(step===10?group('J',step)+'obs-zero.json':member('J',step),common.frame)
+      assert.equal(obs.step,step)
+      assert.deepEqual(obs.switches,b.switches.J)
+      if(step===10)verifyZeroComponents(b,common.obs.hashes,obs,'J')
+      if(analyze){
+        reason=(analyze===objectResponseReview?'object-response-':'terrain-drift-')+step
+        assert(obs.arm==='J'&&obs.baseline===(step===10?'effective':'trained'))
+        assert.deepEqual(obs.counts,{generator:step,discriminator:step})
+        if(step===10)zero=frame
+        else analysis.push({step,arrays:obs.arrays,results:analyze(common.frame,zero,frame,zones)})
+        reason='frames'
+      }
+      const scores=researchScores(frame,zones,[10,firstEnd,finalEnd].includes(step))
+      const mae=bySubject(key=>scores.cells.find(c=>c.key===key&&c.scale===1).mae)
+      return {arm:obs.arm,step,hashes:obs.hashes,state:obs.state,baseline:obs.baseline,mae}
+    })
+    reason='updates'
+    const confirmed=[]
+    const rows=indexRange(11,20).map(step=>{
+      const base=group('J',step)
+      for(const key of ['D','G']){
+        const item=base+step+'-'+key
+        const receipt=JSON.parse(readBytes(item+'-confirmed.json'))
+        assert.deepEqual(receipt.intent,entries.get(item+'-intent.json'))
+        const issued=JSON.parse(readBytes(item+'-intent.json'))
+        assert(receipt.runId===id&&issued.runId===id&&issued.pid===receipt.pid&&issued.key===key&&issued.step===step)
+        assert.deepEqual(receipt.completed,{D:step,G:key==='D'?step-1:step})
+        assert.equal(receipt.step,step)
+        assert.equal(receipt.key,key)
+        confirmed.push(item.slice(dir.length+1))
+      }
+      const r=JSON.parse(inflateSync(readBytes(base+'step-'+step+'.json.z'),{maxOutputLength:mib}))
+      assert(r.intervention.arm==='J'&&r.local.arm==='B'&&r.intervention.objectOnly===false)
+      assert.deepEqual(r.ledger,{generator:1,discriminator:1,sampleId:b.target})
+      assert.deepEqual(r.roles.all.change,r.projectionDelta)
+      assert.deepEqual(r.intervention.switches,b.switches.J)
+      assert.deepEqual(r.intervention.appliedGradient,r.G.gradient)
+      assert(r.sample===b.target&&r.intervention.applied===1&&!r.intervention.objectOnly)
+      assert.deepEqual(r.diagnosticPrecision,{dtype:'float32',grid:1024,reference:'B'})
+      return r
+    })
+    assert.deepEqual(confirmed,closed.updates.confirmed)
+    reason='directions'
+    const review=nativeUpdateReview('J',rows,frames)
+    reason='map-bounds'
+    for(const [i,step] of review.steps.entries()){
+      step.mapBeforeLocal=bySubject(key=>mapDirectionBounds(rows[i],key,step.subjects[key].lossDirections))
+      step.sharedLocal=reviewLocalDirections(rows[i])
+      step.moments=reviewMomentDirections(rows[i],rows[i-1],b.optimizer)
+    }
+    return {source:id,verified:true,...review,...(analyze?{analysis}:{})}
+  }catch{
+    return {source:id,verified:false,reason}
   }
 }
 
 function stageEvidence(policyRow){
   const zones=read(checked(policyRow.inputs.zones))
-  const extract=(obs,parent)=>decodeObservation(fs.readFileSync(checked(obs.arrays)),obs.hashes,parent)
-  const initial=extract(read(member(arms[0],10))),common=researchScores(initial,zones)
+  const extract=(obs,parent)=>{
+    const wire=fs.readFileSync(checked(obs.arrays))
+    if(parent)return decodeObservation(wire,obs.hashes,parent)
+    assert(obs.step===10&&obs.baseline==='common')
+    return decodeObservation(commonBytes(policyRow,'gpu',obs.arrays,wire),obs.hashes)
+  }
+  const baseline=read(member(arms[0],10)),initial=extract(baseline),common=researchScores(initial,zones)
   return arms.map(k=>{
     const zero=read(group(k,10)+'obs-zero.json')
-    const start=researchScores(extract(zero,initial),zones)
-    const sequence=points.filter(n=>n>10&&n<=firstEnd).map(step=>({
-      step,scores:researchScores(extract(read(member(k,step)),initial),zones,step===firstEnd)
-    }))
-    const end=sequence.at(-1)?.scores??start
-    return {arm:k,start,end,vsB10:learningEvidence(common,end),
+    verifyZeroComponents(policyRow,baseline.hashes,zero,k)
+    const effective=extract(zero,initial)
+    const start=researchScores(effective,zones)
+    let endpoint
+    const sequence=points.filter(n=>n>10&&n<=firstEnd).map(step=>{
+      const frame=extract(read(member(k,step)),initial)
+      if(step===firstEnd)endpoint=frame
+      return {step,scores:researchScores(frame,zones,step===firstEnd)}
+    })
+    assert(endpoint&&sequence.at(-1).step===firstEnd)
+    const end=sequence.at(-1).scores
+    const project=policyRow.switches[k].readout
+    const rockReview=continuationRockReview(k,common,start,sequence,{
+      common:()=>rockComponents(initial,zones),zero:()=>rockComponents(effective,zones,project),
+      endpoint:()=>rockComponents(endpoint,zones,project),detail:()=>rockCellReview(initial,effective,endpoint,zones),
+      ...policyRow.switches[k].readout?{transfer:()=>mapTransferReview(initial,effective,endpoint,zones)}:{}
+    },fs.existsSync(dir+'/cancel'))
+    return {arm:k,start,end,rockReview,vsB10:learningEvidence(common,end),
       ...successorEvidence([{step:'common',scores:common},{step:'zero',scores:start},...sequence]),
       learning:learningEvidence(start,end).learning,vsZero:learningEvidence(start,end)}
   })
 }
 
-// Observation only. A selected analysis can run with update accounting unavailable.
+// Plan selection never issues a ticket. Pending work stays visible while
+// unrelated checks proceed. A prior invocation cannot supply today's plan.
 export function processSuccessors(state,handlers){
   const history=[],done=[...state.done]
+  let plans=null,unknown=false
   for(;;){
-    const decision=successorDecision({...state,done})
-    const key=decision.next
-    if(!key||!Object.hasOwn(handlers,key))return {history,...decision}
-    const result=handlers[key]()
-    assert(result&&typeof result==='object'&&!result.then)
+    const decision=successorDecision({...state,done,plans,known:!unknown&&state.known===true})
+    const item=decision.candidates.find(({key,cause})=>
+      !cause&&Object.hasOwn(handlers,key)&&typeof handlers[key]==='function')
+    if(!item)return {history,...decision}
+    const {key}=item
+    let result=key==='managed'?handlers[key](plans.next):handlers[key]()
+    assert(!result?.then)
+    if(key==='preflight'){
+      const {cost,remaining}=result??{}
+      if(Array.isArray(cost)&&remaining&&typeof remaining==='object'){
+        unknown=remaining.unknown!==0
+        plans=successorOptions(cost,remaining)
+      }else plans={options:[],next:null,reason:result?.reason??'missing-preflight-evidence'}
+      result=plans
+    }
+    assert(result&&typeof result==='object')
     history.push({key,result})
     done.push(key)
   }
 }
 
-export function rockComponents(frame,zones){
-  const rows=[]
-  for(const {key,scale,positions} of zones.cells.filter(x=>x.key!=='002')){
+const rockLuma=[.2126,.7152,.0722]
+
+function rockShiftSample(i,n,ground,typed,base,project){
+  const offset=[i,i+n,i+2*n]
+  const logits=offset.map(j=>{
+    const p=Math.max(1e-5,Math.min(1-1e-5,ground[j]))
+    return Math.log(p/(1-p))+typed[j]+(project?0:base[j])
+  })
+  if(!project)return {logits,cap:0}
+  const seen=offset.map(j=>base[j])
+  const normal=logits.map((v,c)=>{
+    const p=logistic(-Math.abs(v))
+    return rockLuma[c]*p*(1-p)
+  })
+  const sum=normal.reduce((a,b)=>a+b,0)
+  assert(sum>1e-12&&Math.abs(normal.reduce((s,v,c)=>s+v*seen[c],0))<1e-5*sum,
+    'inconsistent footprint normal')
+  // A clipped observation retains the raw peak. Otherwise its channel
+  // range is unchanged. Re-centering cannot exceed that range.
+  const cap=Math.max(...seen.map(Math.abs),Math.max(...seen)-Math.min(...seen))+1e-5
+  return {logits,cap}
+}
+
+// Bound the light-minus-dark gap after any constant shift per channel.
+// sigmoid' is in [0,1/4], |sigmoid''| <= 1/(6 sqrt(3)). The linear
+// contribution of a reprojected footprint vanishes at the shifted point.
+function rockShiftBound(gap,both,mass,hi,lo,project){
+  const curvature=1/(12*Math.sqrt(3))
+  let upper=both(x=>x.cap**2)*curvature+2.01e-5
+  for(const [c,w] of rockLuma.entries()){
+    const center=both(x=>x.logits[c])/2
+    const delta=x=>x.logits[c]-center
+    upper+=w*(Math.max(0,gap(delta))/4+curvature*both(x=>delta(x)**2))
+  }
+  const slope=Math.hypot(...rockLuma)*Math.sqrt(3*mass*(1/hi+1/lo))/4
+  assert(Number.isFinite(upper)&&Number.isFinite(slope)&&slope>0)
+  return {project,upper,excluded:upper<=1/255,minSpatialRms:Math.max(0,1/255-upper)/slope}
+}
+
+// Match the independent scorer's linear quantiles of reference luminance
+// repeated by native coverage. Repetitions never increase the site count.
+function rockLightGroups(samples,scale,interior,project){
+  const mass=x=>interior?x.w-x.edge:x.w
+  const sites=samples.filter(x=>mass(x)>0)
+  const area=list=>list.reduce((sum,x)=>sum+mass(x),0)
+  const total=area(sites)*scale**2
+  function at(rank){
+    for(const x of sites){
+      rank-=mass(x)*scale**2
+      if(rank<0)return x.ref
+    }
+    assert.fail('missing rock quantile')
+  }
+  function quantile(p){
+    const rank=(total-1)*p,i=Math.floor(rank),t=rank-i
+    const a=at(i),b=at(Math.ceil(rank))
+    return t<.5?a+(b-a)*t:b-(b-a)*(1-t)
+  }
+  const lo=total?quantile(.25):null,hi=total?quantile(.75):null
+  const light=lo<hi?sites.filter(x=>x.ref>=hi):[]
+  const dark=lo<hi?sites.filter(x=>x.ref<=lo):[]
+  const hiMass=area(light),loMass=area(dark)
+  const sum=(list,value)=>list.reduce((s,x)=>s+mass(x)*value(x),0)
+  const gap=value=>hiMass&&loMass?sum(light,value)/hiMass-sum(dark,value)/loMass:null
+  const row={support:{hiN:light.length,loN:dark.length,hiMass,loMass},
+    reference:gap(x=>x.ref),direction:[0,1,2,3].map(i=>gap(x=>x.levels[i]))}
+  if(!interior){
+    const both=value=>sum(light,value)/hiMass+sum(dark,value)/loMass
+    row.bias=hiMass&&loMass?rockShiftBound(gap,both,area(sites),hiMass,loMass,project):null
+  }
+  return row
+}
+
+export function rockComponents(frame,zones,project=false){
+  assert.equal(typeof project,'boolean')
+  const rows=[],cells=zones.cells.filter(x=>x.key!=='002')
+  assert.deepEqual(cells.map(c=>c.key+'/'+c.scale).sort(),['036/1','036/4','038/1','038/4'])
+  for(const {key,scale,positions} of cells){
+    assert(rockSubjects.includes(key)&&[1,4].includes(scale)&&Array.isArray(positions))
     const suffix=scale===1?key:'',n=scale===1?16384:49152
     const [ground,typed,base,final]=['terrain'+suffix,'typed'+suffix,'base'+suffix,scale===1?key:'fit'].map(k=>frame[k])
     assert([ground,typed,base,final].every(x=>x?.length===3*n))
     let peak=0
-    const samples=positions.map(([i,w,,r,g,b])=>{
+    const used=new Set()
+    const samples=positions.map(([i,w,edge,r,g,b])=>{
+      assert(Number.isSafeInteger(i)&&i>=0&&i<n&&!used.has(i))
+      used.add(i)
+      assert([w,edge,r,g,b].every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&w>0&&edge<=w)
+      assert(Number.isInteger(w*scale**2)&&Number.isInteger(edge*scale**2))
       const luma=y=>.2126*y[i]+.7152*y[i+n]+.0722*y[i+n*2]
       const mix=(j,d)=>{
         const g=Math.max(1e-5,Math.min(1-1e-5,ground[j]))
         return 1/(1+Math.exp(-d)*(1-g)/g)
       }
       const layer=x=>.2126*mix(i,x[i])+.7152*mix(i+n,x[i+n])+.0722*mix(i+2*n,x[i+2*n])
-      for(let j=i;j<3*n;j+=n)peak=Math.max(peak,Math.abs(mix(j,typed[j]+base[j])-final[j]))
-      return {ref:.2126*r+.7152*g+.0722*b,w,levels:[luma(ground),layer(typed),layer(base),luma(final)]}
-    }).sort((a,b)=>a.ref-b.ref)
+      for(let j=i;j<3*n;j+=n){
+        assert([typed[j],base[j]].every(Number.isFinite))
+        assert([ground[j],final[j]].every(v=>Number.isFinite(v)&&v>=0&&v<=1))
+        peak=Math.max(peak,Math.abs(mix(j,typed[j]+base[j])-final[j]))
+      }
+      return {i,ref:.2126*r+.7152*g+.0722*b,w,edge,levels:[luma(ground),layer(typed),layer(base),luma(final)],
+        ...rockShiftSample(i,n,ground,typed,base,project)}
+    }).sort((a,b)=>a.ref-b.ref||a.i-b.i)
     assert(peak<1e-5&&samples.length>=4)
-    const mean=(list,col)=>list.reduce((s,x)=>s+x.w*x.levels[col],0)/list.reduce((s,x)=>s+x.w,0)
-    const q=Math.floor(samples.length/4)
-    rows.push({key,scale,peak,direction:[0,1,2,3].map(i=>mean(samples.slice(-q),i)-mean(samples.slice(0,q),i))})
+    rows.push({key,scale,peak,...rockLightGroups(samples,scale,false,project),interior:rockLightGroups(samples,scale,true,project)})
   }
-  assert.equal(rows.length,4)
   return rows
 }
 
@@ -435,9 +2817,11 @@ function replaySuccessor(){
   assert.equal(evidence.firstFailure?.step,'zero')
   const state={stop:fs.existsSync(dir+'/cancel'),unsafe:!evidence.protected,known:false,done:[],
     rockSupport:support.reduce((s,x)=>s+x.possible,0),actions:{'safety-replay':'sealed v6',components:'B10/J20',geometry:'area sites',protection:'preflight'}}
-  return processSuccessors(state,{
+  const endpoint=!state.stop&&state.rockSupport===0?extract('J/obs-20',original):null
+  return reviewRockDiagnostics(state,{
+    common:()=>rockComponents(original,zones),endpoint:()=>rockComponents(endpoint,zones)
+  },{
     'safety-replay':()=>evidence.firstFailure,
-    components:()=>({common:rockComponents(original,zones),endpoint:rockComponents(extract('J/obs-20',original),zones)}),
     geometry:()=>common.cells.map(({key,scale,body,edge})=>({key,scale,body:body.sites,edge:edge.sites}))
   })
 }
@@ -524,6 +2908,10 @@ function verifyPredecessor(b){
 }
 function installation(){
   const b=read(policy),prev=verifyPredecessor(b)
+  assert(selectedEncodings(b,shape),'invalid research encoding')
+  if(verifyCommonEncoding(b)){
+    for(const source of Object.values(commonSources))assert.deepEqual(machineReference(source.path),source)
+  }
   assert(b.runId===id&&b.taskId===taskId&&b.model==='spatial_joint_v1'&&b.seed===20260929&&
     b.formalTraining===false&&b.publish===false&&b.retries===0&&b.inputs.parentCheckpoint.sha256===parent)
   for(const [key,value] of Object.entries(shape))assert.deepEqual(b[key],value,key)
@@ -556,7 +2944,9 @@ function installation(){
   assert.deepEqual(b.criteria,audit.criteria)
   assert.deepEqual(b.trainable,audit.trainable)
   assert.deepEqual(b.calls.schedule,audit.schedule)
+  assert.deepEqual(b.calls.instanceTrace,audit.instanceTrace)
   assert.deepEqual(b.calls.diagnostic,{appearance:12,compose:14})
+  if(Object.hasOwn(b.calls,'instanceTrace'))assert.deepEqual(b.calls.instanceTrace,rockRequest)
   assert.deepEqual(b.retained,retained)
   assert.equal(b.remainingCpuMs,audit.cpuAllocationMs.production)
   assert.equal(b.reloadReserveMs,130000)
@@ -620,7 +3010,31 @@ function readback(){
   for(const x of rows)for(const image of x.images)verifyResearchImage(process.cwd(),image)
   return rows
 }
+// A zero-update observation still needs negative evidence. The normal loop
+// has no iterations at B10 and cannot discover a receipt past a short stop.
+function unexpectedUpdates(location,names,stopAt,split){
+  const unknown=new Set()
+  function scan(folder,relative){
+    const stat=fs.lstatSync(folder)
+    assert(stat.isDirectory()&&!stat.isSymbolicLink(),'invalid study directory')
+    for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+      const file=relative+entry.name
+      assert(!entry.isSymbolicLink(),'redirected study evidence')
+      if(entry.isDirectory())scan(folder+'/'+entry.name,file+'/')
+      if(!/-(D|G)-(intent|confirmed)\.json$/i.test(file))continue
+      const prefix=file.replace(/-(intent|confirmed)\.json$/i,'')
+      const match=/^(first|last)\/([FJ])\/([1-9]\d*)-[DG]$/.exec(prefix)
+      const step=Number(match?.[3])
+      if(!entry.isFile()||!match||!names.includes(match[2])||step<11||step>stopAt||
+         match[1]!== (step<=split?'first':'last'))unknown.add(prefix)
+    }
+  }
+  if(fs.existsSync(location))scan(location,'')
+  return [...unknown].sort()
+}
+
 export function confirmedCounts(arm){
+  if(shape.mode==='observe')assert.deepEqual(unexpectedUpdates(dir,arms,finalEnd,firstEnd),[])
   const counts={G:0,D:0}
   for(let k=11;k<=finalEnd;k++)for(const key of ['D','G']){
     const prefix=group(arm,k)+k+'-'+key
@@ -647,8 +3061,99 @@ function terminalCounts(k,failed){
     return {G:null,D:null,计数状态:'无法验证确认收据'}
   }
 }
+// Check a frozen observation against the independently bound parent, including
+// optimizer buffers and RNG digests that are outside the update receipt loop.
+export function verifyFrozenState(row,expectedParent){
+  assert.equal(row.arm,'J')
+  assert.equal(row.start,10)
+  assert.equal(row.end,10)
+  assert.deepEqual(row.counts,{generator:10,discriminator:10})
+  assert.deepEqual(row.calls,{G:0,D:0,native:0})
+  assert.deepEqual(row.observed,[])
+  assert(row.zero&&row.endpoint)
+  assert.deepEqual(row.endpoint,row.zero)
+  const digest=value=>assert(typeof value==='string'&&/^[a-f0-9]{64}$/.test(value))
+  assert.deepEqual(Object.keys(expectedParent).sort(),['adamw','counts','cudaRng','history','modes','networks','rng'])
+  Object.values(expectedParent).forEach(digest)
+  for(const key of ['parent','initial','endStates'])assert.deepEqual(row[key],expectedParent)
+  assert.deepEqual(row.before,row.after)
+  assert.deepEqual(Object.keys(row.before).sort(),['D','DBuffers','G','GBuffers'])
+  for(const [key,count] of [['G',109],['D',14]]){
+    const list=row.before[key]
+    assert(Array.isArray(list)&&list.length===count)
+    digest(row.before[key+'Buffers'])
+    for(const item of list){
+      digest(item.weight)
+      digest(item.moments)
+      assert.equal(item.step,10)
+    }
+  }
+}
+
+// The GPU and independent CPU reader must describe the same ordered frames.
+// Derive paths and points from the plan, never from either result's file list.
+export function verifyReviewedArm(root,plan,stage,k,source,a){
+  assert(selectedEncodings(plan,researchShape(plan.mode,plan.segments)),'invalid research encoding')
+  const {start,end,tag}=researchEndpoint(plan,stage)
+  const steps=plan.observations.filter(n=>start<n&&n<=end)
+  assert(['F','J'].includes(k)&&plan.arms.includes(k))
+  const first=root+'/first/'+k+'/',folder=root+'/'+stage+'/'+k+'/'
+  const switches=plan.switches[k]
+  assert(source.arm===k&&source.checkedReload===true&&source.start===start&&source.end===end)
+  assert.deepEqual(source.switches,switches)
+  assert.deepEqual(source.observed,steps)
+  assert.deepEqual(source.counts,{generator:end,discriminator:end})
+  assert(a.end===end&&a.detail===false)
+  assert.deepEqual(a.switches,switches)
+  assert.deepEqual(a.checkpoint,source.checkpoint)
+  assert.deepEqual(a.checkpoint,machineReference(folder+'research.pt.z'))
+  assert.deepEqual(a.state,source.endStates)
+  assert.deepEqual(a.calls,{G:1,D:0,native:1})
+  for(const key of ['zero','baseline','endpoint'])assert.deepEqual(a[key],source[key])
+  assert.deepEqual(a.baseline,machineReference(first+'obs-10.json'))
+  assert.deepEqual(a.zero,machineReference(first+'obs-zero.json'))
+  assert.deepEqual(a.endpoint,machineReference(folder+'obs-'+tag+'.json'))
+  const common=read(a.baseline.path),zero=read(a.zero.path)
+  verifyZeroComponents(plan,common.hashes,zero,k)
+  const check=(frame,step,kind,expected,path)=>{
+    assert(frame.arm===k&&frame.step===step&&frame.baseline===kind&&frame.detail===false)
+    assert.deepEqual(frame.counts,{generator:step,discriminator:step})
+    assert.deepEqual(frame.switches,expected)
+    if(kind!=='effective')assert(!Object.hasOwn(frame,'zeroEncoding'))
+    assert.deepEqual(frame.arrays,machineReference(path))
+    const {checks,max,worst,failures}=frame.neighbors
+    assert(Number.isSafeInteger(checks)&&checks>0&&!driftViolation(max))
+    assert.deepEqual(failures,[])
+    if(max===0)assert.equal(worst,null)
+    else assert(worst.drift===max&&Number.isSafeInteger(worst.count)&&worst.count>0)
+  }
+  check(common,10,'common',{detail:false,intrinsic:false,composition:false,readout:false},
+    root+'/first/'+plan.arms[0]+'/frame-10.bin')
+  check(zero,10,'effective',switches,first+'frame-zero.bin')
+  for(const row of [common,zero])assert.deepEqual(row.state,source.parent)
+  let last=zero
+  const observed=steps.map(step=>{
+    const row=read(folder+'obs-'+step+'.json')
+    check(row,step,'trained',switches,folder+'frame-'+step+'.bin')
+    last=row
+    return {step,file:row.arrays,neighbors:row.neighbors}
+  })
+  assert.deepEqual(a.observed,observed)
+  assert.equal(last.step,end)
+  assert.deepEqual(last.state,a.state)
+  assert.deepEqual(last.arrays,a.frame)
+  assert.deepEqual(last.neighbors,a.neighbors)
+  const keys=['002','fit']
+  for(const x of [a.errors,a.outputs])assert.deepEqual(Object.keys(x).sort(),keys)
+  for(const key of keys){
+    assert(Number.isFinite(a.errors[key])&&a.errors[key]>=0&&a.errors[key]<1e-5)
+    assert(typeof a.outputs[key]==='string'&&/^[a-f0-9]{64}$/.test(a.outputs[key]))
+  }
+}
+
 function verify(phase,row){
-  const first=phase==='first',end=first?firstEnd:finalEnd,begin=first?10:firstEnd
+  const first=phase==='first',endpoint=researchEndpoint(shape,phase)
+  const {start:begin,end}=endpoint
   for(const arm of arms){
     const x=row.arms[arm]
     assert(x.checkedReload&&x.end===end&&x.arm===arm&&x.inherited===parent&&
@@ -662,18 +3167,21 @@ function verify(phase,row){
     const common=read(member(arm,10)),zeroPath=group(arm,10)+'obs-zero.json',zero=read(zeroPath)
     assert.deepEqual(x.baseline,machineReference(member(arm,10)))
     assert.deepEqual(x.zero,machineReference(zeroPath))
-    assert.deepEqual(x.endpoint,machineReference(member(arm,end)))
+    assert.deepEqual(x.endpoint,machineReference(group(arm,end)+'obs-'+endpoint.tag+'.json'))
     assert.deepEqual(common.hashes,read(member(arms[0],10)).hashes)
+    assert.deepEqual(common.arrays,machineReference(group(arms[0],10)+'frame-10.bin'))
     assert(zero.step===10&&zero.arm===arm&&zero.detail===detail&&zero.baseline==='effective')
     assert.deepEqual(zero.state,x.parent)
-    assert.deepEqual(zero.switches,read(policy).switches[arm])
-    {
-      assert.equal(checked(zero.arrays),group(arm,10)+'frame-zero.bin')
-      for(const key of ['fit','002'])assert.notEqual(zero.hashes[key],common.hashes[key])
+    if(shape.mode==='observe'){
+      const origin=read(checked(read(policy).inputs.parentResult))
+      verifyFrozenState(x,origin.endStates)
+      assert.deepEqual(common.state,x.parent)
     }
+    verifyZeroComponents(read(policy),common.hashes,zero,arm)
+    assert.equal(checked(zero.arrays),group(arm,10)+'frame-zero.bin')
     verifyArrays(zero.hashes,true)
     zero.images.forEach(checked)
-    assert.deepEqual(x.calls,expectedCalls(end-begin,points.filter(n=>n>begin&&n<end).length))
+    assert.deepEqual(x.calls,endpoint.calls)
     assert.equal(x.start,begin)
     assert.deepEqual(x.entranceCalls,first?{G:27,D:3,native:34}:{G:13,D:0,native:17})
     assert.deepEqual(x.reloadCalls,{G:13,D:0,native:17})
@@ -706,6 +3214,7 @@ function verify(phase,row){
       const frame=read(member(arm,k))
       assert(frame.step===k&&frame.arm===arm&&frame.detail===(detail&&k>10))
       assert.equal(frame.baseline,k===10?'common':'trained')
+      assert(!Object.hasOwn(frame,'zeroEncoding'),'zero encoding outside effective frame')
       verifyArrays(frame.hashes,[10,firstEnd,finalEnd].includes(k))
       checked(frame.arrays)
       frame.images.forEach(checked)
@@ -741,7 +3250,7 @@ export function studyStatus(location,armNames,stopAt=30,split=20){
   const gpuClaimed=exists('controller-started.json')
   const phases=Object.fromEntries(['cpu','reload','first','review-first','last','review-last']
     .map(name=>[name,dispatchState(location+'/'+name)]))
-  const updates={D:0,G:0,unknown:[]},seen=new Set()
+  const updates={D:0,G:0,unknown:unexpectedUpdates(location,armNames,stopAt,split)},seen=new Set()
   for(const arm of armNames){
     let gap=false
     for(let step=11;step<=stopAt;step++)for(const key of ['D','G']){
@@ -772,24 +3281,60 @@ export function studyStatus(location,armNames,stopAt=30,split=20){
   return {runId,occupied,consumed,gpuClaimed,phases,updates,cancelled,cause,mayPrepare:!cause}
 }
 
-export function outcome(depth,status,phase,reason){
+export function outcome(depth,status,phase,reason,plan=shape){
   const success=status==='completed',pending=status==='running'
   const last=phase==='last',blocked=status==='blocked'
-  if(success)assert.equal(depth,last?finalEnd:firstEnd)
-  if(!pending&&!(success&&last))assert(reason)
+  const single=plan.stops.length===1
+  const endpoint=researchEndpoint(plan,phase)
+  if(success)assert.equal(depth,endpoint.end)
+  if(!pending&&!(success&&(last||single)))assert(reason)
+  if(single)return {计划深度:endpoint.end,已达深度:depth,续段:'不适用',停止原因:reason,
+    结论:pending?'受管执行中':blocked?'该臂未开始':!success?'执行停止，仅记录确认进度':
+      plan.mode==='observe'?'冻结观察完成，未执行更新':'完成单段，尚待能力验收'}
   const stage=blocked?'未执行':pending?(last?'执行中':'待判定'):!last?'未执行':
     success?'已完成':depth===null?'未知':'中止'
-  return {计划深度:finalEnd,已达深度:depth,续段:stage,停止原因:reason,
+  return {计划深度:plan.stops.at(-1),已达深度:depth,续段:stage,停止原因:reason,
     结论:pending?'受管对照进行中':blocked?'该臂未开始':success?
       (last?'完成两段对照，尚待能力验收':'仅完成首段，续段未执行'):
       depth===null?'对照停止，深度未确认':'对照停止，仅记录确认进度'}
 }
 const stageKeys=['both','failure','storage','jobs','time','cumulative','cpu','finite','learning','neighbors',
   'stable','state','signal','cleanup','unconsumed','active']
-export function verifyContinuation(gate){
+// A gain on another object cannot compensate for both rocks regressing
+// at the same scale and against the same starting state.
+export function continuationRockFailures(measured,expectedArms=arms){
+  assert.deepEqual(expectedArms,expectedArms.length===1?['J']:['F','J'])
+  assert.deepEqual(measured.map(x=>x.arm),expectedArms)
+  return measured.flatMap(pairedRockFailures)
+}
+
+function pairedRockFailures(row){
+  const failures=[]
+  for(const anchor of ['vsB10','vsZero']){
+    const values=new Map(),tests=row[anchor].tests
+    assert.equal(tests.length,6)
+    for(const {key,scale,reduction} of tests){
+      assert(['002','036','038'].includes(key)&&[1,4].includes(scale))
+      assert(Number.isFinite(reduction)&&Math.abs(reduction)<=1)
+      const id=key+'/'+scale
+      assert(!values.has(id))
+      values.set(id,-reduction)
+    }
+    for(const scale of [1,4]){
+      const increase036=values.get('036/'+scale),increase038=values.get('038/'+scale)
+      if(increase036>1/255&&increase038>1/255)
+        failures.push({arm:row.arm,anchor,scale,increase036,increase038})
+    }
+  }
+  return failures
+}
+
+export function verifyContinuation(gate,expectedArms=arms){
   assert.equal(gate.eligible,true)
   assert.deepEqual(Object.keys(gate.gates).sort(),[...stageKeys].sort())
   assert(stageKeys.every(k=>gate.gates[k]===true))
+  assert.deepEqual(gate.rockFailures,[])
+  assert.deepEqual(continuationRockFailures(gate.measured,expectedArms),[])
 }
 
 export function reviseContinuation(audit,elapsed,armRows,readStep){
@@ -826,7 +3371,7 @@ export function reviseContinuation(audit,elapsed,armRows,readStep){
   assert([memory,total,withMargin].every(x=>Number.isSafeInteger(x)&&x>0))
   return {charge,pair,ordinary,expanded,checkpoint,samples,ms:total,withMargin,memory,
     eligible:withMargin<=840000&&memory<=8*1024*mib&&
-      elapsed*1000+840000+audit.cpuAllocationMs.review+audit.cpuAllocationMs.closing<=1800000}
+      secondsUp(elapsed)+windowCostMs(1,audit.cpuAllocationMs.review,audit.cpuAllocationMs.closing)<=1800000}
 }
 
 export function gateReason(gates){
@@ -839,7 +3384,14 @@ export function gateReason(gates){
 }
 
 export async function independenceStudy(mode,api){
-  if(mode==='hd-read'){console.log(JSON.stringify({previous:studyStatus(dir.replace(id,retained.at(-1)),['J']),historical:replaySuccessor(),records:fs.existsSync(obs)?readback():[],...studyStatus(dir,arms,finalEnd,firstEnd),dispatch:stages.map(k=>dispatchState(dir+'/'+k))}));return}
+  if(mode==='hd-read'){
+    const status=studyStatus(dir,arms,finalEnd,firstEnd)
+    console.log(JSON.stringify({previous:studyStatus(dir.replace(id,retained.at(-1)),['J']),historical:replaySuccessor(),
+      successorStorage:readSuccessorStorage(),nativeUpdates:readNativeUpdates(status),
+      sizeResponse:readClosedSizeResponse(),
+      records:fs.existsSync(obs)?readback():[],...status,dispatch:stages.map(k=>dispatchState(dir+'/'+k))}))
+    return
+  }
   const b=read(policy),audit=read(checked(b.inputs.budgetAudit))
   function write(key,value,mutable=false){
     assert(key.startsWith(dir+'/')&&!key.includes('..'))
@@ -939,6 +3491,7 @@ export async function independenceStudy(mode,api){
     return continuation
   }
   function recheck(phase,elapsed){
+    if(shape.mode==='observe')assert.deepEqual(unexpectedUpdates(dir,arms,finalEnd,firstEnd),[])
     const {current,history}=usage()
     assert(successorRoom(current,history,0,mib),'research stage storage')
     if(phase.startsWith('review-')){
@@ -961,6 +3514,9 @@ export async function independenceStudy(mode,api){
       checked(seal.receipt)
       assert.equal(checked(read(checked(x.ticket)).package),dir+'/package.json')
     }
+    const cpu=read(file('cpu','result')),reload=read(file('reload','result'))
+    if(Object.hasOwn(b.calls,'instanceTrace'))preparedSafety(cpu,reload,b)
+    else verifyPreparationDiagnostics(dir,b,cpu,reload)
     if(second){
       const gate=read(checked(stageDecision()))
       assert.equal(checked(gate.first),file('first','sealed'))
@@ -969,34 +3525,44 @@ export async function independenceStudy(mode,api){
       validateReview('first')
     }
   }
+  function sealedResult(phase){
+    const seal=read(file(phase,'sealed'))
+    assert(seal.runId===id&&seal.name===phase&&seal.owned.exited===true&&
+      seal.owned.cleanup===true&&seal.owned.exitCode===0)
+    assert.deepEqual(seal.receipt,machineReference(file(phase,'ownership')))
+    assert.deepEqual(seal.result,machineReference(file(phase,'result')))
+    const result=read(seal.result.path)
+    assert.equal(result.pid,seal.owned.workerPid)
+    return result
+  }
   function review(phase,x){
-    const stage=phase.slice(7),first=stage==='first'
-    const seal=read(file(stage,'sealed')),prior=read(checked(seal.result))
-    assert(x.pid!==prior.pid&&x.checkedReload&&x.optimizerUpdates===0&&x.cuda===false&&
+    const stage=phase.slice(7)
+    assert(phase==='review-'+stage&&stages.includes(stage))
+    const prior=sealedResult(stage)
+    for(const [name,row] of [[stage,prior],[phase,x]]){
+      assert(row.runId===id&&row.phase===name)
+      assert.equal(dispatchState(dir+'/'+name),'dispatched')
+      assert.equal(row.pid,read(file(name,'accepted')).pid)
+      assert.deepEqual(row.ticket,machineReference(file(name,'ticket')))
+      const ticket=read(row.ticket.path)
+      assert(ticket.phase===name&&ticket.runId===id)
+      assert.deepEqual(ticket.policy,machineReference(policy))
+      assert.deepEqual(Object.keys(row.arms).sort(),arms)
+    }
+    assert(x.pid!==prior.pid&&x.checkedReload===true&&x.optimizerUpdates===0&&x.cuda===false&&
       x.status==='research_endpoint_verified'&&x.executionState==='completed')
-    assert.equal(checked(x.source),file(stage,'sealed'))
+    assert.deepEqual(x.source,machineReference(file(stage,'sealed')))
+    assert.deepEqual(x.source,read(x.ticket.path).previous)
     for(const k of arms){
-      const a=x.arms[k],source=prior.arms[k]
-      assert.equal(a.end,first?firstEnd:finalEnd)
-      assert.deepEqual(a.checkpoint,source.checkpoint)
-      checked(a.checkpoint)
-      assert.equal(a.detail,false)
-      for(const name of ['zero','baseline','endpoint'])assert.deepEqual(a[name],source[name])
-      assert.deepEqual(a.frame,read(member(k,a.end)).arrays)
-      checked(a.frame)
-      assert.deepEqual(a.state,source.endStates)
-      assert.deepEqual(a.calls,{G:1,D:0,native:1})
-      for(const key of ['fit','002']){
-        assert(Number.isFinite(a.errors[key])&&a.errors[key]>=0&&a.errors[key]<1e-5)
-        assert(/^[a-f0-9]{64}$/.test(a.outputs[key]))
-      }
+      const source=prior.arms[k]
+      if(shape.mode==='observe')verifyFrozenState(source,read(checked(b.inputs.parentResult)).endStates)
+      verifyReviewedArm(dir,b,stage,k,source,x.arms[k])
     }
   }
   function validateReview(stage){
-    const phase='review-'+stage,seal=read(file(phase,'sealed'))
-    assert(seal.owned.cleanup&&read(file(phase,'charge')).chargedMs<=b.reviewMs)
-    checked(seal.receipt)
-    review(phase,read(checked(seal.result)))
+    const phase='review-'+stage,{chargedMs}=read(file(phase,'charge'))
+    assert(Number.isFinite(chargedMs)&&chargedMs>=0&&chargedMs<=b.reviewMs)
+    review(phase,sealedResult(phase))
   }
   let reason=null
   function arm(k,phase,failure,terminal){
@@ -1040,7 +3606,8 @@ export async function independenceStudy(mode,api){
     }
   }
   function main(start,phase,status){
-    const x=row('research','',start.utc,'自然对象单路学习 · '+(phase==='first'?'首段':'续段'),status)
+    const title={observe:'自然对象冻结观察',single:'自然对象单路学习',paired:'自然对象双路学习'}[shape.mode]
+    const x=row('research','',start.utc,title+' · '+(phase==='first'?'首段':'续段'),status)
     const a=arms.map(k=>terminalCounts(k,status==='failed_closed'))
     for(const key of ['D','G'])x.metrics[key]=a.some(r=>r[key]===null)?null:a.reduce((sum,r)=>sum+r[key],0)
     totals(x.metrics)
@@ -1068,16 +3635,17 @@ export async function independenceStudy(mode,api){
       const zero=read(group(k,10)+'obs-zero.json')
       return [first,zero].map(base=>['body002','body036','body038','mapMAE','held157','held166','held177'].map(t=>last.metrics[t]-base.metrics[t]))
     })
+    const rockFailures=continuationRockFailures(measured)
     const gates={...estimate.gates,finite:changes.flat().every(Number.isFinite),
       learning:measured.some(x=>x.learning),neighbors:measured.every(x=>x.protected),
-      stable:changes.every(x=>x.slice(0,3).filter(y=>y>0.02).length<2&&x.slice(0,3).every(y=>y<=8/255)&&x.slice(3).every(y=>y<=4/255)),
+      stable:rockFailures.length===0&&changes.every(x=>x.slice(0,3).filter(y=>y>0.02).length<2&&x.slice(0,3).every(y=>y<=8/255)&&x.slice(3).every(y=>y<=4/255)),
       state:arms.every(k=>row.arms[k].checkedReload&&row.arms[k].probe.passed),
       signal:arms.every(k=>row.arms[k].after.G.some((x,i)=>x.weight!==row.arms[k].before.G[i].weight)),
       cleanup:read(seal.path).owned.cleanup===true,unconsumed:!fs.existsSync(file('last','ticket')),
       active:!fs.existsSync(dir+'/cancel')}
     const eligible=Object.values(gates).every(Boolean)
     reason=gateReason(gates)
-    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes,measured,reason,semantic:'UNKNOWN',acceptance:false})
+    write(dir+'/continuation.json',{...estimate,gates,eligible,first:seal,changes,measured,rockFailures,reason,semantic:'UNKNOWN',acceptance:false})
     if(eligible)continuation=machineReference(dir+'/continuation.json')
     if(!gates.active||!gates.finite||!gates.state||!gates.cleanup||!gates.unconsumed)throw new Error(reason)
     return eligible
@@ -1107,6 +3675,7 @@ export async function independenceStudy(mode,api){
     assert(evidence.length===arms.length+2&&evidence.every(x=>x&&checked(x)))
     write(terminal,{runId:id,status,executionState:status,record,package:ref(dir+'/package.json'),
       error:failure?.message??null,trainingGranted:false,evidence,dispatch,reason,
+      ...(failure?.evidenceWriteErrors?.length?{evidenceWriteErrors:failure.evidenceWriteErrors}:{}),
       elapsedMs:Math.ceil(performance.now()-start.ms),stages:tracked.flatMap(links).filter(fs.existsSync).map(ref)})
     if(commit)await commit(null,terminal,!failure)
     project(record,[terminal,dir+'/package.json',file('cpu','result'),dir+'/budget.json',dir+'/continuation.json'])
@@ -1114,7 +3683,13 @@ export async function independenceStudy(mode,api){
     console.log(JSON.stringify(record))
     if(failure)throw failure
   }
-  return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,
-    boundVariants,checkPreparationReceipt,dispatchState,stageDecision,recheck,prepared,preparationFailed,admit,verify,review,seal:validateReview,continueStudy,live,close}})
+  return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,stages,
+    dispatchWindow(phase,elapsed,started){
+      return dispatchWindowMs(stages.length,phase,elapsed,started,b.reviewMs,audit.cpuAllocationMs.closing,b.limits.trainSeconds)
+    },
+    boundVariants,checkPreparationReceipt(result,phase){
+      checkPreparationReceipt(result,phase)
+      assert.deepEqual(result.diagnostic,machineReference(file(phase,'diagnostic-012')))
+    },dispatchState,stageDecision,recheck,prepared,preparationFailed,admit,verify,review,seal:validateReview,continueStudy,live,close}})
 }
 

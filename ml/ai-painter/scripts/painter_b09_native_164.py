@@ -466,9 +466,12 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
                 row=profile.perform_pair(trial.g,trial.d,sample,trial.channels,trial.go,trial.do,
                     trial.counts,ledger,guard.check,None,update_limit=parent.UPDATE_LIMIT,support_structure_weight=.1)
         numeric={"cpuFixture":True} if cpu_fixture else driver.precision_receipt(mode)
-    except BaseException:
+    except BaseException as error:
+        if ID==ID_CONTINUE:
+            guard.authorized_step=None
         if raw:
-            store_failure(raw if joint is None else joint.failure(raw))
+            capture_failure(error,"gradient-failure.pt",
+                            lambda:store_failure(raw if joint is None else joint.failure(raw)))
         raise
     finally:
         parent.commit_generator_step=commit
@@ -527,6 +530,19 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
                     lossDirections={label:compare(z,-v[ix])["dot"] for label,v in vecs.items()})
             result["roles"][name]=data
     return result
+
+
+def capture_failure(primary,artifact,save):
+    """Try one guarded evidence write. The caller always re-raises the primary exception."""
+    if ID!=ID_CONTINUE:
+        return save()
+    try:
+        return save()
+    except Exception as secondary:
+        # Do not forward arbitrary exception text, paths or private payloads.
+        kind=type(secondary).__name__[:80]
+        primary.__dict__.setdefault("_painter_write_errors",[]).append(dict(artifact=artifact,kind=kind))
+        primary.add_note(f"Evidence unavailable: {artifact} ({kind})")
 
 
 def store_failure(raw):

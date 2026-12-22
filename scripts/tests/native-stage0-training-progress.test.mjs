@@ -8,7 +8,47 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {currentNativeBatch,nativeReviewRuns,nativeReviewBatches,nativeHistoryRoot,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
+import {currentNativeBatch,nativeReviewRuns,nativeReviewBatches,nativeHistoryRoot,readNativeScanBatches,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
+
+test('installed history manifest is checked without a private runtime or a cached fallback',t=>{
+  const cwd=process.cwd(),parent=fs.realpathSync(os.tmpdir())
+  const root=fs.mkdtempSync(path.join(parent,'native-history-manifest-'))
+  t.after(()=>{
+    process.chdir(cwd)
+    assert.equal(path.dirname(fs.realpathSync(root)),parent)
+    fs.rmSync(root,{recursive:true,force:true})
+  })
+  const manifest='src/server/local-backup/native-stage0-batches.json'
+  const original=fs.readFileSync(manifest)
+  process.chdir(root)
+  fs.mkdirSync(path.dirname(manifest),{recursive:true})
+  fs.writeFileSync(manifest,original,{flag:'wx'})
+  assert.deepEqual(readNativeScanBatches()[currentNativeBatch],nativeReviewRuns[currentNativeBatch])
+  assert.equal(readNativeStage0HistoricalStop(root).status,'unavailable')
+  const changed=JSON.parse(original)
+  changed.batches.find(b=>b.batch===currentNativeBatch).policyHash='0'.repeat(64)
+  fs.writeFileSync(manifest,JSON.stringify(changed))
+  assert.throws(()=>readNativeScanBatches(),/installed batch binding changed/)
+  fs.writeFileSync(manifest,Buffer.concat([original,Buffer.alloc(65536-original.length,32)]))
+  assert.deepEqual(readNativeScanBatches()[currentNativeBatch],nativeReviewRuns[currentNativeBatch])
+  const read=fs.readSync
+  const duringRead=t.mock.method(fs,'readSync',function(fd,buffer,...args){
+    const count=read.call(this,fd,buffer,...args)
+    if(count>0&&buffer.length===65537)fs.truncateSync(manifest,original.length)
+    return count
+  })
+  try{
+    assert.throws(()=>readNativeScanBatches(),/manifest changed during read/)
+  }finally{duringRead.mock.restore()}
+  fs.writeFileSync(manifest,Buffer.concat([original,Buffer.alloc(65537-original.length,32)]))
+  assert.throws(()=>readNativeScanBatches(),/manifest file/)
+  fs.writeFileSync(manifest,original)
+  fs.linkSync(manifest,'other.json')
+  assert.throws(()=>readNativeScanBatches(),/manifest file/)
+  fs.unlinkSync(manifest)
+  assert.throws(()=>readNativeScanBatches(),{code:'ENOENT'})
+  assert.equal(fs.existsSync('.runtime'),false)
+})
 
 test('native history paths only come from pinned batches',()=>{
   for(const id of [undefined,'../fake','stage0-native-256-support-structure-v14/../v9','stage0-native-256-support-structure-v99']){
@@ -248,6 +288,24 @@ test('historical V10 rejection stays readable without V11 eligibility',async t=>
   const html=render(view)
   assert(html.includes('V10 受管采样批次')&&!html.includes('batch=v11'))
   assert.throws(()=>corrected({...status,runId:id.replace('v10','v11')},process.cwd()))
+})
+
+test('status rejects a same-length change to the installed history reader before polling',t=>{
+  const file=path.resolve('src/server/local-backup/native-stage0-history.mjs')
+  const read=fs.readFileSync
+  let hits=0
+  t.mock.method(fs,'readFileSync',function(name,...args){
+    const bytes=read.call(this,name,...args)
+    if(name!==file)return bytes
+    hits++
+    const altered=Buffer.from(bytes)
+    altered[0]^=1
+    return altered
+  })
+  const view=readNativeStage0TrainingProgress(process.cwd())
+  assert.equal(hits,1)
+  assert.equal(view.kind,'unavailable')
+  assert.match(view.message,/无法校验/)
 })
 
 test('current delivery verifies the registered reporter and never aliases older data',async()=>{

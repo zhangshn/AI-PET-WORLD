@@ -6,6 +6,30 @@ from ai_painter.complete_world import spatial_joint_v1 as model, hd_joint_local 
 from painter_b09_native_164 import TARGET, checked, read, need, digest
 
 
+class _ObservationFacts:
+    """Keep immutable CPU bytes, sharing only entire channels verified identical."""
+    __slots__ = ("_planes",)
+
+    def __init__(self, values, reference=None):
+        need(values.device.type=="cpu" and values.dtype==torch.uint8 and
+             tuple(values.shape)==(23,768,1024),"native control bytes")
+        if reference is None:
+            self._planes=values.clone().unbind()
+        else:
+            self._planes=tuple(old if torch.equal(old,new) else new.clone()
+                               for old,new in zip(reference._planes,values,strict=True))
+
+    def __getitem__(self, index):
+        if isinstance(index,int):
+            return self._planes[index].float()/255
+        # Match the decoder's [None, :, rows, columns] without rebuilding the map.
+        need(isinstance(index,tuple) and len(index)==4,"native control crop")
+        batch,channels,rows,columns=index
+        need(batch is None and channels==slice(None) and isinstance(rows,slice)
+             and isinstance(columns,slice),"native control crop")
+        return torch.stack([p[rows,columns] for p in self._planes])[None].float()/255
+
+
 def prepare(pkg, channels, regimes, baseline, policy, samples, phase="cpu"):
     observers=read(policy["inputs"]["transfer"])["observations"]
     for row in observers:
@@ -14,20 +38,30 @@ def prepare(pkg, channels, regimes, baseline, policy, samples, phase="cpu"):
         need(len(matches)==1 and matches[0]["kind"]==row["kind"],"observer object")
     controls={"A":{}, "B":{}}
     inputs={"A":baseline,"controls":controls,"observers":observers}
+    exemplar=None
     for row in pkg["variants"]:
         raw=zlib.decompress(checked(row["file"]).read_bytes())
         need(digest(raw)==row["digest"],"native condition identity")
         key=row["key"]
         if phase=="reload" and key!="original":
             continue
-        args=(torch.from_numpy(np.frombuffer(raw,dtype=np.uint8).reshape(23,768,1024).copy()).float()/255,
-              row["table"],channels,*regimes)
+        values=torch.from_numpy(np.frombuffer(raw,dtype=np.uint8).reshape(23,768,1024).copy())
+        del raw
+        args=(values.float()/255,row["table"],channels,*regimes)
+        if phase!="dual" or key=="original":
+            del values
         if key=="original":
             inputs["B"]=model.native_inputs(*args)
             continue
         target="002" if key=="renumber" else key[-3:]
         if phase=="dual":
             scene=observation_scene(*args,inputs["B"][target]["scene"])
+            # Geometry and ownership were verified using the original FP32 facts.
+            # Only the two read sites (collision and decoder crop) need them later.
+            scene["facts"]=_ObservationFacts(values,exemplar)
+            if exemplar is None:
+                exemplar=scene["facts"]
+            del args,values
             region=(*hd.WINDOWS[target],hd.SIDE,hd.SIDE)
             controls["B"][key]=model.window_at(scene,target,region,absent_kind=inputs["B"][target]["kind"])
             continue

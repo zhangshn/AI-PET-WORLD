@@ -87,7 +87,7 @@ export function checkLineage(b,readers=[]){
 
 // Only the compiler's original rasterization and distance operators run. No publication,
 // world mutation or channel patching. Both the source digest and 23 reconstructed planes must match.
-export function conditions(b,{renumber=false,category=false}={}){
+function conditionCompiler(b){
   const identity=json(b.inputs.conditions)
   const geo=json(identity.blueprint).geometry
   const task=json(identity.task)
@@ -105,6 +105,175 @@ export function conditions(b,{renumber=false,category=false}={}){
     "binaryMasks.set('moisture_proximity',proximityChannel(binaryMasks.get('terrain_water'),width,height,160))\n"+
     'Buffer.concat(order.map(k=>binaryMasks.get(k)))')
   const source=json(identity.pack).objectInstanceTable
+  return {identity,geo,order,source,render}
+}
+
+// Compile an additive observation in isolation. No model call, package mutation or lease.
+const conditionSource={
+  path:'data/ai-painter/system-governance/ai-painter-spatial-164-v1.json',
+  sha256:'311016dc70c6107ddd4ae8ba5c162c17f2e7e8490575df598e6784d03e43084e',bytes:33730,
+}
+
+function inZone(polygon,x,y){
+  let inside=false
+  for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){
+    const a=polygon[j],b=polygon[i]
+    if((a.y>y)!==(b.y>y)&&x<a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))inside=!inside
+  }
+  return inside
+}
+
+function validateExtent({x,y,width,height}){
+  assert([x,y,width,height].every(Number.isSafeInteger)&&width>=4&&height>=4&&x>0&&y>0&&
+    x+width<1024&&y+height<768,'creation footprint')
+}
+
+const rectangle=({x,y,width:w,height:h})=>[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]
+export function creationGeometry(geo,request,window){
+  assert.deepEqual(Object.keys(request).sort(),['sourceId','x','y'])
+  const {sourceId,x,y}=request
+  assert.equal(typeof sourceId,'string')
+  const objects=geo.objectFootprints
+  assert(objects.length>0&&objects.length<254&&new Set(objects.map(o=>o.objectId)).size===objects.length)
+  const prototype=objects.find(o=>o.objectId===sourceId)
+  assert(prototype&&prototype.blocksMovement===true&&['rock','tree'].includes(prototype.kind),'unsupported creation prototype')
+  const instances=sourceId.match(/^(.+:object:)\d{3}$/)
+  assert(instances,'creation world')
+  const objectId=instances[1]+String(objects.length+1).padStart(3,'0')
+  assert(!objects.some(o=>o.objectId===objectId),'creation identity collision')
+  const f=prototype.footprint,footprint={...f,x,y}
+  validateExtent(footprint)
+  const dx=x-f.x,dy=y-f.y
+  assert((dx!==0||dy!==0)&&dx%4===0&&dy%4===0,'creation requires a distinct aligned position')
+  const zones=geo.compositionArchitecture.objectPlacementZones.filter(z=>z.zoneId===prototype.compositionZoneId)
+  assert(zones.length===1&&zones[0].kinds.includes(prototype.kind)&&zones[0].ecologyRole===prototype.ecologyRole,
+    'creation ecology')
+  const {width:w,height:h}=f
+  for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){
+    assert(inZone(zones[0].polygon,i+.5,j+.5),'creation outside ecology')
+  }
+  // Separate by an empty cell so adding a rectangle cannot merge two interiors.
+  for(const {footprint:g} of objects)assert(g.x+g.width<x||x+w<g.x||g.y+g.height<y||y+h<g.y,'creation overlaps an existing instance')
+  const collisions=geo.collisionRegions
+  const source=collisions.filter(c=>c.sourceId===sourceId+'-collision')
+  assert.equal(source.length,1,'creation prototype collision')
+  assert.deepEqual(source[0].polygon,rectangle(f))
+  const collision={sourceId:objectId+'-collision',polygon:rectangle(footprint)}
+  assert(!collisions.some(c=>c.sourceId===collision.sourceId),'creation collision identity')
+  assert(Array.isArray(window)&&window.length===2&&window.every(Number.isSafeInteger))
+  const left=window[0]+dx,top=window[1]+dy
+  assert(left%4===0&&top%4===0&&left>=0&&top>=0&&left+128<=1024&&top+128<=768&&
+    x>=left+12&&x+w<=left+116&&y>=top+12&&y+h<=top+116,'creation observation window')
+  const entry={...structuredClone(prototype),objectId,footprint,source:'research_observation_only'}
+  const copy=structuredClone(geo)
+  copy.objectFootprints.push(entry)
+  copy.collisionRegions.push(collision)
+  return {copy,entry,collision,region:[left,top,128,128]}
+}
+
+// Independently check the compiler's 8-neighbour distance to a disjoint rectangle.
+function addedDistance(x,y,w,h){
+  const dx=Math.max(-x,0,x-w+1),dy=Math.max(-y,0,y-h+1)
+  const signed=dx||dy?-(Math.max(dx,dy)+(Math.SQRT2-1)*Math.min(dx,dy)):Math.min(x+1,w-x,y+1,h-y)
+  return Math.round(128+Math.max(-96,Math.min(96,signed))/96*127)
+}
+
+export function verifyCreationPlanes(before,after,order,entry,value){
+  const count=1024*768,{footprint:f,kind}=entry
+  validateExtent(f)
+  assert(['tree','rock'].includes(kind)&&Number.isSafeInteger(value)&&value>1&&value<=254)
+  assert(Buffer.isBuffer(before)&&Buffer.isBuffer(after)&&before.length===23*count&&after.length===before.length)
+  assert(order.length===23&&new Set(order).size===23)
+  const plane=(data,k)=>{
+    const n=order.indexOf(k)
+    assert(n>=0,'missing '+k)
+    return data.subarray(n*count,(n+1)*count)
+  }
+  const role='object_'+kind,dist='signed_distance_object_ground'
+  const changed=['collision','object_footprints',role,'object_instance',dist]
+  const report={}
+  for(const k of order)if(!changed.includes(k))assert(plane(before,k).equals(plane(after,k)),'creation changed '+k)
+  for(const k of ['terrain_grass','terrain_water','terrain_path_ground','terrain_shoreline','terrain_natural_boundary',
+    'terrain_mud_patch','terrain_tall_grass','walkable','collision','object_footprints','object_tree','object_rock',
+    'object_vegetation','focal_area','object_instance']){
+    const old=plane(before,k),expected=k==='terrain_grass'?255:0
+    for(let y=f.y;y<f.y+f.height;y++){
+      const start=y*1024+f.x
+      assert(old.subarray(start,start+f.width).every(v=>v===expected),'creation site is not clear: '+k)
+    }
+  }
+  for(const k of changed){
+    const old=plane(before,k),actual=plane(after,k),expected=Buffer.from(old)
+    if(k===dist){
+      for(let j=Math.max(0,f.y-96);j<Math.min(768,f.y+f.height+96);j++){
+        for(let i=Math.max(0,f.x-96);i<Math.min(1024,f.x+f.width+96);i++){
+          const at=j*1024+i,d=addedDistance(i-f.x,j-f.y,f.width,f.height)
+          expected[at]=d>128?d:Math.max(d,old[at])
+        }
+      }
+    }else for(let j=f.y;j<f.y+f.height;j++){
+      const start=j*1024+f.x
+      expected.fill(k==='object_instance'?value:255,start,start+f.width)
+    }
+    assert(expected.equals(actual)&&!old.equals(actual),'creation raster mismatch: '+k)
+    report[k]={original:sha(old),created:sha(actual)}
+  }
+  return report
+}
+
+// Keep the registered primary view. Cover both grids including possible tree air,
+// even if occupation later cuts the writable support down. Only interior pixels count.
+export function creationWindows(entry,region){
+  const {x,y,width:w,height:h}=entry.footprint
+  validateExtent(entry.footprint)
+  assert(['tree','rock'].includes(entry.kind))
+  const radius=entry.kind==='tree'?32:16
+  const crown=entry.kind==='tree'?y+h/2-Math.min(120,h/2+5*w/2):y
+  const floor=n=>Math.floor(n/4)*4,ceil=n=>Math.ceil(n/4)*4
+  const bounds=[floor(x-radius-2),floor(Math.min(y-radius-2,crown)),ceil(x+w+radius+2),ceil(y+h+radius+2)]
+  const [left,top,right,bottom]=bounds
+  assert(left>=12&&top>=12&&right<=1012&&bottom<=756,'creation lacks complete support context')
+  const [u,v]=region
+  assert.deepEqual(region,[u,v,128,128])
+  assert([u,v].every(n=>Number.isSafeInteger(n)&&n%4===0&&n>=0)&&u<=896&&v<=640,'invalid observation origin')
+  const starts=(min,max,primary)=>{
+    if(min>=primary+12&&max<=primary+116)return [primary]
+    const out=[min-12]
+    while(out.at(-1)+116<max)out.push(Math.min(max-116,out.at(-1)+104))
+    return out
+  }
+  const windows=[[...region]]
+  for(const x0 of starts(left,right,u))for(const y0 of starts(top,bottom,v)){
+    if(x0!==u||y0!==v)windows.push([x0,y0,128,128])
+  }
+  return {bounds,halo:12,windows}
+}
+
+export function creationObservation(request){
+  const b=json(conditionSource)
+  const {identity,geo,order,source,render}=conditionCompiler(b)
+  assert.equal(identity.sample,target)
+  json(identity.facts)
+  const key=request.sourceId.split(':').at(-1)
+  assert(b.fit.includes(key),'unbound creation prototype')
+  const {copy,entry,collision,region}=creationGeometry(geo,request,b.windows[key])
+  const table=copy.objectFootprints.map(({objectId,kind,footprint,blocksMovement},i)=>
+    ({value:i+1,objectId,kind,footprint,blocksMovement}))
+  assert.deepEqual(table.slice(0,-1),source)
+  const run=g=>render.runInNewContext({geo:g,order,Buffer},{timeout:30000})
+  const original=run(geo)
+  assert.equal(sha(original),identity.fullA)
+  const raw=run(copy),digest=sha(raw)
+  const planes=verifyCreationPlanes(original,raw,order,entry,table.length)
+  const scope={schema:'new-instance-observation-v1',sample:identity.sample,conditions:b.inputs.conditions.sha256,
+    compiler:identity.compiler.sha256,original:identity.fullA,sourceId:request.sourceId,entry,collision,region,table,digest}
+  const binding=sha(JSON.stringify(scope)),coverage=creationWindows(entry,region)
+  return {observationOnly:true,scope,binding,planes,bytes:deflateSync(raw),coverage,
+    coverageBinding:sha(JSON.stringify({binding,coverage}))}
+}
+
+export function conditions(b,{renumber=false,category=false}={}){
+  const {identity,geo,order,source,render}=conditionCompiler(b)
   return ['original','remove002','move002','size002','remove036','remove038',...(renumber?['renumber']:[]),...(category?['type002']:[])].map(key=>{
     const g=structuredClone(geo)
     if(key==='renumber')g.objectFootprints.reverse()
@@ -202,10 +371,61 @@ export async function nativeFit(mode,{processIdentity,write,bind}){
   return managedStudy(mode,{processIdentity,write,bind},{id,dir,worker,policy,installation})
 }
 
+// Only consume stages that both installation and the signed schedule declare.
+export function independentStages(segments,stages){
+  assert(Array.isArray(segments)&&[1,2].includes(segments.length))
+  assert(segments.length===1&&segments[0]===0||
+    Array.from(segments).every(n=>Number.isInteger(n)&&n>0&&n<=10))
+  const expected=['first','last'].slice(0,segments.length)
+  assert.deepEqual(stages,expected)
+  return expected
+}
+
+// Called only after an independent study has already failed. No callback may launch a worker.
+export async function finishFailedResearch(primary,records){
+  for(const [artifact,save] of Object.entries(records)){
+    try{
+      await save()
+    }catch(secondary){
+      // A completed close rethrows the worker failure by design.
+      if(secondary===primary)continue
+      const kind=secondary instanceof assert.AssertionError?'AssertionError':
+        secondary instanceof TypeError?'TypeError':secondary instanceof RangeError?'RangeError':
+        secondary instanceof SyntaxError?'SyntaxError':'Error'
+      const note='Research evidence unavailable: '+artifact+' ('+kind+')'
+      try{
+        primary.evidenceWriteErrors??=[]
+        primary.evidenceWriteErrors.push({artifact,kind})
+        primary.stack=(primary.stack??String(primary))+'\n'+note
+      }catch{
+        // A frozen error must still leave the controller with its original identity.
+        console.error(note)
+      }
+    }
+  }
+  throw primary
+}
+
+export async function dispatchWithReceipts(run,write,location,recordTime){
+  let result
+  try{
+    result=await run()
+  }catch(error){
+    const report=()=>write(location+'/error.json',{message:error.message,
+      receipt:error.ownedReceipt??null,stderr:error.stderr??null,stdout:error.stdout??null})
+    if(recordTime)return finishFailedResearch(error,{'error.json':report,'elapsed.json':recordTime})
+    await report()
+    throw error
+  }
+  if(recordTime)await recordTime()
+  return result
+}
+
 export async function managedStudy(mode,{processIdentity,write,bind},config){
   const {id,dir,worker,policy,installation,hd}=config
   const comparison=hd?.independent===true
   const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
+  const phases=comparison?independentStages(b.segments,hd.stages):hd?['A','B']:['first','last']
   const registry=async()=>{
     const seen=await readCurrentExecutionRegistry(root)
     assert(seen.ok,seen.errorCode)
@@ -245,7 +465,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const cancelled=name=>heartbeatFailure||fs.existsSync(dir+'/cancel')||fs.existsSync(dir+'/'+name+'/cancel')
   const elapsed=()=>Math.ceil(performance.now()-start.ms)
   const reviewStage=name=>comparison&&['review-first','review-last'].includes(name)
-  async function checkOwner(name){
+  async function checkOwner(name,started){
     const now=await registry()
     if(cpu){
       assert.equal(now.registrySha256,previous.registrySha256)
@@ -259,8 +479,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       assert.deepEqual(read(dir+'/controller-started.json').package,ref(pkg))
       assert.equal(read(hb).processStartIdentity,identity.processStartIdentity)
       assert(Date.now()-Date.parse(read(hb).heartbeatAtUtc)<120000)
-      const todo={first:1680000+2*b.reviewMs,last:840000+b.reviewMs,'review-first':b.reviewMs,'review-last':b.reviewMs}
-      assert(elapsed()+todo[name]<=b.limits.trainSeconds*1000)
+      hd.dispatchWindow(name,elapsed(),started)
       hd.recheck(name,elapsed()/1000)
     }
     assert(!cancelled(name),'stop before dispatch')
@@ -276,43 +495,48 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     }
     return resources
   }
-  async function launch(name,timeout){
+  async function launch(name,timeout,reviewStart){
     check()
-    const review=reviewStage(name),started=elapsed()
+    const review=reviewStage(name),started=review?reviewStart:elapsed()
+    function refreshWindow(){
+      if(!comparison||cpu)return
+      const remaining=hd.dispatchWindow(name,elapsed(),started)
+      assert(remaining>0&&remaining<=timeout)
+      timeout=remaining
+    }
     const location=dir+'/'+name,resources=checkEntry(name)
     assert(timeout>0&&timeout<=(cpu?300000:840000))
     const args=['-I','-B',path.resolve(worker),comparison?'independence-'+name:hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
       deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first','review-first':'first','review-last':'last'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
-    const authorization=comparison?await checkOwner(name):null
+    const authorization=comparison?await checkOwner(name,started):null
     if(comparison){
-      timeout=cpu?cpuBudgetMs-elapsed():review?timeout-(elapsed()-started):timeout
+      if(cpu)timeout=cpuBudgetMs-elapsed()
       assert(timeout>0)
-      ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
       Object.assign(ticket,{authorization,claim:cpu?null:claim})
       if(name==='last')ticket.continuation=hd.stageDecision()
+      refreshWindow()
+      ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
     }
     write(location+'/ticket.json',ticket)
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu||review?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
     delete env.PYTORCH_CUDA_ALLOC_CONF
-    let out
     const dispatchAt=performance.now()
     if(comparison){
       assert(!cancelled(name),'stop before dispatch intent')
+      refreshWindow()
       write(location+'/dispatch-intent.json',{runId:id,owner:process.pid,phase:name,at:utc(),
         ticket:ref(location+'/ticket.json'),authorization,claim:ticket.claim})
     }
-    try{
+    const recordTime=()=>write(location+'/elapsed.json',{phase:name,finished:utc(),
+      durationMs:Math.ceil(performance.now()-dispatchAt),chargedMs:elapsed()-started,elapsedMs:elapsed()})
+    const out=await dispatchWithReceipts(()=>{
       assert(!cancelled(name),'stop during dispatch')
-      out=await runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
+      refreshWindow()
+      return runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
         abortReason:()=>cancelled(name)?'stop':null})
-    }catch(error){
-      write(location+'/error.json',{message:error.message,receipt:error.ownedReceipt??null,stderr:error.stderr??null,stdout:error.stdout??null})
-      throw error
-    }finally{
-      if(comparison)write(location+'/elapsed.json',{phase:name,finished:utc(),durationMs:Math.ceil(performance.now()-dispatchAt),chargedMs:elapsed()-started,elapsedMs:elapsed()})
-    }
+    },write,location,comparison?recordTime:null)
     write(location+'/ownership.json',out)
     const owned=checkedOwner(out.ownedReceipt,cmd,exe.sha256,process.pid)
     assert.equal(owned.exitCode,0)
@@ -356,6 +580,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       return {key,table,digest,file:ref(file)}
     })
     write(pkg,{policy:pin,runId:id,variants})
+    const recordPreparation=()=>write(dir+'/preparation-time.json',{
+      start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     try{
       await launch('cpu',Math.floor(cpuBudgetMs-(performance.now()-start.ms)))
       if(hd){
@@ -384,11 +610,13 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
         hd.prepared(start)
       }
     }catch(error){
+      if(comparison)return finishFailedResearch(error,{
+        ...(hd.spatial?{'preparation projection':()=>hd.preparationFailed(start)}:{}),
+        'preparation-time.json':recordPreparation})
       if(hd?.spatial)hd.preparationFailed(start)
       throw error
-    }finally{
-      if(comparison)write(dir+'/preparation-time.json',{start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     }
+    if(comparison)recordPreparation()
     console.log(JSON.stringify(read(cpuPath)))
     return
   }
@@ -410,6 +638,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert.equal(seen.registrySha256,previous.registrySha256)
     assert(!cancelled('first')&&!fs.existsSync(lock)&&!fs.existsSync(hb),'owner conflict or stop')
     checkEntry('first')
+    hd.dispatchWindow('first',elapsed(),0)
   }
   write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial,
     ...(comparison?{previous:previous.registrySha256,revision:previous.registry.registryRevision}: {})})
@@ -430,14 +659,14 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const live=()=>hd?hd.live(start,phase):project(write,summarize(b,start,phase,'running'))
     live()
     timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
-    for(phase of (hd&&!comparison?['A','B']:['first','last'])){
+    for(phase of phases){
       if(comparison&&phase==='last'&&!hd.continueStudy(start)){phase='first';break}
       assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
       await launch(phase,840000)
       if(heartbeatFailure)throw heartbeatFailure
       if(comparison){
         const since=elapsed()
-        await launch('review-'+phase,b.reviewMs)
+        await launch('review-'+phase,b.reviewMs,since)
         const chargedMs=elapsed()-since
         write(dir+'/review-'+phase+'/charge.json',{chargedMs,at:utc()})
         assert(chargedMs<=b.reviewMs,'endpoint verification window exceeded')
@@ -447,7 +676,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     }
   }catch(e){failure=e}finally{clearInterval(timer)}
   const terminal=dir+'/terminal.json',status=failure?'failed_closed':'completed'
-  if(hd)return hd.close(start,phase,failure,registered?commit:null)
+  if(hd){
+    const close=()=>hd.close(start,phase,failure,registered?commit:null)
+    return comparison&&failure?finishFailedResearch(failure,{'research close':close}):close()
+  }
   const record=summarize(b,start,phase,status)
   write(terminal,{runId:id,status,executionState:status,record,package:ref(pkg),error:failure?.message??null,trainingGranted:false,
     evidence:['cpu','first','last'].flatMap(k=>['sealed','error','failure'].map(f=>dir+'/'+k+'/'+f+'.json')).filter(f=>fs.existsSync(f)).map(ref)})

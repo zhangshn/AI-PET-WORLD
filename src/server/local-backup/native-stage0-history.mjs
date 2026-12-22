@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
+import fs from 'node:fs'
+import path from 'node:path'
+import {withReadHandle} from '../read-handle.mjs'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 import registered from './native-stage0-batches.json' with {type:'json'}
 
@@ -43,10 +46,52 @@ export const nativeReviewRuns=Object.freeze({
 // One set of explicit batch selectors for the console, workbench and image API.
 // The original 229 records are only available through the legacy, omitted selector.
 export const nativeReviewBatches=Object.freeze(Object.keys(nativeReviewRuns).filter(key=>key!=='historical'))
+// The scanner needs only the installed batch list. Keep runtime mount
+// checks on the separate evidence reader used for actual stop records.
+function installedManifest(){
+  const root=fs.realpathSync(process.cwd())
+  const segments=['src','server','local-backup','native-stage0-batches.json']
+  const file=path.join(root,...segments)
+  const checked=()=>{
+    let name=root
+    for(const part of segments){
+      name=path.join(name,part)
+      const stat=fs.lstatSync(name,{bigint:true})
+      assert(!stat.isSymbolicLink(),'linked native manifest path')
+      if(name===file){
+        assert(stat.isFile()&&stat.nlink===1n&&stat.size<=65536n,'native manifest file')
+        assert.equal(fs.realpathSync(file),file,'native manifest resolution')
+        return stat
+      }
+      assert(stat.isDirectory(),'native manifest directory')
+    }
+  }
+  const before=checked()
+  const verify=stat=>{
+    assert(stat.isFile()&&stat.nlink===1n&&stat.dev===before.dev&&stat.ino===before.ino&&
+      stat.size===before.size&&stat.mtimeNs===before.mtimeNs&&stat.ctimeNs===before.ctimeNs,
+    'native manifest changed during read')
+  }
+  return withReadHandle(file,fd=>{
+    verify(fs.fstatSync(fd,{bigint:true}))
+    const data=Buffer.alloc(Number(before.size)+1)
+    let offset=0
+    while(offset<data.length){
+      const n=fs.readSync(fd,data,offset,data.length-offset,offset)
+      if(!n)break
+      offset+=n
+    }
+    verify(fs.fstatSync(fd,{bigint:true}))
+    verify(checked())
+    assert.equal(offset,Number(before.size),'native manifest read length')
+    return data.subarray(0,offset)
+  })
+}
+
 // The long-lived observer must not depend on Node's import cache. Always
 // read the installed registry, never a file under a caller-supplied history root.
 export function readNativeScanBatches(){
-  const bytes=createEvolutionInputReader().read('src/server/local-backup/native-stage0-batches.json',64*1024)
+  const bytes=installedManifest()
   const runs=validateBatches(JSON.parse(bytes))
   for(const key of nativeReviewBatches){
     if(key!=='v9')assert.equal(runs[key]?.policyHash,nativeReviewRuns[key].policyHash,'installed batch binding changed')

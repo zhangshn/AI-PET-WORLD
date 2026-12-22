@@ -1,4 +1,4 @@
-import { withWorkFileIdentity } from './helpers/work-evidence-file-identity.mjs'
+import { installWorkFixtures, withWorkFileIdentity } from './helpers/work-evidence-file-identity.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -14,9 +14,10 @@ import { createWorkProducersForIsolatedTests } from '../../src/server/local-back
 import { createWorkObserver } from '../../src/server/local-backup/work-observer.mjs'
 
 const REG='.runtime/ai-painter/current-execution-registry',SOURCE='ai-painter-registry-v1'
-function fixture() {
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'local-backup-work-'))
-  fs.writeFileSync(path.join(root,'.local-work-private-fixture'),'local-work-test-only')
+const fixtures=installWorkFixtures(test,'observerFixture')
+
+function fixture(t) {
+  const root=fixtures.create(t)
   fs.mkdirSync(path.join(root,REG),{recursive:true})
   fs.mkdirSync(path.join(root,'docs/game-world-generation'),{recursive:true})
   fs.writeFileSync(path.join(root,'docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md'),'| 2 | 训练 |\n')
@@ -59,6 +60,18 @@ function fixture() {
   const rows=ctx=>ctx.ledger.events(new URLSearchParams({limit:'50'})).records
   return {root,file,write,commit,make,notify,rows,store}
 }
+test('observer fixtures only release verified test-owned directories after successful disposal',t=>{
+  const f=fixture(t)
+  const owned=fixtures.identity(t)
+  assert.equal(fixtures.verify(owned).owned,fs.realpathSync.native(f.root))
+  assert.throws(()=>fixtures.verify({...owned,ino:owned.ino+1n}),assert.AssertionError)
+  const marker=f.file('.local-work-private-fixture')
+  fs.writeFileSync(marker,'unexpected')
+  try{assert.throws(()=>fixtures.verify(owned),assert.AssertionError)}
+  finally{fs.writeFileSync(marker,'local-work-test-only')}
+  t.after(()=>assert(fs.existsSync(marker)))
+})
+
 async function until(predicate) {
   const deadline=Date.now()+7000
   while(!predicate()){assert(Date.now()<deadline,'observer delivery deadline exceeded');await delay(15)}
@@ -66,7 +79,7 @@ async function until(predicate) {
 function start(t,ctx) {const observer=createWorkObserver(ctx);t.after(()=>observer.dispose());return observer}
 
 test('native watcher delivers a new terminal past missing ancient snapshots; exact 544/546 replay never claims full history',async t=>{
-  const f=fixture(),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path))
+  const f=fixture(t),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path))
   f.commit(544,{publish:false,at:'2026-10-20T15:59:59.123456+00:00'})
   f.commit(546,{failed:true})
   const ctx=f.make(),observer=start(t,ctx)
@@ -94,7 +107,7 @@ test('native watcher delivers a new terminal past missing ancient snapshots; exa
 })
 
 test('a live conflict holds its contiguous cursor while newer confirmed facts survive restart and late repair',async t=>{
-  const f=fixture(),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path));f.commit(2)
+  const f=fixture(t),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path));f.commit(2)
   const ctx=f.make(),observer=start(t,ctx);await observer.ready
   const broken=f.commit(3),bytes=fs.readFileSync(f.file(broken.terminal.path))
   fs.appendFileSync(f.file(broken.terminal.path),' ');f.commit(4,{failed:true})
@@ -110,7 +123,7 @@ test('a live conflict holds its contiguous cursor while newer confirmed facts su
 })
 
 test('failed first SQLite append retains bootstrap boundary so restart catches the old terminal after head changes',async t=>{
-  const f=fixture(),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path));f.commit(2)
+  const f=fixture(t),ancient=f.commit(1);fs.unlinkSync(f.file(ancient.staged.path));f.commit(2)
   let fail=true
   const store={...f.store,write(fn){if(fail)throw Error('fixture_ledger_write_failed');return f.store.write(fn)}}
   const ctx=f.make({store}),observer=start(t,ctx);await observer.ready
@@ -124,7 +137,7 @@ test('failed first SQLite append retains bootstrap boundary so restart catches t
 })
 
 test('notifications received during an asynchronous read cannot swallow a newer committed head',async t=>{
-  const f=fixture();f.commit(1)
+  const f=fixture(t);f.commit(1)
   let release,entered,block=false
   const entry=new Promise(resolve=>{entered=resolve})
   const gate=new Promise(resolve=>{release=resolve})
@@ -142,7 +155,7 @@ test('notifications received during an asynchronous read cannot swallow a newer 
 })
 
 test('startup drains multiple live batches without a CLI, new notification, timer or historical scan',async t=>{
-  const f=fixture(),old=f.commit(1);fs.unlinkSync(f.file(old.staged.path));f.commit(2)
+  const f=fixture(t),old=f.commit(1);fs.unlinkSync(f.file(old.staged.path));f.commit(2)
   const ctx=f.make();assert.equal((await ctx.observeCommittedRegistry()).recorded,true)
   for(let i=3;i<=37;i++)f.commit(i,{failed:i%2===0})
   const observer=start(t,ctx);await observer.ready
@@ -154,8 +167,8 @@ test('startup drains multiple live batches without a CLI, new notification, time
   assert.equal(ctx.ledger.summary(new URLSearchParams()).records.reduce((n,r)=>n+r.failed,0),17)
 })
 
-test('missing SQLite revisions and transaction conflicts are explicit gaps, never skipped by replay or live catch-up',async()=>{
-  const f=fixture();f.commit(1);const ctx=f.make();await ctx.observeCommittedRegistry()
+test('missing SQLite revisions and transaction conflicts are explicit gaps, never skipped by replay or live catch-up',async t=>{
+  const f=fixture(t);f.commit(1);const ctx=f.make();await ctx.observeCommittedRegistry()
   f.commit(3)
   const result=await ctx.observeCommittedRegistry()
   assert.equal(result.recorded,false);assert.equal(result.coverage.liveFailure.reasonCode,'work_registry_revision_gap')
@@ -172,7 +185,7 @@ test('missing SQLite revisions and transaction conflicts are explicit gaps, neve
 })
 
 test('missing historical registry event blocks history but not an independently verified live head',async t=>{
-  const f=fixture(),old=f.commit(1),latest=f.commit(2)
+  const f=fixture(t),old=f.commit(1),latest=f.commit(2)
   fs.writeFileSync(f.file(REG+'/events.jsonl'),JSON.stringify(latest.event)+'\n')
   const ctx=f.make(),observer=start(t,ctx);await observer.ready
   assert.equal(ctx.getState(SOURCE).cursor,0);assert.equal(ctx.getState(SOURCE).liveCursor,2)
@@ -184,7 +197,7 @@ test('missing historical registry event blocks history but not an independently 
 })
 
 test('legacy liveCursor zero without a live origin starts an explicit new lane rather than inheriting the old historical gap',async t=>{
-  const f=fixture(),old=f.commit(1);fs.unlinkSync(f.file(old.staged.path));f.commit(2)
+  const f=fixture(t),old=f.commit(1);fs.unlinkSync(f.file(old.staged.path));f.commit(2)
   const ctx=f.make();ctx.saveState(SOURCE,{cursor:0,liveCursor:0})
   const observer=start(t,ctx);await observer.ready
   assert.equal(ctx.getState(SOURCE).cursor,0);assert.equal(ctx.getState(SOURCE).liveStartRevision,2)
@@ -195,17 +208,17 @@ test('legacy liveCursor zero without a live origin starts an explicit new lane r
 })
 
 for(const lane of ['durable-head','consumer'])for(const scenario of ['stable','file-replaced','device-replaced'])test(`work observer exact source identity ${lane}/${scenario}`,async t=>{
- const f=fixture(),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{}),before=ctx.getState(SOURCE),file=f.file(REG+'/events.jsonl'),original=fs.readFileSync(file)
+ const f=fixture(t),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{}),before=ctx.getState(SOURCE),file=f.file(REG+'/events.jsonl'),original=fs.readFileSync(file)
  const result = await withWorkFileIdentity(t, file, scenario, () => ctx.observeCommittedRegistry({limit:1}))
  assert.equal(result.recorded,scenario==='stable',JSON.stringify(result))
  if(scenario==='stable'){assert.equal(f.rows(ctx).length,1);assert.equal(ctx.getState(SOURCE).liveCursor,1)}
  else{assert.equal(result.reasonCode,'work_registry_events_changed');assert.equal(f.rows(ctx).length,0);const after=ctx.getState(SOURCE);assert.equal(after.cursor??0,before.cursor??0);assert.equal(after.liveCursor??null,before.liveCursor??null)}
- assert.deepEqual(fs.readFileSync(file),original);t.diagnostic('retained private fixture: '+f.root)
+ assert.deepEqual(fs.readFileSync(file),original)
 })
 
 
 test('observer ready yields after four bounded batches and schedules remaining backlog',async t=>{
-  const f=fixture();let calls=0
+  const f=fixture(t);let calls=0
   const context={runtime:path.join(f.root,'.runtime'),async observeCommittedRegistry(){calls++;assert(calls<=9);return{processed:1,coverage:{liveBacklog:9-calls,liveFailure:null}}},failure(_source,error){assert.fail(error)}}
   const observer=start(t,context);await observer.ready
   assert.equal(calls,4,'ready must not remove the bounded turn limit')
@@ -215,7 +228,7 @@ test('observer ready yields after four bounded batches and schedules remaining b
 
 
 for(const lane of ['durable-head','consumer'])for(const mode of ['error-and-close','undefined-and-close','null-and-close','false-and-close','read-only','close-only'])test(`work registry close errors ${lane}/${mode}`,async t=>{
-  const f=fixture(),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{})
+  const f=fixture(t),{head}=f.commit(1),ctx=f.make(lane==='consumer'?{readRegistry:async()=>({ok:true,status:'verified',registry:head})}:{})
   const source=f.file(REG+'/registry.sqlite'),sourceBytes=fs.readFileSync(source),before=ctx.getState(SOURCE)
   const primary=mode.startsWith('undefined')?undefined:mode.startsWith('null')?null:mode.startsWith('false')?false:Object.freeze(new Error('work_fixture_read_failure'))
   const secondary=Object.freeze(new Error('work_fixture_close_failure')),hasRead=mode!=='close-only',hasClose=mode!=='read-only'
@@ -242,11 +255,11 @@ for(const lane of ['durable-head','consumer'])for(const mode of ['error-and-clos
   else{assert.equal(ctx.getState(SOURCE).cursor??0,before.cursor??0);assert.equal(ctx.getState(SOURCE).liveCursor??null,before.liveCursor??null)}
   const recovered=await ctx.observeCommittedRegistry({limit:1});assert.equal(recovered.recorded,true,JSON.stringify(recovered));assert.equal(f.rows(ctx).length,1)
   if(committed)assert.deepEqual(recovered.eventIds,result.eventIds)
-  assert.deepEqual(fs.readFileSync(source),sourceBytes);t.diagnostic('retained private fixture: '+f.root)
+  assert.deepEqual(fs.readFileSync(source),sourceBytes)
 })
 
 test('work registry close errors preserve committed IDs after checkpoint failure and retry without duplicate events',async t=>{
-  const f=fixture(),{head}=f.commit(1),ctx=f.make({readRegistry:async()=>({ok:true,status:'verified',registry:head})})
+  const f=fixture(t),{head}=f.commit(1),ctx=f.make({readRegistry:async()=>({ok:true,status:'verified',registry:head})})
   const nativePrepare=DatabaseSync.prototype.prepare,nativeClose=DatabaseSync.prototype.close,nativeRename=fs.renameSync,matched=new WeakSet()
   const source=f.file(REG+'/registry.sqlite'),sourceBytes=fs.readFileSync(source),statePath=f.file('.runtime/local-backup/work-recording/sources/'+SOURCE+'.json')
   let saves=0,closes=0,result
@@ -260,23 +273,23 @@ test('work registry close errors preserve committed IDs after checkpoint failure
   const failureRoot=f.file('.runtime/local-backup/work-recording/failures'),receipts=fs.readdirSync(failureRoot).map(n=>JSON.parse(fs.readFileSync(path.join(failureRoot,n),'utf8')))
   assert.deepEqual(receipts.map(r=>r.reasonCode).sort(),['work_fixture_checkpoint_failure','work_fixture_close_failure'])
   const recovered=await ctx.observeCommittedRegistry({limit:1});assert.equal(recovered.recorded,true);assert.deepEqual(recovered.eventIds,result.eventIds);assert.equal(f.rows(ctx).length,1);assert.equal(ctx.getState(SOURCE).cursor,1)
-  assert.deepEqual(fs.readFileSync(source),sourceBytes);t.diagnostic('retained private fixture: '+f.root)
+  assert.deepEqual(fs.readFileSync(source),sourceBytes)
 })
 
 test('work registry close errors preserve real durable identity conflict and close failure receipts',async t=>{
-  const f=fixture();f.commit(1)
+  const f=fixture(t);f.commit(1)
   const source=f.file(REG+'/registry.sqlite'),db=new DatabaseSync(source);db.exec("UPDATE registry_revisions SET current_sha256='wrong'");db.close()
   const sourceBytes=fs.readFileSync(source),ctx=f.make(),nativePrepare=DatabaseSync.prototype.prepare,nativeClose=DatabaseSync.prototype.close,matched=new WeakSet();let closes=0,result
   const mocks=[t.mock.method(DatabaseSync.prototype,'prepare',function(sql,...args){if(sql==='SELECT * FROM registry_revisions WHERE registry_revision=?')matched.add(this);return nativePrepare.call(this,sql,...args)}),t.mock.method(DatabaseSync.prototype,'close',function(...args){const value=nativeClose.apply(this,args);if(matched.has(this)){closes++;throw new Error('work_fixture_close_failure')}return value})]
   try{result=await ctx.observeCommittedRegistry({limit:1})}finally{for(const mock of mocks.reverse())mock.mock.restore()}
   assert.equal(result.recorded,false);assert.equal(result.reasonCode,'work_registry_database_conflict');assert.equal(ctx.getState(SOURCE).reasonCode,'work_registry_database_conflict');assert.equal(closes,1);assert.equal(f.rows(ctx).length,0)
   const failureRoot=f.file('.runtime/local-backup/work-recording/failures'),receipts=fs.readdirSync(failureRoot).map(n=>JSON.parse(fs.readFileSync(path.join(failureRoot,n),'utf8')))
-  assert.deepEqual(receipts.map(r=>r.reasonCode).sort(),['work_fixture_close_failure','work_registry_database_conflict']);assert.deepEqual(fs.readFileSync(source),sourceBytes);t.diagnostic('retained private fixture: '+f.root)
+  assert.deepEqual(receipts.map(r=>r.reasonCode).sort(),['work_fixture_close_failure','work_registry_database_conflict']);assert.deepEqual(fs.readFileSync(source),sourceBytes)
 })
 
 
 test('work registry close errors keep a previously reported lane blocker as the source reason',async t=>{
-  const f=fixture(),{head,tx}=f.commit(1)
+  const f=fixture(t),{head,tx}=f.commit(1)
   f.write(tx.path,{schemaVersion:'ai-painter-current-execution-registry-transaction-v1',status:'committed',transactionId:'wrong-tx'})
   const source=f.file(REG+'/registry.sqlite'),sourceBytes=fs.readFileSync(source),ctx=f.make({readRegistry:async()=>({ok:true,status:'verified',registry:head})})
   const nativePrepare=DatabaseSync.prototype.prepare,nativeClose=DatabaseSync.prototype.close,matched=new WeakSet();let closes=0,result
@@ -285,7 +298,7 @@ test('work registry close errors keep a previously reported lane blocker as the 
   assert.equal(result.recorded,false);assert.equal(result.reasonCode,'work_registry_transaction_conflict');assert.equal(ctx.getState(SOURCE).reasonCode,'work_registry_transaction_conflict');assert.equal(closes,1);assert.equal(f.rows(ctx).length,0)
   const failureRoot=f.file('.runtime/local-backup/work-recording/failures'),receipts=fs.readdirSync(failureRoot).map(n=>JSON.parse(fs.readFileSync(path.join(failureRoot,n),'utf8')))
   assert.equal(receipts.filter(r=>r.reasonCode==='work_fixture_close_failure').length,1)
-  assert(receipts.some(r=>r.reasonCode==='work_registry_transaction_conflict'));assert.deepEqual(fs.readFileSync(source),sourceBytes);t.diagnostic('retained private fixture: '+f.root)
+  assert(receipts.some(r=>r.reasonCode==='work_registry_transaction_conflict'));assert.deepEqual(fs.readFileSync(source),sourceBytes)
 })
 
 // Exercise the actual issue/stop writer in a separate disposable root. No
@@ -334,8 +347,7 @@ function qualificationFixture(f){
 }
 
 for(const offline of [true,false])test('qualification terminal delivery via '+(offline?'offline catch-up':'live watch')+' and restart is idempotent',async t=>{
-  const f=fixture(),q=qualificationFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),q=qualificationFixture(f)
   let reads=0
   const context=()=>f.make({readQualification:()=>{reads++;return q.readQualification()}})
   const ctx=context()
@@ -379,8 +391,7 @@ for(const offline of [true,false])test('qualification terminal delivery via '+(o
 })
 
 test('qualification source mismatch cannot append, override an earlier event, or block registry delivery',async t=>{
-  const f=fixture(),q=qualificationFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),q=qualificationFixture(f)
   const issue=q.issue()
   const terminal=q.stop(issue.id)
   const ctx=f.make({readQualification:()=>({...terminal,terminalSha256:'0'.repeat(64)})})
@@ -433,8 +444,7 @@ async function researchFixture(f){
 }
 
 test('frozen CPU diagnostic requires a bound report, immutable identity and no updates', async t=>{
-  const f=fixture(),ctx=f.make()
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),ctx=f.make()
   const {structureRoot:root,readResearchObservations,researchArtifact}=await import('../../src/server/ai-console/controlled-research.mjs')
   const taskId='WORLD-BASELINE-001',runId='object-structure-164-v1'
   const {offline}=await researchFixture(f)
@@ -472,8 +482,7 @@ test('frozen CPU diagnostic requires a bound report, immutable identity and no u
 })
 
 for(const offlineStart of [false,true])test('research terminal delivery '+(offlineStart?'offline':'live')+' remains independent and idempotent after restart',async t=>{
-  const f=fixture(),ctx=f.make()
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),ctx=f.make()
   const initial=offlineStart?null:start(t,ctx)
   await initial?.ready
   const q=await researchFixture(f)
@@ -513,8 +522,7 @@ for(const offlineStart of [false,true])test('research terminal delivery '+(offli
 })
 
 test('research terminal conflict and missing image preserve other program results without changing earlier work',async t=>{
-  const f=fixture(),ctx=f.make(),q=await researchFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),ctx=f.make(),q=await researchFixture(f)
   const {research,offline,history}=q
   q.publish([{...research,updates:10},offline,history])
   assert.equal(q.read().reasonCode,'research_terminal_conflict')
@@ -539,8 +547,7 @@ test('research terminal conflict and missing image preserve other program result
 })
 
 test('research snapshots and controlled artifact lookup validate Run, content and boundaries on every read',async t=>{
-  const f=fixture(),q=await researchFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),q=await researchFixture(f)
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
   const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
   q.publish([q.research,q.offline,q.history])
@@ -572,8 +579,7 @@ test('research snapshots and controlled artifact lookup validate Run, content an
 })
 
 for(const study of ['b09','hd','spatial','independence','successor','repair','natural','full','single','readout'])test('same research records reach both current projections without changing formal training or qualification, '+study,async t=>{
-  const f=fixture(),q=await researchFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),q=await researchFixture(f)
   q.publish([q.research,q.offline,q.history])
   const studies=[]
   const readout=study==='readout',single=study==='single'||readout,full=study==='full'||single
@@ -775,8 +781,7 @@ async function hdResearchFixture(f,{failed=false,spatial=false,depth=10,budget=d
 }
 
 for(const study of ['HD','spatial','independence','successor','repair','natural','full','single','readout'])for(const failed of [false,true])test(study+' research watcher covers partial runs, automatic delivery and independent restart, failed='+failed,async t=>{
-  const f=fixture(),q=await researchFixture(f),ctx=f.make()
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),q=await researchFixture(f),ctx=f.make()
   q.publish([q.research,q.offline,q.history])
   const observer=start(t,ctx)
   await observer.ready
@@ -870,9 +875,8 @@ function restartResearchObserver(f){
 }
 
 test('HD research binds source, arm, PNG dimensions and D/G counts without masking B09',async t=>{
-  const f=fixture(),q=await researchFixture(f),hd=await hdResearchFixture(f)
+  const f=fixture(t),q=await researchFixture(f),hd=await hdResearchFixture(f)
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
-  t.diagnostic('retained private fixture: '+f.root)
   q.publish([q.research,q.offline,q.history])
   hd.publish(hd.all)
   const {records,sources}=hd.read()
@@ -912,8 +916,7 @@ test('HD research binds source, arm, PNG dimensions and D/G counts without maski
 })
 
 test('spatial observes a live step, then catches up exactly once after a shutdown, including a failed G update',async t=>{
-  const f=fixture(),x=await hdResearchFixture(f,{spatial:true,failed:true})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await hdResearchFixture(f,{spatial:true,failed:true})
   const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
   const active={...x.a,status:'running',phase:'生成器更新',terminal:null,errorCode:null}
@@ -970,8 +973,7 @@ test('spatial observes a live step, then catches up exactly once after a shutdow
 })
 
 test('spatial verifies both phase ceilings, terminal identities, source-local image limits and historical access',async t=>{
-  const f=fixture(),hd=await hdResearchFixture(f)
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),hd=await hdResearchFixture(f)
   hd.publish(hd.all)
   const first=await hdResearchFixture(f,{spatial:true,budget:20})
   first.publish(first.all)
@@ -1018,9 +1020,8 @@ test('spatial verifies both phase ceilings, terminal identities, source-local im
 })
 
 test('legacy spatial model display uses registered runs, retaining the historical package name separately',async t=>{
-  const f=fixture(),x=await hdResearchFixture(f,{spatial:true})
+  const f=fixture(t),x=await hdResearchFixture(f,{spatial:true})
   const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
-  t.diagnostic('retained private fixture: '+f.root)
   const modelVersion='terrain_ecology_native_terrain_contrast_v1 + spatial_joint_v1 B'
   const a=x.store({...x.a,modelVersion}),b=x.store({...x.b,modelVersion})
   x.publish([a,b])
@@ -1040,8 +1041,7 @@ test('legacy spatial model display uses registered runs, retaining the historica
 })
 
 test('independence binds the checkpoint, new pair counters, group, budget and two complete stages',async t=>{
-  const f=fixture(),x=await independenceResearchFixture(f,{depth:20})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await independenceResearchFixture(f,{depth:20})
   x.publish(x.all)
   const view=x.read()
   assert.equal(view.available,true,view.reasonCode)
@@ -1082,8 +1082,7 @@ test('independence binds the checkpoint, new pair counters, group, budget and tw
 })
 
 test('independence preserves an unconfirmed update through shutdown and catch-up without inventing a cursor',async t=>{
-  const f=fixture(),x=await independenceResearchFixture(f,{failed:true})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await independenceResearchFixture(f,{failed:true})
   const live={...x.a,status:'running',phase:'生成器更新',terminal:null,errorCode:null}
   x.publish([live])
   const active=f.make(),watch=start(t,active)
@@ -1115,8 +1114,7 @@ test('independence preserves an unconfirmed update through shutdown and catch-up
 })
 
 for(const study of ['successor','natural','full'])test(study+' keeps verified full depth separate from a first-stage stop and rejects unregistered identities',async t=>{
-  const f=fixture(),x=await independenceResearchFixture(f,{[study]:true,depth:20})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await independenceResearchFixture(f,{[study]:true,depth:20})
   const {isResearchRun}=await import('../../src/server/ai-console/controlled-research.mjs')
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
   for(const runId of ['independence-164-v9','independence-164-v8-f','independence-164-v8-j-copy','independence-164-v7-f','independence-164-v7-j-copy','independence-164-v6-a','independence-164-v6-j-copy','independence-164-v5-a','independence-164-v5-j-copy','independence-164-v4-b','independence-164-v3-b','independence-164-v3-f-copy'])
@@ -1172,8 +1170,7 @@ for(const study of ['successor','natural','full'])test(study+' keeps verified fu
 })
 
 for(const study of ['successor','natural','full'])for(const scenario of ['first','unknown','stopped'])test(study+' catches up once after a fully offline terminal, '+scenario,async t=>{
-  const f=fixture(),x=await independenceResearchFixture(f,{[study]:true,failed:scenario==='unknown'})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await independenceResearchFixture(f,{[study]:true,failed:scenario==='unknown'})
   const active=f.make(),watch=start(t,active)
   await watch.ready
   const live={...x.a,status:'running',phase:'首段',terminal:null,errorCode:null,
@@ -1231,8 +1228,7 @@ for(const study of ['successor','natural','full'])for(const scenario of ['first'
 
 for(const id of ['independence-164-v7','independence-164-v8'])test(id+' single J verifies the exact run set, schedule, counters and three immutable child bindings',async t=>{
   const readout=id==='independence-164-v8',other=readout?'independence-164-v7':'independence-164-v8'
-  const f=fixture(),x=await independenceResearchFixture(f,{single:true,readout,depth:20})
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),x=await independenceResearchFixture(f,{single:true,readout,depth:20})
   const {isResearchRun,researchControllerRoot}=await import('../../src/server/ai-console/controlled-research.mjs')
   const {readTrainingArtifact}=await import('../../src/server/ai-console/training-history-store.mjs')
   x.publish(x.all)
@@ -1292,8 +1288,7 @@ for(const id of ['independence-164-v7','independence-164-v8'])test(id+' single J
 })
 
 for(const readout of [false,true])for(const scenario of ['first','unknown','blocked'])test((readout?'v8':'v7')+' single J resumes offline once without replaying earlier failures or formal training, '+scenario,async t=>{
-  const f=fixture(),ctx=f.make()
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),ctx=f.make()
   f.commit(1)
   await ctx.observeCommittedRegistry()
   const prior=await independenceResearchFixture(f,readout?{single:true,preparationFailed:true}:{full:true,failed:true})
@@ -1362,8 +1357,7 @@ for(const runId of ['independence-164-v3','independence-164-v5','independence-16
   const receipt={runId,phase:'cpu',prepared:true,checkedReload:true,
     status:'research_inputs_verified',executionState:'completed',forwards:15,cuda:false}
   for(const change of [null,{status:'completed'},{executionState:undefined},{checkedReload:false},{forwards:0},{cuda:true}]){
-    const f=fixture(),ctx=f.make()
-    t.diagnostic('retained private fixture: '+f.root)
+    const f=fixture(t),ctx=f.make()
     const evidence=f.write(researchControllerRoot(runId)+'/cpu/result.json',{...receipt,...change})
     f.commit(1,{research:{runId,evidence}})
     const result=await ctx.observeCommittedRegistry()
@@ -1374,8 +1368,7 @@ for(const runId of ['independence-164-v3','independence-164-v5','independence-16
 })
 
 for(const study of ['repair','natural','full'])test(study+' preserves predecessor receipts and rejects cross-package or false depth claims',async t=>{
-  const f=fixture(),ctx=f.make()
-  t.diagnostic('retained private fixture: '+f.root)
+  const f=fixture(t),ctx=f.make()
   const prior=await independenceResearchFixture(f,study==='full'?{natural:true,depth:20}:study==='natural'?{repair:true,depth:20}:{successor:true,failed:true})
   prior.publish(prior.all)
   assert.equal(ctx.observeResearch().eventIds.length,5)

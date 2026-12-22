@@ -2,7 +2,9 @@
 
 Policy-bound v6 and v8 execution. Closed v7 CPU observations remain readable.
 """
+import heapq
 import io
+import re
 import zlib
 import time
 from contextlib import contextmanager
@@ -32,6 +34,8 @@ GROUPS = {"terrain":TERRAIN,"shared":SHARED,"objects":ONLY}
 
 
 CONTINUE_ARMS = {"F":"Full-Composition","J":"Post-Readout"}
+FROZEN_ENCODING = "B10-bits-frozen-v1"
+ZERO_ENCODING = "B10-zero-shorter-v1"
 ZONES_SHA = "aa83f6fa1e9a63450ef209909a7b294e2ad37eb1833e6b3662b98cc4e7ce5699"
 SWITCHES = {"detail":"_natural_r1_detail","intrinsic":"_natural_intrinsic",
             "composition":"_natural_composition","readout":"_natural_readout"}
@@ -89,12 +93,75 @@ def segment_schedule(segments,arms):
     return sorted(points),calls
 
 
+COMMON_ENCODING = "B10-common-exact-v1"
+COMMON_SOURCES = {
+    "cpu": dict(path=".runtime/ai-painter/learning-capacity-experiments/independence-164-v7/cpu/frame-10.bin",
+                bytes=2726538, sha256="fde48b9bc176238e36d22995ffc63653675c32bd38bb7901ccedd370807714c0"),
+    "gpu": dict(path=".runtime/ai-painter/learning-capacity-experiments/independence-164-v6/first/F/frame-10.bin",
+                bytes=2752529, sha256="05a62ca32d466073ffbb3458a71c1564b355b70593667cd3180a51a2efc8972e"),
+}
+
+
+def common_encoding(policy):
+    inputs=policy.get("inputs",{})
+    keys={"cpu":"commonCpuFrame","gpu":"commonGpuFrame"}
+    if "commonEncoding" not in policy:
+        need(not any(k in inputs for k in keys.values()),"unbound common frame source")
+        return False
+    need(policy["commonEncoding"]==COMMON_ENCODING and policy.get("runId")==w.ID==w.ID_CONTINUE and
+         all(c.encoded(inputs.get(k))==c.encoded(COMMON_SOURCES[name]) for name,k in keys.items()),
+         "common frame contract")
+    return True
+
+
+def common_payload(policy,device,blob,*,restore):
+    """Only a complete common B10 encoding can match an immutable dictionary."""
+    need(device in COMMON_SOURCES and isinstance(blob,bytes),"common frame device or payload")
+    prefix=COMMON_ENCODING.encode("ascii")+b"\n"
+    if not common_encoding(policy):
+        need(not blob.startswith(prefix),"unexpected common reference")
+        return blob
+    ref=COMMON_SOURCES[device]
+    source=checked(ref).read_bytes()
+    need(len(source)==ref["bytes"] and digest(source)==ref["sha256"] and
+         not source.startswith(prefix),"common frame dictionary")
+    marker=prefix+f'{device}\n{len(source)}\n{ref["sha256"]}\n'.encode("ascii")
+    if restore:
+        if blob.startswith(prefix):
+            need(blob==marker,"common frame reference mismatch")
+            return source
+        need(blob!=source,"noncanonical common frame")
+        return blob
+    need(not blob.startswith(prefix),"nested common reference")
+    return marker if blob==source else blob
+
+
+def read_common(policy,device,item):
+    raw=checked(item).read_bytes()
+    need(digest(raw)==item["sha256"] and len(raw)==item["bytes"],"common frame file")
+    return decode(common_payload(policy,device,raw,restore=True))
+
+
+def compact_zero_enabled(policy):
+    if policy is None or "zeroEncoding" not in policy:
+        return False
+    need(policy.get("runId")==w.ID==w.ID_CONTINUE and policy["zeroEncoding"]==ZERO_ENCODING,
+         "zero encoding contract")
+    return True
+
+
 def verify_successor(policy):
+    common_encoding(policy)
+    compact_zero_enabled(policy)
+    if rock_request(policy):
+        need(trace_keys(policy)==ROCK_KEYS,"new instance trace requires a new study binding")
     arms=policy["arms"]
     mode=policy["mode"]
     segments=policy["segments"]
     need(arms in (["J"],["F","J"]) and mode==("observe" if segments==[0] else
          "paired" if len(arms)==2 else "single") and (mode!="observe" or len(arms)==1),"study mode")
+    if "checkpointEncoding" in policy:
+        need(mode=="observe" and policy["checkpointEncoding"]==FROZEN_ENCODING,"frozen encoding scope")
     points,calls=segment_schedule(segments,arms)
     pairs=sum(segments)
     need(policy["runId"]==w.ID==w.ID_CONTINUE and policy["revision"]==w.STORAGE_CONTINUE["revision"] and
@@ -116,13 +183,25 @@ def fingerprint(x):
     return digest(c.encoded(fp(x)))
 
 
-def partition(net, evidence, local):
+def partition(net, evidence, local, sources=None):
     params = list(net.parameters())
-    ground = w.reach(evidence["terrainRgb"],params) | w.reach(local[1],params)
-    objects = w.reach(evidence["objectResidualSum"],params) | w.reach(local[2]+local[3],params)
+    terrain = (w.reach(evidence["terrainRgb"],params), w.reach(local[1],params))
+    ground = set.union(*terrain)
+    actual = (w.reach(evidence["objectResidualSum"],params), w.reach(local[2]+local[3],params))
+    added = {}
+    if sources is not None:
+        need(len(sources)==2, "missing readout source")
+        before = [w.reach(typed,params) | w.reach(base,params) for typed,base in sources]
+        for key,src,dst,soil in zip(("fit","native"),before,actual,terrain,strict=True):
+            # The readout depends on the ground without changing optimizer ownership.
+            need(dst==src|soil and dst-src==TERRAIN, "changed readout dependency "+key)
+            added[key] = sorted(dst-src)
+        objects = set.union(*before)
+    else:
+        objects = set.union(*actual)
     need(len(params)==109 and ground==FIXED and objects-ground==ONLY and (ground & objects)==SHARED,
          "changed parameter ownership")
-    return dict(shared=sorted(ground & objects), terrain=sorted(ground-objects), objects=sorted(objects-ground))
+    return dict(shared=sorted(ground & objects), terrain=sorted(ground-objects), objects=sorted(objects-ground)),added
 
 
 def signatures(trial):
@@ -306,13 +385,41 @@ def install(trial,data,step,arm,device=None):
     return trial
 
 
-def delta_tensor(value, reference, *, inverse):
+def verify_frozen_state(row,parent):
+    """A zero-update receipt and a self-consistent reload do not prove an unchanged B10."""
+    before=row["before"]
+    need(isinstance(before,dict) and set(before)=={"G","D","GBuffers","DBuffers"} and
+         all(len(before[k])==n and all(type(s["step"]) is int and s["step"]==10 for s in before[k])
+             for k,n in (("G",109),("D",14))),"frozen state layout")
+    need(row["arm"]=="J" and row["start"]==row["end"]==10 and
+         row["counts"]==dict(generator=10,discriminator=10) and
+         row["calls"]==dict(G=0,D=0,native=0) and row["observed"]==[] and
+         row["zero"]==row["endpoint"] and
+         set(parent)=={"networks","adamw","rng","cudaRng","modes","counts","history"} and
+         parent==row["parent"]==row["initial"]==row["endStates"] and
+         c.encoded(before)==c.encoded(row["after"]),"frozen state changed")
+
+
+def frozen_bits(lineage,arm):
+    if "checkpointEncoding" not in lineage:
+        return False
+    need(lineage["checkpointEncoding"]==FROZEN_ENCODING and
+         lineage.get("runId")==lineage.get("research")==w.ID_CONTINUE and
+         lineage.get("mode")=="observe" and arm==lineage.get("arm")=="J" and
+         c.encoded(lineage.get("endpoints"))==c.encoded([10]),"frozen encoding scope")
+    return True
+
+
+def delta_tensor(value, reference, *, inverse, unchanged=False):
     """Use integer arithmetic on FP32 storage. Never subtract floating-point values."""
     need(value.shape==reference.shape and value.device.type==reference.device.type=="cpu"
          and reference.dtype==torch.float32 and value.dtype==(torch.int32 if inverse else torch.float32),
          "checkpoint predictor binding")
     x=value.detach().contiguous().numpy().view(np.uint32)
     base=reference.detach().contiguous().numpy().view(np.uint32)
+    if unchanged:
+        need(np.isfinite(base.view(np.float32)).all() and
+             (not x.any() if inverse else np.array_equal(x,base)),"frozen tensor changed")
     if inverse:
         u=(x>>1)^(-(x&1).astype(np.int32)).astype(np.uint32)
         return torch.from_numpy((base+u).view(np.float32))
@@ -323,15 +430,18 @@ def delta_tensor(value, reference, *, inverse):
 
 def checkpoint_transform(data,trial,parent,inverse):
     object_only=frozen(trial,data["arm"])
+    compact=frozen_bits(trial.lineage,data["arm"])
+    moments=("exp_avg","exp_avg_sq") if compact else ("exp_avg_sq",)
     for idx,net in enumerate((trial.g,trial.d)):
         for i,(name,_) in enumerate(net.named_parameters()):
             if object_only and idx==0 and i in FIXED:
                 continue
             weights=data["models"][idx]
-            weights[name]=delta_tensor(weights[name],parent["models"][idx][name],inverse=inverse)
+            weights[name]=delta_tensor(weights[name],parent["models"][idx][name],inverse=inverse,unchanged=compact)
             state=data["optimizers"][idx]["state"][i]
             original=parent["optimizers"][idx]["state"][i]
-            state["exp_avg_sq"]=delta_tensor(state["exp_avg_sq"],original["exp_avg_sq"],inverse=inverse)
+            for key in moments:
+                state[key]=delta_tensor(state[key],original[key],inverse=inverse,unchanged=compact)
 
 
 def full_layout(data,arm,trial):
@@ -360,6 +470,101 @@ def full_layout(data,arm,trial):
              "incomplete full checkpoint")
 
 
+# The on-disk format remains the length residue followed by one zlib stream.
+# For a 32 MiB archive with 369 zero runs (29,936,544 bytes), splitting into
+# four planes loses at most 2 * 1023 bytes per run per plane at block edges.
+_FROZEN_CHUNK = 1024
+_FROZEN_BLANKS = 26286
+_FROZEN_WIRE = 12 + _FROZEN_BLANKS*20 + (32768-_FROZEN_BLANKS)*1029
+
+
+def _frozen_wire(planes, original):
+    """Use a bounded alternative only for oversized sparse frozen payloads."""
+    if len(original)<=_FROZEN_WIRE or len(planes)>32*c.MIB:
+        return original
+    blank=bytes(_FROZEN_CHUNK)
+    pieces=range(0,len(planes),_FROZEN_CHUNK)
+    if sum(planes[i:i+_FROZEN_CHUNK]==blank for i in pieces)<_FROZEN_BLANKS:
+        return original
+    # A full flush leaves an independent byte-aligned, non-final DEFLATE
+    # fragment. Every copy is interchangeable with a literal stored block.
+    codec=zlib.compressobj(6,wbits=-15)
+    zeros=codec.compress(blank)+codec.flush(zlib.Z_FULL_FLUSH)
+    need(0<len(zeros)<=20,"frozen deflate block")
+    out=bytearray([len(planes)%4,0x78,0x01])
+    for i in pieces:
+        block=planes[i:i+_FROZEN_CHUNK]
+        if block==blank:
+            out.extend(zeros)
+        else:
+            # Stored block: BFINAL=0, BTYPE=00, little-endian LEN and NLEN.
+            n=len(block)
+            out.append(0)
+            out.extend(n.to_bytes(2,"little"))
+            out.extend((n^65535).to_bytes(2,"little"))
+            out.extend(block)
+    out.extend(b"\x01\x00\x00\xff\xff")
+    out.extend(zlib.adler32(planes).to_bytes(4,"big"))
+    need(len(out)<=_FROZEN_WIRE,"frozen wire bound")
+    return bytes(out)
+
+
+# Four interleaved byte planes split each original zero span at most four
+# ways. Discarding spans shorter than 64 loses at most 63 bytes per part.
+_FROZEN_RUN_COUNT = 369*4
+_FROZEN_RUN_MIN = 29936544-_FROZEN_RUN_COUNT*63
+_FROZEN_LITERAL_MAX = 32*c.MIB-_FROZEN_RUN_MIN
+_FROZEN_RUN_WIRE = (12+_FROZEN_LITERAL_MAX+5*(_FROZEN_LITERAL_MAX//65535+_FROZEN_RUN_COUNT+1)
+                    +20*_FROZEN_RUN_COUNT+32*c.MIB//512)
+
+
+def _frozen_runs(planes, original):
+    """Use actual long zero spans without assuming checkpoint ZIP offsets."""
+    if len(original)<=_FROZEN_RUN_WIRE or len(planes)>32*c.MIB:
+        return original
+    runs=heapq.nlargest(_FROZEN_RUN_COUNT,(
+        (m.end()-m.start(),m.start()) for m in re.finditer(rb'\x00{64,}',planes)))
+    if sum(n for n,_ in runs)<_FROZEN_RUN_MIN:
+        return original
+    out=bytearray([len(planes)%4,0x78,0x01])
+    view=memoryview(planes)
+    tail=0
+    for n,i in sorted(runs,key=lambda item:item[1])+[(0,len(planes))]:
+        while tail<i:
+            end=min(i,tail+65535)
+            size=end-tail
+            out.append(0)
+            out.extend(size.to_bytes(2,"little"))
+            out.extend((size^65535).to_bytes(2,"little"))
+            out.extend(view[tail:end])
+            tail=end
+        if n:
+            codec=zlib.compressobj(6,wbits=-15)
+            part=codec.compress(view[i:i+n])+codec.flush(zlib.Z_FULL_FLUSH)
+            if not 0<len(part)<=20+n//512:
+                return original
+            out.extend(part)
+        tail=i+n
+    out.extend(b"\x01\x00\x00\xff\xff")
+    out.extend(zlib.adler32(planes).to_bytes(4,"big"))
+    return bytes(out) if len(out)<=_FROZEN_RUN_WIRE else original
+
+
+def _frozen_candidates(planes, original):
+    """Keep the shorter complete stream. Bound the extra buffer on dense data."""
+    if len(planes)>32*c.MIB:
+        return original
+    codec=zlib.compressobj(level=3,strategy=zlib.Z_RLE)
+    out=bytearray([len(planes)%4])
+    view=memoryview(planes)
+    for i in range(0,len(planes),262144):
+        out.extend(codec.compress(view[i:i+262144]))
+        if len(out)>=len(original):
+            return _frozen_runs(planes,original)
+    out.extend(codec.flush())
+    return _frozen_runs(planes,bytes(out) if len(out)<len(original) else original)
+
+
 def pack(trial,arm,parent):
     """Lossless parent reference for untouched tensors. Never drop an updated moment."""
     data=dict(arm=arm,parent=SHA,lineage=trial.lineage,counts=dict(trial.counts),rng=st.rng(),
@@ -378,11 +583,16 @@ def pack(trial,arm,parent):
         data.update(encoding="B10-bits-full-v2",detail=trial.g._natural_r1_detail)
         if trial.lineage["runId"]==w.ID_CONTINUE:
             check_transform(trial,arm)
-            data.update(encoding="B10-bits-full-v3",switches=switches(arm))
+            encoding=FROZEN_ENCODING if frozen_bits(trial.lineage,arm) else "B10-bits-full-v3"
+            data.update(encoding=encoding,switches=switches(arm))
         full_layout(data,arm,trial)
     checkpoint_transform(data,trial,parent,False)
     raw=st.serialize_checkpoint(data)
-    return bytes([len(raw)%4])+zlib.compress(b"".join(raw[i::4] for i in range(4)),3)
+    planes=b"".join(raw[i::4] for i in range(4))
+    wire=bytes([len(raw)%4])+zlib.compress(planes,3)
+    if data["encoding"]==FROZEN_ENCODING:
+        return _frozen_wire(planes,_frozen_candidates(planes,wire))
+    return wire
 
 
 def unpack(raw,arm,trial,parent):
@@ -403,6 +613,8 @@ def unpack(raw,arm,trial,parent):
     if full or trial.lineage.get("runId")==R1 or "encoding" in x:
         expected="B10-bits-full-v3" if trial.lineage.get("runId")==w.ID_CONTINUE else (
             "B10-bits-full-v2" if full else "B10-bits-v1")
+        if frozen_bits(trial.lineage,arm):
+            expected=FROZEN_ENCODING
         need(x.pop("encoding",None)==expected,"checkpoint encoding")
         if full:
             full_layout(x,arm,trial)
@@ -421,9 +633,24 @@ def unpack(raw,arm,trial,parent):
     return x
 
 
-def encode(arrays,parent=None):
+def _encode_block(delta):
+    delta[:,:,1:] -= delta[:,:,:-1]
+    delta[:,1:] -= delta[:,:-1]
+    folded = (delta << 1) ^ (delta.view(np.int32) >> 31).astype(np.uint32)
+    raw = folded.reshape(-1).view(np.uint8).reshape(-1,4).T.tobytes()
+    return zlib.compress(raw, 6)
+
+
+def encode(arrays,parent=None,*,compact_zero=False):
     """Predict integer bit patterns, not approximate pixel values. Verify every decoded byte."""
     import json
+    need(type(compact_zero) is bool, "invalid observation codec")
+    if compact_zero:
+        need(isinstance(parent, dict) and arrays and list(parent)==list(arrays), "missing or reordered zero baseline")
+        for name, a in arrays.items():
+            ref = parent[name]
+            need(isinstance(ref, np.ndarray) and ref.dtype==np.float32 and ref.shape==a.shape and
+                 np.isfinite(ref).all(), "invalid zero baseline")
     blocks=[]
     spec=[]
     for name,a in arrays.items():
@@ -454,32 +681,71 @@ def encode(arrays,parent=None):
         elif mode!="xy":
             anchor=arrays[ref].view(np.uint32)
             delta-=np.roll(anchor,-40,axis=2) if mode.startswith("east:") else anchor
-        delta[:,:,1:]-=delta[:,:,:-1]
-        delta[:,1:]-=delta[:,:-1]
-        folded=(delta<<1)^(delta.view(np.int32)>>31).astype(np.uint32)
-        raw=folded.reshape(-1).view(np.uint8).reshape(-1,4).T.tobytes()
-        blob=zlib.compress(raw,6)
+        blob = _encode_block(delta)
+        entry = [name, list(a.shape), mode, len(blob), digest(a.tobytes())]
+        if compact_zero and not mode.startswith("@"):
+            # Both predictors are legal on the same effective-zero frame.
+            # Count the serialized entry, including the length field itself.
+            other = _encode_block(v - parent[name].view(np.uint32))
+            alt = [name, list(a.shape), "@"+name, len(other), entry[-1]]
+            if len(other)+len(json.dumps(alt, separators=(",",":"))) < (
+                    len(blob)+len(json.dumps(entry, separators=(",",":")))):
+                entry, blob = alt, other
         blocks.append(blob)
-        spec.append([name,list(a.shape),mode,len(blob),digest(a.tobytes())])
+        spec.append(entry)
     header=json.dumps(spec,separators=(",",":")).encode()
     return len(header).to_bytes(4,"little")+header+b"".join(blocks)
 
 
+def _inflate_exact(blob, size, reason):
+    stream = zlib.decompressobj()
+    try:
+        data = stream.decompress(blob, size+1)
+    except zlib.error as exc:
+        raise ValueError(reason) from exc
+    need(len(data) == size and stream.eof and not stream.unused_data and not stream.unconsumed_tail, reason)
+    return data
+
+
 def decode(raw,parent=None):
     import json
-    pos=4+int.from_bytes(raw[:4],"little")
-    entries=json.loads(raw[4:pos])
+    need(len(raw) >= 4, "observation header")
+    pos = 4 + int.from_bytes(raw[:4], "little")
+    need(4 < pos <= min(len(raw), 4+65536), "observation header")
+    try:
+        entries = json.loads(raw[4:pos].decode("utf-8"))
+    except (UnicodeError, RecursionError, ValueError) as exc:
+        raise ValueError("observation header") from exc
+    need(isinstance(entries, list) and entries, "empty observation")
+    # Check the entire inventory before expanding even the first block.
+    names = set()
+    total, end = 0, pos
+    for item in entries:
+        need(isinstance(item, list) and len(item) == 5, "observation entry")
+        name, shape, mode, length, sha = item
+        need(isinstance(name, str) and name and name not in names and
+             shape in ([3,128,128],[3,192,256]) and all(type(n) is int for n in shape) and
+             isinstance(mode, str) and mode and type(length) is int and length > 0 and
+             isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha),
+             "observation size or identity")
+        names.add(name)
+        total += 4*shape[0]*shape[1]*shape[2]
+        end += length
+        need(total <= 64*1024**2 and end <= len(raw), "observation size")
+    need(end == len(raw), "trailing observation")
     arrays={}
     for name,shape,mode,length,sha in entries:
-        need(shape in ([3,128,128],[3,192,256]) and name not in arrays,"observation size")
-        part=zlib.decompress(raw[pos:pos+length])
+        size = 4*shape[0]*shape[1]*shape[2]
+        part = _inflate_exact(raw[pos:pos+length], size, "observation compression")
         pos+=length
         z=np.frombuffer(part,np.uint8).reshape(4,-1).T.copy().view(np.uint32).reshape(shape)
         delta=(z>>1)^(-(z&1).astype(np.int32)).astype(np.uint32)
         np.cumsum(delta,axis=1,dtype=np.uint32,out=delta)
         np.cumsum(delta,axis=2,dtype=np.uint32,out=delta)
         if mode.startswith("@"):
-            need(parent is not None and mode[1:] in parent and parent[mode[1:]].shape==delta.shape,"delta parent")
+            need(parent is not None and mode[1:] in parent and isinstance(parent[mode[1:]], np.ndarray) and
+                 parent[mode[1:]].dtype == np.float32 and parent[mode[1:]].shape == delta.shape and
+                 np.isfinite(parent[mode[1:]]).all(), "delta parent")
             delta+=parent[mode[1:]].view(np.uint32)
         elif mode!="xy":
             ref=mode.removeprefix("east:")
@@ -488,6 +754,7 @@ def decode(raw,parent=None):
             delta+=np.roll(anchor,-40,axis=2) if mode.startswith("east:") else anchor
         need(digest(delta.tobytes())==sha,"lossless observation mismatch")
         arrays[name]=delta.view(np.float32)
+        need(np.isfinite(arrays[name]).all(), "nonfinite observation")
     need(pos==len(raw),"trailing observation")
     return arrays
 
@@ -506,6 +773,20 @@ def drift_violation(value,*,renumber=False):
     return value>=1/255 if renumber else value>1/255
 
 
+def check_east_overlap(arrays, name):
+    # The two renders cover the same 88 columns at different local indices.
+    original = name == "originEast"
+    pairs = (("002" if original else "native_move002", "native_"+name),
+             ("terrain002" if original else "ground_move002", "ground_"+name))
+    for west,east in pairs:
+        for key in (west,east):
+            plane = arrays.get(key)
+            need(isinstance(plane,np.ndarray) and plane.shape == (3,128,128) and
+                 plane.dtype == np.float32 and np.isfinite(plane).all(), "missing or invalid control "+key)
+        need(np.max(np.abs(arrays[west][:,:,40:]-arrays[east][:,:,:88])) < np.float32(1e-5),
+             "native east overlap mismatch "+east)
+
+
 def neighbor_drift(arrays,zones,expanded):
     """Use every original core pixel once. A map cell carries its 4x4 overlap area."""
     windows,boxes=zones["windows"],zones["footprints"]
@@ -515,18 +796,28 @@ def neighbor_drift(arrays,zones,expanded):
         need(all(type(v) is int for v in (x,y,width,height)) and x>=0 and y>=0 and
              width>0 and height>0 and x+width<=1024 and y+height<=768,"invalid neighbor bounds")
     result=dict(checks=0,max=0.,worst=None,failures=[])
-    for name in CONTROLS:
-        if not expanded and not name.startswith("remove"):
-            continue
+    # The original interior owns the overlap. Only the newly exposed strip
+    # contributes an additional native check. The map has no second window.
+    names = CONTROLS + ("moveEast",) if expanded else (k for k in CONTROLS if k.startswith("remove"))
+    for name in names:
+        east = name == "moveEast"
         target=control_target(name)
         x0,y0=windows[target]
         need(type(x0) is type(y0) is int and 0<=x0<=896 and 0<=y0<=640,"invalid neighbor window")
+        if east:
+            x0 += 40
+            need(x0<=896,"invalid east window")
         delta={}
-        for scale,original,control,shape in ((1,target,"native_"+name,(3,128,128)),
-                                             (4,"fit","ctl_"+name,(3,192,256))):
+        views = [(1,"native_originEast" if east else target,"native_"+name,(3,128,128))]
+        if not east:
+            views.append((4,"fit","ctl_"+name,(3,192,256)))
+        for scale,original,control,shape in views:
             for k in (original,control):
-                need(k in arrays and arrays[k].shape==shape and arrays[k].dtype==np.float32 and
-                     np.isfinite(arrays[k]).all(),"missing or invalid control "+k)
+                need(k in arrays and isinstance(arrays[k],np.ndarray) and arrays[k].shape==shape and
+                     arrays[k].dtype==np.float32 and np.isfinite(arrays[k]).all(),"missing or invalid control "+k)
+            if east:
+                check_east_overlap(arrays, "originEast")
+                check_east_overlap(arrays, "moveEast")
             delta[scale]=np.abs(arrays[original].astype(np.float64)-arrays[control])
             if name=="renumber":
                 peak=float(delta[scale].mean(axis=0).max())
@@ -536,9 +827,9 @@ def neighbor_drift(arrays,zones,expanded):
         for key,(x,y,width,height) in sorted(boxes.items()):
             if key==target:
                 continue
-            for scale in (1,4):
+            for scale in delta:
                 if scale==1:
-                    left,right=max(12,x-x0),min(116,x+width-x0)
+                    left,right=max(116-40 if east else 12,x-x0),min(116,x+width-x0)
                     top,bottom=max(12,y-y0),min(116,y+height-y0)
                     if left>=right or top>=bottom:
                         continue
@@ -669,7 +960,486 @@ def trace_report(trial,policy,traces,check,*,ablate):
     return report
 
 
-def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,traces=None):
+# This declaration selects evidence only, never rendering, labels or optimizer inputs.
+ROCK_KEYS=("036","038")
+ROCK_FIELDS={"inputs":23,"code":8,"transport":8,"permit":1,"taper":1,"strength":1,"weight":1,
+             "value":8,"alpha":1,"typed":3,"raw_base":3}
+ROCK_REQUEST=dict(schema="frozen-rock-fields-v2",subjects=list(ROCK_KEYS),scales=[1,4],
+                  role="object_rock",fields=list(ROCK_FIELDS.items()))
+
+
+OBJECT_REQUEST=dict(schema="frozen-object-fields-v3",subjects=["002",*ROCK_KEYS],scales=[1,4],
+                    roles=["object_tree","object_rock","object_rock"],
+                    sites=[[8170,483],[2444,156],[1890,120]],fields=list(ROCK_FIELDS.items()))
+TRANSPORT_FIELDS=("transport","permit","taper","strength","weight")
+
+
+def trace_keys(policy):
+    request=policy["calls"]["instanceTrace"]
+    for schema in (ROCK_REQUEST,OBJECT_REQUEST):
+        if c.encoded(request)==c.encoded(schema):
+            return tuple(schema["subjects"])
+    need(False,"instance trace contract")
+
+
+def rock_request(policy):
+    if "instanceTrace" not in policy["calls"]:
+        return False
+    trace_keys(policy)
+    return True
+
+
+ROCK_FRAME={"typed_sum":"typed","ground":"terrain","base":"base","rgb":""}
+
+
+def rock_frame(frames,key,step,xy):
+    x,y=xy
+    side=128//step
+    result={}
+    for name,prefix in ROCK_FRAME.items():
+        if step==1:
+            a=frames[prefix+key]
+        else:
+            a=frames[prefix or "fit"][:,y//step:y//step+side,x//step:x//step+side]
+        need(a.shape==(3,side,side) and a.dtype==np.float32 and np.isfinite(a).all(),
+             "instance trace frame geometry")
+        result[name]=a.tobytes()
+    return result
+
+
+def rock_geometry(key,step,xy,table,*,compact=False):
+    hits=[item for item in table if item["objectId"].rsplit(":",1)[-1]==key]
+    role=OBJECT_REQUEST["roles"][OBJECT_REQUEST["subjects"].index(key)] if compact else "object_rock"
+    need(len(hits)==1 and hits[0]["kind"]==role.removeprefix("object_") and
+         sum(item["value"]==hits[0]["value"] for item in table)==1,"instance trace identity")
+    side=128//step
+    x,y=xy
+    box=hits[0]["footprint"]
+    radius=sj.SUPPORT_RADIUS[role]*(4//step)
+    def axis(start,length,limit):
+        first=(start+step-1-step//2)//step
+        last=(start+length-1-step//2)//step
+        need(0<=first<=last<limit//step,"empty instance trace extent")
+        origin=(first+last)//2-side//2
+        return origin,max(0,first-radius)-origin,min(limit//step,last+1+radius)-origin
+    u,l,r=axis(box["x"],box["width"],1024)
+    v,t,b=axis(box["y"],box["height"],768)
+    extra=side//2 if role=="object_tree" else 0
+    need(x%step==y%step==0,"instance trace extent")
+    meta=dict(key=key,role=role,objectId=hits[0]["objectId"],instance=hits[0]["value"],
+              step=step,rect=[u,v-extra,side,side+extra],window=[x//step,y//step,side,side])
+    if compact:
+        sites=OBJECT_REQUEST["sites"][OBJECT_REQUEST["subjects"].index(key)][(1,4).index(step)]
+        need(0<=l<r<=side and 0<=t<b<=side and (r-l)*(b-t)==sites,"instance trace support")
+        meta.update(codeRect=[u,v,side,side],support=[l,t,r-l,b-t])
+    return meta
+
+
+def trace_size(meta):
+    _,_,w,h=meta["rect"]
+    n=w*w
+    raw=4*(n*sum(ROCK_FIELDS.values())+w*(h-w)*sum(ROCK_FIELDS[k] for k in TRANSPORT_FIELDS))
+    if "support" not in meta:
+        return raw,raw
+    _,_,a,b=meta["support"]
+    return raw,raw-4*31*n+24*n+32*a*b
+
+
+def pack_trace(raw,meta):
+    """Keep the original FP32 digest. No lossy conversion or missing signed zeros."""
+    if "support" not in meta:
+        return raw
+    n=meta["rect"][2]
+    l,t,w,h=meta["support"]
+    flat=np.frombuffer(raw,dtype="<f4")
+    inputs=flat[:23*n*n]
+    octets=np.rint(inputs*255).astype(np.uint8)
+    need((octets.astype("<f4")/255).tobytes()==inputs.tobytes(),"instance trace input bytes")
+    code=flat[23*n*n:31*n*n].reshape(8,n,n)
+    outside=code.copy()
+    outside[:,t:t+h,l:l+w]=0
+    need(not outside.any() and (np.abs(code)<=1).all(),"instance trace code support")
+    signs=np.packbits(np.signbit(code),bitorder="little")
+    return octets.tobytes()+signs.tobytes()+code[:,t:t+h,l:l+w].tobytes()+raw[124*n*n:]
+
+
+def unpack_trace(data,meta):
+    if "support" not in meta:
+        return data
+    n=meta["rect"][2]
+    l,t,w,h=meta["support"]
+    inputs=np.frombuffer(data,np.uint8,count=23*n*n).astype("<f4")/255
+    mask=np.frombuffer(data,np.uint8,count=n*n,offset=23*n*n)
+    signs=np.unpackbits(mask,bitorder="little").reshape(8,n,n)
+    code=(signs.astype("<u4")<<31).view("<f4")
+    pos=24*n*n
+    code[:,t:t+h,l:l+w]=np.frombuffer(data,"<f4",count=8*w*h,offset=pos).reshape(8,h,w)
+    need(np.array_equal(np.signbit(code),signs) and (np.abs(code)<=1).all(),"instance trace code signs")
+    return inputs.tobytes()+code.tobytes()+data[pos+32*w*h:]
+
+
+def check_compact_permission(meta, table, u, v, permit, taper):
+    """Recompute the whole permission plane, including unobserved crown rows."""
+    step = meta["step"]
+    left, top, side, height = meta["rect"]
+    x = np.arange(left, left+side)[None, :]
+    y = np.arange(top, top+height)[:, None]
+    valid = (x >= 0) & (x < 1024//step) & (y >= 0) & (y < 768//step)
+    own = np.zeros_like(valid)
+    owner = np.full(valid.shape, -1, dtype=np.int8)
+    distance = np.zeros(valid.shape, dtype=np.int32)
+    radius = np.ones_like(distance)
+    roles = sj.TYPED_ROLES
+
+    def axis(grid, start, span, limit):
+        samples = np.arange(limit//step)*step+step//2
+        core = np.flatnonzero((samples >= start) & (samples < start+span))
+        need(core.size > 0, "instance trace permission core")
+        origin = (core[0]+core[-1])//2-side//2
+        return (np.maximum(0, np.maximum(core[0]-grid, grid-core[-1])),
+                (grid >= origin) & (grid < origin+side))
+
+    for obj in table:
+        role = sj.ROLE_BY_KIND[obj["kind"]]
+        rank = roles.index(role)
+        r = sj.SUPPORT_RADIUS[role]*(4//step)
+        box = obj["footprint"]
+        dx, inside_x = axis(x, box["x"], box["width"], 1024)
+        dy, inside_y = axis(y, box["y"], box["height"], 768)
+        d = np.maximum(dx, dy)
+        cover = valid & inside_x & inside_y & (d <= r)
+        if obj["objectId"] == meta["objectId"]:
+            own = cover
+            edge = box["y"]
+        # Compare normalized distances exactly. Ties use typed role order,
+        # not instance order. Other instances of this role may win the cell.
+        lhs, rhs = d*radius, distance*r
+        better = cover & ((owner < 0) | (lhs < rhs) | ((lhs == rhs) & (rank < owner)))
+        owner[better], distance[better], radius[better] = rank, d[better], r
+
+    expected = own & (owner == roles.index(meta["role"]))
+    xy = np.stack(np.broadcast_arrays(u[None, :], v[:, None]))
+    if height > side:
+        air = (np.abs(xy[0]) < 1) & (xy[1] > -1) & ((y+.5)*step < edge)
+        expected |= valid & air & (owner < 0)
+    need(np.array_equal(permit, expected), "instance trace permission")
+    expected_taper = (sj._radial_taper(xy)*expected).astype(np.float32)
+    need(np.array_equal(taper, expected_taper), "instance trace taper")
+
+
+def original_trace_conditions(policy, table):
+    """Read the pinned compilation independently of the tensors being published."""
+    from PIL import Image
+    from ai_painter.complete_world.stage4_semantic_transport_v2 import FORMAL_CONDITION_CHANNEL_ORDER as order
+    inputs = policy["inputs"]
+    need("parentPackage" in inputs and "conditions" in inputs and "previousPolicy" in inputs,
+         "instance trace input binding")
+    package = read(inputs["parentPackage"])
+    originals = [v for v in package["variants"] if v["key"] == "original"]
+    need(package["policy"] == inputs["previousPolicy"] and len(originals) == 1, "instance trace original")
+    original, = originals
+    need(original["table"] == table, "instance trace original table")
+    source = read(inputs["conditions"])
+    need(source["sample"] == policy["target"] and set(source["channels"]) == set(order),
+         "instance trace input contract")
+    blob = checked(original["file"]).read_bytes()
+    need(len(blob) == original["file"]["bytes"], "instance trace input length")
+    raw = _inflate_exact(blob, 23*768*1024, "instance trace input compression")
+    need(digest(raw) == original["digest"], "instance trace input digest")
+    native = np.frombuffer(raw, dtype=np.uint8).reshape(23, 768, 1024)
+    grid = np.empty((23, 192, 256), np.uint8)
+    for i, name in enumerate(order):
+        item = source["channels"][name]
+        need(item["continuous"] is (i >= 15) and item["original"] == digest(native[i]),
+             "instance trace input plane " + name)
+        method = Image.Resampling.BILINEAR if item["continuous"] else Image.Resampling.NEAREST
+        grid[i] = np.asarray(Image.fromarray(native[i]).resize((256, 192), method))
+    return {1: native, 4: grid}
+
+
+def check_trace_source(raw, meta, source):
+    left, top, side, height = meta["codeRect"]
+    need(source is not None and left >= 0 and top >= 0 and side == height, "instance trace input binding")
+    crop = source[meta["step"]][:, top:top+side, left:left+side]
+    need(crop.shape == (23, side, side), "instance trace input extent")
+    expected = crop.astype("<f4")/np.float32(255)
+    expected[14] = crop[14] == meta["instance"]
+    expected[15:17] = 0
+    need(raw[:expected.nbytes] == expected.tobytes(), "instance trace input source")
+
+
+def check_compact_inputs(inputs, meta, table):
+    """Project the complete table into the private, coordinate-free appearance crop."""
+    left, top, side, _ = meta["codeRect"]
+    step = meta["step"]
+
+    def span(origin, start, length):
+        def bound(pixel):
+            return max(0, min(side, (pixel-step//2+step-1)//step-origin))
+        return slice(bound(start), bound(start+length))
+
+    occupied = np.zeros((side, side), dtype=bool)
+    roles = np.zeros((3, side, side), dtype=bool)
+    subject = np.zeros_like(occupied)
+    for obj in table:
+        box = obj["footprint"]
+        region = (span(top, box["y"], box["height"]), span(left, box["x"], box["width"]))
+        need(not occupied[region].any(), "instance trace input overlap")
+        occupied[region] = True
+        role = sj.TYPED_ROLES.index(sj.ROLE_BY_KIND[obj["kind"]])
+        roles[role][region] = True
+        if obj["objectId"] == meta["objectId"]:
+            subject[region] = True
+
+    # The formal order keeps the world occupancy planes in slots 9..12.
+    need(np.array_equal(inputs[9], occupied) and np.array_equal(inputs[10:13], roles),
+         "instance trace input occupancy")
+    need(np.array_equal(inputs[14], subject), "instance trace input identity")
+    need(not inputs[15:17].any(), "instance trace input coordinates")
+
+
+def check_compact_transport(raw, meta, table):
+    """Verify the local code on the full propagation extent, before window cropping."""
+    left, top, side, height = meta["rect"]
+    step = meta["step"]
+    record, = (r for r in table if r["objectId"] == meta["objectId"])
+    box = record["footprint"]
+    a, b = box["width"]/2, box["height"]/2
+    cx, cy = box["x"]+a, box["y"]+b
+    radius = 4*sj.SUPPORT_RADIUS[meta["role"]]+2
+    rx, ry = a+radius, b+radius
+    extra = height-side
+    up = max(ry, min(120., b+5*a)) if extra else ry
+    xx = (np.arange(side, dtype=np.float32)+left+.5)*step
+    yy = (np.arange(height, dtype=np.float32)+top+.5)*step
+    u, v = (xx-cx)/rx, (yy-cy)/np.where(yy < cy, up, ry)
+    fields = np.frombuffer(raw, "<f4")
+    n, m = side*side, height*side
+    code = fields[23*n:31*n].reshape(8, side, side).astype(np.float64)
+    planes = fields[31*n:31*n+12*m].reshape(12, height, side)
+    transport = planes[:8]
+    permit, taper, strength, weight = planes[8:]
+    check_compact_permission(meta, table, u, v, permit, taper)
+    check_compact_inputs(fields[:23*n].reshape(23, side, side), meta, table)
+
+    def sample(width, height):
+        # The original kernels are uploaded as FP32. Use FP64 only for the
+        # independent products and normalization, not to move a sample point.
+        x = sj._sample(xx, cx+u*width, step).astype(np.float32).astype(np.float64)
+        y = sj._sample(yy[extra:], cy+v*height, step).astype(np.float32).astype(np.float64)
+        return (y @ code) @ x.T, (y @ np.abs(code)) @ x.T
+
+    near, source_near = sample(rx-3, ry-3)
+    far, source_far = sample(a, b)
+    joint = near+far
+    normalized = joint/np.sqrt(.01+np.mean(joint**2, axis=0))
+    need(not transport[(source_near+source_far)==0].any() and
+         np.max(np.abs(normalized-transport)) <= 1e-5, "instance trace transport")
+    expected = 1/(1+np.exp(transport[1].astype(np.float64)-transport[0]))
+    need(np.max(np.abs(expected-strength)) <= 4*np.finfo(np.float32).eps and
+         ((0 <= strength) & (strength <= 1)).all(), "instance trace strength")
+    need(((permit==0) | (permit==1)).all() and ((0 <= taper) & (taper <= permit)).all() and
+         np.array_equal(weight, taper*strength), "instance trace weighting")
+
+
+def check_instance_chroma(raw, ground, total, base):
+    """Check the full J window independently of the model and its final RGB."""
+    g = np.clip(ground, float(np.float32(1e-5)), float(np.float32(1-1e-5)))
+    z = np.log(g) - np.log1p(-g) + total
+    exp = np.exp(-np.abs(z))
+    normal = np.array([.2126, .7152, .0722])[:, None, None] * exp / (1+exp)**2
+    delta = raw.astype(np.float64) - raw[1]
+    neutral = (normal*delta).sum(0) / np.maximum(normal.sum(0), 1e-12)
+    chroma = delta - neutral
+    limit = np.abs(raw).max(0)
+    peak = np.maximum(np.abs(chroma).max(0), 1e-12)
+    expected = chroma*np.minimum(1., limit/peak)
+    need(not base[:, (delta == 0).all(0)].any(), "instance trace neutral footprint")
+    need((np.abs(base) <= limit).all() and (np.abs(expected-base) < 1e-5).all(), "instance trace chroma")
+
+
+def check_compact_readout(raw, meta, table, frame, common_base, stage):
+    """Verify world-aligned CPU category fields against the matching frame."""
+    step = meta["step"]
+    x, y, side, _ = meta["window"]
+    n = side*side
+    m = side*meta["rect"][3]
+    fields = np.frombuffer(raw, "<f4")
+    planes = fields[31*n:31*n+12*m].reshape(12, -1, side)
+    window = fields[31*n+12*m:].reshape(15, side, side)
+    value, alpha, typed, raw_base = window[:8], window[8], window[9:12], window[12:]
+    # Only the traced instance's own weight and features extend by zero.
+    # A peer can still write there. Include even unassigned peer support
+    # and unoccupied crown candidates when proving a site is isolated.
+    cols = x+np.arange(side)[None, :]
+    rows = y+np.arange(side)[:, None]
+    peer = np.zeros_like(alpha, dtype=bool)
+    for obj in table:
+        if obj["objectId"] == meta["objectId"] or sj.ROLE_BY_KIND[obj["kind"]] != meta["role"]:
+            continue
+        region = obj["footprint"]
+        l, t, w, h = (region[k] for k in ("x", "y", "width", "height"))
+        r = sj.SUPPORT_RADIUS[meta["role"]]*4
+        xx = cols*step+step//2
+        yy = rows*step+step//2
+        peer |= (l-r <= xx) & (xx < l+w+r) & (t-r <= yy) & (yy < t+h+r)
+        if obj["kind"] == "tree":
+            up = max(h/2+r+2, min(120., h/2+5*w/2))
+            dy = (rows+.5)*step-t
+            peer |= (np.abs((cols+.5)*step-l-w/2) < w/2+r+2) & (dy < 0) & (dy > h/2-up)
+
+    weight = np.zeros_like(alpha)
+    feature = np.zeros_like(value)
+    dst, src = sj._overlap(meta["window"], meta["rect"])
+    weight[dst] = planes[11][src]
+    feature[:, dst[0], dst[1]] = planes[:8, src[0], src[1]]
+    feature *= weight
+    feature /= np.maximum(weight, .25)
+    need(((weight <= alpha) & (alpha <= 1)).all() and np.array_equal(weight[~peer], alpha[~peer]),
+         "instance trace alpha")
+    need(not value[:, alpha == 0].any() and np.array_equal(value[:, ~peer], feature[:, ~peer]),
+         "instance trace feature")
+
+    def read_field(name):
+        return np.frombuffer(frame[name], "<f4").reshape(3, side, side)
+
+    total = read_field("typed_sum")
+    # Native support is partitioned by role and only trees may extend
+    # into vacant air. A different role may write where this one is absent.
+    need((np.abs(typed) <= alpha).all() and np.array_equal(typed[:, alpha > 0], total[:, alpha > 0]),
+         "instance trace category")
+    need(digest(raw_base.tobytes()) == common_base, "instance trace footprint")
+    base = read_field("base")
+    ground = read_field("ground").astype(np.float64)
+    need(stage in ("common", "F", "J"), "instance trace stage")
+    if stage == "common":
+        need(base.tobytes() == raw_base.tobytes(), "instance trace common footprint")
+    elif stage == "J":
+        check_instance_chroma(raw_base, ground, total, base)
+    rgb = read_field("rgb")
+    need(((0 <= ground) & (ground <= 1) & (0 <= rgb) & (rgb <= 1)).all(), "instance trace RGB")
+    g = np.clip(ground, 1.e-5, 1-1.e-5)
+    logits = np.log(g)-np.log1p(-g)+total+base
+    result = np.exp(-np.logaddexp(0., -logits))
+    untouched = (alpha == 0) & ~(total != 0).any(0) & ~(base != 0).any(0) & (rgb == ground).all(0)
+    need((untouched | (np.abs(result-rgb) < 1.e-5)).all(), "instance trace composition")
+
+
+def rock_patch(row,key,step,xy,table,frames,*,compact=False,common_base=None,source=None,stage="common"):
+    """Preserve instance origin. Crop only the combined planes. Reuse the signed RGB frame."""
+    meta=rock_geometry(key,step,xy,table,compact=compact)
+    need(row["role"]==meta["role"] and row["key"]==key and row["step"]==step
+         and row["object_id"]==meta["objectId"] and row["instance_value"]==meta["instance"],
+         "instance trace identity")
+    need(list(row["rect"])==meta["rect"],"instance trace extent")
+    left,top,width,height=row["region"]
+    x,y,side,_=meta["window"]
+    u,v=x-left,y-top
+    need(0<=u<=width-side and 0<=v<=height-side,"instance trace crop")
+    archive={}
+    expected=rock_frame(frames,key,step,xy)
+    local=True
+    for name,n in {**ROCK_FIELDS,**dict.fromkeys(ROCK_FRAME,3)}.items():
+        if name=="value":
+            local=False
+        t=row[name]
+        rows=meta["rect"][3] if name in TRANSPORT_FIELDS else side
+        shape=(n,rows,side) if local else (n,height,width)
+        need(t.device.type=="cpu" and tuple(t.shape)==shape and
+             t.dtype==(torch.bool if name=="permit" else torch.float32),"instance trace field "+name)
+        a=t.numpy() if local else t[:,v:v+side,u:u+side].numpy()
+        need(np.isfinite(a).all(),"instance trace nonfinite")
+        if name in expected:
+            need(a.tobytes()==expected[name],"instance trace frame "+name)
+        else:
+            archive[name]=a
+    need(np.array_equal(archive["weight"],archive["taper"]*archive["strength"]) and
+         not archive["weight"][~archive["permit"]].any(),"instance trace weighting")
+    raw=np.concatenate([a.ravel() for a in archive.values()]).astype("<f4",copy=False).tobytes()
+    if compact:
+        check_compact_transport(raw,meta,table)
+        check_trace_source(raw,meta,source)
+        need(stage == "common" or common_base is not None, "missing common instance trace")
+        check_compact_readout(raw, meta, table, expected,
+                              digest(expected["base"]) if common_base is None else common_base, stage)
+    meta.update(sha256=digest(raw),bytes=len(raw),frame={k:digest(v) for k,v in expected.items()})
+    return raw,meta
+
+
+def read_rock_blob(ref,filename,meta):
+    c.bound(ref,w.RUN/"cpu"/filename)
+    full,size=trace_size(meta)
+    need(0<ref["bytes"]<=size+65536,"instance trace compressed size")
+    reader=zlib.decompressobj()
+    data=reader.decompress(checked(ref).read_bytes(),size+1)
+    need(reader.eof and not reader.unused_data and len(data)==size,"instance trace readback")
+    raw=unpack_trace(data,meta)
+    need(len(raw)==full and np.isfinite(np.frombuffer(raw,dtype="<f4")).all(),"instance trace readback")
+    return raw
+
+
+def rock_evidence(policy,traces,frames,table,check,prior=None,*,stage="common"):
+    """Only common CPU publishes. Compare subsequent captures before reusing identical bytes."""
+    keys=trace_keys(policy)
+    compact=keys!=ROCK_KEYS
+    source=original_trace_conditions(policy,table) if compact else None
+    need(set(traces)=={(s,"rocks") for s in (1,4)} and
+         all(set(t)==set(keys) for t in traces.values()),"instance trace set")
+    result={}
+    for step in (1,4):
+        for key in keys:
+            check()
+            name=f"{key}-{step}"
+            row=traces[step,"rocks"][key]
+            raw,meta=rock_patch(row,key,step,policy["windows"][key],table,frames,compact=compact,source=source,
+                                common_base=prior[name]["frame"]["base"] if compact and prior is not None else None,
+                                stage=stage)
+            filename=f"rock-common-{name}.f32.z"
+            if prior is None:
+                data=pack_trace(raw,meta)
+                need((len(raw),len(data))==trace_size(meta) and unpack_trace(data,meta)==raw,"instance trace packing")
+                ref=put(w.folder/filename,zlib.compress(data,level=1))
+            else:
+                ref=prior[name]["blob"]
+            need(read_rock_blob(ref,filename,meta)==raw,"instance trace readback")
+            result[name]=dict(**meta,blob=ref)
+            if prior is not None:
+                baseline=prior[name]
+                shared={**baseline["frame"],**{k:meta["frame"][k] for k in ("base","rgb")}}
+                need(result[name]==dict(baseline,frame=shared),"instance trace reload")
+    need(len(c.encoded(result))<=16384,"instance trace receipt size")
+    return result
+
+
+def verify_rock_evidence(policy,rows,frames,table,common=None,*,stage="common"):
+    """Repeat byte, world, geometry and output validation at the device entrance."""
+    keys=trace_keys(policy)
+    need(type(rows) is dict and set(rows)=={f"{k}-{s}" for k in keys for s in (1,4)},
+         "missing instance trace")
+    source=original_trace_conditions(policy,table) if keys!=ROCK_KEYS else None
+    for key in keys:
+        for step in (1,4):
+            name=f"{key}-{step}"
+            row=rows[name]
+            xy=policy["windows"][key]
+            meta=rock_geometry(key,step,xy,table,compact=keys!=ROCK_KEYS)
+            raw=read_rock_blob(row["blob"],f"rock-common-{name}.f32.z",meta)
+            captured=rock_frame(frames,key,step,xy)
+            expected={k:digest(v) for k,v in captured.items()}
+            if "support" in meta:
+                check_compact_transport(raw,meta,table)
+                check_trace_source(raw,meta,source)
+                need(stage == "common" or common is not None, "missing common instance trace")
+                check_compact_readout(raw, meta, table, captured,
+                                      expected["base"] if common is None else common[name]["frame"]["base"], stage)
+            meta.update(sha256=digest(raw),bytes=len(raw),frame=expected,blob=row["blob"])
+            need(c.encoded(row)==c.encoded(meta),"instance trace verification")
+            if common is not None:
+                fixed={**common[name]["frame"],**{k:expected[k] for k in ("base","rgb")}}
+                need(meta==dict(common[name],frame=fixed),"instance trace common mismatch")
+
+
+def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,traces=None,rocks=None,subjects=ROCK_KEYS):
     from painter_stage4_ecology_terrain_detail_weight_quality_lifecycle_v1 import observation_scope
     source=samples[w.TARGET]
     g=trial.g
@@ -686,6 +1456,20 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,trace
         return r.profile.parent.sample_forward(g,sample,return_evidence=True)
     @contextmanager
     def trace(scale,name):
+        key="002" if name=="original" else name
+        if rocks is not None and ((scale==4 and name=="repeat") or (scale==1 and key in subjects)):
+            keys=subjects if scale==4 else (key,)
+            # The native bamboo window is also the original neighbor diagnostic.
+            neighbor="012" if scale==1 and name=="original" and traces is not None else None
+            selected=(*keys,neighbor) if neighbor else keys
+            with sj.frozen_trace(g,selected,channels=trial.channels,retain_key=neighbor) as rows:
+                yield
+            if neighbor:
+                traces[scale,name]=rows.pop(neighbor)
+            saved=rocks.setdefault((scale,"rocks"),{})
+            need(saved.keys().isdisjoint(rows),"duplicate instance trace")
+            saved.update(rows)
+            return
         if traces is None or name not in ("original","remove002","move002"):
             yield
             return
@@ -700,7 +1484,8 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,trace
             y,e=forward(source)
         soil=store("terrain",e["terrainRgb"][0])
         rgb=store("fit",y[0])
-        need(torch.equal(forward(source)[0],y),"repeat changed")
+        with trace(4,"repeat"):
+            need(torch.equal(forward(source)[0],y),"repeat changed")
         roles=e["maskedObjectRgbResiduals"]
         store("typed",sum(roles[k] for k in sj.TYPED_ROLES)[0])
         store("base",roles[sj.ROLES[0]][0])
@@ -772,8 +1557,7 @@ def collect(r,trial,samples,variants,inputs,targets,check,expanded,calls,*,trace
             if name=="renumber" and w.ID!=w.ID_CONTINUE:
                 need(np.abs(x-arrays["002"]).mean(axis=0).max()<1/255,"native reindex")
             if expanded and name in ("originEast","moveEast"):
-                other=arrays["002" if name=="originEast" else "native_move002"]
-                need(np.max(np.abs(x[:,:,:88]-other[:,:,40:]))<1e-5,"same-coordinate native disagreement")
+                check_east_overlap(arrays, name)
     need(c.state_digests(trial)==start,"observation changed state")
     return arrays,metrics,masks
 
@@ -784,6 +1568,7 @@ def verify_policy(policy):
     if successor:
         verify_successor(policy)
     else:
+        need("zeroEncoding" not in policy,"zero encoding contract")
         need(policy["runId"]==w.ID==ID and policy["revision"]==REVISION and policy["trainable"]==ARMS and
              policy["factor"]==FACTOR and policy["model"]=="spatial_joint_v1" and policy["arms"]==list(ARMS) and
              policy["target"]==w.TARGET and policy["orderPerArm"]==[w.TARGET]*20 and
@@ -827,6 +1612,8 @@ def restore_parent(base,policy,arm,dev):
         state["cudaRng"]=fingerprint(data["accelerator"]["rng"])
     need(state==source["endStates"],"restored state differs")
     if w.ID==w.ID_CONTINUE:
+        if "checkpointEncoding" in policy:
+            trial.lineage["checkpointEncoding"]=policy["checkpointEncoding"]
         trial.lineage.update(switches=switches(arm),mode=policy["mode"],
                              endpoints=[10+sum(policy["segments"][:i+1]) for i in range(len(policy["segments"]))])
     trial.lineage.update(research=w.ID,scope="isolated_spatial_continuation",origin=SHA,arm=arm,
@@ -950,11 +1737,15 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
     successor=w.ID==w.ID_CONTINUE
     select_transform(trial,arm,common=arm=="F")
     check_transform(trial,arm,common=arm=="F")
-    with sj.candidate(trial.g):
+    with sj.candidate(trial.g), sj.readout_sources(trial.g) as sources:
         y,e=r.profile.parent.sample_forward(trial.g,samples[w.TARGET],return_evidence=True)
         local=sj.render(trial.g,inputs["B"]["002"])
         calls["native"]+=1
-        graph=partition(trial.g,e,local)
+        readout=successor and arm=="J"
+        need(readout==bool(sources),"readout source mismatch")
+        graph,added=partition(trial.g,e,local,sources if readout else None)
+        if readout:
+            result["readoutTerrain"]=added
         variation=dict(fit=digest(y.detach().cpu().numpy().tobytes()),
                        native=digest(local[0].detach().cpu().numpy().tobytes()))
         result["spatialFingerprint"]=variation
@@ -966,7 +1757,9 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
     need(read(policy["inputs"]["graph"])["groups"]==dict(ground=graph["terrain"],shared=graph["shared"],object=graph["objects"]),
          "graph drift")
     traces={} if successor and arm=="F" else None
-    frames,metrics,masks=collect(r,trial,samples,variants,inputs,targets,check,True,calls,traces=traces)
+    rocks={} if successor and rock_request(policy) else None
+    frames,metrics,masks=collect(r,trial,samples,variants,inputs,targets,check,True,calls,
+                                 traces=traces,rocks=rocks,subjects=trace_keys(policy) if rocks is not None else ROCK_KEYS)
     blob=encode(frames)
     check_frame(decode(blob),replay(r,trial,samples,inputs,calls))
     errors=check_parent(frames,policy,True)
@@ -998,21 +1791,32 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
         check_transform(trial,arm,common=True)
         result["neighbors"]=assess(policy,frames)
         if arm=="F":
-            result["common"]=put(w.folder/"frame-10.bin",blob)
+            stored=common_payload(policy,"cpu",blob,restore=False)
+            result["common"]=put(w.folder/"frame-10.bin",stored)
+            if "commonEncoding" in policy:
+                need(hashes(read_common(policy,"cpu",result["common"]))==arrays,"CPU common readback")
         else:
             c.bound(prior["common"],w.RUN/"cpu/frame-10.bin")
-            need(hashes(decode(checked(prior["common"]).read_bytes()))==arrays and
+            need(hashes(read_common(policy,"cpu",prior["common"]))==arrays and
                  prior["neighbors"]==result["neighbors"],"CPU common evidence")
             result["common"]=prior["common"]
         put(w.folder/"obs-10.json",dict(arrays=result["common"],hashes=arrays,neighbors=result["neighbors"],
                                         switches=switches(arm,True),detail=False,baseline="common",step=10))
         require_safe(result["neighbors"],"CPU common")
+        if rocks is not None:
+            if arm!="F":
+                need(type(prior.get("instanceTrace")) is dict,"missing common instance trace")
+            result["instanceTrace"]=rock_evidence(policy,rocks,frames,samples[w.TARGET]["objectInstanceTable"],
+                                                   check,None if arm=="F" else prior["instanceTrace"])
+            if arm!="F":
+                need(prior["instanceTrace"]==result["instanceTrace"],"common instance trace reload")
+            rocks.clear()
         if traces is not None:
             result["diagnostic"]=put(w.folder/"diagnostic-012.json",trace_report(trial,policy,traces,check,ablate=False))
         if arm=="J":
             n=len(policy["arms"])
             result["effective"]=cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,
-                                                frames,masks,variation)
+                                                frames,masks,variation,result.get("instanceTrace"))
             result["diagnostic"]=c.binding(w.folder/"diagnostic-012.json")
     need(c.state_digests(trial)==before,"preparation state")
     result.update(**preparation_receipt(calls,n),arm=arm,parent=state,graph=graph,metrics=metrics,arrays=arrays,
@@ -1036,7 +1840,7 @@ def component_changes(before,after):
     return evidence
 
 
-def cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,anchor,masks,variation):
+def cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,anchor,masks,variation,common_rocks=None):
     effective={}
     original=hashes(anchor)
     for arm in policy["arms"]:
@@ -1044,18 +1848,29 @@ def cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,an
         before=c.state_digests(trial)
         check()
         traces={} if arm=="J" else None
-        arrays,metrics,observed=collect(r,trial,samples,variants,inputs,targets,check,True,calls,traces=traces)
+        rocks={} if rock_request(policy) else None
+        arrays,metrics,observed=collect(r,trial,samples,variants,inputs,targets,check,True,calls,
+                                        traces=traces,rocks=rocks,
+                                        **({"subjects":trace_keys(policy)} if rocks is not None else {}))
         check_transform(trial,arm)
         need(set(masks)==set(observed) and all(np.array_equal(v,observed[k]) for k,v in masks.items()),
              "CPU effective region drift")
         scores=assess(policy,arrays)
-        file=put(w.folder/f"frame-{arm}-zero.bin",encode(arrays,anchor))
+        compact=compact_zero_enabled(policy)
+        file=put(w.folder/f"frame-{arm}-zero.bin",encode(arrays,anchor,compact_zero=compact))
         values=decode(checked(file).read_bytes(),anchor)
         need(hashes(values)==hashes(arrays) and c.state_digests(trial)==before,"CPU effective readback")
         evidence=dict(arm=arm,step=10,baseline="effective",detail=trial.g._natural_r1_detail,
                       switches=switches(arm),hashes=hashes(values),
                       arrays=file,neighbors=scores,metrics=metrics,at=c.now(),state=before)
+        if compact:
+            evidence["zeroEncoding"]=ZERO_ENCODING
         evidence["components"]=component_changes(original,evidence["hashes"])
+        if rocks is not None:
+            need(common_rocks is not None,"missing common instance trace")
+            evidence["instanceTrace"]=rock_evidence(policy,rocks,values,samples[w.TARGET]["objectInstanceTable"],
+                                                     check,common_rocks,stage=arm)
+            rocks.clear()
         put(w.folder/f"obs-{arm}-zero.json",evidence)
         if arm=="J":
             check_frame(values,{"fit":variation["fit"],"002":variation["native"]})
@@ -1065,21 +1880,40 @@ def cpu_candidates(r,policy,trial,samples,variants,inputs,targets,check,calls,an
     return effective
 
 
-def verify_prepared(policy,prior):
+def read_effective_zero(policy,row,anchor):
+    """Recheck the exact device-local representation, even when two streams decode identically."""
+    compact=compact_zero_enabled(policy)
+    need(("zeroEncoding" in row)==compact and (not compact or
+         (row["zeroEncoding"]==ZERO_ENCODING and row.get("baseline")=="effective" and row.get("step")==10)),
+         "zero encoding receipt")
+    raw=checked(row["arrays"]).read_bytes()
+    values=decode(raw,anchor)
+    if compact:
+        need(raw==encode(values,anchor,compact_zero=True),"zero encoding mismatch")
+    return values
+
+
+def verify_prepared(policy,prior,table=None):
+    need(prior.get("readoutTerrain")==dict(fit=sorted(TERRAIN),native=sorted(TERRAIN)),
+         "CPU readout dependency")
     need(set(prior["effective"])==set(policy["arms"]),"CPU candidate set")
     c.bound(prior["common"],w.RUN/"cpu/frame-10.bin")
-    anchor=decode(checked(prior["common"]).read_bytes())
+    anchor=read_common(policy,"cpu",prior["common"])
     need(hashes(anchor)==prior["arrays"] and assess(policy,anchor)==prior["neighbors"],"CPU B10")
     require_safe(prior["neighbors"],"CPU B10")
+    if rock_request(policy):
+        verify_rock_evidence(policy,prior.get("instanceTrace"),anchor,table)
     for arm,row in prior["effective"].items():
         c.bound(row["arrays"],w.RUN/"reload"/f"frame-{arm}-zero.bin")
-        arrays=decode(checked(row["arrays"]).read_bytes(),anchor)
+        arrays=read_effective_zero(policy,row,anchor)
         need(row["arm"]==arm and row["step"]==10 and row["baseline"]=="effective" and
              row["detail"] is switches(arm)["detail"] and
              c.encoded(row["switches"])==c.encoded(switches(arm)) and hashes(arrays)==row["hashes"] and
              component_changes(prior["arrays"],row["hashes"])==row["components"] and
              assess(policy,arrays)==row["neighbors"],"CPU candidate")
         require_safe(row["neighbors"],"CPU "+arm)
+        if rock_request(policy):
+            verify_rock_evidence(policy,row.get("instanceTrace"),arrays,table,prior["instanceTrace"],stage=arm)
 
 
 def probe(r,trial,sample,guard):
@@ -1106,10 +1940,10 @@ def probe(r,trial,sample,guard):
             proof["switches"]=switches(arm)
         put(w.folder/"probe.json",proof)
         return proof
-    except BaseException:
+    except BaseException as error:
         if raw:
-            w.store_failure(raw)
-        put(w.folder/"probe-failure.json",failure)
+            w.capture_failure(error,"gradient-failure.pt",lambda:w.store_failure(raw))
+        w.capture_failure(error,"probe-failure.json",lambda:put(w.folder/"probe-failure.json",failure))
         raise
 
 
@@ -1139,9 +1973,11 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effe
         need(hashes(arrays)==hashes(ref),"arm inputs/precision")
         file=c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]
     else:
-        raw=encode(arrays,ref)
+        raw=encode(arrays,ref,compact_zero=effective and successor and compact_zero_enabled(policy))
+        if common and successor:
+            raw=common_payload(policy,"gpu",raw,restore=False)
         file=put(w.folder/f"frame-{tag}.bin",raw)
-        copy=decode(checked(file).read_bytes(),ref)
+        copy=read_common(policy,"gpu",file) if common and successor else decode(checked(file).read_bytes(),ref)
         need(hashes(arrays)==hashes(copy),"codec")
     images=[]
     label_step="生效零步" if effective else "共同 B10" if common else f"累计 {k} 对"
@@ -1155,6 +1991,8 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effe
     if successor:
         data.update(switches=switches(arm,common),neighbors=assess(policy,arrays,expanded))
         if effective:
+            if compact_zero_enabled(policy):
+                data["zeroEncoding"]=ZERO_ENCODING
             data["components"]=component_changes(hashes(ref),data["hashes"])
         put(w.folder/f"obs-{tag}.json",data)
         require_safe(data["neighbors"],f"{arm}/{tag}")
@@ -1170,6 +2008,7 @@ def verify_zero(row,anchor,policy=None):
     c.bound(row["baseline"],folder/"obs-10.json")
     c.bound(row["zero"],folder/"obs-zero.json")
     common,zero=read(row["baseline"]),read(row["zero"])
+    need("zeroEncoding" not in common,"zero encoding on common frame")
     successor=w.ID==w.ID_CONTINUE
     primary=policy["arms"][0] if successor else "F"
     for frame,kind,detail in ((common,"common",False),(zero,"effective",expected_detail(arm,successor))):
@@ -1182,7 +2021,7 @@ def verify_zero(row,anchor,policy=None):
         need(zero==dict(common,baseline="effective"),"Full-Base differs from B10")
     else:
         c.bound(zero["arrays"],folder/"frame-zero.bin")
-        values=decode(checked(zero["arrays"]).read_bytes(),anchor)
+        values=read_effective_zero(policy,zero,anchor)
         need(hashes(values)==zero["hashes"] and values.keys()==anchor.keys(),"zero-step arrays")
         need(all(zero["hashes"][k]==common["hashes"][k] for k in anchor
                  if k.startswith(("terrain","soil_","ground_"))) and
@@ -1296,7 +2135,9 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
     ref=None
     primary=policy["arms"][0] if successor else "F"
     if start>10 or arm!=primary:
-        ref=decode(checked(c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]).read_bytes())
+        item=c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]
+        c.bound(item,w.RUN/"first"/primary/"frame-10.bin")
+        ref=read_common(policy,"gpu",item) if successor else decode(checked(item).read_bytes())
     guard.charge=True
     w.research_room(reserve=72*c.MIB)
     entrance=call_scope(arm,"entrance")
@@ -1384,9 +2225,14 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
                         guard.authorized_step=w.step
                     with intervention(trial,arm,joint) as proof:
                         row=w.fit_step(trial,samples[w.TARGET],joint.extra,joint=joint,object_only=False)
-                except BaseException:
-                    data=st.serialize_checkpoint(dict(counts=trial.counts,optimizers=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)]))
-                    put(w.folder/"failed-optimizers.pt.z",zlib.compress(data,1))
+                except BaseException as error:
+                    if successor:
+                        guard.authorized_step=None
+                    def save_optimizers():
+                        states=[_cpu_state(o.state_dict()) for o in (trial.go,trial.do)]
+                        data=st.serialize_checkpoint(dict(counts=trial.counts,optimizers=states))
+                        put(w.folder/"failed-optimizers.pt.z",zlib.compress(data,1))
+                    w.capture_failure(error,"failed-optimizers.pt.z",save_optimizers)
                     raise
             del joint
             if successor:
@@ -1405,7 +2251,10 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     need(observed==frames and calls==expected and guard.completed==dict(D=end,G=end),"exact pair count")
     result.update(endStates=c.state_digests(trial),after=signatures(trial),calls=calls,counts=dict(trial.counts),
                   endpoint=result["zero"] if end==10 else c.binding(w.folder/f"obs-{end}.json"),
-                  observed=observed,checkpoint=put(w.folder/"research.pt.z",pack(trial,arm,parent),reserve=c.MIB))
+                  observed=observed)
+    if successor and policy["mode"]=="observe":
+        verify_frozen_state(result,result["parent"])
+    result["checkpoint"]=put(w.folder/"research.pt.z",pack(trial,arm,parent),reserve=c.MIB)
     lineage=trial.lineage
     del trial
     fresh,_=child(base,lineage,parent,result["checkpoint"],end,dev)
@@ -1426,11 +2275,36 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     return result,dev
 
 
-def verify_continuation(gate,first):
+def verify_continuation(gate,first,expected_arms):
     keys={"both","failure","storage","jobs","time","cumulative","cpu","finite","learning","neighbors",
           "stable","state","signal","cleanup","unconsumed","active"}
     need(gate["eligible"] is True and gate["first"]==first and set(gate["gates"])==keys and
          all(v is True for v in gate["gates"].values()),"continuation")
+    if expected_arms is None:
+        need(w.ID!=w.ID_CONTINUE,"rock continuation scope")
+        return
+    need(list(expected_arms) in (["J"],["F","J"]) and gate.get("rockFailures")==[],
+         "rock continuation decision")
+    rows=gate.get("measured")
+    need(isinstance(rows,list) and len(rows)==len(expected_arms),"rock continuation arms")
+    for arm,row in zip(expected_arms,rows,strict=True):
+        need(isinstance(row,dict) and row.get("arm")==arm,"rock continuation identity")
+        for anchor in ("vsB10","vsZero"):
+            branch=row.get(anchor)
+            need(isinstance(branch,dict),"rock continuation baseline")
+            tests=branch.get("tests")
+            need(isinstance(tests,list) and len(tests)==6,"rock continuation subjects")
+            by_site={}
+            for test in tests:
+                need(isinstance(test,dict),"rock continuation cell")
+                key,scale,value=(test.get(k) for k in ("key","scale","reduction"))
+                need(key in ("002","036","038") and type(scale) is int and scale in (1,4)
+                     and type(value) in (float,int) and -1<=value<=1 and (key,scale) not in by_site,
+                     "rock continuation evidence")
+                by_site[key,scale]=value
+            for scale in (1,4):
+                need(not all(by_site[k,scale]<-1/255 for k in ("036","038")),
+                     "rock continuation regression "+arm+" "+anchor+" "+str(scale))
 
 
 def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result):
@@ -1446,7 +2320,7 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
         decision=w.RUN/"continuation.json"
         c.bound(ticket["continuation"],decision)
         gate=read(ticket["continuation"])
-        verify_continuation(gate,ticket["previous"])
+        verify_continuation(gate,ticket["previous"],policy["arms"] if w.ID==w.ID_CONTINUE else None)
     parent=w.folder
     result["arms"]={}
     device=None
@@ -1459,7 +2333,12 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
         put(w.folder/"started.json",dict(at=c.now(),arm=arm,step=w.step,ticket=w.receipt))
     if w.ID==w.ID_CONTINUE:
         if phase=="first":
-            verify_prepared(policy,read(read(ticket["previous"])["result"]))
+            table=samples[w.TARGET]["objectInstanceTable"] if rock_request(policy) else None
+            verify_prepared(policy,read(read(ticket["previous"])["result"]),table)
+        elif rock_request(policy):
+            reload_record=read(c.binding(w.RUN/"reload"/"sealed.json"))["result"]
+            c.bound(reload_record,w.RUN/"reload"/"result.json")
+            verify_prepared(policy,read(reload_record),samples[w.TARGET]["objectInstanceTable"])
         for arm in policy["arms"]:
             begin(arm)
             (w.folder/"entrance").mkdir()
@@ -1496,7 +2375,7 @@ def fixed_inputs(r,trial,pkg,expected):
     s,_=trial.decode(w.TARGET)
     need(r.gate.sample_facts(s)==expected and s["split"]=="train","wrong verification input")
     row=pkg["variants"][0]
-    raw=zlib.decompress(checked(row["file"]).read_bytes())
+    raw=_inflate_exact(checked(row["file"]).read_bytes(), 23*768*1024, "original condition compression")
     need(row["key"]=="original" and digest(raw)==row["digest"] and
          row["table"]==s["objectInstanceTable"],"unbound original")
     x=torch.from_numpy(np.frombuffer(raw,dtype=np.uint8).reshape(23,768,1024).copy()).float()/255
@@ -1538,7 +2417,7 @@ def review_observations(policy,row,anchor,stage,start,end):
         c.bound(frame["arrays"],folder/f"frame-{step}.bin")
         arrays=decode(checked(frame["arrays"]).read_bytes(),anchor)
         neighbors=assess(policy,arrays,step==end)
-        need(frame["arm"]==arm and frame["step"]==step and frame["baseline"]=="trained" and
+        need("zeroEncoding" not in frame and frame["arm"]==arm and frame["step"]==step and frame["baseline"]=="trained" and
              frame["detail"] is switches(arm)["detail"] and
              frame["counts"]==dict(generator=step,discriminator=step) and
              c.encoded(frame["switches"])==c.encoded(switches(arm)) and
@@ -1563,7 +2442,10 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
     need(ticket["phase"]=="review-"+stage and stage in ("first","last") and
          source["runId"]==ticket["runId"]==w.ID and source["phase"]==stage and
          source["pid"]!=os.getpid() and read(source["ticket"])["policy"]==ticket["policy"],"review origin")
-    anchor=decode(checked(c.read(w.RUN/"first"/policy["arms"][0]/"obs-10.json")["arrays"]).read_bytes())
+    folder=w.RUN/"first"/policy["arms"][0]
+    item=c.read(folder/"obs-10.json")["arrays"]
+    c.bound(item,folder/"frame-10.bin")
+    anchor=read_common(policy,"gpu",item) if w.ID==w.ID_CONTINUE else decode(checked(item).read_bytes())
     inputs=None
     proofs={}
     for arm in policy["arms"]:
@@ -1580,6 +2462,8 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
         identity=c.state_digests(trial)
         identity["cudaRng"]=cuda_rng
         need(identity==row["endStates"] and signatures(trial)==row["after"],"review state")
+        if w.ID==w.ID_CONTINUE and policy["mode"]=="observe":
+            verify_frozen_state(row,initial)
         frame,reference=endpoint_frame(row,anchor,policy)
         if inputs is None:
             inputs=fixed_inputs(r,trial,pkg,source["inputs"][w.TARGET])

@@ -286,6 +286,11 @@ function verifyObserver(root,spec){
   // Verify the actual report reader, never attribute its bytes to the historic run.
   // Status reads only. The execution verifier still requires the exact historical pack.
   const dependencies=pack.dependencies.map(binding=>{
+    if(binding.path==='src/server/local-backup/native-stage0-history.mjs'){
+      if(binding.bytes!==12153||binding.sha256!=='26bf17a269287b9629f2978884f5d09bfe97cc278d80646df649960fc339e680')
+        fail('历史批次读取器前身身份不符')
+      return {path:binding.path,bytes:13774,sha256:'d91df9856b219edef51b382440e8499019037617e60f478017969f18218d1723'}
+    }
     if(binding.path!=='scripts/lib/ai-painter-autonomous-package-decision-core-v3.mjs')return binding
     if(binding.bytes!==64112||binding.sha256!=='523b0e6a141ab5cf4c98bf17433153ae149c5204b2351389850392288305032d')
       fail('来源读取器前身身份不符')
