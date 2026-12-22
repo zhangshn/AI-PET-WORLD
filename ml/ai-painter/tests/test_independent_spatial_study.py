@@ -110,6 +110,215 @@ class TestSpatialStudy(unittest.TestCase):
         with self.assertRaises(ValueError):
             study.verify_update(previous,now,"F",object_only=True)
 
+    def test_paired_1617_only_position_changes_and_readout_is_reconstructable(self):
+        sj=study.sj
+        trial=SimpleNamespace(lineage={"runId":study.PAIRED_ID},g=SimpleNamespace())
+        with patch.object(study.w,"ID",study.PAIRED_ID):
+            for arm in ("F","J"):
+                for common in (True,False):
+                    study.select_transform(trial,arm,common)
+                    study.check_transform(trial,arm,common)
+                    self.assertIs(trial.g._natural_relative,arm=="J" and not common)
+                    self.assertIs(trial.g._natural_readout,not common)
+            self.assertEqual({k for k,v in study.switches("J").items() if v!=study.switches("F")[k]},
+                             {"relative"})
+            with self.assertRaises(ValueError):
+                study.check_transform(trial,"F")
+        table=[dict(footprint=dict(x=8,y=8,width=16,height=16),kind="rock")]
+        for step in (1,4):
+            n=32//step
+            region=(0,0,n,n)
+            xy=(np.arange(n,dtype=np.float32)+.5)*step-16
+            axis=np.abs(xy)<8
+            record=dict(rect=region,xy=np.stack(np.meshgrid(xy/26,xy/26)),core=np.outer(axis,axis))
+            raw=torch.tensor([.29,.17,.22])[None,:,None,None].expand(1,3,n,n).clone().requires_grad_()
+            position=sj._relative_footprint([record],region,raw)
+            independent=study.relative_coordinates(table,region,step)
+            np.testing.assert_allclose(position[0].numpy(),independent,atol=1e-7)
+            crop=(n//2,n//2,n//2,n//2)
+            torch.testing.assert_close(sj._relative_footprint([record],crop,raw),position[:,:,n//2:,n//2:])
+            with self.assertRaises(ValueError):
+                sj._relative_footprint([record,record],region,raw)
+            control=sj._footprint_chroma(raw,torch.zeros_like(raw))
+            candidate=sj._footprint_chroma(raw,torch.zeros_like(raw),position=position)
+            effect=candidate-control
+            self.assertTrue((effect[:,:,:n//4,:]==0).all())
+            self.assertGreater(float(effect.detach().std()),0.)
+            self.assertTrue(torch.isfinite(effect).all())
+            for dim in (2,3):
+                self.assertGreater(float(effect.detach().diff(dim=dim).abs().max()),0.)
+            args=(raw[0].detach().numpy(),np.full((3,n,n),.5),np.zeros((3,n,n)))
+            study.check_instance_chroma(*args,candidate[0].detach().numpy(),independent)
+            study.check_instance_chroma(*args,control[0].detach().numpy())
+            for bad in [None,independent[::-1],-independent]:
+                with self.assertRaisesRegex(ValueError,"instance trace chroma"):
+                    study.check_instance_chroma(*args,candidate[0].detach().numpy(),bad)
+            effect.square().sum().backward()
+            self.assertTrue(torch.isfinite(raw.grad).all() and (raw.grad!=0).any())
+
+    def test_paired_cores_reject_identical_flat_off_target_and_incomplete_readouts(self):
+        keys = ("002","036","038")
+        zones = dict(windows={},footprints={})
+        frames = {}
+        for i,key in enumerate(keys):
+            x = 160*(i+1)
+            zones["windows"][key] = [x-32,32]
+            zones["footprints"][key] = [x,64,12,12]
+            for name in ("base"+key,key):
+                frames[name] = np.full((3,128,128), .125, np.float32)
+        for name in ("base","fit"):
+            frames[name] = np.full((3,192,256), .125, np.float32)
+        f = study.zero_cores(frames,zones)
+        with self.assertRaisesRegex(ValueError,"paired zero arms"):
+            study.require_zero_contrast({"J":f})
+        with self.assertRaisesRegex(ValueError,"indistinguishable"):
+            study.require_zero_contrast(dict(F=f,J=f))
+        for data in frames.values():
+            data.fill(.25)
+            data[:,0,0] = .5
+        for key in keys:
+            for tag in ("base"+key,key):
+                frames[tag][1,32,32] = .375
+            for tag in ("base","fit"):
+                frames[tag][1,16,zones["footprints"][key][0]//4] = .375
+        j = study.zero_cores(frames,zones)
+        self.assertEqual(len(j),12)
+        study.require_zero_contrast(dict(F=f,J=j))
+        for tag,values in j.items():
+            self.assertEqual(values.shape, (3,144 if tag[1] == 1 else 9))
+            flat = np.full_like(values,.25)
+            flat[1,0] = np.nextafter(flat[1,0],np.float32(1))
+            with self.assertRaisesRegex(ValueError,"indistinguishable paired zero %s/%s/%s" % tag):
+                study.require_zero_contrast(dict(F=f,J={**j,tag:flat}))
+        frames["038"][1,32,32] = np.nan
+        with self.assertRaisesRegex(ValueError,"paired core nonfinite"):
+            study.zero_cores(frames,zones)
+
+    def test_paired_last_core_failure_precedes_either_update_loop(self):
+        """Use the real dispatch order with in-memory entrance results and no device or optimizer."""
+        w = study.w
+        policy = dict(arms=["F","J"], segments=[4,1], calls={"instanceTrace":study.OBJECT_REQUEST},
+                      inputs=dict(parentResult="parent"))
+        ticket = dict(runId=study.PAIRED_ID, phase="first", previous="reload")
+        sources = {"parent":{"inputs":{}}, "reload":{"result":"prepared"}, "prepared":{}}
+        roots = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.multiple(w, create=True, ID=study.PAIRED_ID, receipt=None, guard=None,
+                                         folder=roots, step=10, sampler=lambda _:nullcontext()))
+        self.enterContext(patch.multiple(study, verify_policy=lambda _:None, put=lambda *_:None,
+                                         read=sources.__getitem__, verify_prepared=lambda *_:None))
+        tags = [(k,s,n) for k in study.OBJECT_REQUEST["subjects"] for s in (1,4) for n in ("base","rgb")]
+        cores = {a:{t:np.zeros((3,2),np.float32) for t in tags} for a in policy["arms"]}
+        for t in tags[:-1]:
+            cores["J"][t][1,1] = .125
+        entered = []
+        def enter(*args):
+            arm = args[-2]
+            entered.append(arm)
+            return dict(dev=None, result=dict(arm=arm,parent={},before={}),
+                        frame={"neighbors":{"failures":[]}}, zeroCore=cores[arm])
+        self.enterContext(patch.object(study,"enter_arm",side_effect=enter))
+        update = self.enterContext(patch.object(study,"run_arm",side_effect=RuntimeError("update boundary")))
+        def invoke():
+            study.execute(None,policy,None,{w.TARGET:{"objectInstanceTable":[]}},None,None,None,
+                          ticket,None,{"inputs":{}})
+        with self.assertRaisesRegex(ValueError,"indistinguishable paired zero 038/4/rgb"):
+            invoke()
+        self.assertEqual(entered,["F","J"])
+        update.assert_not_called()
+        self.assertFalse(list(roots.rglob("*-intent.json")))
+        cores["J"][tags[-1]][1,1] = .125
+        w.folder = roots/"valid"
+        w.folder.mkdir()
+        with self.assertRaisesRegex(RuntimeError,"update boundary"):
+            invoke()
+        self.assertEqual(entered,["F","J","F","J"])
+        update.assert_called_once()
+        self.assertEqual(update.call_args.args[-2],"F")
+        self.assertNotIn("zeroCore",update.call_args.kwargs["ready"])
+
+    def test_paired_1617_worker_storage_is_bound_and_records_charged_once(self):
+        c,w=study.c,study.w
+        root=Path(self.enterContext(TemporaryDirectory()))
+        run=root/w.ID_PAIRED
+        run.mkdir()
+        for name in w.RETAINED_PAIRED:
+            (root/name).mkdir()
+        old,records=root/"old",root/"records"
+        old.mkdir()
+        records.mkdir()
+        self.enterContext(patch.multiple(c,_NATURAL_PAIRED=run,PAIRED_RECORDS=records,
+                                         CONTINUATION=None,_natural_bound=False))
+        self.enterContext(patch.multiple(w,ID=w.ID_PAIRED,RUN=run,RECORDS_R1=old))
+        self.assertEqual(study.stage_bounds({"segments":[4,1]},"last"),(14,15))
+        self.assertEqual(study.entrance_counts(14,"F"),dict(G=13,D=0,native=17))
+        with self.assertRaises(ValueError):
+            study.entrance_counts(20,"J")
+        with self.assertRaisesRegex(ValueError,"128MiB"):
+            c.room(run,128*c.MIB+1)
+        with self.assertRaisesRegex(ValueError,"1617 receipt"):
+            c.bind_natural_paired(run,root/"old.json",{},c.PAIRED_STORAGE)
+        with self.assertRaisesRegex(ValueError,"paired allocation"):
+            w.research_room(0)
+        # Test arithmetic without minting a ticket or copying live research.
+        sizes={old:94752227,records:24*c.MIB,root/w.ID_CONTINUE:247101061}
+        self.enterContext(patch.object(w,"evidence_bytes",side_effect=lambda p:sizes.get(p,0)))
+        self.enterContext(patch.object(c,"_natural_bound",run))
+        amount=(544-24-72)*c.MIB
+        self.assertEqual(w.research_room(amount,72*c.MIB),0)
+        for extra in [1,True,-1]:
+            with self.assertRaises(ValueError):
+                w.research_room(amount+1 if type(extra) is int and extra>0 else extra,72*c.MIB)
+        with self.assertRaisesRegex(ValueError,"128MiB"):
+            c.room(old,128*c.MIB+1)
+        with self.assertRaisesRegex(ValueError,"1617 root"):
+            c.bind_natural_paired(run,None,None,None)
+        for p,increase in ((records,1),(old,1),(root/w.ID_CONTINUE,-1),(root/w.ID_CONTINUE,18001411)):
+            with patch.dict(sizes,{p:sizes[p]+increase}),self.assertRaises(ValueError):
+                w.research_room(0)
+
+    def test_paired_1617_schedule_and_preparation_evidence(self):
+        points,calls=study.segment_schedule([4,1],["F","J"])
+        self.assertEqual(points,[10,11,14,15])
+        self.assertEqual(calls,dict(cpu=[15,0,19],verify=[41,0,53],entrance=[27,3,34],first=[29,12,39],
+                                    next=[13,0,17],last=[15,3,20],reload=[13,0,17],review=[1,0,1]))
+        for bad in (True,3,-1,1.0):
+            with self.assertRaises(ValueError):
+                study.preparation_receipt(dict(G=15+int(bad)*13,D=0,native=19+int(bad)*17),bad)
+        b=dict(runId="independence-164-v9",revision="WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED",
+               segments=[4,1],arms=["F","J"],mode="paired",observations=points,stops=[14,15],
+               budget=10,pairsPerArm=5,calls=dict(schedule=calls,instanceTrace=study.OBJECT_REQUEST))
+        with patch.object(study.w,"ID",study.PAIRED_ID):
+            valid=dict(b,model="spatial_joint_v1",factor="relative-footprint-luma-v1",
+                       trainable=study.treatments_for_study(),switches={k:study.switches(k) for k in b["arms"]},
+                       target=study.w.TARGET,orderPerArm=[study.w.TARGET]*5,
+                       calls=dict(b["calls"],diagnostic=dict(appearance=12,compose=14)),
+                       inputs=dict(zones=dict(sha256=study.ZONES_SHA)),retries=0,formalTraining=False,publish=False)
+            study.verify_successor(valid)
+            for bad in [dict(factor="post-readout-contrast-v1"),dict(retries=1),dict(publish=True),
+                        dict(switches=dict.fromkeys(b["arms"],study.switches("J"))),
+                        dict(trainable=study.CONTINUE_ARMS),dict(checkpointEncoding=study.FROZEN_ENCODING)]:
+                with self.assertRaises(ValueError):
+                    study.verify_successor(dict(valid,**bad))
+        self.assertEqual(study.preparation_arms(b,"cpu"),0)
+        self.assertEqual(study.preparation_arms(b,"reload"),2)
+        for phase in ("first","review-last",None):
+            with self.assertRaises(ValueError):
+                study.preparation_arms(b,phase)
+        for bad in [dict(arms=["J"]),dict(arms=["J","F"]),dict(segments=[1,4]),dict(budget=True),
+                    dict(observations=[10,11,15]),dict(stops=[14,16]),dict(revision="other"),
+                    dict(calls=dict(schedule=calls,instanceTrace=study.ROCK_REQUEST))]:
+            with self.assertRaises(ValueError):
+                study.preparation_arms(dict(b,**bad),"reload")
+        for key in calls:
+            bad=deepcopy(b)
+            bad["calls"]["schedule"][key][2]+=1
+            with self.assertRaises(ValueError):
+                study.preparation_arms(bad,"reload")
+        for n,wrong in ((1,dict(G=41,D=0,native=53)),(2,dict(G=28,D=0,native=36))):
+            with self.assertRaises(ValueError):
+                study.preparation_receipt(wrong,n)
+        self.assertEqual(study.preparation_receipt(dict(G=41,D=0,native=53),2)["forwards"],41)
+
     def test_preparation_is_completed_cpu_evidence(self):
         calls = dict(G=15, D=0, native=19)
         receipt = study.preparation_receipt(calls)

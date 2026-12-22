@@ -44,7 +44,7 @@ def renderer(inputs,arm):
 
 def modules():
     global np,torch,gate,entry,profile,driver,hd,jp,spatial
-    if ID in ("spatial-164-v1",w.ID_R2,w.ID_CONTINUE):
+    if ID in ("spatial-164-v1",w.ID_R2,*w.SEGMENTED):
         import painter_spatial_164 as spatial
     import numpy as np
     import torch
@@ -405,7 +405,12 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 def authenticate():
     p=c.read(POLICY)
     independent=ID==w.ID_R2
-    if ID==w.ID_CONTINUE:
+    if ID==w.ID_PAIRED:
+        import painter_independence_164 as study
+        study.verify_policy(p)
+        need(tuple(p["retained"])==w.RETAINED_PAIRED and p["isolatedBytes"]==c.PAIRED_STORAGE["records"]
+             and read(p["inputs"]["budgetAudit"])["storageContract"]==c.PAIRED_STORAGE,"1617 storage")
+    elif ID==w.ID_CONTINUE:
         import painter_independence_164 as study
         study.verify_policy(p)
         need(tuple(p["retained"])==w.RETAINED_CONTINUE and p["isolatedBytes"]==w.STORAGE_CONTINUE["records"]
@@ -613,7 +618,7 @@ def failure_record(folder,phase,independent,error):
     scopes=w.call_scopes
     totals={key:sum(row[key] for arm in scopes.values() for row in arm.values()) for key in ("D","G","native")}
     record.update(phase=phase,calls=totals,callsByArm=scopes,updates={},counts=None)
-    if w.ID==w.ID_CONTINUE:
+    if w.ID in w.SEGMENTED:
         record["diagnosticCalls"]=getattr(w,"diagnostic_calls",{})
         if getattr(error,"_painter_write_errors",None):
             record["evidenceWriteErrors"]=list(error._painter_write_errors)
@@ -627,7 +632,7 @@ def failure_record(folder,phase,independent,error):
                 if not root.exists() and not active:
                     continue
                 need(root.is_dir() and not root.is_symlink(),"invalid arm directory")
-                if w.ID==w.ID_CONTINUE:
+                if w.ID in w.SEGMENTED:
                     from painter_independence_164 import stage_bounds
                     start,end=stage_bounds(c.read(POLICY),phase)
                     proof=failed_updates(root,start,end-start)
@@ -645,10 +650,16 @@ def failure_record(folder,phase,independent,error):
 
 def independent_identity(directory,pin):
     """Resolve only supported policies. The closed v7 CPU preparation is evidence only."""
-    for name in (w.ID_CONTINUE,w.ID_R2):
+    for name in (*w.SEGMENTED,w.ID_R2):
         path=directory/("ai-painter-"+name+".json")
         if path.is_file() and c.binding(path)["sha256"]==pin:
             need(c.read(path)["runId"]==name,"crossed study identity")
+            if name==w.ID_PAIRED:
+                p=c.read(path)
+                need(p.get("revision")==c.PAIRED_STORAGE["revision"] and p.get("arms")==["F","J"] and
+                     c.encoded(p.get("segments"))==c.encoded([4,1]) and p.get("storageContract")==c.PAIRED_STORAGE and
+                     p.get("factor")=="relative-footprint-luma-v1" and p.get("formalTraining") is False and
+                     p.get("publish") is False,"unsupported paired policy")
             return name
     raise ValueError("unregistered or retired study policy")
 
@@ -673,7 +684,7 @@ def main():
         stages.append(phase)
     cpu=phase in stages[:2] or review
     need(phase in stages and c.binding(POLICY)["sha256"]==pin,"policy")
-    if ID==w.ID_CONTINUE:
+    if ID in w.SEGMENTED:
         plan=c.read(POLICY)
         need(plan["runId"]==ID and (phase not in ("last","review-last") or
              len(plan["segments"])==2),"1503 segment ticket")
@@ -706,7 +717,7 @@ def main():
                 need(prior["executionState"]=="completed" and prior["status"]=="research_inputs_verified"
                      and prior["checkedReload"] is True and prior["cuda"] is False,"prior CPU terminal")
             else:
-                expected=plan["arms"] if ID==w.ID_CONTINUE else ["F","J"]
+                expected=plan["arms"] if ID in w.SEGMENTED else ["F","J"]
                 need(name in ("first","last") and set(prior["arms"])==set(expected) and
                      all(a["checkedReload"] is True for a in prior["arms"].values()),"prior GPU terminal")
     dispatch={}
@@ -731,7 +742,9 @@ def main():
         need(not (RUN/"cancel").exists() and not (folder/"cancel").exists(),"cancel before acceptance")
     affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
-    if ID==w.ID_CONTINUE:
+    if ID==w.ID_PAIRED:
+        c.bind_natural_paired(RUN,POLICY,ticket,c.PAIRED_STORAGE)
+    elif ID==w.ID_CONTINUE:
         c.bind_natural_continue(RUN,POLICY,ticket,w.STORAGE_CONTINUE)
     elif independent:
         c.bind_natural_r2(RUN,POLICY,ticket,w.STORAGE_R2)

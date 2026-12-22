@@ -170,14 +170,56 @@ function usage(){
   assert(directoryBytes(work)<=storage.priorRecords+storage.records,'work evidence allocation')
   return {current,history}
 }
-export function checkPreparationReceipt(x,phase){
+const pairedId='independence-164-v9'
+const pairedRevision='WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED'
+
+// Derive the schedule from the bound study, never from the receipt being checked.
+// A schedule is a consistency check only; it cannot issue an execution ticket.
+export function pairedSchedule(binding){
+  assert.equal(binding.runId,pairedId)
+  assert.equal(binding.revision,pairedRevision)
+  const plan=researchShape('paired',[4,1])
+  for(const [key,value] of Object.entries(plan))assert.deepEqual(binding[key],value,key)
+  assert.deepEqual(binding.calls.instanceTrace,objectRequest)
+  const cpu=expectedCalls(0)
+  const frame=[cpu.G-2,0,cpu.native-2]
+  const verify=[cpu.G+plan.arms.length*frame[0],0,cpu.native+plan.arms.length*frame[2]]
+  const schedule={
+    cpu:[cpu.G,cpu.D,cpu.native],verify,entrance:[2*frame[0]+1,3,2*frame[2]],
+    next:frame,reload:[...frame],review:[1,0,1]
+  }
+  for(const phase of ['first','last']){
+    const {G,D,native}=researchEndpoint(plan,phase).calls
+    schedule[phase]=[G,D,native]
+  }
+  assert.deepEqual(binding.calls.schedule,schedule)
+  return schedule
+}
+
+export function checkPreparationReceipt(x,phase,binding){
+  if(binding!==undefined)assert.equal(x.runId,binding.runId,'preparation study identity')
+  const paired=x.runId===pairedId
+  const reload=phase==='reload'
+  let expected=expectedCalls(0)
+  if(paired){
+    assert(binding,'paired preparation requires the bound study')
+    const schedule=pairedSchedule(binding)
+    const [G,D,native]=reload?schedule.verify:schedule.cpu
+    expected={G,D,native}
+    if(reload){
+      assert.deepEqual(Object.keys(x.effective).sort(),binding.arms)
+      for(const arm of binding.arms)assert.equal(x.effective[arm].arm,arm)
+    }else assert(!Object.hasOwn(x,'effective'))
+  }else if(x.runId===id&&reload){
+    expected={G:28,D:0,native:36}
+  }
   assert(['cpu','reload'].includes(phase)&&x.phase===phase&&x.arm===(phase==='cpu'?'F':'J'))
   assert(x.prepared===true&&x.checkedReload===true&&x.cuda===false&&Number.isSafeInteger(x.forwards)&&x.forwards>0)
   assert.equal(x.status,'research_inputs_verified')
   assert.equal(x.executionState,'completed','CPU terminal cannot be registered')
-  assert.deepEqual(x.calls,x.runId===id&&phase==='reload'?{G:28,D:0,native:36}:expectedCalls(0))
+  assert.deepEqual(x.calls,expected)
   assert.equal(x.forwards,x.calls.G)
-  if(x.runId===id){
+  if(x.runId===id||paired){
     const terrain=[64,65,66,67,68,69,70,71,72,73,74,75,86,87,88,89,90,91]
     assert.deepEqual(x.graph.terrain,terrain)
     assert.deepEqual(x.readoutTerrain,phase==='reload'?{fit:terrain,native:terrain}:undefined)
@@ -190,8 +232,8 @@ export function expectedCalls(pairs,ordinary=0){
   if(!pairs)return {G:G+2,D:0,native:native+2} // partition and replay
   return {G:2*pairs+G+ordinary*(shared+3),D:3*pairs,native:3*pairs+native+ordinary*(local+3)}
 }
-function verifyArrays(hashes,expanded){
-  const names=read(checked(read(policy).inputs.budgetAudit)).arrays
+function verifyArrays(hashes,expanded,b=read(policy)){
+  const names=read(checked(b.inputs.budgetAudit)).arrays
   const expected=names.filter(x=>expanded||!(/^(native_|ground_|ctl_|soil_)/.test(x))||x.includes('remove'))
   assert.deepEqual(Object.keys(hashes).sort(),expected.sort())
   for(const value of Object.values(hashes))assert(/^[a-f0-9]{64}$/.test(value))
@@ -691,6 +733,31 @@ function selectedEncodings(plan,shape){
   return selected
 }
 
+// This is a non-consuming estimate. No estimate is a grant or a timing receipt.
+const pairedStorage={
+  revision:pairedRevision,shared:1792*mib,package:544*mib,confirmation:128*mib,
+  records:24*mib,protection:72*mib,failureWithinProtection:64*mib,staging:mib,
+  isolation:64*mib,isolationMaximum:72*mib,engineeringTemporary:80*mib
+}
+function pairedLimits(plan,remaining,storage,causes){
+  const {artifacts:s,allocation,peak}=plan
+  try{pairedSchedule(plan)}catch{causes.push('binding')}
+  const {retained,elapsedMs,isolation,bytes}=remaining
+  if(!isDeepStrictEqual(allocation,pairedStorage)||!Number.isSafeInteger(retained)||
+    retained<1005408766||!Number.isSafeInteger(bytes)||
+    bytes>pairedStorage.shared-retained-pairedStorage.confirmation-pairedStorage.engineeringTemporary||
+    !storage||storage.frames!==12||storage.checkpoints!==4||
+    !isDeepStrictEqual(s.instanceTrace,objectRequest)||s.frame<20709376||s.checkpoint<32*mib||
+    !Number.isSafeInteger(peak)||peak>pairedStorage.package)causes.push('allocation')
+  // Reserve the full default even for a smaller measured peak. Extra space
+  // requires independent evidence and a new, pre-issuance allocation check.
+  if(!Number.isSafeInteger(isolation?.peak)||isolation.peak<=0||
+    isolation.peak>pairedStorage.isolation||bytes<pairedStorage.package+pairedStorage.isolation)
+    causes.push('reserve')
+  if(!Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>1800000)causes.push('elapsed')
+  if(remaining.slots!==1)causes.push('purpose')
+}
+
 export function successorOptions(cost,remaining){
   const {cpuMs,windowMs,bytes,slots,unknown}=remaining
   const enough=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=b&&b>0
@@ -708,11 +775,15 @@ export function successorOptions(cost,remaining){
       ![...jobsMs].every(ms=>Number.isSafeInteger(ms)&&ms>0))causes.push('unmeasured')
     else if(jobsMs.some(ms=>!jobFits(ms)))causes.push('job')
     if(!shape.arms.every(k=>safety?.[k]===true))causes.push('zero')
-    const windowCost=timed?windowCostMs(layout.jobs,review,closing):null
+    const paired=plan.runId===pairedId
+    const elapsed=paired&&Number.isSafeInteger(remaining.elapsedMs)?remaining.elapsedMs:0
+    const windowCost=timed?windowCostMs(layout.jobs,review,closing)+elapsed:null
     if(!enough(windowMs,windowCost)||windowCost>1800000)causes.push('window')
     if(!enough(cpuMs,required)||required>300000)causes.push('cpu')
     const storage=plannedStorage(shape,plan.artifacts)
-    if(!storage||!enough(bytes,peak)||peak>256*mib||peak<storage.minimum)causes.push('storage')
+    if(paired)pairedLimits(plan,remaining,storage,causes)
+    if(!storage||!enough(bytes,peak)||peak>(paired?pairedStorage.package:256*mib)||
+      peak<storage.minimum)causes.push('storage')
     // The package cap applies to its own peak. The remaining shared bytes
     // must also cover one new isolation, beyond the retained historical runs.
     if(storage&&(plan.artifacts.instanceTrace?.schema===objectRequest.schema||Object.hasOwn(remaining,'isolation'))){
@@ -959,8 +1030,36 @@ function verifyInstanceTransport({inputs,code,transport,strength,permit,taper},r
 
 // Recompute J from the unprojected common plane, including other roles
 // sharing the crop. A valid final sigmoid alone cannot establish this link.
-function verifyInstanceChroma(raw,{ground,typed_sum:total,base}){
+function relativeAxes({window:[x,y,w,h],step},table){
+  const u=new Float64Array(w*h),v=new Float64Array(w*h),seen=new Uint8Array(w*h)
+  for(const {footprint:f,kind} of table){
+    const a=f.width/2,b=f.height/2,radius={rock:16,tree:32,grass_detail:24,shrub:24}[kind]
+    assert(Number.isFinite(radius)&&a>0&&b>0)
+    const rx=a+radius+2,ry=b+radius+2
+    const up=kind==='tree'?Math.max(ry,Math.min(120,b+5*a)):ry
+    for(let j=0;j<h;j++){
+      const row=(y+j)*step+Math.floor(step/2)
+      if(row<f.y||row>=f.y+f.height)continue
+      for(let i=0;i<w;i++){
+        const col=(x+i)*step+Math.floor(step/2)
+        if(col<f.x||col>=f.x+f.width)continue
+        const k=j*w+i
+        assert(!seen[k],'overlapping relative footprints')
+        seen[k]=1
+        u[k]=((x+i+.5)*step-f.x-a)/rx
+        const dy=(y+j+.5)*step-f.y-b
+        v[k]=dy/(dy<0?up:ry)
+      }
+    }
+  }
+  return {u,v}
+}
+
+export function verifyInstanceChroma(raw,{ground,typed_sum:total,base},relative=null){
   const n=raw.length/3,luma=[.2126,.7152,.0722]
+  assert(Number.isInteger(n)&&n>0&&[ground,total,base].every(x=>x.length===3*n))
+  const axes=relative&&relativeAxes(relative.meta,relative.table)
+  if(axes)assert.equal(axes.u.length,n)
   const low=Math.fround(1e-5),high=Math.fround(1-1e-5)
   for(let i=0;i<n;i++){
     const green=raw[i+n]
@@ -979,6 +1078,7 @@ function verifyInstanceChroma(raw,{ground,typed_sum:total,base}){
       limit=Math.max(limit,Math.abs(raw[j]))
     }
     shift/=Math.max(weight,1e-12)
+    if(axes)shift-=(axes.u[i]*(raw[i]-green)+axes.v[i]*(raw[i+2*n]-green))*.25
     const peak=Math.max(Math.abs(raw[i]-green-shift),Math.abs(shift),Math.abs(raw[i+2*n]-green-shift))
     const scale=Math.min(1,limit/Math.max(peak,1e-12))
     for(let j=i;j<3*n;j+=n){
@@ -988,7 +1088,7 @@ function verifyInstanceChroma(raw,{ground,typed_sum:total,base}){
   }
 }
 
-function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage){
+function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage,paired){
   const [x,y,side]=meta.window,[left,top,,height]=meta.rect
   const {value,alpha,weight,typed,transport,raw_base:rawBase}=fields
   const {ground,typed_sum:total,base,rgb}=frame
@@ -1004,7 +1104,9 @@ function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage){
     return Math.abs(dx)<a+radius+2&&dy> -up&&dy< -b
   })
   assert.equal(sha(rawBase),commonBase,'instance trace footprint')
-  if(stage==='J')verifyInstanceChroma(rawBase,frame)
+  if(stage==='J'||paired&&stage==='F'){
+    verifyInstanceChroma(rawBase,frame,paired&&stage==='J'?{meta,table}:null)
+  }
   for(let i=0;i<n;i++){
     const col=x+i%side,row=y+Math.floor(i/side),u=col-left,v=row-top
     const inside=u>=0&&u<side&&v>=0&&v<height,src=v*side+u
@@ -1033,6 +1135,11 @@ function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage){
 
 export function verifyRockEvidence(request,rows,stage,folder,frame,zones,table,common,binding){
   const compact=compactTrace(request)
+  const paired=binding?.runId===pairedId
+  if(paired){
+    pairedSchedule(binding)
+    assert.deepEqual(request,objectRequest)
+  }
   const original=compact?originalTraceConditions(binding,table):null
   assert(Buffer.byteLength(JSON.stringify(rows))<=rockLimit)
   assert(['common','F','J'].includes(stage))
@@ -1114,7 +1221,7 @@ export function verifyRockEvidence(request,rows,stage,folder,frame,zones,table,c
         pixels[name]=sha(cut)
         assert.equal(row.frame[name],pixels[name],'instance trace frame '+name)
       }
-      if(compact)verifyInstanceReadout(fields,meta,table,cuts,stage==='common'?pixels.base:common[tag].frame.base,stage)
+      if(compact)verifyInstanceReadout(fields,meta,table,cuts,stage==='common'?pixels.base:common[tag].frame.base,stage,paired)
       assert.deepEqual(row,{...meta,frame:pixels})
       if(stage!=='common'){
         const source=common[tag]
@@ -1133,13 +1240,27 @@ const commonSources={
     sha256:'05a62ca32d466073ffbb3458a71c1564b355b70593667cd3180a51a2efc8972e',bytes:2752529}
 }
 
+function pairedReadout(plan){
+  pairedSchedule(plan)
+  assert.equal(plan.factor,'relative-footprint-luma-v1')
+  assert.deepEqual(plan.trainable,{F:'Post-Readout',J:'Relative-Footprint-Luma'})
+  const active={detail:false,intrinsic:false,composition:true,readout:true}
+  assert.deepEqual(plan.switches,{F:{...active,relative:false},J:{...active,relative:true}})
+  assert(!Object.hasOwn(plan,'checkpointEncoding'))
+  assert.equal(plan.formalTraining,false)
+  assert.equal(plan.publish,false)
+  assert.equal(plan.retries,0)
+  return {detail:false,intrinsic:false,composition:false,readout:false,relative:false}
+}
+
 export function verifyCommonEncoding(policyRow){
   const inputs=policyRow.inputs??{}
   if(!Object.hasOwn(policyRow,'commonEncoding')){
     assert(!Object.hasOwn(inputs,'commonCpuFrame')&&!Object.hasOwn(inputs,'commonGpuFrame'),'unbound common source')
     return false
   }
-  assert.equal(policyRow.runId,id)
+  if(policyRow.runId===pairedId)pairedReadout(policyRow)
+  else assert.equal(policyRow.runId,id)
   assert.equal(policyRow.commonEncoding,commonEncoding)
   assert.deepEqual(inputs.commonCpuFrame,commonSources.cpu)
   assert.deepEqual(inputs.commonGpuFrame,commonSources.gpu)
@@ -1164,7 +1285,10 @@ export function commonFramePayload(device,wire,source,ref){
 
 export function commonBytes(policyRow,device,item,wire){
   assert(device==='cpu'||device==='gpu')
-  const path=device==='cpu'?dir+'/cpu/frame-10.bin':group(arms[0],10)+'frame-10.bin'
+  const paired=policyRow.runId===pairedId
+  if(paired)pairedReadout(policyRow)
+  const root=paired?dir.replace(id,pairedId):dir
+  const path=device==='cpu'?root+'/cpu/frame-10.bin':paired?root+'/first/F/frame-10.bin':group(arms[0],10)+'frame-10.bin'
   assert.deepEqual(item,{path,bytes:wire.length,sha256:sha(wire)},'current common frame identity')
   if(!verifyCommonEncoding(policyRow))return wire
   const ref=commonSources[device]
@@ -1175,7 +1299,8 @@ export function verifyZeroEncoding(policyRow,row){
   const enabled=Object.hasOwn(policyRow,'zeroEncoding')
   assert.equal(Object.hasOwn(row,'zeroEncoding'),enabled,'zero encoding receipt')
   if(enabled){
-    assert.equal(policyRow.runId,id)
+    if(policyRow.runId===pairedId)pairedReadout(policyRow)
+    else assert.equal(policyRow.runId,id)
     assert.equal(policyRow.zeroEncoding,zeroEncoding)
     assert.equal(row.zeroEncoding,policyRow.zeroEncoding)
     assert(row.baseline==='effective'&&row.step===10,'zero encoding scope')
@@ -1185,11 +1310,13 @@ export function verifyZeroEncoding(policyRow,row){
 // Independent of the worker's component_changes receipt. Compare hashes
 // only within one device, before scoring the effective treatment.
 export function verifyZeroComponents(policyRow,before,row,arm){
-  assert(policyRow.runId===id&&policyRow.factor==='post-readout-contrast-v1')
+  const paired=policyRow.runId===pairedId
+  if(paired)pairedReadout(policyRow)
+  else assert(policyRow.runId===id&&policyRow.factor==='post-readout-contrast-v1')
   assert(['F','J'].includes(arm)&&policyRow.arms.includes(arm)&&row.arm===arm)
   assert(row.step===10&&row.baseline==='effective'&&row.detail===false)
   assert.deepEqual(row.switches,policyRow.switches[arm])
-  assert.deepEqual(row.switches,{detail:false,intrinsic:false,composition:true,readout:arm==='J'})
+  if(!paired)assert.deepEqual(row.switches,{detail:false,intrinsic:false,composition:true,readout:arm==='J'})
   verifyZeroEncoding(policyRow,row)
   const after=row.hashes,fields=policyRow.calls.arrays.slice().sort()
   for(const set of [before,after]){
@@ -1205,7 +1332,7 @@ export function verifyZeroComponents(policyRow,before,row,arm){
     for(const k of [output,name,'typed'+suffix,'terrain'+suffix])assert(Object.hasOwn(before,k))
     const rgbChanged=before[output]!==after[output]
     const changed=before[name]===after[name]?[]:[name]
-    if(output==='fit'||output==='002')assert(rgbChanged&&changed.length,'inactive zero-step treatment '+output)
+    if(paired||output==='fit'||output==='002')assert(rgbChanged&&changed.length,'inactive zero-step treatment '+output)
     parts[output]={rgbChanged,changed}
   }
   assert.deepEqual(row.components,parts,'wrong zero-step component receipt')
@@ -1333,7 +1460,8 @@ export function verifyPreparationDiagnostics(root,b,cpu,reload){
     assert.equal(report.key,'012')
     assert.deepEqual(report.box,box)
     assert.deepEqual(report.calls,i?b.calls.diagnostic:{appearance:0,compose:0})
-    assert.deepEqual(report.switches,i?b.switches.J:{detail:false,intrinsic:false,composition:false,readout:false})
+    const baseline=b.runId===pairedId?pairedReadout(b):{detail:false,intrinsic:false,composition:false,readout:false}
+    assert.deepEqual(report.switches,i?b.switches.J:baseline)
     assert.deepEqual(Object.keys(report.scales).sort(),['1','4'])
     return report.scales
   })
@@ -1373,14 +1501,72 @@ export function verifyPreparationDiagnostics(root,b,cpu,reload){
   }
 }
 
+// Compare F and J in the same signed cores, never against a different
+// device, target image or time. No additional frames or forward calls.
+export function pairedZeroCores(frame,zones){
+  const cores={}
+  for(const key of objectRequest.subjects){
+    const [x,y,width,height]=zones.footprints[key]
+    for(const step of objectRequest.scales){
+      const local=step===1,[left,top]=local?zones.windows[key]:[0,0]
+      const cols=local?128:256,rows=local?128:192,n=rows*cols
+      for(const name of ['base','rgb']){
+        const prefix=name==='base'?'base':''
+        const data=frame[local?prefix+key:prefix||'fit']
+        assert(data instanceof Float32Array&&data.length===3*n,'paired core frame')
+        const sites=[]
+        for(let v=0;v<rows;v++){
+          const py=top+v*step+Math.floor(step/2)
+          if(py<y||py>=y+height)continue
+          for(let u=0;u<cols;u++){
+            const px=left+u*step+Math.floor(step/2)
+            if(px<x||px>=x+width)continue
+            const i=v*cols+u
+            sites.push(data[i],data[i+n],data[i+2*n])
+          }
+        }
+        assert(x>=left&&x+width<=left+step*cols&&y>=top&&y+height<=top+step*rows&&
+          sites.length>=6&&sites.every(Number.isFinite),'paired core extent or values')
+        cores[[key,step,name].join('/')]=Float32Array.from(sites)
+      }
+    }
+  }
+  return cores
+}
+
+export function requireZeroContrast(arms){
+  assert.deepEqual(Object.keys(arms).sort(),['F','J'])
+  for(const key of objectRequest.subjects)for(const step of objectRequest.scales)for(const name of ['base','rgb']){
+    const tag=[key,step,name].join('/'),f=arms.F[tag],j=arms.J[tag]
+    assert(f&&j&&f.length===j.length&&f.length>=6&&f.length%3===0,'paired core mismatch')
+    let lower=-Infinity,upper=Infinity
+    for(let i=0;i<f.length;i+=3){
+      let delta=0,radius=0
+      for(const [c,weight] of [2126,7152,722].entries()){
+        delta+=(j[i+c]-f[i+c])*weight
+        radius+=(Math.abs(j[i+c])+Math.abs(f[i+c]))*weight
+      }
+      // Overlapping FP32 error intervals are compatible with a uniform offset.
+      lower=Math.max(lower,delta-radius*2**-23)
+      upper=Math.min(upper,delta+radius*2**-23)
+    }
+    assert(lower>upper,'indistinguishable paired zero '+tag)
+  }
+}
+
 function preparedSafety(cpu,reload,policyRow){
-  assert.equal(cpu.runId,id)
-  assert.equal(reload.runId,id)
+  const paired=policyRow.runId===pairedId
+  if(paired)pairedReadout(policyRow)
+  else assert.equal(policyRow.runId,id)
+  const root=paired?dir.replace(id,pairedId):dir
+  const expectedArms=paired?policyRow.arms:arms
+  assert.equal(cpu.runId,policyRow.runId)
+  assert.equal(reload.runId,policyRow.runId)
   assert.deepEqual(cpu.graph,reload.graph)
-  verifyPreparationDiagnostics(dir,policyRow,cpu,reload)
+  verifyPreparationDiagnostics(root,policyRow,cpu,reload)
   assert.deepEqual(cpu.common,reload.common)
   const zones=read(checked(policyRow.inputs.zones))
-  assert.equal(checked(cpu.common),file('cpu','result').replace('result.json','frame-10.bin'))
+  assert.equal(checked(cpu.common),root+'/cpu/frame-10.bin')
   const baseline=decodeObservation(commonBytes(policyRow,'cpu',cpu.common,fs.readFileSync(cpu.common.path)),cpu.arrays)
   assert.deepEqual(researchScores(baseline,zones).neighbors.failures,[])
   const trace=Object.hasOwn(policyRow.calls,'instanceTrace')
@@ -1389,28 +1575,31 @@ function preparedSafety(cpu,reload,policyRow){
       assert(!Object.hasOwn(row,'instanceTrace'))
       return
     }
-    const [original]=boundVariants()
+    const [original]=boundVariants(policyRow)
     assert.equal(original.key,'original')
     verifyRockEvidence(policyRow.calls.instanceTrace,row.instanceTrace,stage,
-      dir+'/cpu',frame,zones,original.table,cpu.instanceTrace,policyRow)
+      root+'/cpu',frame,zones,original.table,cpu.instanceTrace,policyRow)
   }
   assert.deepEqual(cpu.instanceTrace,reload.instanceTrace)
   verify(cpu,'common',baseline)
-  assert.deepEqual(Object.keys(reload.effective).sort(),arms)
-  for(const k of arms){
+  assert.deepEqual(Object.keys(reload.effective).sort(),expectedArms)
+  const cores={}
+  for(const k of expectedArms){
     const x=reload.effective[k]
     assert.deepEqual(x.switches,policyRow.switches[k])
     assert.equal(x.baseline,'effective')
     assert.equal(x.arm,k)
-    assert.equal(checked(x.arrays),dir+'/reload/frame-'+k+'-zero.bin')
-    assert.deepEqual(read(dir+'/reload/obs-'+k+'-zero.json'),x)
+    assert.equal(checked(x.arrays),root+'/reload/frame-'+k+'-zero.bin')
+    assert.deepEqual(read(root+'/reload/obs-'+k+'-zero.json'),x)
     verifyZeroComponents(policyRow,cpu.arrays,x,k)
-    verifyArrays(x.hashes,true)
+    verifyArrays(x.hashes,true,policyRow)
     const effective=decodeObservation(fs.readFileSync(x.arrays.path),x.hashes,baseline)
     verify(x,k,effective)
+    if(paired)cores[k]=pairedZeroCores(effective,zones)
     const scores=researchScores(effective,zones)
     assert.deepEqual(scores.neighbors.failures,[])
   }
+  if(paired)requireZeroContrast(cores)
 }
 
 // Only pure computations over already checked frames belong here. Keep source
@@ -2994,9 +3183,9 @@ function installation(){
   assert.equal(checked(b.inputs.consumedClaim),dir.replace(id,old.runId)+'/controller-started.json')
   return checkLineage(b,b.currentReaders)
 }
-function boundVariants(){
-  const pkg=read(checked(read(policy).inputs.parentPackage))
-  assert.equal(pkg.policy.sha256,read(policy).inputs.previousPolicy.sha256)
+function boundVariants(b=read(policy)){
+  const pkg=read(checked(b.inputs.parentPackage))
+  assert.equal(pkg.policy.sha256,b.inputs.previousPolicy.sha256)
   assert.equal(pkg.variants.length,8)
   for(const t of pkg.variants)checked(t.file)
   return pkg.variants
@@ -3127,7 +3316,9 @@ export function verifyReviewedArm(root,plan,stage,k,source,a){
     if(max===0)assert.equal(worst,null)
     else assert(worst.drift===max&&Number.isSafeInteger(worst.count)&&worst.count>0)
   }
-  check(common,10,'common',{detail:false,intrinsic:false,composition:false,readout:false},
+  const baseline=plan.runId===pairedId?pairedReadout(plan):
+    {detail:false,intrinsic:false,composition:false,readout:false}
+  check(common,10,'common',baseline,
     root+'/first/'+plan.arms[0]+'/frame-10.bin')
   check(zero,10,'effective',switches,first+'frame-zero.bin')
   for(const row of [common,zero])assert.deepEqual(row.state,source.parent)
@@ -3433,8 +3624,8 @@ export async function independenceStudy(mode,api){
   function prepared(start){
     const x=row('offline_diagnostic','-offline',start.utc,'父断点与隔离复核','completed')
     const cpu=read(file('cpu','result')),reload=read(file('reload','result'))
-    checkPreparationReceipt(cpu,'cpu')
-    checkPreparationReceipt(reload,'reload')
+    checkPreparationReceipt(cpu,'cpu',b)
+    checkPreparationReceipt(reload,'reload',b)
     assert(cpu.pid!==reload.pid&&reload.checkedReload)
     assert.deepEqual(cpu.parent,reload.parent)
     assert.deepEqual(cpu.arrays,reload.arrays)
@@ -3462,7 +3653,7 @@ export async function independenceStudy(mode,api){
       assert(seal.owned.cleanup&&checked(seal.result)===file(name,'result'))
       checked(seal.receipt)
       const x=read(seal.result.path)
-      checkPreparationReceipt(x,name)
+      checkPreparationReceipt(x,name,b)
       verifyArrays(x.arrays,true)
       assert.equal(read(file(name,'accepted')).pid,x.pid)
       assert.equal(x.pid,seal.owned.workerPid)
@@ -3510,7 +3701,7 @@ export async function independenceStudy(mode,api){
     assert(budgetGate(b.limits,audit,usage(),elapsed,second).eligible,'insufficient remaining budget')
     for(const name of ['cpu','reload']){
       const seal=read(file(name,'sealed')),x=read(checked(seal.result))
-      checkPreparationReceipt(x,name)
+      checkPreparationReceipt(x,name,b)
       checked(seal.receipt)
       assert.equal(checked(read(checked(x.ticket)).package),dir+'/package.json')
     }
@@ -3688,7 +3879,7 @@ export async function independenceStudy(mode,api){
       return dispatchWindowMs(stages.length,phase,elapsed,started,b.reviewMs,audit.cpuAllocationMs.closing,b.limits.trainSeconds)
     },
     boundVariants,checkPreparationReceipt(result,phase){
-      checkPreparationReceipt(result,phase)
+      checkPreparationReceipt(result,phase,b)
       assert.deepEqual(result.diagnostic,machineReference(file(phase,'diagnostic-012')))
     },dispatchState,stageDecision,recheck,prepared,preparationFailed,admit,verify,review,seal:validateReview,continueStudy,live,close}})
 }

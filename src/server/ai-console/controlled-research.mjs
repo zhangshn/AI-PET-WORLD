@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const pairedResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v9'
 export const readoutResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v8'
 export const continueResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v7'
 export const fullResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v6'
@@ -18,6 +19,7 @@ export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/h
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const successorPackages=new Map([
+  [pairedResearchRoot,'independence-164-v9'],
   [readoutResearchRoot,'independence-164-v8'],
   [continueResearchRoot,'independence-164-v7'],
   [fullResearchRoot,'independence-164-v6'],
@@ -36,6 +38,13 @@ function schedule(mode,segments,prior,limit){
 }
 const legacySchedule=schedule('paired',[10,10])
 const studies=[
+  {root:pairedResearchRoot,imageLimit:48,schedule:schedule('paired',[4,1],120,320),kinds:{
+    'independence-164-v9':'research',
+    'independence-164-v9-j':'research_arm',
+    'independence-164-v9-f':'research_arm',
+    'independence-164-v9-eval':'research_evaluation',
+    'independence-164-v9-offline':'offline_diagnostic'
+  }},
   {root:readoutResearchRoot,imageLimit:48,schedule:schedule('single',[10,10],100,320),kinds:{
     'independence-164-v8':'research',
     'independence-164-v8-j':'research_arm',
@@ -108,6 +117,8 @@ const studies=[
 // Arm membership is registered, never inferred from a suffix, image name
 // or the legacy package label shared by both spatial arms.
 const registeredArms=new Map([
+  ['independence-164-v9-f',{group:'F',title:'F 组读出投影对照'}],
+  ['independence-164-v9-j',{group:'J',title:'J 组实例内二维位置候选'}],
   ['independence-164-v8-j',{group:'J',title:'J 组类别读出后对比 · Post-Readout'}],
   ['independence-164-v7-j',{group:'J',title:'J 组单路候选'}],
   ['independence-164-v6-j',{group:'J',title:'J 组Full-Detail 候选'}],

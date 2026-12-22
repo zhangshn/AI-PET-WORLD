@@ -52,7 +52,10 @@ STORAGE_CONTINUE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1503-CONTINUE",
                         confirmation=128*c.MIB, package=192*c.MIB, history=70053200,
                         priorRecords=69586695, records=24*c.MIB)
 RETAINED_CONTINUE = RETAINED_R2 + (ID_R2,"independence-164-v7")
-INDEPENDENT = ("independence-164-v5", ID_R2, ID_CONTINUE)
+ID_PAIRED = "independence-164-v9"
+RETAINED_PAIRED = RETAINED_CONTINUE + (ID_CONTINUE,)
+SEGMENTED = (ID_CONTINUE, ID_PAIRED)
+INDEPENDENT = ("independence-164-v5", ID_R2, *SEGMENTED)
 
 RECORDS_R1 = ROOT/".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620"
 
@@ -78,6 +81,24 @@ def research_room(additional=0, reserve=0):
     """Check the package separately, including the allocated work evidence."""
     need(ID in INDEPENDENT and RUN.name==ID and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
+    if ID==ID_PAIRED:
+        limits=c.PAIRED_STORAGE
+        need(c._natural_bound==RUN==c._NATURAL_PAIRED and c.CONTINUATION is None,"paired allocation")
+        current=c.room(RUN,additional,reserve)
+        roots=[RUN.parent/key for key in RETAINED_PAIRED]
+        for folder in [*roots,RECORDS_R1,c.PAIRED_RECORDS,RUN]:
+            need(folder.is_dir() and not folder.is_symlink() and
+                 not getattr(folder.stat(follow_symlinks=False),"st_file_attributes",0)&1024,"paired root")
+        need(evidence_bytes(RECORDS_R1)==94752227 and evidence_bytes(c.PAIRED_RECORDS)<=limits["records"],
+             "paired records")
+        # 1,005,408,766 includes the old full record reserve and eight runs.
+        # Recount those runs. Never use a smaller retained total to fund writes.
+        history=758307705+sum(evidence_bytes(f) for f in roots)
+        fixed=sum(limits[k] for k in ("confirmation","isolation","engineeringTemporary"))
+        need(history>=1005408766 and history+fixed+limits["package"]<=limits["shared"],
+             "paired cumulative budget")
+        need(shutil.disk_usage(RUN).free>=2**31+additional,"paired disk")
+        return current
     limits,retained,minimum={
         ID_CONTINUE:(STORAGE_CONTINUE,RETAINED_CONTINUE,247106352),
         ID_R2:(STORAGE_R2,RETAINED_R2,157436598),
@@ -99,8 +120,8 @@ def research_room(additional=0, reserve=0):
 def put(path, obj, *, replace=False, reserve=0):
     raw = obj if isinstance(obj, bytes) else c.encoded(obj)
     if ID in INDEPENDENT:
-        if ID in (ID_R2,ID_CONTINUE) and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
-            computing=ID==ID_CONTINUE or getattr(globals().get("guard"),"charge",False)
+        if ID in (ID_R2,*SEGMENTED) and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
+            computing=ID in SEGMENTED or getattr(globals().get("guard"),"charge",False)
             reserve=max(reserve,(72 if computing else 1)*c.MIB)
         research_room(len(raw),reserve)
     return c.publish(path, raw, RUN, replace=replace, reserve=reserve, deadline=deadline)
@@ -228,7 +249,7 @@ def prepare(base,policy,pkg):
         evidence=read(policy["inputs"]["transfer"])
         extra=[row["sampleId"] for row in evidence["observations"]]
         need(evidence["usage"]=="observation_only" and extra==policy["transfer"] and
-             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(policy["pairsPerArm"] if ID==ID_CONTINUE else 20 if ID in INDEPENDENT else 10),"observer isolation")
+             len(set([TARGET,HELD,*extra]))==4 and policy["orderPerArm"]==[TARGET]*(policy["pairsPerArm"] if ID in SEGMENTED else 20 if ID in INDEPENDENT else 10),"observer isolation")
     for sid in [TARGET,HELD,*extra]:
         need(sid in train and rows[sid]["split"]=="train", "train only")
         s,_ = gate.decode(reader,rows[sid],expected[sid],ch,cont)
@@ -389,7 +410,7 @@ def measure_update(snapshot,parameters,opt,key):
     def before(*unused):
         guard.check()
         need(1<=step<=50 and guard.completed[key]==step-1 and guard.completed["D"]==step-(key=="D") and guard.completed["G"]==step-1,"research update order/budget")
-        if ID==ID_CONTINUE:
+        if ID in SEGMENTED:
             need(guard.ticket["startPair"]<step<=guard.ticket["endPair"] and
                  guard.authorized_step==step,"no verified observation before update")
         snapshot["old"]=vector(snap(params),params)
@@ -467,7 +488,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
                     trial.counts,ledger,guard.check,None,update_limit=parent.UPDATE_LIMIT,support_structure_weight=.1)
         numeric={"cpuFixture":True} if cpu_fixture else driver.precision_receipt(mode)
     except BaseException as error:
-        if ID==ID_CONTINUE:
+        if ID in SEGMENTED:
             guard.authorized_step=None
         if raw:
             capture_failure(error,"gradient-failure.pt",
@@ -534,7 +555,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
 
 def capture_failure(primary,artifact,save):
     """Try one guarded evidence write. The caller always re-raises the primary exception."""
-    if ID!=ID_CONTINUE:
+    if ID not in SEGMENTED:
         return save()
     try:
         return save()
@@ -616,7 +637,7 @@ def install_guard(ticket,monitor,start,*,entrance=False):
     spec=dict(ticket,startPair=start,segment=1 if not start else 2,
               runDeadlineUtc=ticket["deadlineUtc"],segmentDeadlineUtc=ticket["deadlineUtc"])
     if ID in INDEPENDENT:
-        if ID==ID_CONTINUE:
+        if ID in SEGMENTED:
             from painter_independence_164 import stage_bounds
             a,b=stage_bounds(read(ticket["policy"]),ticket["phase"])
             need(start==a,"invalid stage offset")
@@ -626,7 +647,7 @@ def install_guard(ticket,monitor,start,*,entrance=False):
         spec["segment"]=1 if ticket["phase"]=="first" else 2
     where=folder/"entrance" if entrance else folder
     obj=driver.Guard(RUN,where,spec,lambda:{"peakJobBytes":monitor()["peakCommittedBytes"]})
-    if ID==ID_CONTINUE:
+    if ID in SEGMENTED:
         check=obj.check
         def check_segment(*args):
             need(not (folder/"cancel").exists() and not (folder.parent/"cancel").exists(),"segment cancelled")
@@ -636,8 +657,8 @@ def install_guard(ticket,monitor,start,*,entrance=False):
     def research_heartbeat(raw,reserve,*,final=False):
         payload=c.encoded(dict(json.loads(raw),runId=ID))
         if ID in INDEPENDENT:
-            if ID in (ID_R2,ID_CONTINUE):
-                reserve=max(reserve,(72 if ID==ID_CONTINUE or obj.charge else 1)*c.MIB)
+            if ID in (ID_R2,*SEGMENTED):
+                reserve=max(reserve,(72 if ID in SEGMENTED or obj.charge else 1)*c.MIB)
             research_room(len(payload),reserve)
         return update(payload,reserve,final=final)
     obj.heartbeat.update=research_heartbeat

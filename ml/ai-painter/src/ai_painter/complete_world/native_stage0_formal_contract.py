@@ -166,9 +166,51 @@ def bind_natural_continue(root, policy, ticket, allocation):
     _natural_bound = _NATURAL_CONTINUE
 
 
+_NATURAL_PAIRED = _NATURAL_R2.with_name("independence-164-v9")
+PAIRED_RECORDS = ROOT / (".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/"
+                         "natural-20261220-191620-NATURAL-1617-PAIRED")
+PAIRED_STORAGE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED", shared=1792*MIB,
+                      package=544*MIB, confirmation=128*MIB, records=24*MIB, protection=72*MIB,
+                      failureWithinProtection=64*MIB, staging=MIB, isolation=64*MIB,
+                      isolationMaximum=72*MIB, engineeringTemporary=80*MIB)
+
+
+def bind_natural_paired(root, policy, ticket, allocation):
+    """The adoption fixes the budget, never the right to start a worker."""
+    global _natural_bound
+    need(not _natural_bound and CONTINUATION is None and root == _NATURAL_PAIRED, "1617 root")
+    expected = ROOT / "data/ai-painter/system-governance/ai-painter-independence-164-v9.json"
+    need(policy == expected and ticket["policy"] == binding(expected) and ticket["runId"] == root.name
+         and read(ACTIVE)["runnerPid"] == ticket["ownerRunnerPid"], "1617 receipt")
+    spec = read(expected)
+    source = PAIRED_RECORDS / "adoption.json"
+    receipt = binding(source)
+    need(receipt["sha256"] == "185f49effff9ced3d9bbb66643eb140447aaac2ac684a01391549cf613766469"
+         and spec["inputs"]["storageAdoption"] == receipt, "1617 adoption")
+    adoption = read(source)
+    prior = adoption["previous"]
+    previous = _NATURAL_CONTINUE / "terminal.json"
+    need(prior["unknown"] == [] and prior["terminal"]["sha256"] == binding(previous)["sha256"]
+         and spec["inputs"]["precedingTerminal"] == binding(previous)
+         and spec["inputs"]["precedingPolicy"] == prior["policy"]
+         and spec["parent"] == adoption["parent"], "1617 lineage")
+    need(spec["runId"] == root.name and spec["taskId"] == "WORLD-BASELINE-001"
+         and spec["revision"] == PAIRED_STORAGE["revision"] and spec["factor"] == "relative-footprint-luma-v1"
+         and spec["formalTraining"] is False and spec["publish"] is False and spec["retries"] == 0
+         and spec["arms"] == ["F","J"] and encoded(spec["segments"]) == encoded([4,1])
+         and encoded(spec["storageContract"]) == encoded(allocation) == encoded(PAIRED_STORAGE)
+         and encoded(adoption["reservation"]) == encoded(allocation)
+         and type(spec["limits"]["artifactMiB"]) is int and spec["limits"]["artifactMiB"] == 544,
+         "1617 allocation")
+    _natural_bound = _NATURAL_PAIRED
+
+
 def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
-    if _natural_bound == root == _NATURAL_CONTINUE and CONTINUATION is None:
+    if _natural_bound == root == _NATURAL_PAIRED and CONTINUATION is None:
+        need(all(type(n) is int and n >= 0 for n in (additional,reserve)) and
+             used + additional + reserve + 24*MIB <= 544*MIB, "1617 output budget")
+    elif _natural_bound == root == _NATURAL_CONTINUE and CONTINUATION is None:
         need(used + additional + reserve <= 192*MIB, "1503 output budget")
     elif _natural_bound == root == _NATURAL_R2 and CONTINUATION is None:
         need(used + additional + reserve <= 232*MIB, "R2 output budget")

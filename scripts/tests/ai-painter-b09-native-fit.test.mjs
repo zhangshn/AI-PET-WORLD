@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      41631,'c8403ab81c25bd454d623f5ba257cd720ee1d2efc8d5a1d4aded6d363b7e7107'],
+      42505,'45afe873428f6b7037539780cd4c68a08535e58e5f11e39a42cc2cdf51513b18'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      41001,'5ded6b42ef0fff365555bd3b84b84523fb64fb2500fc72cdfeec41f5b40a0c63']
+      42300,'34b5e5f7711d3207be3c0a1d9bdd712654ee6f18f00a8e50500464829c47253c']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -454,6 +454,139 @@ test('neighbor diagnostics bind original, moved, removed and replacement views a
     change(bad)
     assert.throws(()=>verify(root,b,cpu,receipt('reload',bad)))
   }
+})
+
+test('paired 1617 replay separates control, position, and the two axes',async()=>{
+  const {verifyInstanceChroma:verify}=await import('../lib/ai-painter-independence.mjs')
+  const table=[{footprint:{x:8,y:8,width:16,height:16},kind:'rock'}]
+  for(const step of [1,4]){
+    const w=32/step,n=w*w,meta={window:[0,0,w,w],step}
+    const raw=[.29,.17,.22].flatMap(x=>Array(n).fill(x))
+    const shift=.2126*.12+.0722*.05
+    const base=[.12,0,.05].flatMap(x=>Array(n).fill(x-shift))
+    const frame={base,ground:Array(3*n).fill(.5),typed_sum:Array(3*n).fill(0)}
+    verify(raw,frame)
+    assert.throws(()=>verify(raw,frame,{meta,table}))
+    const candidate=base.map((x,k)=>{
+      const dx=(k%w+.5)*step-16,dy=(Math.floor((k%n)/w)+.5)*step-16
+      return Math.max(Math.abs(dx),Math.abs(dy))<8?x+(.12*dx+.05*dy)/104:x
+    })
+    const result={...frame,base:candidate}
+    verify(raw,result,{meta,table})
+    assert.throws(()=>verify(raw,result))
+    assert.throws(()=>verify(raw,result,{meta,table:[...table,...table]}))
+    assert.throws(()=>verify(raw,result,{meta:{...meta,window:[1,0,w,w]},table}))
+    candidate[n/2+w/2]+=.001
+    assert.throws(()=>verify(raw,result,{meta,table}))
+  }
+})
+
+test('paired 1617 rejects equal arms and flat or misplaced changes on every signed core',async()=>{
+  const {pairedZeroCores:sample,requireZeroContrast:check}=await import('../lib/ai-painter-independence.mjs')
+  const zones={footprints:{},windows:{}},keys=['002','036','038'],frame={}
+  for(const [i,key] of keys.entries()){
+    const x=160*(i+1)
+    zones.footprints[key]=[x,64,12,12]
+    zones.windows[key]=[x-32,32]
+    for(const name of ['base'+key,key])frame[name]=new Float32Array(3*128*128).fill(.125)
+  }
+  for(const name of ['base','fit'])frame[name]=new Float32Array(3*256*192).fill(.125)
+  const F=sample(frame,zones)
+  assert.throws(()=>check({F}))
+  assert.throws(()=>check({F,J:F}),/indistinguishable/)
+  for(const data of Object.values(frame)){data.fill(.25);data[0]=.5}
+  assert.throws(()=>check({F,J:sample(frame,zones)}),/indistinguishable/)
+  for(const key of keys){
+    for(const name of ['base'+key,key])frame[name][128*128+32*128+32]=.375
+    for(const name of ['base','fit'])frame[name][256*192+16*256+zones.footprints[key][0]/4]=.375
+  }
+  const J=sample(frame,zones)
+  assert.equal(Object.keys(J).length,12)
+  check({F,J})
+  for(const [tag,data] of Object.entries(J)){
+    assert.equal(data.length,3*(tag.includes('/1/')?144:9))
+    const flat=new Float32Array(data.length).fill(.25)
+    flat[1]+=2**-25
+    assert.throws(()=>check({F,J:{...J,[tag]:flat}}),e=>e.message.includes('indistinguishable paired zero '+tag))
+  }
+  frame['038'][32*128+32]=NaN
+  assert.throws(()=>sample(frame,zones),/paired core/)
+})
+
+test('paired 1617 resource bounds are exclusive to the frozen plan',async()=>{
+  const {successorOptions,researchShape}=await import('../lib/ai-painter-independence.mjs')
+  const instanceTrace={schema:'frozen-object-fields-v3',subjects:['002','036','038'],scales:[1,4],
+    roles:['object_tree','object_rock','object_rock'],sites:[[8170,483],[2444,156],[1890,120]],
+    fields:Object.entries({inputs:23,code:8,transport:8,permit:1,taper:1,strength:1,weight:1,
+      value:8,alpha:1,typed:3,raw_base:3})}
+  const schedule={cpu:[15,0,19],verify:[41,0,53],entrance:[27,3,34],first:[29,12,39],
+    next:[13,0,17],last:[15,3,20],reload:[13,0,17],review:[1,0,1]}
+  const b={runId:'independence-164-v9',revision:'WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED',
+    ...researchShape('paired',[4,1]),calls:{instanceTrace,schedule}}
+  const mib=2**20
+  const allocation={revision:b.revision,shared:1792*mib,package:544*mib,confirmation:128*mib,
+    records:24*mib,protection:72*mib,failureWithinProtection:64*mib,staging:mib,
+    isolation:64*mib,isolationMaximum:72*mib,engineeringTemporary:80*mib}
+  const plan={...b,allocation,production:180000,review:50000,closing:19999,jobsMs:[763636,763636],
+    safety:{F:true,J:true},peak:allocation.package,evidence:'fixture',
+    artifacts:{frame:20709376,checkpoint:32*mib,trace:8260064,instanceTrace,other:6*mib,records:24*mib}}
+  const remaining={bytes:1792*mib-1005408766-208*mib,cpuMs:300000,windowMs:1800000,elapsedMs:1,
+    slots:1,unknown:0,D:10,G:10,gpuJobs:2,retained:1005408766,
+    isolation:{peak:64*mib,scratch:222104650,samples:[[55567683,13634928],[55511700,13650608],
+      [55515982,13654816],[55509285,13648256]]}}
+  const run=(p={},r={})=>successorOptions([{...plan,...p}],{...remaining,...r}).next
+  const ok=run()
+  assert.equal(ok?.storage.minimum,538721808)
+  assert.equal(ok.windowMs,1800000)
+  for(const p of [{peak:plan.peak+1},{peak:538721807},{arms:['J']},{segments:[1,4]},
+    {allocation:null},{runId:'independence-164-v8'},{revision:'old'},{safety:{F:true,J:false}},
+    {closing:20000},{production:180002},{jobsMs:[763637,763636]},{evidence:null}]){
+    assert.equal(run(p),null)
+  }
+  for(const r of [{unknown:1},{D:9},{G:9},{gpuJobs:1},{slots:2},{elapsedMs:2},{elapsedMs:-1},
+    {retained:1005408765},{bytes:608*mib-1},{isolation:{...remaining.isolation,peak:64*mib+1}}]){
+    assert.equal(run({},r),null)
+  }
+  for(const field of ['frame','checkpoint','trace','other','records']){
+    assert.equal(run({artifacts:{...plan.artifacts,[field]:plan.artifacts[field]-1}}),null)
+  }
+})
+
+test('paired 1617 receipts derive both arms and reject a legacy single-arm CPU reload',async()=>{
+  const {checkPreparationReceipt:check,researchShape}=await import('../lib/ai-painter-independence.mjs')
+  const terrain=[64,65,66,67,68,69,70,71,72,73,74,75,86,87,88,89,90,91]
+  const instanceTrace={schema:'frozen-object-fields-v3',subjects:['002','036','038'],scales:[1,4],
+    roles:['object_tree','object_rock','object_rock'],sites:[[8170,483],[2444,156],[1890,120]],
+    fields:Object.entries({inputs:23,code:8,transport:8,permit:1,taper:1,strength:1,weight:1,
+      value:8,alpha:1,typed:3,raw_base:3})}
+  const schedule={cpu:[15,0,19],verify:[41,0,53],entrance:[27,3,34],first:[29,12,39],
+    next:[13,0,17],last:[15,3,20],reload:[13,0,17],review:[1,0,1]}
+  const b={runId:'independence-164-v9',revision:'WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED',
+    ...researchShape('paired',[4,1]),calls:{instanceTrace,schedule}}
+  const common={runId:b.runId,phase:'cpu',arm:'F',graph:{terrain},calls:{G:15,D:0,native:19},forwards:15,
+    status:'research_inputs_verified',executionState:'completed',prepared:true,checkedReload:true,cuda:false}
+  const both={...common,phase:'reload',arm:'J',readoutTerrain:{fit:terrain,native:terrain},
+    calls:{G:41,D:0,native:53},forwards:41,effective:{F:{arm:'F'},J:{arm:'J'}}}
+  assert.throws(()=>check({...common,phase:'reload',arm:'J'},'reload',b))
+  check(common,'cpu',b)
+  check(both,'reload',b)
+  for(const wrong of [{runId:'independence-164-v8'},{arm:'F'},{effective:{J:{arm:'J'}}},
+    {effective:{F:{arm:'J'},J:{arm:'F'}}},{calls:{G:28,D:0,native:36},forwards:28},
+    {calls:{G:41,D:0,native:52}},{calls:{G:41,D:1,native:53}},{forwards:28}]){
+    assert.throws(()=>check({...both,...wrong},'reload',b))
+  }
+  for(const bad of [{arms:['J']},{arms:['J','F']},{revision:'old'},{segments:[1,4]},
+    {observations:[10,11,15]},{stops:[14,16]},{budget:5},{pairsPerArm:10},
+    {calls:{...b.calls,instanceTrace:{...instanceTrace,schema:'frozen-rock-fields-v2'}}}]){
+    assert.throws(()=>check(both,'reload',{...b,...bad}))
+  }
+  for(const k of Object.keys(schedule)){
+    const bad=structuredClone(b)
+    bad.calls.schedule[k][0]++
+    assert.throws(()=>check(both,'reload',bad))
+  }
+  assert.throws(()=>check(both,'reload'))
+  assert.throws(()=>check({...both,runId:'independence-164-v8'},'reload'))
 })
 
 test('dual-scale measured counts require native controls in both processes and stages',async()=>{

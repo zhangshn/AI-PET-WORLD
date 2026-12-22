@@ -224,7 +224,8 @@ def _frozen(model):
 
 def _trace_identity(model):
     flags = tuple(_enabled(model, name) for name in
-                  ("_natural_r1_detail", "_natural_intrinsic", "_natural_composition", "_natural_readout"))
+                  ("_natural_r1_detail", "_natural_intrinsic", "_natural_composition", "_natural_readout",
+                   "_natural_relative"))
     versions = tuple((id(t), t._version) for t in (*model.parameters(), *model.buffers()))
     return flags, versions
 
@@ -976,7 +977,25 @@ def readout_sources(model):
         sources.clear()
 
 
-def _footprint_chroma(base, typed_logits):
+def _relative_footprint(records, region, base):
+    """Reuse original per-instance geometry, including the native crop offset."""
+    _, _, width, height = region
+    xy = np.zeros((2, height, width), dtype=np.float32)
+    used = np.zeros((height, width), dtype=bool)
+    for record in records:
+        hit = _overlap(region, record["rect"])
+        if hit:
+            dst, src = hit
+            core = record["core"][src].astype(bool)
+            hd.require(not (used[dst] & core).any(), "overlapping relative footprints")
+            used[dst] |= core
+            for channel in range(2):
+                xy[channel][dst][core] = record["xy"][channel][src][core]
+    hd.require(np.isfinite(xy).all() and (np.abs(xy) <= 1).all(), "invalid footprint coordinates")
+    return torch.from_numpy(xy)[None].to(base)
+
+
+def _footprint_chroma(base, typed_logits, *, position=None):
     """Remove the neutral component along the Rec.709 luma gradient.
 
     The derivative of sigmoid is even. Evaluate it on the negative half
@@ -990,6 +1009,10 @@ def _footprint_chroma(base, typed_logits):
     delta = base - base[:, 1:2]
     neutral = (normal*delta).sum(1, keepdim=True) / normal.sum(1, keepdim=True).clamp_min(1e-12)
     chroma = delta - neutral
+    if position is not None:
+        hd.require(position.shape == (1, 2, *base.shape[-2:]) and position.dtype == base.dtype,
+                   "relative footprint shape")
+        chroma = chroma + (position[:, :1]*delta[:, :1] + position[:, 1:]*delta[:, 2:])*.25
     # One shared scale per pixel. Divide before multiplying so that even
     # FP32 rounding cannot exceed the original opacity-weighted peak.
     peak = chroma.abs().amax(1, keepdim=True).clamp_min(1e-12)
@@ -1007,6 +1030,9 @@ def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=No
         intrinsic_detail = _enabled(model, "_natural_intrinsic")
     composition = _enabled(model, "_natural_composition")
     readout = _enabled(model, "_natural_readout")
+    relative = _enabled(model, "_natural_relative")
+    hd.require(not relative or (readout and not (mix_odds or odd_readout or center_contrast)),
+               "relative position requires the unmodified category readout")
     if readout:
         hd.require(composition and detail is False and intrinsic_detail is False
                    and not _enabled(model, "_natural_intrinsic"),
@@ -1055,7 +1081,8 @@ def _compose(model, region, records, codes, ground, core, *, intrinsic_detail=No
             owner, sources = audit
             hd.require(owner is model and len(sources) < 2, "unexpected readout source")
             sources.append((typed, base))
-        base = _footprint_chroma(base, ground_logits+typed)
+        position = _relative_footprint(records, region, base) if relative else None
+        base = _footprint_chroma(base, ground_logits+typed, position=position)
     elif composition:
         if pixels is None:
             pixels = _footprints(records, region)
