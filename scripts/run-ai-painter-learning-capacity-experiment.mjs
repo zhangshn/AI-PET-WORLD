@@ -880,9 +880,122 @@ function stopOwnedWorker(child) {
   } else child.kill("SIGTERM");
 }
 
+// This command owns its temporary registry. No input path, production credential or GPU option.
+async function rehearsePaired(){
+  const {withFixture,createActiveExecution,hooks}=await import('./tests/helpers/execution-registry-fixture.mjs')
+  const {runOwnedWorker}=await import('./lib/ai-painter-owned-worker-v1.mjs')
+  const {researchShape,pairedClockSchedule}=await import('./lib/ai-painter-independence.mjs')
+  const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+  const runs=[]
+  for(const first of [2,4])await withFixture(async({root:isolated,advance})=>{
+    assert.notEqual(path.resolve(isolated),path.resolve(root))
+    const initial=await readCurrentExecutionRegistry(isolated)
+    assert(initial.ok&&!initial.registry.activeExecution)
+    const runId='fixture-paired-'+first
+    const task={...advance,runId,packageId:runId,taskId:runId,capabilityVersion:runId,
+      taskKind:'bounded_train_only_learning_capacity_experiment',lifecycleStage:'isolated_implementation',
+      nextMachineAction:null}
+    const plan={...researchShape('paired',[first,1]),runId,fixture:true,cuda:false,
+      previous:initial.registrySha256,formalTraining:false,publish:false,retries:0}
+    const pin=digest(plan)
+    const file=key=>path.join(isolated,key+'.json')
+    const put=(key,row)=>fs.writeFileSync(file(key),JSON.stringify(row),{flag:'wx',flush:true})
+    const read=key=>JSON.parse(fs.readFileSync(file(key)))
+    const {pairedAdmissionReceipt}=await import('./lib/ai-painter-b09-native-fit.mjs')
+    const {generateKeyPairSync}=await import('node:crypto')
+    const {privateKey,publicKey}=generateKeyPairSync('ed25519')
+    const body={scope:'WORLD-BASELINE-001/M02/1634-B',fixture:true,runId,policy:pin,previous:plan.previous,
+      program:digest(childIdentity()),slot:first===2?'measurement':'ordinary'}
+    function childIdentity(){return {runId,argv:process.argv.slice(1),cpu:true}}
+    const issue=()=>{
+      assert.deepEqual(read('candidate'),plan)
+      assert.equal(plan.previous,initial.registrySha256)
+      return pairedAdmissionReceipt(file('issued'),body,publicKey,privateKey)
+    }
+    put('candidate',plan)
+    const issued=issue()
+    assert.throws(issue,{code:'EEXIST'})
+    assert.throws(()=>pairedAdmissionReceipt(file('issued'),{...body,previous:digest('old')},publicKey))
+    assert.throws(()=>pairedAdmissionReceipt(file('issued'),body,generateKeyPairSync('ed25519').publicKey))
+    const claim=()=>{
+      assert.deepEqual(pairedAdmissionReceipt(file('issued'),body,publicKey),issued)
+      assert.equal(digest(read('candidate')),pin)
+      put('claimed',{runId,pin,issued})
+    }
+    claim()
+    assert.throws(claim,{code:'EEXIST'})
+    const child=`
+      const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto')
+      const [stage,pin]=process.argv.slice(1)
+      const get=k=>JSON.parse(fs.readFileSync(k+'.json'))
+      const plan=get('candidate')
+      assert(plan.fixture&&plan.cuda===false&&plan.runId.startsWith('fixture-paired-'))
+      assert.equal(crypto.createHash('sha256').update(JSON.stringify(plan)).digest('hex'),pin)
+      assert.equal(get('claimed').pin,pin)
+      assert.equal(crypto.createHash('sha256').update(fs.readFileSync('issued.json')).digest('hex'),get('claimed').issued.sha256)
+      assert.equal(get('issued').body.runId,plan.runId)
+      assert.equal(process.env.CUDA_VISIBLE_DEVICES,'')
+      const i=['cpu','reload','first','last'].indexOf(stage)
+      assert(i>=0)
+      const before=i?get(['cpu','reload','first'][i-1]):null
+      if(before)assert(before.pin===pin&&before.pid!==process.pid)
+      const state=before?before.state:{F:10,J:10}
+      if(i===1)assert.deepEqual(state,{F:10,J:10})
+      if(i>=2)for(const key of plan.arms){
+        assert.equal(state[key],i===2?10:plan.stops[0])
+        state[key]+=plan.segments[i-2]
+        assert.equal(state[key],plan.stops[i-2])
+      }
+      const row={stage,pid:process.pid,pin,state,fixture:true,updates:{D:0,G:0,unknown:[]}}
+      fs.writeFileSync(stage+'.json',JSON.stringify(row),{flag:'wx',flush:true})
+    `
+    const receipts=[]
+    const launch=async stage=>{
+      const out=await runOwnedWorker(process.execPath,['-e',child,stage,pin],{
+        cwd:isolated,env:{...process.env,CUDA_VISIBLE_DEVICES:'',NODE_DISABLE_COMPILE_CACHE:'1'},timeout:30000})
+      const row=read(stage)
+      assert(out.ownedReceipt.cleanupConfirmed&&out.ownedReceipt.guardReleaseConfirmed)
+      assert.equal(row.pin,pin)
+      assert.equal(row.stage,stage)
+      assert.deepEqual(row.updates,{D:0,G:0,unknown:[]})
+      receipts.push({stage,pid:row.pid,state:row.state,cleanup:true,owner:digest(out.ownedReceipt)})
+    }
+    await launch('cpu')
+    await launch('reload')
+    const live=await createActiveExecution(isolated,{...task,executionState:'executing'})
+    const active=await advanceCurrentExecutionRegistry({...task,activeExecution:live,
+      executionState:'executing',activity:'experiment_running_not_formal_stage4',queueStatus:'running',_testHooks:hooks()})
+    assert(active.ok)
+    const restart=await readCurrentExecutionRegistry(isolated)
+    assert.deepEqual(restart.registry.activeExecution,live)
+    assert.throws(claim,{code:'EEXIST'})
+    for(const stage of ['first','last']){
+      await launch(stage)
+      const schedule=pairedClockSchedule(stage,first===2?'independence-164-timing-v1':'independence-164-v9')
+      for(const k of ['D','G'])assert.equal(schedule.filter(row=>row.name==='adamw'+k).length,
+        2*plan.segments[stage==='first'?0:1])
+    }
+    const terminalEvidencePath='.runtime/fixture/paired-terminal.json'
+    fs.writeFileSync(path.join(isolated,terminalEvidencePath),JSON.stringify({
+      runId,executionState:'completed',status:'completed',fixture:true,receipts,formalTraining:false}),{flag:'wx',flush:true})
+    const done=await advanceCurrentExecutionRegistry({...task,expectedPreviousRegistryRevision:restart.registry.registryRevision,
+      expectedPreviousRegistrySha256:restart.registrySha256,executionState:'completed',queueStatus:'completed',
+      activity:'experiment_completed',activeExecution:null,terminalEvidencePath,_testHooks:hooks()})
+    const end=await readCurrentExecutionRegistry(isolated)
+    assert(done.ok&&end.ok&&end.registry.activeExecution===null&&end.registry.executionState==='completed')
+    assert.equal(end.registry.registryRevision,initial.registry.registryRevision+2)
+    runs.push({runId,pin,stops:plan.stops,receipts,terminal:end.registrySha256})
+  })
+  console.log(JSON.stringify({fixture:true,runs,cuda:false,production:false}))
+}
+
 async function main() {
   const mode = process.argv[2];
-  if (["independence-prepare", "independence-run", "independence-read"].includes(mode)) {
+  if (mode === "independence-rehearse") {
+    assert.equal(process.argv.length, 3);
+    return rehearsePaired();
+  }
+  if (["independence-prepare", "independence-run", "independence-read", "independence-assess"].includes(mode)) {
     assert.equal(process.argv.length, 3);
     const { independenceStudy } = await import("./lib/ai-painter-independence.mjs");
     return independenceStudy(mode.replace("independence-", "hd-"), { processIdentity, write, bind });

@@ -15,7 +15,12 @@ export type ResearchRead = {
 }
 const kinds: Record<string, string> = { research: "受控研究实验", offline_diagnostic: "离线诊断", historical_failure_review: "历史故障复核" }
 const continuationTitles = {
-  "independence-164-v9": "自然对象双路判别 · 本轮新增总计",
+  "independence-164-timing-v1": "实测有更新 · 本轮新增总计",
+  "independence-164-timing-v1-f": "F 组 · 读出投影对照",
+  "independence-164-timing-v1-j": "J 组 · 实例内二维位置候选",
+  "independence-164-timing-v1-offline": "实测有更新 · CPU 预演与恢复",
+  "independence-164-timing-v1-eval": "实测有更新 · 前后评价",
+  "independence-164-v9": "普通学习 · 本轮新增总计",
   "independence-164-v9-f": "F 组 · 读出投影对照",
   "independence-164-v9-j": "J 组 · 实例内二维位置候选",
   "independence-164-v9-offline": "自然对象双路判别 · CPU 预演与恢复",
@@ -110,9 +115,10 @@ function hasStages(item: Entry) {
 function studyStatus(item: Entry) {
   if (hasStages(item) && item.status === "completed") {
     if (studyMode(item) === "observe") return "冻结观察完成"
+    const timing = ["independence-164-timing-v1", "independence-164-timing-v1-j", "independence-164-timing-v1-f"].includes(item.runId)
     const paired = ["independence-164-v9", "independence-164-v9-j", "independence-164-v9-f"].includes(item.runId)
-    if (item.metrics.续段 === "未执行" && item.metrics.已达深度 === (paired ? 14 : 20)) return "首段完成 · 续段未执行"
-    if (item.metrics.续段 === "已完成" && item.metrics.已达深度 === (paired ? 15 : 30)) return "两段完成"
+    if (item.metrics.续段 === "未执行" && item.metrics.已达深度 === (timing ? 12 : paired ? 14 : 20)) return "首段完成 · 续段未执行"
+    if (item.metrics.续段 === "已完成" && item.metrics.已达深度 === (timing ? 13 : paired ? 15 : 30)) return "两段完成"
     return "完成深度未核验"
   }
   return states[item.status]
@@ -205,6 +211,7 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
       {["hd-joint-164-v1", "spatial-164-v1"].includes(item.runId) && <p>总更新对数按 A、B 两组合计。各组的更新次数和预算单独列出。</p>}
       {item.runId === "spatial-164-v1" && <p>两组使用相同的原生高清目标。每组首段 10 对，符合继续条件后最多累计 20 对。</p>}
       {["independence-164-v2", "independence-164-v3", "independence-164-v4", "independence-164-v5", "independence-164-v6"].includes(item.runId) && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
+      {item.runId === "independence-164-timing-v1" && <p>实测有更新。F、J 各从 B10 到 B12，复核通过后至 B13。D、G 各最多 6 次。计时断点只用于本包复验，普通学习从原始 B10 恢复。</p>}
       {item.runId === "independence-164-v9" && <p>F、J 均从 B 第 10 对恢复。每组首段新增 4 对，复核通过后各续 1 对。总计只含两组新增更新，分组记录不再累加。研究结论与绘制验收分别记录。</p>}
       {["independence-164-v7", "independence-164-v8"].includes(item.runId) && <p>本包比较 J 组学习前后的变化。深度含从 B 继承的 10 对，首段和续段各计划新增 10 对。主项与 J 组记录同一批更新，专项累计只计一次。专项剩余量包含保留额度。</p>}
       {item.runId === "independence-164-v6" && <p>Full-Base 和 Full-Detail 均为全模型更新。两组分别保留生效零步，后者开启类别头空间增强。实验状态与绘制验收分别记录。</p>}

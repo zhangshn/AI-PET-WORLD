@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
+export const timingResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-timing-v1'
 export const pairedResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v9'
 export const readoutResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v8'
 export const continueResearchRoot='.runtime/ai-painter/learning-capacity-experiments/independence-164-v7'
@@ -19,6 +20,7 @@ export const hdResearchRoot='.runtime/ai-painter/learning-capacity-experiments/h
 export const researchRoot='.runtime/ai-painter/learning-capacity-experiments/b09-native-164-v1'
 export const structureRoot='.runtime/ai-painter/learning-capacity-experiments/object-structure-164-v1'
 const successorPackages=new Map([
+  [timingResearchRoot,'independence-164-timing-v1'],
   [pairedResearchRoot,'independence-164-v9'],
   [readoutResearchRoot,'independence-164-v8'],
   [continueResearchRoot,'independence-164-v7'],
@@ -38,6 +40,13 @@ function schedule(mode,segments,prior,limit){
 }
 const legacySchedule=schedule('paired',[10,10])
 const studies=[
+  {root:timingResearchRoot,imageLimit:48,schedule:schedule('paired',[2,1],120,320),kinds:{
+    'independence-164-timing-v1':'research',
+    'independence-164-timing-v1-j':'research_arm',
+    'independence-164-timing-v1-f':'research_arm',
+    'independence-164-timing-v1-eval':'research_evaluation',
+    'independence-164-timing-v1-offline':'offline_diagnostic'
+  }},
   {root:pairedResearchRoot,imageLimit:48,schedule:schedule('paired',[4,1],120,320),kinds:{
     'independence-164-v9':'research',
     'independence-164-v9-j':'research_arm',
@@ -117,6 +126,8 @@ const studies=[
 // Arm membership is registered, never inferred from a suffix, image name
 // or the legacy package label shared by both spatial arms.
 const registeredArms=new Map([
+  ['independence-164-timing-v1-f',{group:'F',title:'F 组读出投影对照'}],
+  ['independence-164-timing-v1-j',{group:'J',title:'J 组实例内二维位置候选'}],
   ['independence-164-v9-f',{group:'F',title:'F 组读出投影对照'}],
   ['independence-164-v9-j',{group:'J',title:'J 组实例内二维位置候选'}],
   ['independence-164-v8-j',{group:'J',title:'J 组类别读出后对比 · Post-Readout'}],
@@ -275,7 +286,11 @@ function readStudy(projectRoot,study){
 export function readResearchObservations(projectRoot){
   const sources=[],records=[]
   for(const study of studies){
-    const result=readStudy(projectRoot,study)
+    const timing=records.find(r=>r.runId==='independence-164-timing-v1')
+    const counted=timing?.terminal&&timing.status==='completed'&&timing.metrics.D===6&&timing.metrics.G===6&&
+      timing.metrics.未知更新===0&&timing.metrics.已达深度===13&&sources[0]?.available
+    const result=readStudy(projectRoot,counted&&study.root===pairedResearchRoot?
+      {...study,schedule:{...study.schedule,prior:126}}:study)
     if(!result)continue
     const {records:rows,...origin}=result
     sources.push({...origin,runIds:rows.map(row=>row.runId)})

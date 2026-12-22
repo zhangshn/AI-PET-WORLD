@@ -176,26 +176,31 @@ PAIRED_STORAGE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED", sha
 
 
 EXTENSION_1625 = "WORLD-BASELINE-001/M02/1625-A"
+EXTENSION_1634 = "WORLD-BASELINE-001/M02/1634-B"
+TIMING_ID = "independence-164-timing-v1"
+_NATURAL_TIMING = _NATURAL_PAIRED.with_name(TIMING_ID)
 CALIBRATION_1625 = "independence-164-calibration-v1"
 _paired_limits = PAIRED_STORAGE
 
 
-def paired_allocation(measurement, run_id):
+def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     """Recompute the full reservation, including the original 64 to 72 MiB band."""
-    need(run_id in (_NATURAL_PAIRED.name, CALIBRATION_1625), "unsupported allocation purpose")
+    need(revision in (EXTENSION_1625, EXTENSION_1634), "unknown storage revision")
+    dedicated, maximum = (TIMING_ID, 2048) if revision == EXTENSION_1634 else (CALIBRATION_1625, 1024)
+    need(run_id in (_NATURAL_PAIRED.name, dedicated), "unsupported allocation purpose")
     need(type(measurement) is dict and set(measurement) == {"logical","physical","retained","calibrationBytes"}
          and all(type(n) is int and 0 <= n < 2**53 for n in measurement.values()), "invalid byte evidence")
     logical, physical, retained, reserve = (measurement[k] for k in ("logical","physical","retained","calibrationBytes"))
     need(logical > 0 and retained >= 1005408766, "missing source or history")
     isolation = max(64, (max(logical, physical)+MIB-1)//MIB)
     calibration = (reserve+MIB-1)//MIB
-    need(isolation <= 1024 and calibration <= 640 and (reserve == 0 or reserve >= 97*MIB),
+    need(isolation <= maximum and calibration <= 640 and (reserve == 0 or reserve >= 97*MIB),
          "isolation or calibration bound")
-    need(run_id != CALIBRATION_1625 or reserve > 0, "no calibration reservation")
+    need(run_id != dedicated or reserve > 0, "no calibration reservation")
     shared = (1792+calibration+max(0,isolation-72))*MIB
-    need(shared <= 3384*MIB and retained+(128+80+544+isolation+calibration)*MIB <= shared, "cumulative bound")
-    return dict(PAIRED_STORAGE, revision=EXTENSION_1625, shared=shared, isolation=isolation*MIB,
-                isolationMaximum=1024*MIB, package=(544 if run_id == _NATURAL_PAIRED.name else calibration)*MIB,
+    need(shared <= (2360+maximum)*MIB and retained+(128+80+544+isolation+calibration)*MIB <= shared, "cumulative bound")
+    return dict(PAIRED_STORAGE, revision=revision, shared=shared, isolation=isolation*MIB,
+                isolationMaximum=maximum*MIB, package=(544 if run_id == _NATURAL_PAIRED.name else calibration)*MIB,
                 learning=544*MIB, calibration=calibration*MIB)
 
 
@@ -203,26 +208,33 @@ def paired_storage_contract(spec):
     """Check the pinned ledger delta and the immutable metering receipt, never just the cap."""
     claim = spec.get("storageContract")
     if encoded(claim) == encoded(PAIRED_STORAGE):
-        need("metering" not in spec.get("inputs",{}), "old storage cannot consume revised measurement")
+        need(spec.get("runId") != TIMING_ID and "metering" not in spec.get("inputs",{}), "old storage cannot consume revised measurement")
         return PAIRED_STORAGE
-    need(type(claim) is dict and claim.get("revision") == EXTENSION_1625, "unknown storage revision")
-    need(spec["runId"] == _NATURAL_PAIRED.name, "wrong paired storage purpose")
+    need(type(claim) is dict and claim.get("revision") in (EXTENSION_1625, EXTENSION_1634), "unknown storage revision")
+    revised = claim["revision"] == EXTENSION_1634
+    short = spec["runId"] == TIMING_ID
+    need(spec["runId"] == _NATURAL_PAIRED.name or (short and revised), "wrong paired storage purpose")
+    if revised:
+        delta = PAIRED_RECORDS/"owner-1634-b.json"
+        bound(spec["inputs"]["extension"], delta)
+        need(binding(delta)["sha256"] == "4af59df1572928bd51311e7983dbe772e9ede1922c2823b4ad9d2c7cd91d032d",
+             "1634-B owner delta")
     owner = PAIRED_RECORDS/"owner-1625-a.json"
     bound(spec["inputs"]["authority"], owner)
     need(binding(owner)["sha256"] == "89eae93ba987b390c640866985313582a3a67c6cadc324487e0b92296470e99e",
          "1625-A owner delta")
-    audit = PAIRED_RECORDS/"paired-cost.json"
+    audit = PAIRED_RECORDS/("timing-plan.json" if short else "paired-projection.json" if revised else "paired-cost.json")
     bound(spec["inputs"]["budgetAudit"], audit)
     source = read(audit)
     measurement = PAIRED_RECORDS/"isolation-meter.json"
     bound(spec["inputs"]["metering"], measurement)
     meter = read(measurement)
-    need(meter["revision"] == EXTENSION_1625 and meter["runId"] == spec["runId"] and
+    need(meter["revision"] == claim["revision"] and meter["runId"] == _NATURAL_PAIRED.name and
          meter["programDigest"] == spec["programDigest"] == source["identity"]["program"] and
          encoded(meter["measurement"]) == encoded(source["measurement"]) and
          meter["measurement"]["logical"] >= max(meter["concurrentBytes"]) and
          all(type(n) is int and n > 0 for n in meter["concurrentBytes"]), "unbound isolation peak")
-    expected = paired_allocation(meter["measurement"], spec["runId"])
+    expected = paired_allocation(meter["measurement"], spec["runId"], claim["revision"])
     need(encoded(claim) == encoded(source["storageContract"]) == encoded(expected), "1625-A storage binding")
     return expected
 
@@ -230,8 +242,9 @@ def paired_storage_contract(spec):
 def bind_natural_paired(root, policy, ticket, allocation):
     """The adoption fixes the budget, never the right to start a worker."""
     global _natural_bound, _paired_limits
-    need(not _natural_bound and CONTINUATION is None and root == _NATURAL_PAIRED, "1617 root")
-    expected = ROOT / "data/ai-painter/system-governance/ai-painter-independence-164-v9.json"
+    short = root == _NATURAL_TIMING
+    need(not _natural_bound and CONTINUATION is None and (short or root == _NATURAL_PAIRED), "1617 root")
+    expected = ROOT / "data/ai-painter/system-governance" / ("ai-painter-"+root.name+".json")
     need(policy == expected and ticket["policy"] == binding(expected) and ticket["runId"] == root.name
          and read(ACTIVE)["runnerPid"] == ticket["ownerRunnerPid"], "1617 receipt")
     spec = read(expected)
@@ -248,20 +261,20 @@ def bind_natural_paired(root, policy, ticket, allocation):
          and spec["parent"] == adoption["parent"], "1617 lineage")
     expected_limits = paired_storage_contract(spec)
     need(spec["runId"] == root.name and spec["taskId"] == "WORLD-BASELINE-001"
-         and spec["revision"] == PAIRED_STORAGE["revision"] and spec["factor"] == "relative-footprint-luma-v1"
+         and spec["revision"] == (EXTENSION_1634 if short else PAIRED_STORAGE["revision"]) and spec["factor"] == "relative-footprint-luma-v1"
          and spec["formalTraining"] is False and spec["publish"] is False and spec["retries"] == 0
-         and spec["arms"] == ["F","J"] and encoded(spec["segments"]) == encoded([4,1])
+         and spec["arms"] == ["F","J"] and encoded(spec["segments"]) == encoded([2,1] if short else [4,1])
          and encoded(spec["storageContract"]) == encoded(allocation) == encoded(expected_limits)
          and encoded(adoption["reservation"]) == encoded(PAIRED_STORAGE)
-         and type(spec["limits"]["artifactMiB"]) is int and spec["limits"]["artifactMiB"] == 544,
+         and type(spec["limits"]["artifactMiB"]) is int and spec["limits"]["artifactMiB"]*MIB == expected_limits["package"],
          "1617 allocation")
     _paired_limits = dict(expected_limits)
-    _natural_bound = _NATURAL_PAIRED
+    _natural_bound = root
 
 
 def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
-    if _natural_bound == root == _NATURAL_PAIRED and CONTINUATION is None:
+    if _natural_bound == root and root in (_NATURAL_PAIRED, _NATURAL_TIMING) and CONTINUATION is None:
         need(all(type(n) is int and n >= 0 for n in (additional,reserve)) and
              used + additional + reserve + _paired_limits["records"] <= _paired_limits["package"], "1617 output budget")
     elif _natural_bound == root == _NATURAL_CONTINUE and CONTINUATION is None:

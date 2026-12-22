@@ -305,6 +305,27 @@ class TestSpatialStudy(unittest.TestCase):
             with patch.dict(sizes,{p:sizes[p]+increase}),self.assertRaises(ValueError):
                 w.research_room(0)
 
+    def test_1634_timing_is_exclusive_and_metered(self):
+        c=study.c
+        m=c.MIB
+        meter=dict(logical=2048*m,physical=22,retained=1005408766,calibrationBytes=640*m)
+        account=c.paired_allocation(meter,c.TIMING_ID,c.EXTENSION_1634)
+        self.assertEqual((account["shared"],account["package"]),(4408*m,640*m))
+        for key,value in (("physical",2048*m+1),("logical",2048*m+1),("calibrationBytes",640*m+1),
+                          ("retained",969*m),("logical",True)):
+            with self.assertRaises(ValueError):
+                c.paired_allocation(dict(meter,**{key:value}),c.TIMING_ID,c.EXTENSION_1634)
+        with self.assertRaises(ValueError):
+            c.paired_allocation(meter,c.CALIBRATION_1625,c.EXTENSION_1634)
+        points,calls=study.segment_schedule([2,1],["F","J"])
+        b=dict(runId=c.TIMING_ID,revision=c.EXTENSION_1634,mode="paired",arms=["F","J"],
+               segments=[2,1],observations=points,stops=[12,13],budget=6,pairsPerArm=3,
+               calls=dict(schedule=calls,instanceTrace=study.OBJECT_REQUEST))
+        self.assertEqual(study.paired_schedule(b),calls)
+        for bad in (dict(runId=study.w.ID_PAIRED),dict(stops=[14,15]),dict(budget=10)):
+            with self.assertRaises(ValueError):
+                study.paired_schedule(dict(b,**bad))
+
     def test_paired_1617_schedule_and_preparation_evidence(self):
         points,calls=study.segment_schedule([4,1],["F","J"])
         self.assertEqual(points,[10,11,14,15])

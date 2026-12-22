@@ -54,7 +54,9 @@ STORAGE_CONTINUE = dict(revision="WORLD-BASELINE-001/M02/NATURAL-1503-CONTINUE",
 RETAINED_CONTINUE = RETAINED_R2 + (ID_R2,"independence-164-v7")
 ID_PAIRED = "independence-164-v9"
 RETAINED_PAIRED = RETAINED_CONTINUE + (ID_CONTINUE,)
-SEGMENTED = (ID_CONTINUE, ID_PAIRED)
+ID_TIMING = c.TIMING_ID
+DUAL_IDS = (ID_PAIRED, ID_TIMING)
+SEGMENTED = (ID_CONTINUE, *DUAL_IDS)
 INDEPENDENT = ("independence-164-v5", ID_R2, *SEGMENTED)
 
 RECORDS_R1 = ROOT/".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620"
@@ -81,9 +83,9 @@ def research_room(additional=0, reserve=0):
     """Check the package separately, including the allocated work evidence."""
     need(ID in INDEPENDENT and RUN.name==ID and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
-    if ID==ID_PAIRED:
+    if ID in DUAL_IDS:
         limits=c._paired_limits
-        need(c._natural_bound==RUN==c._NATURAL_PAIRED and c.CONTINUATION is None,"paired allocation")
+        need(c._natural_bound==RUN==(c._NATURAL_TIMING if ID==ID_TIMING else c._NATURAL_PAIRED) and c.CONTINUATION is None,"paired allocation")
         current=c.room(RUN,additional,reserve)
         roots=[RUN.parent/key for key in RETAINED_PAIRED]
         for folder in [*roots,RECORDS_R1,c.PAIRED_RECORDS,RUN]:
@@ -95,7 +97,7 @@ def research_room(additional=0, reserve=0):
         # Recount those runs. Never use a smaller retained total to fund writes.
         history=758307705+sum(evidence_bytes(f) for f in roots)
         fixed=sum(limits[k] for k in ("confirmation","isolation","engineeringTemporary"))
-        fixed+=limits.get("calibration",0)
+        fixed+=limits["learning"] if ID==ID_TIMING else limits.get("calibration",0)
         need(history>=1005408766 and history+fixed+limits["package"]<=limits["shared"],
              "paired cumulative budget")
         need(shutil.disk_usage(RUN).free>=2**31+additional,"paired disk")
@@ -406,6 +408,67 @@ def diagnostic(trial,sample,weights,guard):
     return groups,grads,values,numeric
 
 
+class UpdateClock:
+    """One non-overlapping monotonic timeline per process, including durable writes."""
+    def __init__(self, policy, phase, token):
+        self.rows=[]
+        self.phase=phase
+        self.arm=None
+        self.pair=None
+        self.active=None
+        window=policy["operationWindow"][phase]
+        self.reserve=window["stopReserveMs"]
+        self.atomic=window["nextAtomicMs"]
+        need(all(type(x) is int and x>0 for x in (self.reserve,self.atomic)) and
+             self.reserve+self.atomic<=840000,"unsafe operation window")
+        self.proof=dict(protocol="paired-monotonic-v1",runId=ID,phase=phase,pid=os.getpid(),
+                        ticket=token,identity=policy["clockIdentity"],startNs=str(time.monotonic_ns()),
+                        rows=self.rows)
+        need(self.proof["identity"]["program"]==policy["programDigest"],"timing program")
+
+    @staticmethod
+    def fence():
+        import torch
+        index=torch.cuda.current_device()
+        stream=torch.cuda.current_stream(index)
+        stream.synchronize()
+        torch.cuda.synchronize(index)
+        return dict(device=index,stream=str(stream.cuda_stream),completeNs=str(time.monotonic_ns()))
+
+    def mark(self, name=None, *, arm=None, pair=None):
+        end=self.fence() if self.active and self.active["gpu"] else None
+        if self.active:
+            self.active.update(endNs=str(time.monotonic_ns()),after=end)
+            self.rows.append(self.active)
+            self.active=None
+        if name is None:
+            return
+        if arm is not None:
+            self.arm=arm
+        if pair is not None:
+            self.pair=pair
+        # Never interrupt an optimizer step between mutation and durable confirmation.
+        if name in ("enter","fit","serialize","reloadReplay","snapshotD","snapshotG"):
+            need((deadline-time.time())*1000>self.reserve+self.atomic,"insufficient safe stopping window")
+        gpu=name not in ("intentD","confirmedD","intentG","confirmedG","publish")
+        before=self.fence() if gpu else None
+        self.active=dict(name=name,arm=self.arm,pair=self.pair,gpu=gpu,before=before,
+                         startNs=str(time.monotonic_ns()))
+
+    def finish(self):
+        self.mark()
+        self.proof["endNs"]=str(time.monotonic_ns())
+        return self.proof
+
+
+update_clock=None
+
+
+def measure_part(name=None, **scope):
+    if update_clock is not None:
+        update_clock.mark(name, **scope)
+
+
 def measure_update(snapshot,parameters,opt,key):
     params=list(parameters)
     def before(*unused):
@@ -414,16 +477,21 @@ def measure_update(snapshot,parameters,opt,key):
         if ID in SEGMENTED:
             need(guard.ticket["startPair"]<step<=guard.ticket["endPair"] and
                  guard.authorized_step==step,"no verified observation before update")
+        measure_part("snapshot"+key)
         snapshot["old"]=vector(snap(params),params)
         snapshot["gradient"]=vector(snap(p.grad for p in params),params)
         snapshot["priorMoments"]={k:summary(vector(snap(opt.state.get(p,{}).get(k) for p in params),params))
                                  for k in ("exp_avg","exp_avg_sq")}
+        measure_part("intent"+key)
         snapshot["intent"]=put(folder/f"{step}-{key}-intent.json",
             dict(at=c.now(),step=step,key=key,runId=ID,ticket=receipt,pid=os.getpid()))
+        measure_part("adamw"+key)
     def after(*unused):
+        measure_part("confirmed"+key)
         guard.completed[key]+=1
         put(folder/f"{step}-{key}-confirmed.json",dict(at=c.now(),step=step,key=key,runId=ID,intent=snapshot["intent"],
              completed=guard.completed,pid=os.getpid()))
+        measure_part("fitAfter"+key)
         guard.last_heartbeat=0.
         guard.check(key+"_confirmed")
     return [opt.register_step_pre_hook(before),opt.register_step_post_hook(after)]
@@ -510,8 +578,11 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
             verify_adam(opt,net,step)
         else:
             optimizer_check(opt,net,step)
+    measure_part("deltaD")
     d,_,_,_=finish_update(snapshots["D"],trial.d,trial.do)
+    measure_part("deltaG")
     g,delta,decay,moments=finish_update(snapshots["G"],trial.g,trial.go)
+    measure_part("projection")
     if object_only:
         from painter_independence_164 import FIXED
         offsets=np.cumsum([0]+[p.numel() for p in params])

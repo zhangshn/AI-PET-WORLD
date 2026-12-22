@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import {deflateSync} from 'node:zlib'
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID,sign,verify as verifySignature} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import os from 'node:os'
 import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
@@ -421,6 +421,45 @@ export async function dispatchWithReceipts(run,write,location,recordTime){
   return result
 }
 
+// CPU acceptance has a separate durable anchor. A missing directory, interrupted
+// publication or a renamed policy cannot make the exclusive slot reusable.
+export function pairedAdmissionReceipt(anchor,body,publicKey,privateKey=null){
+  const {runId,previous,policy,program,slot}=body
+  assert(['measurement','ordinary'].includes(slot))
+  assert([previous,policy,program].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))
+  assert.equal(body.scope,'WORLD-BASELINE-001/M02/1634-B')
+  assert.equal(body.fixture,runId.startsWith('fixture-paired-'))
+  if(!body.fixture){
+    assert.equal(runId,slot==='measurement'?'independence-164-timing-v1':'independence-164-v9')
+    assert.equal(body.parent,'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c')
+  }
+  const content=(nonce,at)=>Buffer.from(JSON.stringify({body,nonce,at}))
+  if(privateKey){
+    const nonce=randomUUID(),at=utc()
+    const signature=sign(null,content(nonce,at),privateKey)
+    assert(verifySignature(null,content(nonce,at),publicKey,signature))
+    fs.writeFileSync(anchor,JSON.stringify({body,nonce,at,signature:signature.toString('base64')}),
+      {flag:'wx',flush:true,mode:0o600})
+  }
+  const pin=ref(anchor)
+  const receipt=read(anchor)
+  assert.deepEqual(receipt.body,body,'crossed admission')
+  assert(verifySignature(null,content(receipt.nonce,receipt.at),publicKey,Buffer.from(receipt.signature,'base64')),
+    'untrusted admission')
+  assert.deepEqual(ref(anchor),pin)
+  return pin
+}
+
+export function spatialEntryRequirement(forecast,comparison=true,name='first'){
+  const {availableBytes,minimumBytes,observedDropBytes}=forecast
+  assert([availableBytes,minimumBytes,observedDropBytes].every(n=>Number.isSafeInteger(n)&&n>=0))
+  const demand=!comparison&&name==='reload'?1024**3:2764365824
+  const minimumAvailableBytes=minimumBytes+Math.max(observedDropBytes,demand)
+  assert(Number.isSafeInteger(minimumAvailableBytes))
+  return {demand,projectedFree:availableBytes-demand,minimumAvailableBytes,
+    shortfallBytes:Math.max(0,minimumAvailableBytes-availableBytes)}
+}
+
 export function pairedStudyPredecessor(previous,plan){
   const pairedId='independence-164-v9',calibrationId='independence-164-calibration-v1'
   const extension1625='WORLD-BASELINE-001/M02/1625-A'
@@ -428,11 +467,14 @@ export function pairedStudyPredecessor(previous,plan){
   const {registry,registrySha256}=previous
   assert.equal(registrySha256,plan.predecessorRegistry)
   assert.equal(registry.activeExecution,null)
-  if(plan.runId!==pairedId&&plan.runId!==calibrationId){
+  const timingId='independence-164-timing-v1',extension1634='WORLD-BASELINE-001/M02/1634-B'
+  if(![pairedId,calibrationId,timingId].includes(plan.runId)){
     assert.equal(registry.runId,'independence-164-v6')
     return
   }
-  assert.equal(plan.storageContract.revision,extension1625)
+  const revised=plan.storageContract.revision===extension1634
+  if(plan.runId===timingId)assert(revised&&plan.storageContract.calibration>0)
+  if(!revised||plan.runId===calibrationId)assert.equal(plan.storageContract.revision,extension1625)
   assert.equal(plan.inputs.precedingTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8/terminal.json')
   assert.equal(plan.inputs.parentCheckpoint.path,'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1/B/research.pt')
   assert(Number.isSafeInteger(plan.storageContract.calibration)&&plan.storageContract.calibration>=0)
@@ -441,14 +483,20 @@ export function pairedStudyPredecessor(previous,plan){
   assert.equal(plan.inputs.parentCheckpoint.sha256,parent)
   assert.equal(registry.executionState,'completed')
   if(plan.runId===pairedId&&plan.storageContract.calibration>0){
-    assert.equal(registry.runId,calibrationId)
-    assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+calibrationId+'/terminal.json')
+    const predecessor=revised?timingId:calibrationId
+    assert.equal(registry.runId,predecessor)
+    assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+predecessor+'/terminal.json')
     assert(registry.registryRevision>632)
     assert.deepEqual(registry.terminalEvidence,plan.inputs.calibrationTerminal)
     const end=json(plan.inputs.calibrationTerminal)
-    assert.equal(end.runId,calibrationId)
+    assert.equal(end.runId,predecessor)
     assert(end.executionState==='completed'&&end.cleanup===true)
-    assert.deepEqual(end.updates,{D:0,G:0,unknown:[]})
+    if(revised){
+      assert.equal(registry.registryRevision,634)
+      assert.equal(end.purpose,'timing_with_updates')
+      assert.deepEqual(end.updates,{D:6,G:6,unknown:[]})
+      assert.deepEqual(end.byArm,{F:{D:3,G:3,end:13},J:{D:3,G:3,end:13}})
+    }else assert.deepEqual(end.updates,{D:0,G:0,unknown:[]})
   }else{
     assert.equal(registry.registryRevision,632)
     assert.equal(registry.runId,'independence-164-v8')
@@ -497,7 +545,13 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       activeExecution:active,expectedPreviousRegistryRevision:prev.registry.registryRevision,expectedPreviousRegistrySha256:prev.registrySha256})
     assert(out.ok,'registry '+out.errorCode)
   }
-  const check=()=>{assert.deepEqual(ref(policy),pin);installation()}
+  const check=()=>{
+    assert.deepEqual(ref(policy),pin)
+    installation()
+    if(hd?.accept&&fs.existsSync(dir+'/package.json')){
+      assert.deepEqual(read(dir+'/package.json').admission,hd.accept(false))
+    }
+  }
   let lease,claim,registeredSha
   const cancelled=name=>heartbeatFailure||fs.existsSync(dir+'/cancel')||fs.existsSync(dir+'/'+name+'/cancel')
   const elapsed=()=>Math.ceil(performance.now()-start.ms)
@@ -525,10 +579,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   function checkEntry(name){
     const resources=entryResources(m)
     if(hd?.spatial){
-      const demand=!comparison&&name==='reload'?1024**3:2764365824
-      const forecast=resources.forecast
-      resources.spatialLoad={demand,projectedFree:forecast.availableBytes-demand}
-      assert(resources.spatialLoad.projectedFree>=forecast.minimumBytes,'native windows RAM')
+      resources.spatialLoad=spatialEntryRequirement(resources.forecast,comparison,name)
+      assert.equal(resources.spatialLoad.shortfallBytes,0,'native windows RAM')
     }
     return resources
   }
@@ -551,6 +603,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       if(cpu)timeout=cpuBudgetMs-elapsed()
       assert(timeout>0)
       Object.assign(ticket,{authorization,claim:cpu?null:claim})
+      if(hd.accept)ticket.admission=hd.accept(false)
       if(name==='last')ticket.continuation=hd.stageDecision()
       refreshWindow()
       ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
@@ -610,13 +663,14 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
     const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
     if(comparison){await checkOwner('cpu');check();checkEntry('cpu')}
+    const admission=hd?.accept?.(true)
     fs.mkdirSync(dir,{recursive:!comparison})
     const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
       publishFileAtomic(file,bytes,{exclusive:true})
       return {key,table,digest,file:ref(file)}
     })
-    write(pkg,{policy:pin,runId:id,variants})
+    write(pkg,{policy:pin,runId:id,variants,...admission?{admission}:{}})
     const recordPreparation=()=>write(dir+'/preparation-time.json',{
       start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     try{
@@ -627,7 +681,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
           // still be releasing its pages. Never retry a resource rejection.
           const sealed=read(dir+'/cpu/sealed.json'),first=read(dir+'/cpu/ticket.json')
           assert(sealed.owned.cleanup&&first.runId===id&&first.phase==='cpu')
-          const minimum=first.resources.forecast.minimumBytes+first.resources.spatialLoad.demand
+          const minimum=first.resources.spatialLoad.minimumAvailableBytes
           const remaining=cpuBudgetMs-elapsed()-b.reloadReserveMs
           const until=elapsed()+Math.max(0,Math.min(remaining,b.releaseWindowMs))
           const samples=[]

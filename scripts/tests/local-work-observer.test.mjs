@@ -685,7 +685,7 @@ async function pairedStudyFiles(f,root,runId,bindChildren){
     const record=raw(row),evidence=[proof]
     if(record.kind==='research'){
       controller=f.write(root+'/terminal.json',{runId,status:record.status,trainingGranted:false,record,
-        ...['independence-164-v3','independence-164-v4','independence-164-v5','independence-164-v6','independence-164-v7','independence-164-v8','independence-164-v9'].includes(runId)?{executionState:record.status}:{},
+        ...['independence-164-v3','independence-164-v4','independence-164-v5','independence-164-v6','independence-164-v7','independence-164-v8','independence-164-v9','independence-164-timing-v1'].includes(runId)?{executionState:record.status}:{},
         ...bindChildren?{evidence:[...children.values()]}:{}})
       evidence.push(controller)
     }
@@ -696,9 +696,9 @@ async function pairedStudyFiles(f,root,runId,bindChildren){
   return {read,store,publish,source,root,image,get controller(){return controller}}
 }
 
-async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false,paired=false,readout=false,single=readout,preparationFailed=false}={}){
+async function independenceResearchFixture(f,{failed=false,depth=10,successor=false,repair=false,natural=false,full=false,timing=false,paired=timing,readout=false,single=readout,preparationFailed=false}={}){
   const sources=await import('../../src/server/ai-console/controlled-research.mjs')
-  const [root,runId]=paired?[sources.pairedResearchRoot,'independence-164-v9']:
+  const [root,runId]=timing?[sources.timingResearchRoot,'independence-164-timing-v1']:paired?[sources.pairedResearchRoot,'independence-164-v9']:
     readout?[sources.readoutResearchRoot,'independence-164-v8']:
     single?[sources.continueResearchRoot,'independence-164-v7']:
     full?[sources.fullResearchRoot,'independence-164-v6']:
@@ -711,8 +711,8 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const store=row=>{
     if(successor||repair||natural||full||single||paired){
       const reached=row.kind==='research_arm'?row.metrics.累计对数:single?10+row.updates:failed?null:10+depth
-      Object.assign(row.metrics,{已达深度:reached,计划深度:paired?15:30,续段:failed||depth===(paired?4:10)?'未执行':'已完成',
-        停止原因:failed?'首段失败':depth===(paired?4:10)?'质量门未通过':null,结论:failed?'研究停止':'按已达到的深度评价'})
+      Object.assign(row.metrics,{已达深度:reached,计划深度:timing?13:paired?15:30,续段:failed||depth===(timing?2:paired?4:10)?'未执行':'已完成',
+        停止原因:failed?'首段失败':depth===(timing?2:paired?4:10)?'质量门未通过':null,结论:failed?'研究停止':'按已达到的深度评价'})
       if(single||paired){
         const prior=paired?120:100
         const {D,G}=row.metrics
@@ -735,10 +735,10 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const update=failed?1:depth
   const counters={D:failed?2:depth,G:update}
   const preview=await files.image('preview',128,128)
-  const a=store({...pair,kind:'research_arm',budget:paired?5:20,runId:runId+'-j',updates:update,
+  const a=store({...pair,kind:'research_arm',budget:timing?3:paired?5:20,runId:runId+'-j',updates:update,
     metrics:{...identity,...inputs,...counters,实验组:'J',累计对数:10+update},
     images:[{...preview,label:'J 组 · 164/002 高清原图'}],loss:{G:.4,D:.8}})
-  const b=single?null:store({...base,kind:'research_arm',budget:paired?5:20,runId:runId+'-f',
+  const b=single?null:store({...base,kind:'research_arm',budget:timing?3:paired?5:20,runId:runId+'-f',
     ...failed?{status:'blocked',startedAtUtc:null,elapsedSeconds:null,errorCode:'not_dispatched',
       metrics:{...identity,实验组:'F',D:0,G:0,累计对数:null}}:
       {updates:depth,metrics:{...identity,...inputs,...counters,实验组:'F',累计对数:10+depth},
@@ -746,7 +746,7 @@ async function independenceResearchFixture(f,{failed=false,depth=10,successor=fa
   const offline=files.store({...base,kind:'offline_diagnostic',runId:runId+'-offline',metrics:{...identity,D:0,G:0}})
   const evaluation=files.store({...base,kind:'research_evaluation',runId:runId+'-eval',status:failed?'blocked':'completed',
     metrics:{...identity,D:0,G:0,结论:failed?'未评价':single?'单路前后测量':'两组同深度测量'}})
-  const main=store({...pair,kind:'research',budget:paired?10:single?20:40,updates:a.updates+(b?.updates??0),
+  const main=store({...pair,kind:'research',budget:timing?6:paired?10:single?20:40,updates:a.updates+(b?.updates??0),
     metrics:{...identity,D:a.metrics.D+(b?.metrics.D??0),G:a.metrics.G+(b?.metrics.G??0)}})
   return {...files,main,a,b,offline,evaluation,all:[main,a,b,evaluation,offline].filter(Boolean)}
 }
@@ -787,9 +787,9 @@ for(const study of ['HD','spatial','independence','successor','repair','natural'
   q.publish([q.research,q.offline,q.history])
   const observer=start(t,ctx)
   await observer.ready
-  assert.equal(observer.researchSourceCount,13)
+  assert.equal(observer.researchSourceCount,14)
   const {researchSources}=await import('../../src/server/ai-console/controlled-research.mjs')
-  assert.equal(new Set(researchSources).size,13)
+  assert.equal(new Set(researchSources).size,14)
   assert(researchSources.some(key=>key.endsWith('/independence-164-v1/observation.json')))
   assert(researchSources.some(key=>key.endsWith('/independence-164-v2/observation.json')))
   assert(researchSources.some(key=>key.endsWith('/independence-164-v3/observation.json')))
@@ -1288,6 +1288,20 @@ for(const id of ['independence-164-v7','independence-164-v8'])test(id+' single J
   x.publish([x.store(x.main),impostor,x.offline,x.evaluation])
   assert.equal(x.read().reasonCode,'research_depth_conflict')
   assert.deepEqual(f.rows(f.make()),[])
+})
+
+for(const depth of [2,3])test('1634-B real-update timing projection with inherited B10 at '+(10+depth),async t=>{
+  const f=fixture(t),ctx=f.make()
+  const x=await independenceResearchFixture(f,{timing:true,depth})
+  x.publish(x.all)
+  const data=x.read()
+  assert.equal(data.available,true,data.reasonCode)
+  assert.equal(data.records[0].metrics.累计D,120+2*depth)
+  assert.equal(data.records[0].metrics.已达深度,10+depth)
+  const saved=ctx.observeResearch().eventIds
+  assert.equal(saved.length,5)
+  assert.deepEqual(ctx.observeResearch().eventIds,saved)
+  assert.equal(f.rows(ctx).length,5)
 })
 
 for(const depth of [4,5])test('v9 paired checkpoint, counters, offline catch-up and restart at '+(10+depth),async t=>{

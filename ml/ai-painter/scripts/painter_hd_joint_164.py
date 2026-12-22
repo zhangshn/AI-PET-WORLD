@@ -405,7 +405,7 @@ def rehearsal(base,pin,samples,variants,inputs,targets,ticket,result):
 def authenticate():
     p=c.read(POLICY)
     independent=ID==w.ID_R2
-    if ID==w.ID_PAIRED:
+    if ID in w.DUAL_IDS:
         import painter_independence_164 as study
         study.verify_policy(p)
         need(tuple(p["retained"])==w.RETAINED_PAIRED and p["isolatedBytes"]==c.PAIRED_STORAGE["records"]
@@ -654,10 +654,11 @@ def independent_identity(directory,pin):
         path=directory/("ai-painter-"+name+".json")
         if path.is_file() and c.binding(path)["sha256"]==pin:
             need(c.read(path)["runId"]==name,"crossed study identity")
-            if name==w.ID_PAIRED:
+            if name in w.DUAL_IDS:
+                short=name==w.ID_TIMING
                 p=c.read(path)
-                need(p.get("revision")==c.PAIRED_STORAGE["revision"] and p.get("arms")==["F","J"] and
-                     c.encoded(p.get("segments"))==c.encoded([4,1]) and p.get("storageContract")==c.paired_storage_contract(p) and
+                need(p.get("revision")== (c.EXTENSION_1634 if short else c.PAIRED_STORAGE["revision"]) and p.get("arms")==["F","J"] and
+                     c.encoded(p.get("segments"))==c.encoded([2,1] if short else [4,1]) and p.get("storageContract")==c.paired_storage_contract(p) and
                      p.get("factor")=="relative-footprint-luma-v1" and p.get("formalTraining") is False and
                      p.get("publish") is False,"unsupported paired policy")
             return name
@@ -678,6 +679,18 @@ def main():
         RUN=RUN.parent/ID
         POLICY=POLICY.parent/("ai-painter-"+ID+".json")
         phase=phase.removeprefix("independence-")
+    if independent and ID in w.DUAL_IDS:
+        short=ID==w.ID_TIMING
+        paired_policy=c.read(POLICY)
+        if short or paired_policy["storageContract"].get("revision")==c.EXTENSION_1634:
+            receipt_file=c.PAIRED_RECORDS/("accepted-"+("measurement" if short else "ordinary")+"-1634-b.json")
+            acceptance=c.binding(receipt_file)
+            accepted=c.read(receipt_file)["body"]
+            need(accepted["scope"]==c.EXTENSION_1634 and accepted["fixture"] is False and
+                 accepted["runId"]==ID and accepted["policy"]==pin and accepted["program"]==paired_policy["programDigest"] and
+                 accepted["previous"]==paired_policy["predecessorRegistry"] and
+                 accepted["parent"]==paired_policy["inputs"]["parentCheckpoint"]["sha256"] and
+                 c.encoded(accepted["segments"])==c.encoded(paired_policy["segments"]),"unbound paired acceptance")
     stages=["cpu","reload","first","last"] if independent else ["cpu","reload","A","B"]
     review=independent and phase in ("review-first","review-last")
     if review:
@@ -701,6 +714,8 @@ def main():
     need(0<w.deadline-time.time()<=(300 if cpu else 840),"deadline")
     need(ticket["phase"]==phase and ticket["policy"]==c.binding(POLICY) and ticket["runId"]==ID,"ticket")
     pkg=read(ticket["package"])
+    if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision")==c.EXTENSION_1634):
+        need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
     need(pkg["policy"]==ticket["policy"] and pkg["runId"]==ID,"package")
     if phase!="cpu":
         prev=read(ticket["previous"])
@@ -742,7 +757,7 @@ def main():
         need(not (RUN/"cancel").exists() and not (folder/"cancel").exists(),"cancel before acceptance")
     affinity=restrict_research_cores() if independent else None
     monitor=w.worker.constrain_stage0_job()
-    if ID==w.ID_PAIRED:
+    if ID in w.DUAL_IDS:
         c.bind_natural_paired(RUN,POLICY,ticket,c.paired_storage_contract(c.read(POLICY)))
     elif ID==w.ID_CONTINUE:
         c.bind_natural_continue(RUN,POLICY,ticket,w.STORAGE_CONTINUE)

@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      42554,'34d3fb5ae06a0212d9fe6d54dfe953bcd933763e77d0a11255d14641059e3386'],
+      43778,'24340c9bcce9154468abad78fd564dde5df3ee54eb6f4d9871d1cbab37fbd37a'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      42343,'bb9e806860695db6bbafc11c1e677b1d6b188298bf7618bbdfbdaaa0e202c92e']
+      45213,'24630857f1d07f98ad9e3a7aa464249ebf55c660746ee2b0381d0cffb307d85e']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -763,7 +763,10 @@ test('1625 worker forecast verifies the sealed chain and preserves the 13 GiB fl
   const run=(list=records,bytes=min+200)=>pairedWorkerForecast(program,list,bytes,root)
   const forecast=run()
   assert.equal(forecast.sourceCount,9)
-  assert.equal(forecast.entryRequiredBytes,min+200)
+  assert.equal(forecast.historyRequiredBytes,min+200)
+  assert.equal(forecast.entryRequiredBytes,min+2764365824)
+  assert.equal(run(records,forecast.entryRequiredBytes-1).entryShortfallBytes,1)
+  assert.equal(run(records,forecast.entryRequiredBytes).entryShortfallBytes,0)
   assert.equal(forecast.projectedShortfallBytes,0)
   assert.equal(forecast.afterLoadMeasured,null)
   assert.equal(run(records,min+199).projectedShortfallBytes,1)
@@ -3523,4 +3526,107 @@ test('native direction interval separates the map signal from local addition wit
   assert.throws(()=>check(.25,-.25),assert.AssertionError)
   row.local.roles.all.local=vector(NaN)
   assert.throws(()=>check(.25,-.25),assert.AssertionError)
+})
+
+test('1634-B keeps a distinct metered identity, both budgets and the 1 byte boundary',async()=>{
+  const {pairedAllocation,pairedSchedule,researchShape}=await import('../lib/ai-painter-independence.mjs')
+  const m=2**20,run='independence-164-timing-v1',revision='WORLD-BASELINE-001/M02/1634-B'
+  const measure={logical:2048*m,physical:1,retained:1005408766,calibrationBytes:640*m}
+  const plan=pairedAllocation(measure,run,revision)
+  assert.equal(plan.shared,4408*m)
+  assert.equal(plan.isolation,2048*m)
+  for(const key of ['logical','physical','calibrationBytes','retained']){
+    const value={physical:2048*m,retained:(4408-2048-640-128-80-544)*m}[key]??measure[key]
+    assert.throws(()=>pairedAllocation({...measure,[key]:value+1},run,revision))
+  }
+  assert.throws(()=>pairedAllocation(measure,run))
+  assert.throws(()=>pairedAllocation(measure,'independence-164-calibration-v1',revision))
+  const shape=researchShape('paired',[2,1])
+  assert.deepEqual(shape.stops,[12,13])
+  assert.throws(()=>pairedSchedule({...shape,runId:'independence-164-v9',revision}))
+})
+
+test('1634-B timing evidence distinguishes measured pairs from projected pairs and validates every fence',async()=>{
+  const {createHash}=await import('node:crypto')
+  const {projectPairedClock,pairedClockSchedule}=await import('../lib/ai-painter-independence.mjs')
+  const runId='independence-164-timing-v1',targetId='independence-164-v9'
+  const hash=x=>createHash('sha256').update(x).digest('hex')
+  const identity=Object.fromEntries(['program','environment','inputs','device','shapes','switches','optimizer','paths'].map(x=>[x,hash(x)]))
+  identity.protocol=hash('paired-monotonic-v1')
+  identity.parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
+  for(const phase of ['first','last']){
+    const context={runId,phase,identity,wholeMs:200,ticket:{sha256:hash('fixture')},pid:3}
+    const rows=pairedClockSchedule(phase,runId).map((x,i)=>{
+      const start=i*1000000+10
+      const fence=t=>x.gpu?{completeNs:String(t),device:0,stream:'0'}:null
+      return {...x,startNs:String(start),endNs:String(start+10),before:fence(start-1),after:fence(start+9)}
+    })
+    const proof={...context,protocol:'paired-monotonic-v1',startNs:'1',endNs:'190000000',rows}
+    const bounds={sourceId:runId,targetId,identity,ceilings:Object.fromEntries(rows.map(x=>[x.name,{upperMs:2,basis:hash(x.name)}])),
+      branches:['compression-fallback','same-layout','same-path','worst-content'],fixedMs:201,expansionMs:1}
+    const check=()=>projectPairedClock(proof,context,bounds)
+    const {measured,projection,crossMs}=check()
+    assert.equal(measured.counts.adamwD,phase==='first'?4:2)
+    assert.equal(projection.adamwD.count,phase==='first'?8:2)
+    assert.equal(measured.counts.optimizedCheckpoint,2)
+    bounds.expansionMs+=763636-crossMs
+    assert.equal(check().withMargin,840000)
+    bounds.expansionMs++
+    assert.throws(check)
+    bounds.expansionMs=1
+    for(const bad of [{before:null},{after:{...rows[0].after,stream:'1'}},{pair:99},{name:'intentD'},{endNs:rows[1].endNs}]){
+      const original=rows[0]
+      rows[0]={...original,...bad}
+      assert.throws(check)
+      rows[0]=original
+    }
+    assert.throws(()=>projectPairedClock({...proof,runId:targetId},context,bounds))
+    bounds.branches.pop()
+    assert.throws(check)
+  }
+})
+
+test('paired purpose selection and charge expansion are independent of policy file order',async()=>{
+  const {choosePairedPurpose,pairedContinuation}=await import('../lib/ai-painter-independence.mjs')
+  const choose=extra=>choosePairedPurpose({missing:['adamwD'],states:{},...extra})
+  assert.equal(choose({}),'independence-164-timing-v1')
+  assert.equal(choose({updateBounds:true}),'independence-164-calibration-v1')
+  assert.equal(choose({direct:true}),'independence-164-v9')
+  assert.equal(choose({afterTiming:true}),'independence-164-v9')
+  assert.throws(()=>choose({afterTiming:true,afterCalibration:true}))
+  assert.throws(()=>choose({states:{a:'prepared',b:'prepared'}}))
+  const proof={times:[{}, {ms:763630}],continuation:{expandedMs:5,gapMs:1},cpuAllocationMs:{review:30000,closing:20000}}
+  assert.equal(pairedContinuation(proof,763630,800).eligible,true)
+  assert.equal(pairedContinuation(proof,763631,800).eligible,false)
+  assert.equal(pairedContinuation(proof,763630,910.001).eligible,false)
+})
+
+test('a separate admission anchor survives process replacement and rejects forged tickets',async t=>{
+  const {generateKeyPairSync}=await import('node:crypto')
+  const {pairedAdmissionReceipt}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const {pairedAttemptState}=await import('../lib/ai-painter-independence.mjs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const here=fs.mkdtempSync(join(tmpdir(),'paired-admission-'))
+  t.after(()=>fs.rmSync(here,{recursive:true,force:true}))
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const file=join(here,'accept.json'),runId='fixture-paired-timing'
+  const body={scope:'WORLD-BASELINE-001/M02/1634-B',fixture:true,slot:'measurement',runId,
+    previous:'e'.repeat(64),program:'d'.repeat(64),policy:'b'.repeat(64)}
+  const issue=()=>pairedAdmissionReceipt(file,body,publicKey,privateKey)
+  assert.throws(()=>pairedAdmissionReceipt(file,body,publicKey))
+  const pin=issue()
+  assert.throws(issue,{code:'EEXIST'})
+  assert.deepEqual(pairedAdmissionReceipt(file,body,publicKey),pin)
+  for(const patch of [{slot:'ordinary'},{runId:'independence-164-timing-v1'},{previous:'a'.repeat(64)}]){
+    assert.throws(()=>pairedAdmissionReceipt(file,{...body,...patch},publicKey))
+  }
+  assert.throws(()=>pairedAdmissionReceipt(file,body,generateKeyPairSync('ed25519').publicKey))
+  const folder=join(here,'job')
+  assert.equal(pairedAttemptState(folder,runId,null,null),'unused')
+  fs.mkdirSync(folder)
+  assert.equal(pairedAttemptState(folder,runId,null,null),'unresolved')
+  fs.writeFileSync(join(folder,'controller-started.json'),'{}',{flag:'wx'})
+  assert.equal(pairedAttemptState(folder,runId,null,null),'locked')
+  assert.throws(issue,{code:'EEXIST'})
 })

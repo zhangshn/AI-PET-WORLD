@@ -331,7 +331,7 @@ test('controlled research pins the exact declared roots and the evidence check o
   const result = auditAiConsoleSourceBoundary(file,source)
   assert.deepEqual(result.failures, [])
   assert.deepEqual(result.permissions.map(p=>p.reason), [
-    ...Array(13).fill('controlled_research_root'),'research_evidence_namespace_check',
+    ...Array(14).fill('controlled_research_root'),'research_evidence_namespace_check',
   ])
   const root = "'.runtime/ai-painter/learning-capacity-experiments/hd-joint-164-v1'"
   const spatial = "'.runtime/ai-painter/learning-capacity-experiments/spatial-164-v1'"
@@ -340,10 +340,13 @@ test('controlled research pins the exact declared roots and the evidence check o
   const repair = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v4'"
   const full = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v6'"
   const continued = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v7'"
+  const timing = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-timing-v1'"
   const paired = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v9'"
   const readout = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v8'"
   const natural = "'.runtime/ai-painter/learning-capacity-experiments/independence-164-v5'"
   for (const altered of [
+    source.replace(timing, timing.replace('timing-v1','timing-v2')),
+    source.replace(timing, paired),
     source.replace(paired, paired.replace('v9','v10')),
     source.replace(paired, paired.replace('v9','*')),
     source.replace(paired, readout),

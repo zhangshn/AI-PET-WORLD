@@ -7,17 +7,21 @@ import path from 'node:path'
 import {freemem,tmpdir} from 'node:os'
 import {workerEntryForecast} from './native-stage0-formal-review.mjs'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {createHash,verify as verifySignature} from 'node:crypto'
+import {ensureStage4V2MachineTicketIssuer} from './ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
 import {inflateSync} from 'node:zlib'
 import {isDeepStrictEqual} from 'node:util'
-import {managedStudy,checkLineage,fileDigest,pairedStudyPredecessor} from './ai-painter-b09-native-fit.mjs'
+import {pairedAdmissionReceipt,managedStudy,checkLineage,fileDigest,pairedStudyPredecessor,spatialEntryRequirement} from './ai-painter-b09-native-fit.mjs'
 import {confirmedResearchCleanup} from './ai-painter-hd-joint.mjs'
 import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-console/controlled-research.mjs'
 
-const id='independence-164-v8',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
+const layout=new URL(import.meta.url).searchParams.get('layout')
+assert(layout===null||['independence-164-v9','independence-164-timing-v1'].includes(layout))
+const id=layout??'independence-164-v8',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
 const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
-const taskId='WORLD-BASELINE-001',shape=researchShape('single',[10,10])
+const taskId='WORLD-BASELINE-001',shape=layout?
+  researchShape('paired',layout==='independence-164-v9'?[4,1]:[2,1]):researchShape('single',[10,10])
 const {arms,observations:points,stops:[firstEnd,finalEnd=firstEnd]}=shape
 const stages=shape.segments.length===2?['first','last']:['first']
 const obs=dir+'/observation.json',worker='ml/ai-painter/scripts/painter_hd_joint_164.py'
@@ -159,14 +163,22 @@ function scanBytes(folder){
 }
 export const researchRoom=(...args)=>withinRoom(legacyStorage,...args)
 export const fullResearchRoom=(...args)=>withinRoom(r2Storage,...args)
-const successorRoom=(...args)=>withinRoom(storage,...args)
+const successorRoom=(...args)=>withinRoom(layout?read(policy).storageContract:storage,...args)
 function withinRoom(contract,current,history,extra=0,reserve=0){
   for(const n of [current,history,extra,reserve])assert(Number.isSafeInteger(n)&&n>=0)
   const peak=current+extra+reserve
-  return peak<=contract.package&&peak+history+contract.confirmation<=contract.shared
+  const dedicated=layout?(id===timingId?contract.learning:contract.calibration):0
+  const extraBytes=layout?contract.isolation+contract.engineeringTemporary+dedicated:0
+  return peak<=contract.package&&peak+history+contract.confirmation+extraBytes<=contract.shared
 }
 function usage(){
   const current=(fs.existsSync(dir)?directoryBytes(dir):0)+storage.records
+  if(layout){
+    assert(directoryBytes(work)===94752227&&directoryBytes(authorityRoot)<=24*mib)
+    const history=[...retained,'independence-164-v8'].reduce((n,k)=>n+directoryBytes(dir.replace(id,k)),758307705)
+    assert(history>=1005408766)
+    return {current,history}
+  }
   // The old programme snapshot and isolated receipts already belong to the
   // original offset. Deduct their actual paths once, keep the unused reserve.
   const history=retained.reduce((n,k)=>n+directoryBytes(dir.replace(id,k)),storage.history)
@@ -180,9 +192,10 @@ const pairedRevision='WORLD-BASELINE-001/M02/NATURAL-1617-PAIRED'
 // Derive the schedule from the bound study, never from the receipt being checked.
 // A schedule is a consistency check only; it cannot issue an execution ticket.
 export function pairedSchedule(binding){
-  assert.equal(binding.runId,pairedId)
-  assert.equal(binding.revision,pairedRevision)
-  const plan=researchShape('paired',[4,1])
+  const short=binding.runId===timingId
+  assert(short||binding.runId===pairedId)
+  assert.equal(binding.revision,short?extension1634:pairedRevision)
+  const plan=researchShape('paired',short?[2,1]:[4,1])
   for(const [key,value] of Object.entries(plan))assert.deepEqual(binding[key],value,key)
   assert.deepEqual(binding.calls.instanceTrace,objectRequest)
   const cpu=expectedCalls(0)
@@ -202,7 +215,7 @@ export function pairedSchedule(binding){
 
 export function checkPreparationReceipt(x,phase,binding){
   if(binding!==undefined)assert.equal(x.runId,binding.runId,'preparation study identity')
-  const paired=x.runId===pairedId
+  const paired=[timingId,pairedId].includes(x.runId)
   const reload=phase==='reload'
   let expected=expectedCalls(0)
   if(paired){
@@ -785,30 +798,39 @@ export function auditedSource(root,item,inspect){
 // the same byte accounting, including the previous 64 -> 72 MiB allowance.
 const extension1625='WORLD-BASELINE-001/M02/1625-A'
 const calibrationId='independence-164-calibration-v1'
+const extension1634='WORLD-BASELINE-001/M02/1634-B'
+const timingId='independence-164-timing-v1'
+function isolationMaximum(revision){
+  assert([extension1625,extension1634].includes(revision))
+  return revision===extension1634?2048:1024
+}
+
 const authorityRoot=work+'-NATURAL-1617-PAIRED'
 const authorityHash='89eae93ba987b390c640866985313582a3a67c6cadc324487e0b92296470e99e'
 const authorityReadback='f86d513137ac737b46c8fbfbd76332a77faf62d47d22d68684ed2aebb8aba9e5'
 
-export function pairedAllocation(measurement,runId){
-  assert([pairedId,calibrationId].includes(runId),'unregistered purpose')
+export function pairedAllocation(measurement,runId,revision=extension1625){
+  const maximum=isolationMaximum(revision)
+  const dedicated=revision===extension1634?timingId:calibrationId
+  assert([pairedId,dedicated].includes(runId),'unregistered purpose')
   const {logical,physical,retained,calibrationBytes}=measurement
   assert.deepEqual(Object.keys(measurement).sort(),['calibrationBytes','logical','physical','retained'])
   assert([logical,physical,retained,calibrationBytes].every(n=>Number.isSafeInteger(n)&&n>=0))
   assert(logical>0&&retained>=1005408766,'missing source or history')
   const I=Math.max(64,Math.ceil(Math.max(logical,physical)/mib))
   const C=Math.ceil(calibrationBytes/mib)
-  assert(I<=1024&&C<=640&&(!C||calibrationBytes>=97*mib),'isolation or calibration bound')
-  assert(runId!==calibrationId||C>0,'no calibration reservation')
+  assert(I<=maximum&&C<=640&&(!C||calibrationBytes>=97*mib),'isolation or calibration bound')
+  assert(runId!==dedicated||C>0,'no calibration reservation')
   // Round up once, without counting a previous package or the record space twice.
   const shared=(1792+C+Math.max(0,I-72))*mib
-  assert(shared<=3384*mib&&retained+(128+80+544+C+I)*mib<=shared,'cumulative bound')
-  return {...pairedStorage,revision:extension1625,shared,isolation:I*mib,isolationMaximum:1024*mib,
+  assert(shared<=(2360+maximum)*mib&&retained+(128+80+544+C+I)*mib<=shared,'cumulative bound')
+  return {...pairedStorage,revision,shared,isolation:I*mib,isolationMaximum:maximum*mib,
     package:(runId===pairedId?544:C)*mib,calibration:C*mib,learning:544*mib}
 }
 
 // Combine the frozen integration inventory with the actual worker's source
 // bindings. Inclusion in the byte total never confers access to a file.
-export function loaderExposure(inventory,supplement,tracked,reference){
+export function loaderExposure(inventory,supplement,tracked,reference,revision=extension1625){
   const byName=new Map(inventory.rows.map(row=>[row.f,row]))
   const identities=new Set(inventory.rows.map(row=>row.identity))
   assert.equal(byName.size,inventory.rows.length)
@@ -842,7 +864,7 @@ export function loaderExposure(inventory,supplement,tracked,reference){
   const projected=inventory.count.bytes+addedBytes-trackedBytes
   assert(Number.isSafeInteger(projected)&&projected>=inventory.count.bytes)
   return {overlaps,addedFiles,addedBytes,trackedBytes,additional:addedBytes-trackedBytes,
-    listed:identities.size,projected,over:Math.max(0,projected-1024*mib)}
+    listed:identities.size,projected,over:Math.max(0,projected-isolationMaximum(revision)*mib)}
 }
 
 // Reuse the actual managed worker forecast. Only the exact inherited entry
@@ -882,13 +904,15 @@ export function pairedWorkerForecast(programBase,records,availableBytes,root=pro
   },availableBytes)
   assert.equal(available.size,0,'unused entry source')
   assert.equal(forecast.minimumBytes,13*2**30)
-  return {...forecast,entryRequiredBytes:forecast.observedDropBytes+forecast.minimumBytes,
+  const spatialLoad=spatialEntryRequirement(forecast)
+  return {...forecast,spatialLoad,entryRequiredBytes:spatialLoad.minimumAvailableBytes,
+    entryShortfallBytes:spatialLoad.shortfallBytes,historyRequiredBytes:forecast.observedDropBytes+forecast.minimumBytes,
     afterLoadMeasured:null,sourceCount:entries.length}
 }
 
 // Reject an incomplete union before materializing any part. Files already in
 // the checkout (including the original six) are not charged a second time.
-export function isolationExposure(inventory,trackedBytes){
+export function isolationExposure(inventory,trackedBytes,revision=extension1625){
   assert(Number.isSafeInteger(trackedBytes)&&trackedBytes>0)
   const identities=new Set(),names=new Set()
   let all=0,v30=0
@@ -904,7 +928,7 @@ export function isolationExposure(inventory,trackedBytes){
   }
   assert(Number.isSafeInteger(all+trackedBytes)&&all===inventory.count.bytes&&
     v30>0&&v30===inventory.count.v30&&identities.size===inventory.count.inventory)
-  const cap=1024*mib
+  const cap=isolationMaximum(revision)*mib
   return {trackedBytes,v30,all,cap,checkoutAndV30:trackedBytes+v30,
     checkoutAndV30Over:Math.max(0,trackedBytes+v30-cap),allWithoutCheckoutOver:Math.max(0,all-cap)}
 }
@@ -921,6 +945,103 @@ const operationCosts=[
 export function pairedCostCoverage(parts){
   assert.deepEqual(parts.map(row=>row.slice(0,2)),operationCosts.map(row=>row.slice(0,2)))
   return operationCosts.filter(row=>row[2]==='update').map(row=>row[0])
+}
+
+// Counts are requirements. Only intervals bound to a specific managed process can satisfy them.
+export function pairedClockSchedule(phase,runId){
+  const index=['first','last'].indexOf(phase)
+  assert(index>=0&&[timingId,pairedId].includes(runId))
+  const {start,end}=researchEndpoint(researchShape('paired',runId===timingId?[2,1]:[4,1]),phase)
+  const output=[]
+  const add=(arm,pair,names)=>names.split(' ').forEach(name=>output.push({name,arm,pair,
+    gpu:!['intentD','intentG','confirmedD','confirmedG','publish'].includes(name)}))
+  for(const arm of ['F','J'])add(arm,start,'enter')
+  for(const arm of ['F','J']){
+    for(let n=start+1;n<=end;n++){
+      add(arm,n,'fit snapshotD intentD adamwD confirmedD fitAfterD snapshotG intentG adamwG confirmedG fitAfterG deltaD deltaG projection')
+      if(n===end)add(arm,n,'endObservation')
+      else if(n===start+1)add(arm,n,'ordinaryObservation')
+      add(arm,n,'progress')
+    }
+    add(arm,end,'serialize publish reloadReplay')
+  }
+  return output
+}
+
+function clockProof(proof,context){
+  const {runId,phase,identity,wholeMs,ticket,pid}=context
+  assert.equal(proof.protocol,'paired-monotonic-v1')
+  assert.equal(proof.runId,runId)
+  assert.equal(proof.phase,phase)
+  assert.deepEqual(proof.ticket,ticket)
+  assert.equal(proof.pid,pid)
+  assert(Number.isSafeInteger(pid)&&pid>0)
+  assert.deepEqual(proof.identity,identity)
+  const fields=['program','environment','inputs','device','protocol','shapes','parent','switches','optimizer','paths']
+  assert.deepEqual(Object.keys(identity).sort(),fields.sort())
+  assert(Object.values(identity).every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))
+  assert.equal(identity.parent,parent)
+  assert.equal(identity.protocol,sha('paired-monotonic-v1'))
+  const ns=x=>{assert(typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x));return BigInt(x)}
+  const start=ns(proof.startNs),end=ns(proof.endNs)
+  assert(Number.isSafeInteger(wholeMs)&&wholeMs>0&&wholeMs<=840000)
+  assert(end>start&&end-start<=BigInt(wholeMs)*1000000n,'external interval')
+  let cursor=start,total=0n
+  const samples={},counts={}
+  const expected=pairedClockSchedule(phase,runId)
+  assert.equal(proof.rows.length,expected.length)
+  for(const [i,{name,arm,pair,gpu}] of expected.entries()){
+    const row=proof.rows[i]
+    assert.deepEqual({name:row.name,arm:row.arm,pair:row.pair,gpu:row.gpu},{name,arm,pair,gpu},'event order')
+    const a=ns(row.startNs),b=ns(row.endNs)
+    assert(cursor<=a&&a<b&&b<=end,'overlapping or empty interval')
+    if(gpu){
+      const {before,after}=row
+      assert(before&&after&&before.device===0&&after.device===0&&before.stream===after.stream&&
+        typeof before.stream==='string'&&/^\d+$/.test(before.stream),'device stream')
+      assert(cursor<=ns(before.completeNs)&&ns(before.completeNs)<=a&&a<ns(after.completeNs)&&ns(after.completeNs)<=b,'fence')
+    }else assert(row.before===null&&row.after===null,'host interval')
+    cursor=b
+    total+=b-a
+    ;(samples[name]??=[]).push(Number((b-a+999999n)/1000000n))
+  }
+  for(const k of ['D','G']){
+    counts['intentAndConfirmed'+k]=samples['confirmed'+k].length
+    counts['adamw'+k]=samples['adamw'+k].length
+  }
+  counts.actualDeltaChecks=samples.deltaD.length+samples.deltaG.length
+  counts.optimizedCheckpoint=samples.publish.length
+  return {runId,phase,wholeMs,samples,counts,uncoveredMs:wholeMs-Number(total/1000000n)}
+}
+
+// The upper bounds are independently authenticated inputs, never inferred from the sample maxima.
+export function projectPairedClock(proof,context,bounds){
+  assert.equal(context.runId,timingId)
+  const measured=clockProof(proof,context)
+  const {sourceId,targetId,identity,ceilings,fixedMs,expansionMs,branches}=bounds
+  assert.equal(sourceId,timingId)
+  assert.equal(targetId,pairedId)
+  assert.deepEqual(identity,context.identity)
+  assert.deepEqual(branches,['compression-fallback','same-layout','same-path','worst-content'])
+  assert.deepEqual(Object.keys(ceilings).sort(),Object.keys(measured.samples).sort())
+  const valid=n=>Number.isSafeInteger(n)&&n>0
+  assert(valid(fixedMs)&&fixedMs>=measured.uncoveredMs&&valid(expansionMs))
+  const target=pairedClockSchedule(context.phase,pairedId)
+  let componentMs=fixedMs,crossMs=measured.wholeMs+fixedMs+expansionMs
+  const projection={}
+  for(const [key,list] of Object.entries(measured.samples)){
+    const {upperMs,basis}=ceilings[key]
+    const maxMs=Math.max(...list),count=target.filter(x=>x.name===key).length
+    assert(valid(upperMs)&&upperMs>=maxMs&&count>=list.length&&
+      typeof basis==='string'&&/^[a-f0-9]{64}$/.test(basis),'uncovered operation')
+    componentMs+=count*upperMs
+    crossMs+=(count-list.length)*upperMs
+    projection[key]={sampleCount:list.length,maxMs,count,upperMs,basis}
+  }
+  const targetBudgetMs=Math.max(componentMs,crossMs)
+  assert(jobFits(targetBudgetMs),'projected stage budget')
+  return {sourceId,targetId,measured,projection,componentMs,crossMs,targetBudgetMs,
+    withMargin:Math.ceil(11*targetBudgetMs/10)}
 }
 
 function verifyCostIdentity(identity){
@@ -1000,12 +1121,12 @@ function pairedLimits(plan,remaining,storage,measured,causes){
   try{pairedSchedule(plan)}catch{causes.push('binding')}
   const {retained,elapsedMs,isolation,bytes}=remaining
   let limits=pairedStorage
-  if(allocation?.revision===extension1625){
+  if([extension1625,extension1634].includes(allocation?.revision)){
     try{
       const meter=remaining.measurement
       assert.equal(meter.retained,retained)
       assert.equal(meter.logical,measured.full)
-      limits=pairedAllocation(meter,plan.runId)
+      limits=pairedAllocation(meter,plan.runId,allocation.revision)
       assert.deepEqual(plan.measurement,meter)
       const {reports,identity,window}=plan.costProof
       assert.equal(window.firstCharge,null)
@@ -1019,10 +1140,11 @@ function pairedLimits(plan,remaining,storage,measured,causes){
   }else if(remaining.measurement!==undefined||plan.measurement!==undefined)causes.push('revision')
   if(!isDeepStrictEqual(allocation,limits)||!Number.isSafeInteger(retained)||
     retained<1005408766||!Number.isSafeInteger(bytes)||
-    bytes>limits.shared-retained-limits.confirmation-limits.engineeringTemporary-(limits.calibration??0)||
+    bytes>limits.shared-retained-limits.confirmation-limits.engineeringTemporary-
+      (plan.runId===timingId?limits.learning:(limits.calibration??0))||
     !storage||storage.frames!==12||storage.checkpoints!==4||
     !isDeepStrictEqual(s.instanceTrace,objectRequest)||s.frame<20709376||s.checkpoint<32*mib||
-    !Number.isSafeInteger(peak)||peak>pairedStorage.package)causes.push('allocation')
+    !Number.isSafeInteger(peak)||peak>limits.package)causes.push('allocation')
   // Reserve the full default even for a smaller measured peak. Extra space
   // requires independent evidence and a new, pre-issuance allocation check.
   if(!Number.isSafeInteger(isolation?.peak)||isolation.peak<=0||
@@ -1049,7 +1171,7 @@ export function successorOptions(cost,remaining){
       ![...jobsMs].every(ms=>Number.isSafeInteger(ms)&&ms>0))causes.push('unmeasured')
     else if(jobsMs.some(ms=>!jobFits(ms)))causes.push('job')
     if(!shape.arms.every(k=>safety?.[k]===true))causes.push('zero')
-    const paired=plan.runId===pairedId
+    const paired=[timingId,pairedId].includes(plan.runId)
     const elapsed=paired&&Number.isSafeInteger(remaining.elapsedMs)?remaining.elapsedMs:0
     const windowCost=timed?windowCostMs(layout.jobs,review,closing)+elapsed:null
     if(!enough(windowMs,windowCost)||windowCost>1800000)causes.push('window')
@@ -1410,7 +1532,7 @@ function verifyInstanceReadout(fields,meta,table,frame,commonBase,stage,paired){
 
 export function verifyRockEvidence(request,rows,stage,folder,frame,zones,table,common,binding){
   const compact=compactTrace(request)
-  const paired=binding?.runId===pairedId
+  const paired=[timingId,pairedId].includes(binding?.runId)
   if(paired){
     pairedSchedule(binding)
     assert.deepEqual(request,objectRequest)
@@ -1534,7 +1656,7 @@ export function verifyCommonEncoding(policyRow){
     assert(!Object.hasOwn(inputs,'commonCpuFrame')&&!Object.hasOwn(inputs,'commonGpuFrame'),'unbound common source')
     return false
   }
-  if(policyRow.runId===pairedId)pairedReadout(policyRow)
+  if([timingId,pairedId].includes(policyRow.runId))pairedReadout(policyRow)
   else assert.equal(policyRow.runId,id)
   assert.equal(policyRow.commonEncoding,commonEncoding)
   assert.deepEqual(inputs.commonCpuFrame,commonSources.cpu)
@@ -1560,9 +1682,9 @@ export function commonFramePayload(device,wire,source,ref){
 
 export function commonBytes(policyRow,device,item,wire){
   assert(device==='cpu'||device==='gpu')
-  const paired=policyRow.runId===pairedId
+  const paired=[timingId,pairedId].includes(policyRow.runId)
   if(paired)pairedReadout(policyRow)
-  const root=paired?dir.replace(id,pairedId):dir
+  const root=paired?dir.replace(id,policyRow.runId):dir
   const path=device==='cpu'?root+'/cpu/frame-10.bin':paired?root+'/first/F/frame-10.bin':group(arms[0],10)+'frame-10.bin'
   assert.deepEqual(item,{path,bytes:wire.length,sha256:sha(wire)},'current common frame identity')
   if(!verifyCommonEncoding(policyRow))return wire
@@ -1574,7 +1696,7 @@ export function verifyZeroEncoding(policyRow,row){
   const enabled=Object.hasOwn(policyRow,'zeroEncoding')
   assert.equal(Object.hasOwn(row,'zeroEncoding'),enabled,'zero encoding receipt')
   if(enabled){
-    if(policyRow.runId===pairedId)pairedReadout(policyRow)
+    if([timingId,pairedId].includes(policyRow.runId))pairedReadout(policyRow)
     else assert.equal(policyRow.runId,id)
     assert.equal(policyRow.zeroEncoding,zeroEncoding)
     assert.equal(row.zeroEncoding,policyRow.zeroEncoding)
@@ -1585,7 +1707,7 @@ export function verifyZeroEncoding(policyRow,row){
 // Independent of the worker's component_changes receipt. Compare hashes
 // only within one device, before scoring the effective treatment.
 export function verifyZeroComponents(policyRow,before,row,arm){
-  const paired=policyRow.runId===pairedId
+  const paired=[timingId,pairedId].includes(policyRow.runId)
   if(paired)pairedReadout(policyRow)
   else assert(policyRow.runId===id&&policyRow.factor==='post-readout-contrast-v1')
   assert(['F','J'].includes(arm)&&policyRow.arms.includes(arm)&&row.arm===arm)
@@ -1735,7 +1857,7 @@ export function verifyPreparationDiagnostics(root,b,cpu,reload){
     assert.equal(report.key,'012')
     assert.deepEqual(report.box,box)
     assert.deepEqual(report.calls,i?b.calls.diagnostic:{appearance:0,compose:0})
-    const baseline=b.runId===pairedId?pairedReadout(b):{detail:false,intrinsic:false,composition:false,readout:false}
+    const baseline=[timingId,pairedId].includes(b.runId)?pairedReadout(b):{detail:false,intrinsic:false,composition:false,readout:false}
     assert.deepEqual(report.switches,i?b.switches.J:baseline)
     assert.deepEqual(Object.keys(report.scales).sort(),['1','4'])
     return report.scales
@@ -1830,10 +1952,10 @@ export function requireZeroContrast(arms){
 }
 
 function preparedSafety(cpu,reload,policyRow){
-  const paired=policyRow.runId===pairedId
+  const paired=[timingId,pairedId].includes(policyRow.runId)
   if(paired)pairedReadout(policyRow)
   else assert.equal(policyRow.runId,id)
-  const root=paired?dir.replace(id,pairedId):dir
+  const root=paired?dir.replace(id,policyRow.runId):dir
   const expectedArms=paired?policyRow.arms:arms
   assert.equal(cpu.runId,policyRow.runId)
   assert.equal(reload.runId,policyRow.runId)
@@ -3591,7 +3713,7 @@ export function verifyReviewedArm(root,plan,stage,k,source,a){
     if(max===0)assert.equal(worst,null)
     else assert(worst.drift===max&&Number.isSafeInteger(worst.count)&&worst.count>0)
   }
-  const baseline=plan.runId===pairedId?pairedReadout(plan):
+  const baseline=[timingId,pairedId].includes(plan.runId)?pairedReadout(plan):
     {detail:false,intrinsic:false,composition:false,readout:false}
   check(common,10,'common',baseline,
     root+'/first/'+plan.arms[0]+'/frame-10.bin')
@@ -3688,6 +3810,12 @@ function verify(phase,row){
   }
   assert.deepEqual(Object.keys(row.arms).sort(),arms)
   if(arms.length===2)assert.deepEqual(row.arms.F.parent,row.arms.J.parent)
+  if(layout){
+    assert.deepEqual(row.clock,machineReference(file(phase,'update-clock')))
+    assert.deepEqual(unexpectedUpdates(dir,arms,finalEnd,firstEnd),[])
+    clockProof(read(checked(row.clock)),{phase,runId:id,identity:read(policy).clockIdentity,
+      ticket:machineReference(file(phase,'ticket')),pid:row.pid,wholeMs:read(file(phase,'elapsed')).chargedMs})
+  }
 }
 
 
@@ -3862,13 +3990,13 @@ function readCostSource(plan,root,key,name){
 
 function verifiedMeter(plan,program,root){
   const meter=readCostSource(plan,root,'metering','isolation-meter')
-  assert.equal(meter.revision,extension1625)
+  assert.equal(meter.revision,plan.storageContract.revision)
   // I and C are one joint commitment, kept with the paired study.
   assert.equal(meter.runId,pairedId)
   assert.equal(meter.programDigest,program)
   assert(Array.isArray(meter.concurrentBytes)&&meter.concurrentBytes.length>0&&
     meter.concurrentBytes.every(n=>Number.isSafeInteger(n)&&n>0&&n<=meter.measurement.logical))
-  assert.deepEqual(plan.storageContract,pairedAllocation(meter.measurement,plan.runId))
+  assert.deepEqual(plan.storageContract,pairedAllocation(meter.measurement,plan.runId,meter.revision))
   return meter
 }
 
@@ -3917,6 +4045,171 @@ export function readPairedCost(plan,program,root=authorityRoot){
 
 // Admission proof only. This path does not create a package, consume a slot,
 // issue a ticket, start a worker or reuse an earlier installation.
+const researchKeys='.runtime/ai-painter/machine-keys/independence-164-paired-v1'
+const admissionSlot=run=>run===pairedId?'ordinary':'measurement'
+function admissionPath(run){
+  return authorityRoot+'/accepted-'+admissionSlot(run)+'-1634-b.json'
+}
+function admissionBody(b){
+  return {scope:extension1634,fixture:false,slot:admissionSlot(b.runId),runId:b.runId,
+    policy:machineReference(policy.replace(id,b.runId)).sha256,previous:b.predecessorRegistry,
+    parent:b.inputs.parentCheckpoint.sha256,program:b.programDigest,segments:b.segments,
+    purpose:b.purpose,meter:b.inputs.metering,budget:b.inputs.budgetAudit}
+}
+function authorityKey(){
+  assert(!fs.existsSync(researchKeys+'.staging')&&!fs.existsSync(researchKeys+'.deploy'))
+  const record=read(researchKeys+'/issuer.json')
+  assert.equal(record.status,'active_os_machine_protected')
+  assert.equal(record.protectedPrivateKey.protectionScheme,'windows_dpapi_local_machine_v1')
+  assert.equal(record.protectedPrivateKey.plaintextPersistenceAllowed,false)
+  const key=researchKeys+'/public-key.pem'
+  assert.equal(checked(record.publicKey),key)
+  const bytes=fs.readFileSync(key)
+  assert.equal(sha(bytes),record.publicKey.sha256)
+  return bytes
+}
+function machineAdmission(b,accept=false){
+  const target=admissionPath(b.runId)
+  const body=admissionBody(b)
+  const publicKey=authorityKey()
+  if(accept){
+    assert(!fs.existsSync(target)&&directoryBytes(authorityRoot)+65536<=24*mib)
+    assert.equal(checked(read(researchKeys+'/issuer.json').protectedPrivateKey),researchKeys+'/private-key.pkcs8.dpapi')
+    const {privateKey}=ensureStage4V2MachineTicketIssuer({projectRoot:process.cwd(),machineKeyRoot:researchKeys})
+    return pairedAdmissionReceipt(target,body,publicKey,privateKey)
+  }
+  return pairedAdmissionReceipt(target,body,publicKey)
+}
+
+// A newer, authenticated release may supply the previously missing grants.
+// An inventory entry, successful hash comparison or writable mapping cannot.
+function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
+  const src=readCostSource(b,authorityRoot,'isolationRelease','isolation-release-1634-b')
+  const {body,signature}=src
+  assert(verifySignature(null,Buffer.from(JSON.stringify(body)),authorityKey(),Buffer.from(signature,'base64')))
+  assert.equal(body.scope,'WORLD-BASELINE-001/M02/1634-B/input-isolation')
+  assert.equal(body.runId,b.runId)
+  assert.equal(body.program,program)
+  const policyBody=structuredClone(b)
+  delete policyBody.inputs.isolationRelease
+  assert.equal(body.policyDigest,sha(JSON.stringify(policyBody)))
+  const sid=execFileSync('whoami.exe',['/user','/fo','csv','/nh'],{windowsHide:true,encoding:'utf8'}).match(/S-1-[0-9-]+/)
+  assert(sid&&sid[0]===body.workerPrincipal,'unverified execution identity')
+  assert.equal(body.previous,registry)
+  assert.deepEqual(body.parent,b.inputs.parentCheckpoint)
+  assert.deepEqual(body.policyInputs,{meter:b.inputs.metering,budget:b.inputs.budgetAudit})
+  assert.deepEqual(body.split,[48,8,4,4])
+  assert.deepEqual(body.observe,[157,166,177])
+  assert.equal(body.train,164)
+  assert(Date.parse(body.validFrom)<=Date.now()&&Date.parse(body.validUntil)>=Date.now()+2100000)
+  const sources=new Map([...inventory.rows.map(x=>[x.f,x]),...supplement.records.map(x=>[x.path,x])])
+  assert.equal(body.files.length,sources.size)
+  const fileIds=new Set()
+  for(const row of body.files){
+    const original=sources.get(row.f)
+    assert(original&&original.identity===row.sourceIdentity&&original.sha256===row.sha256&&original.bytes===row.bytes)
+    assert.equal(row.bound,row.sha256)
+    assert.deepEqual(row.roles,[...(original.uses??original.previous??[]),...(original.roles??[])])
+    assert(['private-copy','read-only-map'].includes(row.method))
+    assert(!fileIds.has(row.identity))
+    fileIds.add(row.identity)
+    if(row.method==='private-copy')assert.notEqual(row.sourceIdentity,row.identity)
+    else assert.equal(row.sourceIdentity,row.identity)
+    assert.deepEqual(row.denied,['write','delete','alias-write','change-acl'])
+    assert.equal(row.principal,body.workerPrincipal)
+    assert.deepEqual(row.accessEvidence,machineReference(row.accessEvidence.path))
+    const acl=read(checked(row.accessEvidence))
+    assert.equal(acl.principal,body.workerPrincipal)
+    assert.deepEqual(acl.files[row.f],{identity:row.identity,denied:row.denied,method:row.method})
+    auditedSource(process.cwd(),row)
+    sources.delete(row.f)
+  }
+  assert.equal(sources.size,0)
+  const meter=verifiedMeter(b,program,authorityRoot)
+  assert(meter.measurement.logical>=minimum&&meter.measurement.physical>0)
+  assert.deepEqual(meter.measurement,body.measurement)
+  assert.deepEqual(body.engineering.map(x=>x.kind),['core','main','types','lint','build','docs','interfaces','rehearsal'])
+  for(const check of body.engineering){
+    for(const evidence of [check.workspace,check.isolated]){
+      const result=read(checked(evidence))
+      assert(result.exit===0&&result.program===program&&result.kind===check.kind)
+    }
+  }
+  return body.files.length
+}
+
+function timingMandate(pinned){
+  const receipt=pinned('authority-1634-b-readback','792709bd1afda701ce7cfcf877fa4fb84a9dc0a45a6bed3976c04ae99cf51338')
+  const delta=pinned('owner-1634-b','4af59df1572928bd51311e7983dbe772e9ede1922c2823b4ad9d2c7cd91d032d')
+  const audit=pinned('raw-clock-audit-1634-b','e1c250ee5d57b8c660706c88d20cb2f3d33790f1d879d46855a2d4426567fdf9')
+  assert.equal(delta.revision,extension1634)
+  assert.equal(delta.task,taskId)
+  assert.deepEqual(delta.basis,machineReference(authorityRoot+'/owner-1625-a.json'))
+  assert.deepEqual(receipt.authority,machineReference(authorityRoot+'/owner-1634-b.json'))
+  assert.deepEqual(delta.original,machineReference(authorityRoot+'/owner-1634-b.md'))
+  assert.deepEqual(delta.exclusive,[calibrationId,timingId])
+  assert.deepEqual(delta.unchanged.unknown,[])
+  assert.equal(receipt.ledger.count,1)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const event=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?').get(receipt.ledger.row,taskId)
+    assert.equal(event.sha,receipt.ledger.sha)
+    const payload=JSON.parse(event.payload_json)
+    assert.deepEqual(receipt.ledger.receipt.eventIds,[payload.eventId])
+    assert(payload.evidenceReferences.some(x=>x.logicalPath===receipt.authority.path&&x.sha256===receipt.authority.sha256))
+  }finally{db.close()}
+  assert.equal(audit.revision,extension1634)
+  checked(audit.terminal)
+  for(const phase of audit.seen){
+    for(const source of [phase.seal,phase.result,phase.receipt,...phase.files])checked(source)
+  }
+  return {delta,audit,receipt}
+}
+
+export function pairedAttemptState(root,runId,pin,previous){
+  if(!fs.existsSync(root))return 'unused'
+  const exists=name=>fs.existsSync(root+'/'+name)
+  if(['controller-started.json','terminal.json','cancel','execution-lock.json','first','last'].some(exists))return 'locked'
+  try{
+    assert(pin&&previous)
+    const pkg=read(root+'/package.json')
+    assert.equal(pkg.runId,runId)
+    assert.deepEqual(pkg.policy,pin)
+    assert(!exists('cpu/cancel')&&!exists('reload/cancel'))
+    const charge=read(root+'/preparation-time.json')
+    assert(Number.isSafeInteger(charge.elapsedMs)&&charge.elapsedMs>0&&charge.elapsedMs<=charge.allowance&&charge.allowance<=300000)
+    for(const phase of ['cpu','reload']){
+      const folder=root+'/'+phase+'/'
+      const seal=read(folder+'sealed.json'),ticket=read(folder+'ticket.json')
+      assert(seal.runId===runId&&seal.name===phase&&seal.owned.cleanup===true)
+      assert.equal(checked(seal.result),folder+'result.json')
+      assert.equal(checked(seal.receipt),folder+'ownership.json')
+      assert.equal(ticket.runId,runId)
+      assert.equal(ticket.phase,phase)
+      assert.deepEqual(ticket.policy,pin)
+      assert.equal(ticket.authorization,previous)
+      assert.deepEqual(ticket.package,machineReference(root+'/package.json'))
+      const row=read(seal.result.path)
+      assert(row.pid===seal.owned.workerPid&&row.runId===runId&&row.phase===phase)
+      assert.deepEqual(row.ticket,machineReference(folder+'ticket.json'))
+    }
+    assert.deepEqual(unexpectedUpdates(root,[],0,0),[])
+    return 'prepared'
+  }catch{return 'unresolved'}
+}
+
+export function choosePairedPurpose({direct,updateBounds,afterCalibration,afterTiming,missing,states}){
+  assert(!(afterCalibration&&afterTiming))
+  if(afterCalibration||afterTiming)return pairedId
+  const prepared=Object.entries(states).filter(([,v])=>v==='prepared')
+  assert(prepared.length<=1,'conflicting preparation')
+  if(prepared.length)return prepared[0][0]
+  if(direct)return pairedId
+  if(updateBounds)return calibrationId
+  assert(missing.length,'unknown cost coverage')
+  return timingId
+}
+
 export async function readPairedAdmission(){
   const pinned=(name,digest)=>read(checked({path:authorityRoot+'/'+name+'.json',sha256:digest}))
   const owner=pinned('owner-1625-a',authorityHash)
@@ -3954,36 +4247,49 @@ export async function readPairedAdmission(){
   const registry=await readCurrentExecutionRegistry(process.cwd())
   assert(registry.ok,registry.errorCode)
   const issues=[]
+  const revised=fs.existsSync(authorityRoot+'/owner-1634-b.json')?timingMandate(pinned):null
+  const version=revised?extension1634:extension1625
+  const afterTiming=!!revised&&registry.registry.runId===timingId
   const afterCalibration=registry.registry.runId===calibrationId
-  if(!afterCalibration&&registry.registrySha256!==prior.previous.registry.sha256||
+  if(!afterCalibration&&!afterTiming&&registry.registrySha256!==prior.previous.registry.sha256||
      registry.registry.activeExecution!==null||registry.registry.executionState!=='completed')issues.push('registry_changed')
-  if(fs.existsSync(dir.replace(id,pairedId)))issues.push('existing_attempt:'+pairedId)
-  if(!afterCalibration&&fs.existsSync(dir.replace(id,calibrationId)))issues.push('existing_attempt:'+calibrationId)
   const inventory=pinned('source-inventory-1625-a','a6dd3e59b1dc616062f88bd83aaa2045e7cc48560b861c0369e21729c2c923fe')
   const coverage=pinned('cost-coverage-1625-a','9d95371c82316009314fbe90e75933578a62af8d672d9c77ecba05989a096319')
   const priorPrograms=pinned('programs-peak','bf2a2d41d00ff9087a6f28ae55bc84384af143868589ea94a2b6e022425e934c')
   const code=priorPrograms.programs.map(item=>machineReference(item.path))
+  if(revised){
+    const metadata='src/server/local-backup/native-stage0-batches.json'
+    if(!code.some(item=>item.path===metadata))code.push(machineReference(metadata))
+  }
   const program=sha(JSON.stringify(code.map(({path,sha256,bytes})=>({path,sha256,bytes}))))
   const files=execFileSync('git',['--no-optional-locks','ls-files','-z'],{encoding:'utf8',windowsHide:true,maxBuffer:8*mib})
   const tracked=files.split('\0').filter(Boolean).reduce((n,f)=>n+fs.lstatSync(f).size,0)
-  const isolation=isolationExposure(inventory,tracked)
+  const isolation=isolationExposure(inventory,tracked,version)
   const supplement=pinned('loader-1625-a','f6a130cf66e570512573119bf0ba28a6a41f0ba5dce62e75f619a092b22bee24')
   assert.equal(supplement.revision,extension1625)
   assert.equal(supplement.owner.sha256,authorityHash)
   assert.deepEqual(supplement.source,machineReference(authorityRoot+'/source-inventory-1625-a.json'))
-  isolation.loader=loaderExposure(inventory,supplement,new Set(files.split('\0').filter(Boolean)),machineReference)
+  isolation.loader=loaderExposure(inventory,supplement,new Set(files.split('\0').filter(Boolean)),machineReference,version)
   const forecast=pairedWorkerForecast(inherited.programBase,supplement.records,freemem())
   const resource=[]
   if(forecast.projectedShortfallBytes>0)resource.push('worker_entry_forecast_below_13_GiB')
-  if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_1024_MiB')
-  if(isolation.loader.over)resource.push('all_extra_sources_exceed_1024_MiB')
+  if(forecast.entryShortfallBytes)resource.push('spatial_entry_insufficient_RAM')
+  isolation.checkoutAndLoader=tracked+isolation.loader.projected
+  isolation.minimumOver=Math.max(0,isolation.checkoutAndLoader-isolation.cap)
+  if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_'+isolationMaximum(version)+'_MiB')
+  if(isolation.loader.over)resource.push('all_extra_sources_exceed_'+isolationMaximum(version)+'_MiB')
+  if(isolation.minimumOver)resource.push('combined_sources_exceed_isolation')
+  if(!fs.existsSync(authorityRoot+'/isolation-meter.json'))issues.push('no_bound_isolation_peak')
   const view=inventory.rows.filter(x=>x.check!=='bound-hash').length
-  if(view)issues.push('manifest_not_mount_authority')
-  const costGaps=pairedCostCoverage(coverage.parts)
+  let licensed=0
+  const required=pairedCostCoverage(coverage.parts)
+  const costGaps=revised?revised.audit.missing:required
+  if(revised)assert.deepEqual([...revised.audit.verified,...costGaps].sort(),[...required].sort())
   // These operation counts come from the bound coverage table, not a grant.
   const policies={}
   const installation=[]
-  for(const name of [calibrationId,pairedId]){
+  for(const name of revised?[calibrationId,timingId,pairedId]:[calibrationId,pairedId]){
+    if((afterTiming&&name===timingId)||(afterCalibration&&name===calibrationId))continue
     const location=policy.replace(id,name)
     if(!fs.existsSync(location)){
       installation.push({runId:name,policy:null,reason:'no_issued_policy'})
@@ -4004,40 +4310,239 @@ export async function readPairedAdmission(){
     policies[name]=submitted
     installation.push({runId:name,policy:item,reason:'requires_machine_receipt'})
   }
+  const states={}
+  for(const {runId:name,policy:item} of installation){
+    const state=pairedAttemptState(dir.replace(id,name),name,item,registry.registrySha256)
+    states[name]=state
+    if(!['unused','prepared'].includes(state))issues.push(state+':'+name)
+    if(revised&&name!==calibrationId&&fs.existsSync(admissionPath(name))){
+      if(state!=='prepared'||!policies[name])issues.push('already_accepted:'+name)
+      else assert.deepEqual(machineAdmission(policies[name]),read(dir.replace(id,name)+'/package.json').admission)
+    }else if(revised&&name!==calibrationId&&state==='prepared')issues.push('unverified_admission:'+name)
+  }
+  if(afterTiming||afterCalibration){
+    const expected=afterTiming?timingId:calibrationId
+    const end=read(checked(registry.registry.terminalEvidence))
+    if(end.runId!==expected||end.cleanup!==true||end.executionState!=='completed'||
+      !isDeepStrictEqual(end.updates,{D:afterTiming?6:0,G:afterTiming?6:0,unknown:[]}))issues.push('unverified_predecessor')
+  }
   let timing=null,calibration=null
-  if(policies[pairedId]){
+  const registered=Object.keys(policies)
+  if(registered.length>1)issues.push('ambiguous_preregistration')
+  if(afterTiming){
+    const source=read(policy.replace(id,timingId))
+    const stored=read(dir.replace(id,timingId)+'/package.json')
+    assert.deepEqual(stored.admission,machineAdmission(source))
+    assert.deepEqual(stored.policy,machineReference(policy.replace(id,timingId)))
+  }
+  if(registered.length===1&&policies[pairedId]&&!afterTiming){
     const plan=policies[pairedId]
     pairedStudyPredecessor(registry,plan)
     timing=readPairedCost(plan,program)
   }else if(afterCalibration)issues.push('requires_verified_calibration_terminal')
-  else if(policies[calibrationId]){
+  else if(registered.length===1&&policies[calibrationId]&&!afterTiming){
     const plan=policies[calibrationId]
     pairedStudyPredecessor(registry,plan)
     calibration=readCalibrationCoverage(plan,program)
   }
   const skipCalibration=timing!==null&&!afterCalibration
-  const nextPurpose=timing||afterCalibration?pairedId:calibrationId
+  const nextPurpose=revised?choosePairedPurpose({direct:!!timing,updateBounds:!!calibration,afterTiming,afterCalibration,
+    missing:costGaps,states}):timing||afterCalibration?pairedId:calibrationId
+  if(revised&&policies[nextPurpose]?.inputs.isolationRelease){
+    licensed=authorizedIsolation(policies[nextPurpose],inventory,supplement,program,registry.registrySha256,
+      isolation.checkoutAndLoader+12902057)
+  }
+  if(view&&!licensed)issues.push('manifest_not_mount_authority')
+  if(revised&&!fs.existsSync(researchKeys+'/issuer.json'))issues.push('research_issuer_not_installed')
+  // A scope-bound seal is required before taking the slot. Preparing an
+  // untrusted candidate cannot cause a new machine identity to be generated.
+  if(revised&&!licensed&&!view)issues.push('unverified_source_release')
+  const firstMeasurement=nextPurpose===timingId
+  if(firstMeasurement){
+    assert(revised&&costGaps.length&&!afterCalibration&&!afterTiming)
+    if(states[calibrationId]!=='unused'||states[pairedId]!=='unused')issues.push('exclusive_purpose_conflict')
+    if(!fs.existsSync(authorityRoot+'/timing-plan.json'))issues.push('no_frozen_timing_plan')
+  }
+  if(fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))issues.push('active_worker_guard')
   const reasons=[...issues,...resource]
   // The v9 time receipt is an output dependency of useful calibration.
   // Never require it to assess a calibration-only submission.
   const needed=installation.find(t=>t.runId===nextPurpose)
   if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
-  if(!timing&&!calibration)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
-  return {revision:extension1625,ownerAuthorized:true,ledger:readback.ledger.row,
+  if(!timing&&!calibration&&!firstMeasurement&&!afterTiming)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
+  return {revision:version,ownerAuthorized:true,ledger:revised?.receipt.ledger.row??readback.ledger.row,
+    states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
+    phase:states[nextPurpose]==='prepared'?'ready_to_resume':'preparation_required',
     registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
-    sourceChecks:{integrityOnly:view},costGaps:timing||calibration?[]:costGaps,
+    sourceChecks:{integrityOnly:view,licensed},costGaps:timing||calibration?[]:costGaps,
     timing,calibration,nextPurpose,skipCalibration,issued:false,dispatched:false,
     reasons,decision:reasons.length?'blocked':'requires_machine_review'}
 }
 
+const legacyBudget=budgetGate
+
+// Instances are separate ES modules. A purpose in the URL selects only the immutable
+// layout. The ordinary entry module authenticates the installation before dispatch.
+async function executePairedStudy(mode,api,assessment){
+  assert(['hd-run','hd-prepare'].includes(mode))
+  assert([pairedId,timingId].includes(assessment.nextPurpose))
+  const pairedModule=await import(import.meta.url+'?layout='+assessment.nextPurpose)
+  return pairedModule.independenceStudy(mode,api)
+}
+
+export function pairedContinuation(audit,charge,elapsed){
+  const {expandedMs,gapMs}=audit.continuation
+  const bound=audit.times[1].ms
+  const {review,closing}=audit.cpuAllocationMs
+  assert([charge,expandedMs,gapMs,bound,review,closing].every(n=>Number.isSafeInteger(n)&&n>0))
+  assert(Number.isFinite(elapsed)&&elapsed*1000>=charge)
+  const total=Math.max(bound,charge+expandedMs+gapMs)
+  const withMargin=Math.ceil(total*11/10)
+  return {charge,expandedMs,gapMs,bound,total,withMargin,
+    eligible:jobFits(total)&&secondsUp(elapsed)+windowCostMs(1,review,closing)<=1800000}
+}
+
+function pairedBudget(b,audit,used,elapsed=0,second=false){
+  pairedReadout(b)
+  const {measurement,storageContract:limits}=audit
+  assert.deepEqual(pairedAllocation(measurement,id,limits.revision),limits)
+  assert.deepEqual(limits,b.storageContract)
+  const {review,closing,production,spent}=audit.cpuAllocationMs
+  const clocks=[review,closing,production,spent]
+  assert(clocks.every(x=>Number.isSafeInteger(x)&&x>0))
+  assert.equal(b.remainingCpuMs,production)
+  assert.equal(b.reviewMs,review)
+  const storage=plannedStorage(shape,audit.artifacts)
+  assert(storage&&storage.frames===12&&storage.checkpoints===4)
+  assert.deepEqual(audit.artifacts.instanceTrace,objectRequest)
+  assert(audit.artifacts.frame>=20709376&&audit.artifacts.checkpoint>=32*mib)
+  assert(Number.isSafeInteger(audit.peak)&&audit.peak>=storage.minimum&&audit.peak<=limits.package)
+  const window=windowCostMs(second?1:2,review,closing)
+  const {current,history}=used
+  const peak=Math.max(current+72*mib,audit.peak)
+  const jobs=audit.times.slice(second?1:0)
+  assert.equal(jobs.length,second?1:2)
+  const gates={both:b.limits.jobs===2,failure:limits.failureWithinProtection===64*mib,
+    storage:peak<=limits.package,cumulative:withinRoom(limits,peak,history),
+    cpu:spent+production+2*review+closing<=300000,
+    time:secondsUp(elapsed)+window<=1800000,
+    jobs:jobs.every(x=>timingVerified(x,840))}
+  return {gates,elapsed,peak,eligible:Object.values(gates).every(Boolean)}
+}
+
+function pairedInstallation(assessment){
+  const b=read(policy)
+  const item=assessment.installation.find(x=>x.runId===id)
+  assert.deepEqual(machineReference(policy),item.policy)
+  assert.equal(assessment.nextPurpose,id)
+  assert.equal(b.runId,id)
+  assert.equal(b.programDigest,assessment.program)
+  assert.deepEqual(b.inputs.extension,machineReference(authorityRoot+'/owner-1634-b.json'))
+  assert.deepEqual(b.inputs.storageAdoption,machineReference(authorityRoot+'/adoption.json'))
+  assert.deepEqual(b.inputs.precedingPolicy,machineReference(policy.replace(id,'independence-164-v8')))
+  const base=read(checked(b.inputs.precedingPolicy))
+  assert.equal(base.runId,'independence-164-v8')
+  for(const k of ['target','held','model','seed','optimizer','transfer','trainingWorlds','windows','fit','programBase',
+    'precision','objective','variants','nodeSha256','initialState','localPrecision','renumberControl'])assert.deepEqual(b[k],base[k])
+  assert.deepEqual(b.parent,b.inputs.parentCheckpoint)
+  assert.equal(b.parent.sha256,parent)
+  assert.deepEqual(b.orderPerArm,Array(shape.pairsPerArm).fill(base.target))
+  assert.deepEqual(b.limits,{...base.limits,artifactMiB:b.storageContract.package/mib})
+  assert.deepEqual(b.initialization,{...base.initialization,newPairsPerStage:shape.segments})
+  assert.deepEqual(b.calls.diagnostic,{appearance:12,compose:14})
+  assert.equal(b.workerAffinity,20)
+  const first=id===timingId
+  const meter=verifiedMeter(b,assessment.program,authorityRoot)
+  const audit=readCostSource(b,authorityRoot,'budgetAudit',first?'timing-plan':'paired-projection')
+  assert.equal(audit.runId,id)
+  assert.deepEqual(audit.measurement,meter.measurement)
+  assert.deepEqual(b.clockIdentity,audit.identity)
+  assert.equal(audit.identity.program,assessment.program)
+  assert.equal(audit.identity.parent,parent)
+  assert.equal(audit.identity.protocol,sha('paired-monotonic-v1'))
+  assert.equal(audit.identity.switches,sha(JSON.stringify(b.switches)))
+  assert.equal(audit.identity.optimizer,sha(JSON.stringify(b.optimizer)))
+  assert.deepEqual(audit.charge.ceiling,{packages:10,gpuJobs:20,outerSeconds:18000,cpuSeconds:3000,D:320,G:320})
+  const spent=audit.charge.spent
+  assert.equal(spent.packages,assessment.afterTiming?7:6)
+  assert.equal(spent.gpuJobs,assessment.afterTiming?10:8)
+  for(const key of ['D','G'])assert.equal(spent[key],assessment.afterTiming?126:120)
+  assert.deepEqual(audit.operationWindow,b.operationWindow)
+  for(const phase of ['first','last']){
+    const {stopReserveMs,nextAtomicMs}=b.operationWindow[phase]
+    assert([stopReserveMs,nextAtomicMs].every(n=>Number.isSafeInteger(n)&&n>0)&&stopReserveMs+nextAtomicMs<=840000)
+  }
+  assert.deepEqual(audit.charge.unknown,[])
+  for(const key of ['cpuMs','outerMs','packages','gpuJobs','D','G']){
+    const other=audit.charge.reserved[key],value=spent[key]
+    assert([other,value].every(x=>Number.isSafeInteger(x)&&x>=0))
+    const future=first?2:1
+    const maximum={cpuMs:3000000,outerMs:18000000,packages:10,gpuJobs:20,D:320,G:320}
+    const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:first?16:10,G:first?16:10}
+    assert(other+value+next[key]<=maximum[key],'combined budget '+key)
+  }
+  assert(spent.cpuMs>=1154783&&spent.outerMs>=4383217)
+  assert.equal(audit.times.length,2)
+  if(first){
+    assert.equal(b.purpose,'timing_with_updates')
+    assert.equal(b.revision,extension1634)
+    assert.deepEqual(audit.missing,assessment.costGaps)
+    assert.equal(audit.known.length,2)
+    for(const [i,phase] of ['first','last'].entries()){
+      const known=audit.known[i]
+      assert.deepEqual(known.schedule,pairedClockSchedule(phase,id))
+      assert(known.lowerMs>0&&known.lowerMs<=audit.times[i].ms&&known.unknownMs===null)
+      assert(known.stopReserveMs>0&&known.stopReserveMs+known.nextAtomicMs<=840000&&known.nextAtomicMs>0)
+    }
+  }else{
+    assert(assessment.afterTiming&&b.purpose==='ordinary_learning')
+    const root=dir.replace(id,timingId)
+    const timed=read(checked(b.inputs.calibrationTerminal))
+    assert.deepEqual(timed.updates,{D:6,G:6,unknown:[]})
+    const earlier=read(policy.replace(id,timingId))
+    assert.deepEqual(earlier.clockIdentity,b.clockIdentity)
+    for(const [i,phase] of ['first','last'].entries()){
+      const location=root+'/'+phase+'/'
+      const seal=read(location+'sealed.json'),result=read(checked(seal.result))
+      assert(seal.owned.cleanup&&result.pid===seal.owned.workerPid&&result.phase===phase)
+      assert.deepEqual(result.clock,machineReference(location+'update-clock.json'))
+      const source=read(checked(result.clock)),basis=read(checked(audit.bounds[i]))
+      for(const ceiling of Object.values(basis.ceilings)){
+        const evidence=basis.evidence.find(item=>item.sha256===ceiling.basis)
+        assert(evidence&&checked(evidence),'missing ceiling basis')
+      }
+      const target=projectPairedClock(source,{runId:timingId,identity:b.clockIdentity,phase,ticket:result.ticket,
+        pid:result.pid,wholeMs:read(location+'elapsed.json').chargedMs},basis)
+      assert.deepEqual(target,audit.projections[i])
+      assert.equal(target.targetBudgetMs,audit.times[i].ms)
+    }
+  }
+  assert(pairedBudget(b,audit,usage()).eligible,'paired envelope')
+  return checkLineage(b,b.currentReaders)
+}
+
 export async function independenceStudy(mode,api){
-  if(mode!=='hd-read'&&fs.existsSync(dir+'/terminal.json')&&fs.existsSync(authorityRoot+'/owner-1625-a.json')){
+  let admitted
+  if(layout){
+    const original=await import(import.meta.url.split('?')[0])
+    admitted=await original.readPairedAdmission()
+    assert(['hd-prepare','hd-run'].includes(mode)&&!admitted.reasons.length)
+    assert.equal(admitted.nextPurpose,id)
+    assert.equal(admitted.phase,mode==='hd-prepare'?'preparation_required':'ready_to_resume')
+    const prior=await readCurrentExecutionRegistry(process.cwd())
+    assert(prior.ok)
+    pairedStudyPredecessor(prior,read(policy))
+    pairedInstallation(admitted)
+  }else if(mode!=='hd-read'&&fs.existsSync(dir+'/terminal.json')&&fs.existsSync(authorityRoot+'/owner-1625-a.json')){
     // A sealed v8 may not fall through to the historical J-only installation.
     const assessment=await readPairedAdmission()
     console.log(JSON.stringify(assessment))
+    if(mode==='hd-assess')return assessment
     if(assessment.reasons.length)throw new Error('paired prerequisites: '+assessment.reasons.join(', '))
-    return assessment
+    assert.equal(assessment.phase,mode==='hd-prepare'?'preparation_required':'ready_to_resume')
+    return executePairedStudy(mode,api,assessment)
   }
+  assert(mode!=='hd-assess','missing paired study adoption')
   if(mode==='hd-read'){
     const status=studyStatus(dir,arms,finalEnd,firstEnd)
     console.log(JSON.stringify({previous:studyStatus(dir.replace(id,retained.at(-1)),['J']),historical:replaySuccessor(),
@@ -4047,6 +4552,8 @@ export async function independenceStudy(mode,api){
     return
   }
   const b=read(policy),audit=read(checked(b.inputs.budgetAudit))
+  const budgetGate=(limits,proof,used,elapsed,second)=>layout?pairedBudget(b,proof,used,elapsed,second):
+    legacyBudget(limits,proof,used,elapsed,second)
   function write(key,value,mutable=false){
     assert(key.startsWith(dir+'/')&&!key.includes('..'))
     const {current,history}=usage()
@@ -4083,7 +4590,7 @@ export async function independenceStudy(mode,api){
       images:[],resources:{},loss:{}}
   }
   const tracked=stages.flatMap(k=>[k,'review-'+k])
-  const links=k=>['charge','result','ownership','ticket','failure','error','sealed','dispatch-intent','accepted','elapsed'].map(n=>file(k,n))
+  const links=k=>['charge','result','ownership','ticket','failure','error','sealed','dispatch-intent','accepted','elapsed','update-clock'].map(n=>file(k,n))
   function prepared(start){
     const x=row('offline_diagnostic','-offline',start.utc,'父断点与隔离复核','completed')
     const cpu=read(file('cpu','result')),reload=read(file('reload','result'))
@@ -4260,7 +4767,7 @@ export async function independenceStudy(mode,api){
     }
   }
   function main(start,phase,status){
-    const title={observe:'自然对象冻结观察',single:'自然对象单路学习',paired:'自然对象双路学习'}[shape.mode]
+    const title={observe:'自然对象冻结观察',single:'自然对象单路学习',paired:id===timingId?'实测有更新':'普通学习'}[shape.mode]
     const x=row('research','',start.utc,title+' · '+(phase==='first'?'首段':'续段'),status)
     const a=arms.map(k=>terminalCounts(k,status==='failed_closed'))
     for(const key of ['D','G'])x.metrics[key]=a.some(r=>r[key]===null)?null:a.reduce((sum,r)=>sum+r[key],0)
@@ -4279,7 +4786,8 @@ export async function independenceStudy(mode,api){
     verify('first',row)
     validateReview('first')
     const estimate=budgetGate(b.limits,audit,usage(),(performance.now()-start.ms)/1000,true)
-    const actual=reviseContinuation(audit,estimate.elapsed,Object.values(row.arms),
+    const actual=layout?pairedContinuation(audit,read(file('first','elapsed')).chargedMs,estimate.elapsed):
+      reviseContinuation(audit,estimate.elapsed,Object.values(row.arms),
       (arm,k)=>JSON.parse(inflateSync(fs.readFileSync(group(arm,k)+'step-'+k+'.json.z'))))
     estimate.revised=actual
     estimate.gates.jobs&&=actual.eligible
@@ -4327,7 +4835,19 @@ export async function independenceStudy(mode,api){
     const record=main(start,phase,status),terminal=dir+'/terminal.json'
     const evidence=read(obs).records.filter(x=>x.runId!==id).map(x=>x.terminal)
     assert(evidence.length===arms.length+2&&evidence.every(x=>x&&checked(x)))
-    write(terminal,{runId:id,status,executionState:status,record,package:ref(dir+'/package.json'),
+    let accounting={}
+    if(layout){
+      const byArm=Object.fromEntries(arms.map((k,i)=>{
+        const {D,G}=rows[i].metrics
+        return [k,{D,G,end:G===null?null:10+G}]
+      }))
+      const {D,G}=record.metrics
+      const unknown=arms.flatMap(k=>['D','G'].filter(key=>byArm[k][key]===null).map(key=>k+'-'+key))
+      const cleanup=tracked.filter(k=>dispatch[k]!=='not_dispatched').every(k=>dispatch[k]==='dispatched'&&
+        fs.existsSync(file(k,'sealed'))&&read(file(k,'sealed')).owned.cleanup===true)
+      accounting={purpose:b.purpose,byArm,updates:{D,G,unknown},cleanup}
+    }
+    write(terminal,{runId:id,...accounting,status,executionState:status,record,package:ref(dir+'/package.json'),
       error:failure?.message??null,trainingGranted:false,evidence,dispatch,reason,
       ...(failure?.evidenceWriteErrors?.length?{evidenceWriteErrors:failure.evidenceWriteErrors}:{}),
       elapsedMs:Math.ceil(performance.now()-start.ms),stages:tracked.flatMap(links).filter(fs.existsSync).map(ref)})
@@ -4337,7 +4857,8 @@ export async function independenceStudy(mode,api){
     console.log(JSON.stringify(record))
     if(failure)throw failure
   }
-  return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation,hd:{spatial:true,independent:true,stages,
+  return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation:layout?()=>pairedInstallation(admitted):installation,hd:{spatial:true,independent:true,stages,
+    ...layout?{accept:take=>machineAdmission(b,take)}:{},
     dispatchWindow(phase,elapsed,started){
       return dispatchWindowMs(stages.length,phase,elapsed,started,b.reviewMs,audit.cpuAllocationMs.closing,b.limits.trainSeconds)
     },
