@@ -93,20 +93,53 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+_incoming = None
+
+
+def bind_incoming(root, phase, area):
+    global _incoming
+    need(root == _natural_bound and root in (_NATURAL_PAIRED, _NATURAL_TIMING)
+         and _incoming is None and area.parent.parent == root and area.name == phase
+         and area.is_dir() and not any(area.iterdir()), "invalid output area")
+    _incoming = (root, root/phase, area)
+
+
+def staged_path(path):
+    if _incoming is not None:
+        root, stage, area = _incoming
+        if path.is_relative_to(stage) and path.name not in ("ticket.json","dispatch-intent.json","cancel"):
+            return area/path.relative_to(stage)
+        if path.is_relative_to(root/"images"):
+            return area/path.relative_to(root)
+    return path
+
+
+def receipt_path(path):
+    if _incoming is not None:
+        root, stage, area = _incoming
+        if path.is_relative_to(area/"images"):
+            return root/path.relative_to(area)
+        if path.is_relative_to(area):
+            return stage/path.relative_to(area)
+    return path
+
+
 def read(path, limit=2*MIB):
+    path = staged_path(path)
     need(path.is_file() and path.stat().st_size <= limit, "missing or oversized " + path.name)
     return json.loads(path.read_bytes())
 
 
 def binding(path):
+    path = staged_path(path)
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"path": path.relative_to(ROOT).as_posix(), "sha256": digest, "bytes": path.stat().st_size}
+    return {"path": receipt_path(path).relative_to(ROOT).as_posix(), "sha256": digest, "bytes": path.stat().st_size}
 
 
 def bound(ref, expected):
     need(type(ref) is dict and ref == binding(expected), "immutable reference changed: " + expected.name)
-    return expected
+    return staged_path(expected)
 
 
 def usage(root):
@@ -233,6 +266,8 @@ def paired_storage_contract(spec):
     revised = claim["revision"] in (EXTENSION_1634, *CONTINUOUS_REVISIONS)
     if claim["revision"] == EXTENSION_1644:
         for field, name, digest in (
+            ("outputAuthority", "owner-1646-e", "4e3cb64b352c5ff4cb0a0407339f01e1a0c37a0f005df987e6af2233b12c9bb7"),
+            ("outputReadback", "owner-1646-e-readback", "97c266301b6da8f68d5f2457780b8dc575dc9480dae8df456841a8d4821fae18"),
             ("supervised", "owner-1644-d", "b1899f420f68966e2573aa3baff7e15b320be1c838518b359fa77449c1558eff"),
             ("supervisedReadback", "owner-1644-d-readback", "5dec2068e1166a9a7b82d7c469fc3df072c25b9bef805d13815b4744b3d1b7eb"),
         ):
@@ -259,9 +294,11 @@ def paired_storage_contract(spec):
     need(binding(owner)["sha256"] == "89eae93ba987b390c640866985313582a3a67c6cadc324487e0b92296470e99e",
          "1625-A owner delta")
     audit = PAIRED_RECORDS/("timing-plan.json" if short else "paired-projection.json" if revised else "paired-cost.json")
+    if claim["revision"] == EXTENSION_1644:
+        audit = PAIRED_RECORDS/("timing-plan-1646-e.json" if short else "paired-projection-1646-e.json")
     bound(spec["inputs"]["budgetAudit"], audit)
     source = read(audit)
-    measurement = PAIRED_RECORDS/("isolation-meter-1644-d.json" if claim["revision"] == EXTENSION_1644 else "isolation-meter.json")
+    measurement = PAIRED_RECORDS/("isolation-meter-1646-e.json" if claim["revision"] == EXTENSION_1644 else "isolation-meter.json")
     bound(spec["inputs"]["metering"], measurement)
     meter = read(measurement)
     need(meter["revision"] == claim["revision"] and meter["runId"] == _NATURAL_PAIRED.name and
@@ -347,6 +384,9 @@ def _stage(path, raw, root, reserve):
 
 
 def publish(path, raw, root, *, reserve=0, replace=False, deadline=None):
+    path = staged_path(path)
+    if _incoming is not None:
+        need(path.is_relative_to(_incoming[2]), "protected output")
     with WRITE_LOCK:
         temp = _stage(path, raw, root, reserve)
         if replace:

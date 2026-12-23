@@ -29,7 +29,7 @@ digest = lambda data: hashlib.sha256(data).hexdigest()
 
 
 def checked(x):
-    path = ROOT / x["path"]
+    path = c.staged_path(ROOT / x["path"])
     need(not path.is_symlink() and path.stat().st_nlink == 1 and digest(path.read_bytes()) == x["sha256"], str(path))
     return path
 
@@ -743,7 +743,8 @@ def install_guard(ticket,monitor,start,*,entrance=False):
     if ID in SEGMENTED:
         check=obj.check
         def check_segment(*args):
-            need(not (folder/"cancel").exists() and not (folder.parent/"cancel").exists(),"segment cancelled")
+            target=c.receipt_path(folder)
+            need(not (target/"cancel").exists() and not (target.parent/"cancel").exists(),"segment cancelled")
             return check(*args)
         obj.check=check_segment
     update=obj.heartbeat.update

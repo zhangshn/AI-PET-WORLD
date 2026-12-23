@@ -62,7 +62,23 @@ export function createNativeOwnerCommand(executable,args,cwd,deadline,cleanupMs,
   const compiler=path.join(framework,'csc.exe'),compilerSha256=digest(fs.readFileSync(compiler));
   const snapshot=path.join(directory,'owner.cs'),binary=path.join(directory,'owner.exe');put(snapshot,source);
   const remaining=deadline-Date.now();assert(remaining>0,'native build deadline exhausted');
-  const compileArgs=['/nologo','/noconfig','/utf8output','/target:exe','/optimize+',...['System.dll','System.Core.dll','System.Web.Extensions.dll'].map(name=>`/reference:${path.join(framework,name)}`),`/out:${binary}`,snapshot];
+  // Preserve the archived source. A separate, recorded compilation unit only
+  // changes the suspended creation call. The Job and cleanup code are shared.
+  const restricted=guardRecord.pairedReader===true;
+  let readerBuild;
+  if(restricted){
+    const reader=fileURLToPath(new URL('../windows/ai-painter-paired-reader.cs',import.meta.url));
+    const original=source.toString('utf8');
+    const call='Check(CreateProcess(executable,command,';
+    const declaration='public static class EndpointCpuOwnedJob {';
+    assert.equal(original.split(call).length,2);assert.equal(original.split(declaration).length,2);
+    const unit=original.replace(declaration,'public static partial class EndpointCpuOwnedJob {')
+      .replace(call,'Check(StartRestricted(executable,command,');
+    const derived=path.join(directory,'paired-owner.cs'),extra=path.join(directory,'paired-reader.cs');
+    const extension=fs.readFileSync(reader);put(derived,Buffer.from(unit));put(extra,extension);
+    readerBuild={reader,extra,derived,sha256:digest(extension),ownerSha256:digest(Buffer.from(unit))};
+  }
+  const compileArgs=['/nologo','/noconfig','/utf8output','/target:exe','/optimize+',...['System.dll','System.Core.dll','System.Web.Extensions.dll'].map(name=>`/reference:${path.join(framework,name)}`),`/out:${binary}`,...(restricted?[readerBuild.derived,readerBuild.extra]:[snapshot])];
   let output;
   try{output=execFileSync(compiler,compileArgs,{cwd,windowsHide:true,shell:false,timeout:remaining,maxBuffer:1024*1024,encoding:'utf8'});}
   catch(error){
@@ -78,7 +94,12 @@ export function createNativeOwnerCommand(executable,args,cwd,deadline,cleanupMs,
   assert.equal(digest(fs.readFileSync(sourcePath)),guardRecord.nativeOwnerSource.sha256,'native owner source changed during build');
   assert.equal(digest(fs.readFileSync(compiler)),compilerSha256,'native compiler changed during build');
   assert(Date.now()<deadline,'native build deadline exhausted');
-  const nativeBuild={source:guardRecord.nativeOwnerSource,snapshot,compiler,compilerSha256,binary,binarySha256:digest(fs.readFileSync(binary)),compileArgs,output,recordedAtUtc:new Date().toISOString()};
+  if(restricted){
+    assert.equal(digest(fs.readFileSync(readerBuild.extra)),readerBuild.sha256);
+    assert.equal(digest(fs.readFileSync(readerBuild.derived)),readerBuild.ownerSha256);
+    assert.equal(digest(fs.readFileSync(readerBuild.reader)),readerBuild.sha256);
+  }
+  const nativeBuild={source:guardRecord.nativeOwnerSource,...(restricted?{readerBuild}:{}),snapshot,compiler,compilerSha256,binary,binarySha256:digest(fs.readFileSync(binary)),compileArgs,output,recordedAtUtc:new Date().toISOString()};
   put(path.join(directory,'build.json'),JSON.stringify(nativeBuild));
   const observationPath=path.join(directory,'cleanup-observation.json');
   const bindingBase64=Buffer.from(JSON.stringify({guard:guardRecord,guardSha256:digest(Buffer.from(guardBytes)),scope:path.resolve(cwd),nativeBuild})).toString('base64');

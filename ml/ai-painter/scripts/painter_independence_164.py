@@ -1858,7 +1858,7 @@ def measure_preparation(r,policy,samples,variants,inputs,targets,ticket,result,a
     arrays={k:digest(v.tobytes()) for k,v in frames.items()}
     pictures=[]
     if arm=="F":
-        (w.RUN/"images").mkdir()
+        c.staged_path(w.RUN/"images").mkdir()
         for k in r.hd.FIT:
             pictures.append(image(r,"ref"+k,targets[k]["B"].numpy(),"164/"+k+" 高清参考原图"))
         pictures.append(image(r,"reference",samples[w.TARGET]["image"].numpy(),"164 整图参考"))

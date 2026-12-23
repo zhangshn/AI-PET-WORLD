@@ -7,6 +7,7 @@ import {deflateSync} from 'node:zlib'
 import {createHash,randomUUID,sign,verify as verifySignature} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import os from 'node:os'
+import {preparePairedOutput,preparedOutput,receivePairedOutput} from './ai-painter-paired-output.mjs'
 import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
 import {checkedOwner} from './native-stage0-qualification.mjs'
 import {workerEntryForecast} from './native-stage0-formal-review.mjs'
@@ -625,7 +626,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       if(cpu)timeout=cpuBudgetMs-elapsed()
       assert(timeout>0)
       Object.assign(ticket,{authorization,claim:cpu?null:claim})
-      if(hd.accept)ticket.admission=hd.accept(false)
+      if(hd.accept){
+        ticket.admission=hd.accept(false)
+        ticket.outputNonce=preparedOutput(dir,b,pin,ref).nonce
+      }
       if(name==='last')ticket.continuation=hd.stageDecision()
       refreshWindow()
       ticket.deadlineUtc=new Date(Date.now()+timeout).toISOString()
@@ -654,7 +658,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
         timeout=Math.min(timeout,ticket.control.confirm-now)
         assert(timeout>b.operationWindow[name].requestBeforeMs,'no cancellation window')
       }
-      return runOwnedWorker(exe.path,args,{cwd:root,timeout,env,
+      return runOwnedWorker(exe.path,args,{cwd:root,timeout,env,pairedReader:!!hd?.accept,
         abortReason:()=>cancelled(name)?'stop':supervised&&Date.now()>=ticket.control.request?'supervised_deadline':null})
     },write,location,comparison?recordTime:null)
     write(location+'/ownership.json',out)
@@ -666,6 +670,12 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     }
     const owned=checkedOwner(out.ownedReceipt,cmd,exe.sha256,process.pid)
     assert.equal(owned.exitCode,0)
+    if(hd?.accept){
+      assert(!cancelled(name),'stop before receipt')
+      const deadline=Date.parse(ticket.deadlineUtc)
+      const receipt=receivePairedOutput(exe,b,name,ticket.outputNonce,out,owned.workerPid,deadline)
+      write(location+'/received.json',receipt)
+    }
     const result=read(location+'/result.json')
     assert(result.runId===id&&result.phase===name&&result.pid===owned.workerPid)
     assert.deepEqual(result.ticket,ref(location+'/ticket.json'))
@@ -693,14 +703,28 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       if(name==='first')assert(result.probe.passed&&result.probe.optimizerUpdates===0)
     }
     check()
+    if(hd?.accept)assert(Date.now()<=Date.parse(ticket.deadlineUtc)&&!cancelled(name),'late or cancelled, no seal')
     write(location+'/sealed.json',{runId:id,name,owned,receipt:ref(location+'/ownership.json'),result:ref(location+'/result.json')})
   }
   if(cpu){
     assert(!fs.existsSync(dir),'dedicated directory occupied')
     const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
     if(comparison){await checkOwner('cpu');check();checkEntry('cpu')}
-    const admission=hd?.accept?.(true)
     fs.mkdirSync(dir,{recursive:!comparison})
+    if(hd?.accept){
+      // An exclusive directory serializes reservations. A crash at any boundary
+      // leaves either an unconsumed reservation or one durable admission anchor.
+      try{
+        await preparePairedOutput({dir,b,pin,exe,ref,write,verifyReader:hd.verifyReader,timeout:()=>cpuBudgetMs-elapsed()})
+        check();checkEntry('cpu');await checkOwner('cpu')
+        assert(elapsed()<cpuBudgetMs&&!fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))
+      }catch(error){
+        write(dir+'/reservation-failed.json',{at:utc(),elapsedMs:elapsed(),message:error.message,
+          accepted:false,receipt:error.ownedReceipt??null})
+        throw error
+      }
+    }
+    const admission=hd?.accept?.(true)
     const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
       publishFileAtomic(file,bytes,{exclusive:true})

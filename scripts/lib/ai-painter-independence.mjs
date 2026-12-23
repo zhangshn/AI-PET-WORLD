@@ -1,4 +1,5 @@
 // One fixed, independently budgeted continuation in the existing research controller.
+import {pairedController,preparedOutput} from './ai-painter-paired-output.mjs'
 import {execFileSync} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
 import {readCurrentExecutionRegistry} from '../../src/server/ai-painter-current-execution-registry.mjs'
@@ -176,7 +177,8 @@ function withinRoom(contract,current,history,extra=0,reserve=0){
   return peak<=contract.package&&peak+history+contract.confirmation+extraBytes<=contract.shared
 }
 function usage(){
-  const current=(fs.existsSync(dir)?directoryBytes(dir):0)+storage.records
+  const records=layout?read(policy).storageContract.records:storage.records
+  const current=(fs.existsSync(dir)?directoryBytes(dir):0)+records
   if(layout){
     assert(directoryBytes(work)===94752227&&directoryBytes(authorityRoot)<=24*mib)
     const history=[...retained,'independence-164-v8'].reduce((n,k)=>n+directoryBytes(dir.replace(id,k)),758307705)
@@ -3862,7 +3864,8 @@ export function studyStatus(location,armNames,stopAt=30,split=20){
   assert(armNames.every(k=>k==='J'||k==='F'))
   assert(Number.isInteger(stopAt)&&stopAt>=10&&stopAt<=(continuous?finalEnd:30)&&Number.isInteger(split)&&split>=10&&split<=stopAt)
   const runId=location.split('/').at(-1),exists=k=>fs.existsSync(location+'/'+k)
-  const consumed=exists('package.json')||exists('controller-started.json')||exists('cpu/dispatch-intent.json')
+  const admitted=[timingId,pairedId].includes(runId)&&location===dir.replace(id,runId)&&fs.existsSync(admissionPath(runId))
+  const consumed=admitted||exists('package.json')||exists('controller-started.json')||exists('cpu/dispatch-intent.json')
   const gpuClaimed=exists('controller-started.json')
   const phases=Object.fromEntries(['cpu','reload','first','review-first','last','review-last']
     .map(name=>[name,dispatchState(location+'/'+name)]))
@@ -4040,7 +4043,7 @@ function readCostSource(plan,root,key,name){
 }
 
 function verifiedMeter(plan,program,root){
-  const meter=readCostSource(plan,root,'metering',plan.storageContract.revision===extension1644?'isolation-meter-1644-d':'isolation-meter')
+  const meter=readCostSource(plan,root,'metering',plan.storageContract.revision===extension1644?'isolation-meter-1646-e':'isolation-meter')
   assert.equal(meter.revision,plan.storageContract.revision)
   // I and C are one joint commitment, kept with the paired study.
   assert.equal(meter.runId,pairedId)
@@ -4159,7 +4162,8 @@ function openPairedSigner(publicKey){
 }
 function machineAdmission(b,accept=false){
   const target=admissionPath(b.runId)
-  const body=admissionBody(b)
+  const output=preparedOutput(dir.replace(id,b.runId),b,machineReference(policy.replace(id,b.runId)),machineReference)
+  const body={...admissionBody(b),output}
   const publicKey=authorityKey()
   if(accept){
     assert(!fs.existsSync(target)&&directoryBytes(authorityRoot)+65536<=24*mib)
@@ -4174,11 +4178,18 @@ function machineAdmission(b,accept=false){
 // An inventory entry, successful hash comparison or writable mapping cannot.
 export function checkPairedReader(body,sid,groups){
   assert.equal(body.workerIntegrity,'S-1-16-4096')
+  if(!groups){
+    assert.equal(sid.user,body.workerPrincipal)
+    assert.equal(sid.integrity,body.workerIntegrity)
+    assert.equal(sid.logon,body.controllerLogon)
+    assert(sid.restricted.includes(sid.user)&&sid.restricted.includes(sid.logon)&&sid.adminEnabled===false)
+    return
+  }
   assert(groups.split('"').includes(body.workerIntegrity),'unrestricted worker token')
   assert(sid&&sid[0]===body.workerPrincipal,'unverified execution identity')
 }
 function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
-  const src=readCostSource(b,authorityRoot,'isolationRelease','isolation-release-1634-b')
+  const src=readCostSource(b,authorityRoot,'isolationRelease','isolation-release-1646-e-'+admissionSlot(b.runId))
   const {body,signature}=src
   assert(verifySignature(null,Buffer.from(JSON.stringify(body)),authorityKey(),Buffer.from(signature,'base64')))
   assert.equal(body.scope,'WORLD-BASELINE-001/M02/1634-B/input-isolation')
@@ -4187,12 +4198,14 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   const policyBody=structuredClone(b)
   delete policyBody.inputs.isolationRelease
   assert.equal(body.policyDigest,sha(JSON.stringify(policyBody)))
-  // The operator SID is shared with its restricted children. A normal
-  // desktop process cannot redeem evidence from the low-integrity reader.
-  const who=path.join(process.env.SystemRoot,'System32','whoami.exe')
-  const query=flag=>execFileSync(who,[flag,'/fo','csv','/nh'],{windowsHide:true,encoding:'utf8'})
-  const sid=query('/user').match(/S-1-[0-9-]+/)
-  checkPairedReader(body,sid,query('/groups'))
+  // Only the authenticated controller validates the release. The real reader is
+  // verified separately, under its own Job, before consumption and at each stage.
+  const exe=read(checked(read(checked(b.programBase)).base)).service.interpreter
+  checked(exe)
+  const controller=pairedController(exe.path,body)
+  assert.equal(body.workerIntegrity,'S-1-16-4096')
+  assert.equal(body.controllerLogon,controller.logon)
+  assert.deepEqual(body.outputAuthority,b.inputs.outputAuthority)
   assert.equal(body.previous,registry)
   assert.deepEqual(body.parent,b.inputs.parentCheckpoint)
   assert.deepEqual(body.policyInputs,{meter:b.inputs.metering,budget:b.inputs.budgetAudit})
@@ -4234,6 +4247,25 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
     }
   }
   return body.files.length
+}
+
+function outputMandate(pinned,prior){
+  const owner=pinned('owner-1646-e','4e3cb64b352c5ff4cb0a0407339f01e1a0c37a0f005df987e6af2233b12c9bb7')
+  const receipt=pinned('owner-1646-e-readback','97c266301b6da8f68d5f2457780b8dc575dc9480dae8df456841a8d4821fae18')
+  assert.equal(owner.revision,'WORLD-BASELINE-001/M02/1646-E')
+  assert(owner.ownerAuthorized&&receipt.ownerAuthorized&&receipt.revision===owner.revision&&owner.task===taskId)
+  assert.deepEqual(receipt.authority,machineReference(authorityRoot+'/owner-1646-e.json'))
+  assert.deepEqual(read(checked(owner.inherited)),prior)
+  assert.equal(receipt.ledger.count,1)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const row=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?').get(receipt.ledger.row,taskId)
+    const event=JSON.parse(row.payload_json)
+    assert.equal(row.sha,receipt.ledger.sha)
+    assert.equal(event.eventId,receipt.ledger.event)
+    assert(event.evidenceReferences.some(x=>x.logicalPath===receipt.authority.path&&x.sha256===receipt.authority.sha256))
+  }finally{db.close()}
+  return receipt
 }
 
 function supervisedMandate(pinned,previous){
@@ -4390,6 +4422,7 @@ export async function readPairedAdmission(){
   const change=continuousMandate(pinned)
   assert(revised,'missing original timing mandate')
   const revisionReceipt=supervisedMandate(pinned,change)
+  const outputReceipt=outputMandate(pinned,revisionReceipt)
   const version=extension1644
   const afterTiming=!!revised&&registry.registry.runId===timingId
   const afterCalibration=registry.registry.runId===calibrationId
@@ -4399,19 +4432,24 @@ export async function readPairedAdmission(){
   const coverage=pinned('cost-coverage-1625-a','9d95371c82316009314fbe90e75933578a62af8d672d9c77ecba05989a096319')
   const priorPrograms=pinned('programs-peak','bf2a2d41d00ff9087a6f28ae55bc84384af143868589ea94a2b6e022425e934c')
   const code=priorPrograms.programs.map(item=>machineReference(item.path))
+  for(const file of ["scripts/windows/ai-painter-paired-reader.cs","ml/ai-painter/scripts/paired_output_164.py","scripts/lib/ai-painter-paired-output.mjs","scripts/lib/ai-painter-owned-worker-native-v1.mjs","scripts/lib/ai-painter-owned-worker-v1.mjs"]){
+    if(!code.some(x=>x.path===file))code.push(machineReference(file))
+  }
   if(revised){
     const metadata='src/server/local-backup/native-stage0-batches.json'
     if(!code.some(item=>item.path===metadata))code.push(machineReference(metadata))
   }
   const program=sha(JSON.stringify(code.map(({path,sha256,bytes})=>({path,sha256,bytes}))))
   const files=execFileSync('git',['--no-optional-locks','ls-files','-z'],{encoding:'utf8',windowsHide:true,maxBuffer:8*mib})
-  const tracked=files.split('\0').filter(Boolean).reduce((n,f)=>n+fs.lstatSync(f).size,0)
+  const requiredFiles=new Set(files.split('\0').filter(Boolean))
+  for(const item of code)requiredFiles.add(item.path)
+  const tracked=[...requiredFiles].reduce((n,f)=>n+fs.lstatSync(f).size,0)
   const isolation=isolationExposure(inventory,tracked,version)
   const supplement=pinned('loader-1625-a','f6a130cf66e570512573119bf0ba28a6a41f0ba5dce62e75f619a092b22bee24')
   assert.equal(supplement.revision,extension1625)
   assert.equal(supplement.owner.sha256,authorityHash)
   assert.deepEqual(supplement.source,machineReference(authorityRoot+'/source-inventory-1625-a.json'))
-  isolation.loader=loaderExposure(inventory,supplement,new Set(files.split('\0').filter(Boolean)),machineReference,version)
+  isolation.loader=loaderExposure(inventory,supplement,requiredFiles,machineReference,version)
   const forecast=pairedWorkerForecast(inherited.programBase,supplement.records,freemem())
   const resource=[]
   if(forecast.projectedShortfallBytes>0)resource.push('worker_entry_forecast_below_13_GiB')
@@ -4427,7 +4465,7 @@ export async function readPairedAdmission(){
   if(isolation.checkoutAndV30Over)resource.push('full_checkout_with_v30_exceeds_'+isolationMaximum(version)+'_MiB')
   if(isolation.loader.over)resource.push('all_extra_sources_exceed_'+isolationMaximum(version)+'_MiB')
   if(isolation.minimumOver)resource.push('combined_sources_exceed_isolation')
-  if(!fs.existsSync(authorityRoot+'/isolation-meter-1644-d.json'))issues.push('no_bound_isolation_peak')
+  if(!fs.existsSync(authorityRoot+'/isolation-meter-1646-e.json'))issues.push('no_bound_isolation_peak')
   const view=inventory.rows.filter(x=>x.check!=='bound-hash').length
   let licensed=0
   const required=pairedCostCoverage(coverage.parts)
@@ -4449,6 +4487,9 @@ export async function readPairedAdmission(){
     assert.equal(submitted.runId,name)
     assert.equal(submitted.programDigest,program)
     assert.equal(submitted.storageContract.revision,version)
+    assert.deepEqual(submitted.inputs.outputAuthority,outputReceipt.authority)
+    assert.deepEqual(submitted.inputs.outputReadback,machineReference(authorityRoot+'/owner-1646-e-readback.json'))
+    for(const row of code)assert.deepEqual(submitted.programs.find(p=>p.path===row.path),row)
     assert.deepEqual(submitted.inputs.supervised,revisionReceipt.authority)
     assert.deepEqual(submitted.inputs.supervisedReadback,machineReference(authorityRoot+'/owner-1644-d-readback.json'))
     assert.deepEqual(submitted.inputs.amendment,change.authority)
@@ -4515,7 +4556,7 @@ export async function readPairedAdmission(){
   if(firstMeasurement){
     assert(revised&&costGaps.length&&!afterCalibration&&!afterTiming)
     if(states[calibrationId]!=='unused'||states[pairedId]!=='unused')issues.push('exclusive_purpose_conflict')
-    if(!fs.existsSync(authorityRoot+'/timing-plan.json'))issues.push('no_frozen_timing_plan')
+    if(!fs.existsSync(authorityRoot+'/timing-plan-1646-e.json'))issues.push('no_frozen_timing_plan')
   }
   if(fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))issues.push('active_worker_guard')
   const reasons=[...issues,...resource]
@@ -4524,7 +4565,7 @@ export async function readPairedAdmission(){
   const needed=installation.find(t=>t.runId===nextPurpose)
   if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
   if(!timing&&!calibration&&!firstMeasurement&&!afterTiming)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
-  return {revision:version,ownerAuthorized:true,ledger:revisionReceipt.ledger.row,
+  return {revision:version,ownerAuthorized:true,ledger:outputReceipt.ledger.row,
     states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
     phase:states[nextPurpose]==='prepared'?'ready_to_resume':'preparation_required',
     registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
@@ -4607,7 +4648,7 @@ function pairedInstallation(assessment){
   assert.equal(b.workerAffinity,20)
   const first=id===timingId
   const meter=verifiedMeter(b,assessment.program,authorityRoot)
-  const audit=readCostSource(b,authorityRoot,'budgetAudit',first?'timing-plan':'paired-projection')
+  const audit=readCostSource(b,authorityRoot,'budgetAudit',first?'timing-plan-1646-e':'paired-projection-1646-e')
   assert.equal(audit.runId,id)
   assert.deepEqual(audit.measurement,meter.measurement)
   assert.deepEqual(b.clockIdentity,audit.identity)
@@ -4637,7 +4678,10 @@ function pairedInstallation(assessment){
     const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:updates,G:updates}
     assert(other+value+next[key]<=maximum[key],'combined budget '+key)
   }
-  assert(spent.cpuMs>=1154783&&spent.outerMs>=4383217)
+  const previousSpend=read(checked(b.inputs.engineeringCharge))
+  assert.deepEqual(b.inputs.engineeringCharge,machineReference(authorityRoot+'/output-charge-1646-e.json'))
+  assert.equal(previousSpend.revision,'WORLD-BASELINE-001/M02/1646-E')
+  assert(previousSpend.cpuMs>=1154783&&spent.cpuMs>=previousSpend.cpuMs&&spent.outerMs>=4383217)
   assert.equal(audit.times.length,2)
   if(first){
     assert.equal(b.purpose,'timing_with_updates')
@@ -5022,7 +5066,8 @@ export async function independenceStudy(mode,api){
     if(failure)throw failure
   }
   return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation:layout?()=>pairedInstallation(admitted):installation,hd:{spatial:true,independent:true,stages,
-    ...layout?{accept:take=>machineAdmission(b,take)}:{},
+    ...layout?{accept:take=>machineAdmission(b,take),verifyReader:(body,token)=>
+      checkPairedReader(body,token)}:{},
     dispatchWindow(phase,elapsed,started){
       return dispatchWindowMs(stages.length,phase,elapsed,started,b.reviewMs,audit.cpuAllocationMs.closing,b.limits.trainSeconds)
     },

@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      44107,'df9f89e71eaa6a7697920a14e2b6f4a088f37ca51a3ec0356dc946a5734d1fbb'],
+      44967,'6f4a26be61a4ba25467af89a40429312344cdcdeb97adb607d24551cd8b21f61'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      46263,'273de78a9efaaa5f36cf13d1d2574a0bbe8e39ba31bfba1b846946a6b80f64b3']
+      46320,'a57385407285d15a40caba13bfc75c7e68b196c1a8a049fb21ed865822ed6a1a']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -3739,4 +3739,59 @@ test('1644-D binds simultaneous reservations and enforces supervisor deadlines',
   assert.equal(held.locked,true)
   assert.deepEqual(chargedUpdates({D:3,G:2,unknown:[]},6,true).held,{D:3,G:4})
   assert.deepEqual(chargedUpdates({D:4,G:3,unknown:[]},6).accounted,{D:4,G:3})
+})
+
+test('1646-E requires the paired token, login, restricted set, and the original machine principal',async()=>{
+  const {verifyPairedOutputToken,validateOutputExit}=await import('../lib/ai-painter-paired-output.mjs')
+  const {checkPairedReader}=await import('../lib/ai-painter-independence.mjs')
+  const user='S-1-5-21-1-2-3-4',logon='S-1-5-5-1-2'
+  const release={workerPrincipal:user,controllerLogon:logon,workerIntegrity:'S-1-16-4096'}
+  const token={user,logon,integrity:release.workerIntegrity,adminEnabled:false,
+    restricted:[user,logon,'S-1-5-12','S-1-5-33','S-1-1-0'].sort()}
+  verifyPairedOutputToken(token,{user,logon})
+  checkPairedReader(release,token)
+  for(const mutation of [{user:'other'},{logon:'other'},{adminEnabled:true},{integrity:'S-1-16-8192'},{restricted:[]}]){
+    assert.throws(()=>verifyPairedOutputToken({...token,...mutation},{user,logon}))
+    assert.throws(()=>checkPairedReader(release,{...token,...mutation}))
+  }
+  assert.throws(()=>verifyPairedOutputToken({...token,restricted:[user,logon]},{user,logon}))
+  const ready={ownerClosed:true,liveOwnerCleanupConfirmed:true,cleanupConfirmed:true,
+    guardReleaseConfirmed:true,proof:{activeProcessesAfterCleanup:0,exitCode:0}}
+  for(const field of ['ownerClosed','liveOwnerCleanupConfirmed','cleanupConfirmed','guardReleaseConfirmed']){
+    assert.throws(()=>validateOutputExit({...ready,[field]:false}),/unconfirmed/)
+  }
+  assert.throws(()=>validateOutputExit({...ready,firstStop:{code:'stop'}}),/unconfirmed/)
+  assert.throws(()=>validateOutputExit({...ready,proof:{...ready.proof,activeProcessesAfterCleanup:1}}),/unconfirmed/)
+})
+
+test('1646-E reservations block competing starts and cannot certify or refund incomplete updates',async t=>{
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {pairedAttemptState,studyStatus,chargedUpdates}=await import('../lib/ai-painter-independence.mjs')
+  const dir=fs.mkdtempSync(join(tmpdir(),'paired-output-'))
+  const write=name=>fs.writeFileSync(join(dir,name),'{}',{flag:'wx'})
+  const names=['reservation.json','reservation-failed.json','first/dispatch-intent.json',
+    '_incoming-test/first/F/11-D-intent.json']
+  t.after(()=>{
+    for(const file of names)if(fs.existsSync(join(dir,file)))fs.unlinkSync(join(dir,file))
+    for(const folder of ['_incoming-test/first/F','_incoming-test/first','_incoming-test','first','']){
+      if(fs.existsSync(join(dir,folder)))fs.rmdirSync(join(dir,folder))
+    }
+  })
+  write(names[0])
+  write(names[1])
+  const reservation=studyStatus(dir,['F','J'],13,12)
+  assert(!reservation.mayPrepare&&!reservation.consumed&&!reservation.gpuClaimed)
+  assert.equal(pairedAttemptState(dir,'test',{},'previous'),'unresolved')
+  fs.mkdirSync(join(dir,'first'))
+  fs.mkdirSync(join(dir,'_incoming-test/first/F'),{recursive:true})
+  write(names[2])
+  write(names[3])
+  const interrupted=studyStatus(dir,['F','J'],13,12)
+  assert.equal(interrupted.phases.first,'unknown')
+  assert.equal(pairedAttemptState(dir,'test',{},'previous'),'locked')
+  const charge=chargedUpdates(interrupted.updates,6,true)
+  assert(charge.locked)
+  assert.deepEqual(charge.held,{D:6,G:6})
+  assert.deepEqual(charge.confirmed,{D:0,G:0})
 })

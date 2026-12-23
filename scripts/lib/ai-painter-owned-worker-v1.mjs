@@ -8,7 +8,7 @@ import { createNativeOwnerCommand, nativeOwnerSourceIdentity } from "./ai-painte
 const SELF = fileURLToPath(import.meta.url);
 
 // Invocation-local Windows containment. No service, replay selection or retry.
-export function runOwnedWorker(executable, args, { cwd, env, timeout, maxBuffer = 8 * 1024 * 1024, abortReason = () => null } = {}) {
+export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedReader = false, maxBuffer = 8 * 1024 * 1024, abortReason = () => null } = {}) {
   assert.equal(process.platform, "win32", "owned_worker_windows_required");
   assert.ok(Number.isInteger(timeout) && timeout > 0 && timeout <= 900000);
   assert.equal(maxBuffer, 8 * 1024 * 1024, "AB stream limit must remain 8 MiB");
@@ -24,17 +24,35 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, maxBuffer 
     executableSha256: crypto.createHash("sha256").update(fs.readFileSync(executable)).digest("hex"),
     helperSha256: crypto.createHash("sha256").update(fs.readFileSync(SELF)).digest("hex"),
     nativeOwnerSource: nativeOwnerSourceIdentity(),
+    ...(pairedReader ? { pairedReader: true } : {}),
     commandSha256: crypto.createHash("sha256").update(JSON.stringify(args)).digest("hex"),
     startedEvidence: path.join(guardRoot, guardIdentity + "-started.json") };
   const guardBytes = JSON.stringify(guardRecord);
-  try { fs.writeFileSync(guardPath, guardBytes, { flag: "wx" }); }
-  catch (error) { Object.assign(error, { code: "OWNED_GUARD_BUSY", ownedReceipt: { cleanupConfirmed: false, cleanupState: "unknown", guard: { path: guardPath, state: "existing_guard_refused" } } }); throw error; }
+  const takeGuard=()=>{
+    try { fs.writeFileSync(guardPath, guardBytes, { flag: "wx" }); }
+    catch (error) { Object.assign(error, { code: "OWNED_GUARD_BUSY", ownedReceipt: { cleanupConfirmed: false, cleanupState: "unknown", guard: { path: guardPath, state: "existing_guard_refused" } } }); throw error; }
+  };
+  // The paired launcher compiles in its private UUID directory before
+  // acquiring the global guard. A competing owner must win at either check.
+  if (pairedReader) {
+    if (fs.lstatSync(guardPath,{throwIfNoEntry:false})) {
+      throw Object.assign(new Error("owned guard busy"),{code:"OWNED_GUARD_BUSY",ownedReceipt:{
+        cleanupConfirmed:false,cleanupState:"unknown",guard:{path:guardPath,state:"existing_guard_refused"}}});
+    }
+  } else takeGuard();
   const cleanupMs = Math.min(1000, Math.max(1, Math.floor(timeout / 3)));
   const deadline = started + timeout - cleanupMs;
   let command;
   const unknownGuard = () => ({ cleanupConfirmed: false, cleanupState: "unknown", guard: { path: guardPath, identity: guardIdentity, state: "retained" } });
   try { command = createNativeOwnerCommand(executable, args, cwd, deadline, cleanupMs, guardRecord, guardBytes); }
-  catch (error) { error.ownedReceipt = unknownGuard(); throw error; }
+  catch (error) {
+    error.ownedReceipt = pairedReader ? {
+      cleanupConfirmed:false,cleanupState:"unknown",spawnAttempted:false,
+      guard:{path:guardPath,identity:guardIdentity,state:"not_acquired_build_failed"}
+    } : unknownGuard();
+    throw error;
+  }
+  if (pairedReader) takeGuard();
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawn(command.executable, command.args, { cwd, env, windowsHide: true, detached: true, shell: false, stdio: ["pipe", "pipe", "pipe"] }); }

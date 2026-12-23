@@ -701,6 +701,7 @@ def main():
         plan=c.read(POLICY)
         need(plan["runId"]==ID and (phase not in ("last","review-last") or
              len(plan["segments"])==2),"1503 segment ticket")
+    paired_output = None
     w.RUN=RUN
     w.ID=ID
     w.folder=folder=RUN/phase
@@ -716,6 +717,14 @@ def main():
     pkg=read(ticket["package"])
     if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS)):
         need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
+        if paired_policy["storageContract"]["revision"]==c.EXTENSION_1644:
+            import paired_output_164 as paired_output
+            output=accepted["output"]
+            c.bound(output["reservation"],RUN/"reservation.json")
+            c.bound(output["proof"],RUN/"reader-proof.json")
+            need(output["nonce"]==ticket["outputNonce"],"wrong output reservation")
+            token,area=paired_output.identity(ID,phase,output["nonce"])
+            need(token==c.read(RUN/"reader-proof.json")["reader"]["token"],"reader identity changed")
         if paired_policy["storageContract"]["revision"]==c.EXTENSION_1644 and phase in ("first","last"):
             w.deadline=w.supervised_deadline(ticket,paired_policy["operationWindow"][phase],w.deadline)
             need(time.time()<w.deadline,"supervised stop requested")
@@ -762,11 +771,20 @@ def main():
     monitor=w.worker.constrain_stage0_job()
     if ID in w.DUAL_IDS:
         c.bind_natural_paired(RUN,POLICY,ticket,c.paired_storage_contract(c.read(POLICY)))
+        if paired_output:
+            c.bind_incoming(RUN,phase,area)
+            w.folder=folder=area
+            if phase in ("first","last"):
+                (area/"images").mkdir()
     elif ID==w.ID_CONTINUE:
         c.bind_natural_continue(RUN,POLICY,ticket,w.STORAGE_CONTINUE)
     elif independent:
         c.bind_natural_r2(RUN,POLICY,ticket,w.STORAGE_R2)
     put(folder/"accepted.json",dict(ticket=receipt,pid=os.getpid(),entered=c.now(),**dispatch))
+    def publish_result():
+        result_sha=put(folder/"result.json",result)["sha256"]
+        print(paired_output.announced(folder,phase) if paired_output else result_sha,flush=True)
+
     w.calls={"D":0,"G":0}
     if independent:
         w.call_scopes={}
@@ -786,7 +804,7 @@ def main():
             result.update(started=started,loaded=loaded,finished=w.host(False),job=monitor(),
                           affinity=affinity,imports=w.imports(pins))
             need(time.time()<w.deadline,"review deadline")
-            print(put(folder/"result.json",result)["sha256"],flush=True)
+            publish_result()
             return
         samples,variants,weights,ch,reader=w.prepare(base,policy,pkg)
         inputs,targets=prepare_windows(pkg,ch,samples[TARGET],policy)
@@ -818,7 +836,7 @@ def main():
         authenticate()
         result.update(job=monitor(),finished=w.host(False),imports=w.imports(pins))
         need(time.time()<w.deadline,"deadline")
-        print(put(folder/"result.json",result)["sha256"],flush=True)
+        publish_result()
     except BaseException as error:
         w.capture_failure(error,"failure.json",
                           lambda:put(folder/"failure.json",failure_record(folder,phase,independent,error)))

@@ -2707,3 +2707,45 @@ class TestSpatialObservationGeometry(unittest.TestCase):
                 _, x2 = impulse(a, dim//2 + 4//step)
                 self.assertLess(x1, x2)
                 self.assertLess(y1, y2)
+
+
+class RestrictedOutputTests(unittest.TestCase):
+    def test_controller_destinations(self):
+        import paired_output_164 as output
+        self.assertEqual(output.destination("first","F/entrance/card.csv"),Path("first/F/entrance/card.csv"))
+        self.assertEqual(output.destination("last","J/research.pt.z"),Path("last/J/research.pt.z"))
+        self.assertEqual(output.destination("cpu","images/ref002.png"),Path("images/ref002.png"))
+        self.assertEqual(output.destination("first","images/F-zero-fit.png"),Path("images/F-zero-fit.png"))
+        for name in ("../ticket.json","ticket.json","sealed.json","../J/arm.json","F/../../result.json",
+                     "images/other.png","F\\research.pt.z","ownership.json","card.csv:data","accepted.json.",
+                     "/result.json","F/J/arm.json","controller-started.json","current.json","dispatch-intent.json"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                output.destination("first",name)
+        with self.assertRaises(ValueError):
+            output.destination("..","F/arm.json")
+
+    def test_incoming_uses_stable_references_and_preserves_previous_stage(self):
+        import paired_output_164 as output
+        c=worker.c
+        with TemporaryDirectory() as tmp, patch.object(c,"ROOT",Path(tmp)):
+            job=Path(tmp)/"job"
+            area=job/"_incoming-test"/"first"
+            area.mkdir(parents=True)
+            (area/"F").mkdir()
+            (area/"F/obs-10.json").write_bytes(b"{}")
+            with patch.object(c,"_incoming",(job,job/"first",area)):
+                ref=c.binding(area/"F/obs-10.json")
+                self.assertEqual(ref["path"],"job/first/F/obs-10.json")
+                self.assertEqual(c.read(job/"first/F/obs-10.json"),{})
+                self.assertEqual(c.bound(ref,job/"first/F/obs-10.json"),area/"F/obs-10.json")
+                for file in ("first/dispatch-intent.json","first/ticket.json","first/cancel",
+                             "reload/result.json","execution-lock.json","cpu/sealed.json"):
+                    self.assertEqual(c.staged_path(job/file),job/file)
+                self.assertEqual(c.staged_path(job/"images/F-11-fit.png"),area/"images/F-11-fit.png")
+                if os.name=="nt":
+                    before=output.announced(area,"first")
+                    (area/"F/obs-10.json").write_bytes(b"[]")
+                    self.assertNotEqual(before,output.announced(area,"first"))
+                    os.link(area/"F/obs-10.json",area/"F/obs-11.json")
+                    with self.assertRaises(ValueError):
+                        output.announced(area,"first")
