@@ -81,7 +81,7 @@ def evidence_bytes(root):
 
 def research_room(additional=0, reserve=0):
     """Check the package separately, including the allocated work evidence."""
-    need(ID in INDEPENDENT and RUN.name==ID and
+    need(ID in INDEPENDENT and (RUN.name==ID or (ID in DUAL_IDS and RUN==c._natural_bound)) and
          all(type(n) is int and n>=0 for n in (additional,reserve)),"research allocation")
     if ID in DUAL_IDS:
         limits=c._paired_limits
@@ -439,8 +439,13 @@ class UpdateClock:
             self.atomic=window["nextAtomicMs"]
             need(all(type(x) is int and x>0 for x in (self.reserve,self.atomic)) and
                  self.reserve+self.atomic<=840000,"unsafe operation window")
-        self.proof=dict(protocol="paired-monotonic-v1",runId=ID,phase=phase,pid=os.getpid(),
-                        ticket=token,identity=policy["clockIdentity"],startNs=str(time.monotonic_ns()),
+        # A nanosecond API can still use GetTickCount64 on Windows.
+        # Use a single high-resolution monotonic counter for every fence.
+        info=time.get_clock_info("perf_counter")
+        need(info.monotonic and not info.adjustable,"non-monotonic update counter")
+        self.proof=dict(counter=dict(source=info.implementation,resolutionSeconds=info.resolution),
+                        protocol="paired-monotonic-v1",runId=ID,phase=phase,pid=os.getpid(),
+                        ticket=token,identity=policy["clockIdentity"],startNs=str(time.perf_counter_ns()),
                         rows=self.rows)
         need(self.proof["identity"]["program"]==policy["programDigest"],"timing program")
 
@@ -451,12 +456,12 @@ class UpdateClock:
         stream=torch.cuda.current_stream(index)
         stream.synchronize()
         torch.cuda.synchronize(index)
-        return dict(device=index,stream=str(stream.cuda_stream),completeNs=str(time.monotonic_ns()))
+        return dict(device=index,stream=str(stream.cuda_stream),completeNs=str(time.perf_counter_ns()))
 
     def mark(self, name=None, *, arm=None, pair=None):
         end=self.fence() if self.active and self.active["gpu"] else None
         if self.active:
-            self.active.update(endNs=str(time.monotonic_ns()),after=end)
+            self.active.update(endNs=str(time.perf_counter_ns()),after=end)
             self.rows.append(self.active)
             self.active=None
         if name is None:
@@ -474,11 +479,11 @@ class UpdateClock:
         gpu=name not in ("intentD","confirmedD","intentG","confirmedG","publish")
         before=self.fence() if gpu else None
         self.active=dict(name=name,arm=self.arm,pair=self.pair,gpu=gpu,before=before,
-                         startNs=str(time.monotonic_ns()))
+                         startNs=str(time.perf_counter_ns()))
 
     def finish(self):
         self.mark()
-        self.proof["endNs"]=str(time.monotonic_ns())
+        self.proof["endNs"]=str(time.perf_counter_ns())
         return self.proof
 
 

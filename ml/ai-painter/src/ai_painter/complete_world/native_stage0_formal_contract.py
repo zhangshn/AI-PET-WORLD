@@ -225,7 +225,7 @@ def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     dedicated, maximum = (TIMING_ID, 2048) if revision == EXTENSION_1634 else (CALIBRATION_1625, 1024)
     if revision in CONTINUOUS_REVISIONS:
         dedicated, maximum = TIMING_ID, (4096 if revision == EXTENSION_1644 else 2816)
-    need(run_id in (_NATURAL_PAIRED.name, dedicated), "unsupported allocation purpose")
+    need(run_id in ("independence-164-v9", dedicated), "unsupported allocation purpose")
     need(type(measurement) is dict and set(measurement) == {"logical","physical","retained","calibrationBytes"}
          and all(type(n) is int and 0 <= n < 2**53 for n in measurement.values()), "invalid byte evidence")
     logical, physical, retained, reserve = (measurement[k] for k in ("logical","physical","retained","calibrationBytes"))
@@ -240,7 +240,7 @@ def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     shared = min(8192 if revision == EXTENSION_1644 else 4408,1792+calibration+max(0,isolation-72))*MIB
     need(shared <= (2360+maximum)*MIB and retained+(128+80+544+isolation+calibration)*MIB <= shared, "cumulative bound")
     return dict(PAIRED_STORAGE, revision=revision, shared=shared, isolation=isolation*MIB,
-                isolationMaximum=maximum*MIB, package=(544 if run_id == _NATURAL_PAIRED.name else calibration)*MIB,
+                isolationMaximum=maximum*MIB, package=(544 if run_id == "independence-164-v9" else calibration)*MIB,
                 learning=544*MIB, calibration=calibration*MIB)
 
 
@@ -250,7 +250,7 @@ def paired_segments(spec):
     if spec.get("storageContract",{}).get("revision") not in CONTINUOUS_REVISIONS:
         return [4,1]
     segments = spec.get("segments")
-    need(spec.get("runId") == _NATURAL_PAIRED.name and type(segments) is list and len(segments) == 2
+    need(spec.get("runId") == "independence-164-v9" and type(segments) is list and len(segments) == 2
          and all(type(n) is int and n > 0 for n in segments) and segments[0] >= 2 and sum(segments) <= 97,
          "continuous depth")
     return segments
@@ -283,7 +283,7 @@ def paired_storage_contract(spec):
             bound(spec["inputs"][field], record)
             need(binding(record)["sha256"] == digest, "1642-C owner delta")
     short = spec["runId"] == TIMING_ID
-    need(spec["runId"] == _NATURAL_PAIRED.name or (short and revised), "wrong paired storage purpose")
+    need(spec["runId"] == "independence-164-v9" or (short and revised), "wrong paired storage purpose")
     if revised:
         delta = PAIRED_RECORDS/"owner-1634-b.json"
         bound(spec["inputs"]["extension"], delta)
@@ -296,12 +296,25 @@ def paired_storage_contract(spec):
     audit = PAIRED_RECORDS/("timing-plan.json" if short else "paired-projection.json" if revised else "paired-cost.json")
     if claim["revision"] == EXTENSION_1644:
         audit = PAIRED_RECORDS/("timing-plan-1646-e.json" if short else "paired-projection-1646-e.json")
+    execution = spec.get("executionId")
+    if execution:
+        import re
+        need(re.fullmatch(re.escape(spec["runId"])+r"-g[0-9a-f]{32}",execution) and
+             os.environ.get("AI_PAINTER_EXECUTION")==execution,"unbound recovery execution")
+        for key,name,digest in (
+            ("recoveryOwner","owner-1650-g","2d8c9c175423cc9e47810af677c0d8cc06fa46c171b3859b53c6c568947ec335"),
+            ("recoveryReadback","owner-1650-g-readback","a1fb24e46f74073df4cab1ee85fd970d3e04c20e72c766e086b706bf4493b4e3")):
+            bound(spec["inputs"][key],PAIRED_RECORDS/(name+".json"))
+            need(spec["inputs"][key]["sha256"]==digest,"recovery delegation")
+        audit=audit.with_name(audit.stem+"-"+execution+".json")
     bound(spec["inputs"]["budgetAudit"], audit)
     source = read(audit)
     measurement = PAIRED_RECORDS/("isolation-meter-1646-e.json" if claim["revision"] == EXTENSION_1644 else "isolation-meter.json")
+    if execution:
+        measurement=measurement.with_name(measurement.stem+"-"+execution+".json")
     bound(spec["inputs"]["metering"], measurement)
     meter = read(measurement)
-    need(meter["revision"] == claim["revision"] and meter["runId"] == _NATURAL_PAIRED.name and
+    need(meter["revision"] == claim["revision"] and meter["runId"] == "independence-164-v9" and
          meter["programDigest"] == spec["programDigest"] == source["identity"]["program"] and
          encoded(meter["measurement"]) == encoded(source["measurement"]) and
          meter["measurement"]["logical"] >= max(meter["concurrentBytes"]) and
@@ -314,10 +327,22 @@ def paired_storage_contract(spec):
 def bind_natural_paired(root, policy, ticket, allocation):
     """The adoption fixes the budget, never the right to start a worker."""
     global _natural_bound, _paired_limits
+    global _NATURAL_TIMING, _NATURAL_PAIRED
+    import re
+    need(not _natural_bound and CONTINUATION is None, "1617 root")
+    if isinstance(ticket,dict) and root.name != ticket.get("runId",root.name):
+        need(ticket["runId"] in (TIMING_ID,"independence-164-v9") and
+             re.fullmatch(re.escape(ticket["runId"])+r"-g[0-9a-f]{32}",root.name)
+             and root == _NATURAL_TIMING.parent/root.name and root.name == os.environ.get("AI_PAINTER_EXECUTION"),
+             "recovery root")
+        if ticket["runId"]==TIMING_ID:
+            _NATURAL_TIMING=root
+        else:
+            _NATURAL_PAIRED=root
     short = root == _NATURAL_TIMING
     need(not _natural_bound and CONTINUATION is None and (short or root == _NATURAL_PAIRED), "1617 root")
     expected = ROOT / "data/ai-painter/system-governance" / ("ai-painter-"+root.name+".json")
-    need(policy == expected and ticket["policy"] == binding(expected) and ticket["runId"] == root.name
+    need(policy == expected and ticket["policy"] == binding(expected) and ticket["runId"] == read(expected)["runId"]
          and read(ACTIVE)["runnerPid"] == ticket["ownerRunnerPid"], "1617 receipt")
     spec = read(expected)
     source = PAIRED_RECORDS / "adoption.json"
@@ -332,7 +357,7 @@ def bind_natural_paired(root, policy, ticket, allocation):
          and spec["inputs"]["precedingPolicy"] == prior["policy"]
          and spec["parent"] == adoption["parent"], "1617 lineage")
     expected_limits = paired_storage_contract(spec)
-    need(spec["runId"] == root.name and spec["taskId"] == "WORLD-BASELINE-001"
+    need(spec.get("executionId",spec["runId"]) == root.name and spec["taskId"] == "WORLD-BASELINE-001"
          and spec["revision"] == (EXTENSION_1634 if short else PAIRED_STORAGE["revision"]) and spec["factor"] == "relative-footprint-luma-v1"
          and spec["formalTraining"] is False and spec["publish"] is False and spec["retries"] == 0
          and spec["arms"] == ["F","J"] and encoded(spec["segments"]) == encoded(paired_segments(spec))
@@ -341,6 +366,8 @@ def bind_natural_paired(root, policy, ticket, allocation):
          and type(spec["limits"]["artifactMiB"]) is int and spec["limits"]["artifactMiB"]*MIB == expected_limits["package"],
          "1617 allocation")
     _paired_limits = dict(expected_limits)
+    if spec.get("executionId"):
+        _paired_limits["retainedAttempts"] = spec["recovery"]["retainedBytes"]
     _natural_bound = root
 
 
@@ -348,7 +375,7 @@ def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
     if _natural_bound == root and root in (_NATURAL_PAIRED, _NATURAL_TIMING) and CONTINUATION is None:
         need(all(type(n) is int and n >= 0 for n in (additional,reserve)) and
-             used + additional + reserve + _paired_limits["records"] <= _paired_limits["package"], "1617 output budget")
+             used + additional + reserve + _paired_limits.get("retainedAttempts",0) + _paired_limits["records"] <= _paired_limits["package"], "1617 output budget")
     elif _natural_bound == root == _NATURAL_CONTINUE and CONTINUATION is None:
         need(used + additional + reserve <= 192*MIB, "1503 output budget")
     elif _natural_bound == root == _NATURAL_R2 and CONTINUATION is None:

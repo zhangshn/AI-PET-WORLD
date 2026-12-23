@@ -60,7 +60,9 @@ function privatePhase(area,who){
 }
 
 function checkRoot(dir,id){
-  assert(purposeNames.includes(id)&&dir===studies+'/'+id)
+  assert(purposeNames.includes(id))
+  const suffix=dir.slice((studies+'/'+id).length)
+  assert(dir===studies+'/'+id+suffix&&(!suffix||/^-g[0-9a-f]{32}$/.test(suffix)))
   const root=fs.realpathSync('.runtime')
   for(const f of [tree,studies,dir]){
     assert.equal(fs.realpathSync(f),path.join(root,path.relative('.runtime',f)))
@@ -82,7 +84,7 @@ export function phaseEnvironment(dir,runId,nonce,phase){
   }
   assert.deepEqual(fs.readdirSync(local),[],'occupied temporary area')
   const temp=path.resolve(local)
-  return {TEMP:temp,TMP:temp,TMPDIR:temp,TORCHINDUCTOR_CACHE_DIR:path.join(temp,'inductor'),
+  return {AI_PAINTER_EXECUTION:path.basename(dir),TEMP:temp,TMP:temp,TMPDIR:temp,TORCHINDUCTOR_CACHE_DIR:path.join(temp,'inductor'),
     TRITON_CACHE_DIR:path.join(temp,'triton'),CUDA_CACHE_PATH:path.join(temp,'cuda'),
     TORCH_EXTENSIONS_DIR:path.join(temp,'extensions')}
 }
@@ -97,6 +99,7 @@ function canRecord(base){
 
 export function preparedOutput(dir,b,pin,ref){
   checkRoot(dir,b.runId)
+  assert.equal(path.basename(dir),b.executionId??b.runId)
   const reservation=dir+'/reservation.json',proof=dir+'/reader-proof.json'
   const slot=read(reservation),evidence=read(proof)
   assert.equal(slot.runId,b.runId)
@@ -107,6 +110,7 @@ export function preparedOutput(dir,b,pin,ref){
   if(b.inputs.executionRequest){
     assert.deepEqual(ref(slot.policy.path),slot.policy)
     const request=read(slot.policy.path)
+    for(const field of ['executionId','requestId','recovery'])assert.deepEqual(request[field],b[field])
     for(const key of ['runId','programDigest','predecessorRegistry','segments','storageContract','parent','budget'])assert.deepEqual(request[key],b[key])
     assert.deepEqual(request.inputAccess,slot.grant)
   }
@@ -125,6 +129,7 @@ export function preparedOutput(dir,b,pin,ref){
 export async function preparePairedOutput({dir,b,pin,exe,ref,timeout,verifyReader,write}){
   assert(!fs.existsSync(guard)&&!fs.existsSync(path.dirname(guard)+'/reboot-recovery.claim.json'),'live or unresolved owner')
   checkRoot(dir,b.runId)
+  assert.equal(path.basename(dir),b.executionId??b.runId)
   const grant=b.inputs.inputAccess??b.inputs.isolationRelease
   assert.deepEqual(ref(grant.path),grant)
   const {body}=read(grant.path)
@@ -176,7 +181,7 @@ export function receivePairedOutput(exe,b,name,nonce,out,workerPid,deadline){
   assert.match(manifest,/^[a-f0-9]{64}$/)
   const remaining=deadline-Date.now()
   assert(Number.isSafeInteger(remaining)&&remaining>0,'receipt deadline reached')
-  const result=command(exe.path,remaining,'receive',b.runId,name,nonce,manifest,String(workerPid))
+  const result=command(exe.path,remaining,'receive',b.executionId??b.runId,name,nonce,manifest,String(workerPid))
   assert(result.files>=2&&result.pid===workerPid&&result.phase===name&&result.runId===b.runId)
   assert(Date.now()<=deadline,'late receipt, cannot seal')
   assert.equal(result.sha256,manifest)
@@ -222,7 +227,7 @@ export function stageChannel({b,ticket,dir,exe,write,ref,cancelled}){
       }
       const timeout=until-Date.now()
       assert(timeout>0&&!cancelled())
-      const args=['-I','-B',path.resolve(tools),'checkpoint',b.runId,stage,ticket.outputNonce,msg.manifest,String(pid),arm]
+      const args=['-I','-B',path.resolve(tools),'checkpoint',b.executionId??b.runId,stage,ticket.outputNonce,msg.manifest,String(pid),arm]
       const {stdout}=await promisify(execFile)(exe.path,args,{timeout,windowsHide:true,encoding:'utf8',env:{...process.env,CUDA_VISIBLE_DEVICES:''}})
       const received=JSON.parse(stdout)
       assert(received.sha256===msg.manifest&&received.files===2&&received.pid===pid)

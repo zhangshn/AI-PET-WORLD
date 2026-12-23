@@ -86,7 +86,9 @@ def token():
 
 def layout(run, nonce):
     require(run in RUNS and str(uuid.UUID(nonce)) == nonce,"unregistered output")
-    return STUDIES/run/("_incoming-"+nonce)
+    execution=os.environ.get("AI_PAINTER_EXECUTION",run)
+    require(execution==run or re.fullmatch(re.escape(run)+r"-g[0-9a-f]{32}",execution),"crossed output")
+    return STUDIES/execution/("_incoming-"+nonce)
 
 
 def identity(run, phase, nonce):
@@ -204,6 +206,8 @@ LEAF = re.compile(r"(?:accepted|result|update-clock|diagnostic-\d+|charge|obs-[A
 
 def destination(phase, key):
     require(phase in PHASES, "unknown phase")
+    if phase=="cpu" and re.fullmatch(r"rock-common-(?:002|036|038)-(?:1|4)\.f32\.z",key):
+        return Path(phase,key)
     parts = key.split("/")
     if len(parts)==2 and parts[0]=="images":
         require(re.fullmatch(r"(?:ref(?:002|036|038)|reference|[FJ]-(?:zero|\d+)-(?:002|036|038|fit))\.png",parts[1]),"unknown prediction")
@@ -244,7 +248,8 @@ def submit_checkpoint(run, phase, area, row, deadline):
             entries.append([arm+"/"+name,p.stat().st_size,hashlib.file_digest(fp,"sha256").hexdigest()])
     manifest=fingerprint(entries)
     print("P:"+json.dumps(dict(pid=os.getpid(),arm=arm,phase=phase,manifest=manifest),separators=(",",":")),flush=True)
-    job=STUDIES/run
+    job=layout(run,area.parent.parent.name.removeprefix("_incoming-")).parent
+    require(area==job/area.parent.parent.name/phase/arm,"crossed checkpoint directory")
     reply=job/phase/arm/"committed.json"
     while time.time()<deadline:
         require(not (job/"cancel").exists() and not (job/phase/"cancel").exists()
@@ -295,10 +300,15 @@ def receive(run, phase, nonce, expected, pid, arm=None):
     ticket = job/phase/"ticket.json"
     policy = json.loads(ticket.read_bytes())
     pin=policy["policy"]
+    retained=0
     if pin!=cfg["policy"]:
-        source=ROOT/"data/ai-painter/system-governance"/("ai-painter-"+run+".json")
+        source=ROOT/"data/ai-painter/system-governance"/("ai-painter-"+job.name+".json")
         require(hashlib.sha256(source.read_bytes()).hexdigest()==pin["sha256"],"policy digest")
-        pin=json.loads(source.read_bytes())["inputs"]["executionRequest"]
+        spec=json.loads(source.read_bytes())
+        require(spec.get("executionId",run)==job.name,"output execution mismatch")
+        retained=spec.get("recovery",{}).get("retainedBytes",0)
+        require(type(retained) is int and 0<=retained<cfg["package"],"invalid retained bytes")
+        pin=spec["inputs"]["executionRequest"]
     require(policy["runId"]==run and policy["phase"]==phase and policy["outputNonce"]==nonce
             and pin==cfg["policy"] and policy["ownerRunnerPid"]==os.getppid(),"controller ticket")
     result_hash = hashlib.sha256(ticket.read_bytes()).hexdigest()
@@ -374,7 +384,7 @@ def receive(run, phase, nonce, expected, pid, arm=None):
         # Never move a low-integrity file (its DACL/label would travel with it).
         def used():
             require(not (job/"cancel").exists() and not (job/phase/"cancel").exists(),"stop during receipt")
-            total=0
+            total=retained
             for p in job.rglob("*"):
                 st=p.lstat()
                 require(not st.st_file_attributes&1024,"unexpected reparse")
@@ -411,6 +421,9 @@ def receive(run, phase, nonce, expected, pid, arm=None):
 
 
 if __name__ == "__main__":
+    if len(sys.argv)>=3 and sys.argv[1] in ("receive","checkpoint"):
+        os.environ["AI_PAINTER_EXECUTION"]=sys.argv[2]
+        sys.argv[2]=re.sub(r"-g[0-9a-f]{32}$","",sys.argv[2])
     if sys.argv[1:] == ["identity"]:
         print(json.dumps(token()))
     elif len(sys.argv)==8 and sys.argv[1]=="checkpoint":

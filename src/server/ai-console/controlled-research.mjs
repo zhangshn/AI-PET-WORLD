@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {isDeepStrictEqual} from 'node:util'
 import path from 'node:path'
-import {createHash} from 'node:crypto'
+import {createHash,verify as verifySignature} from 'node:crypto'
 import {withReadHandle} from '../read-handle.mjs'
 
 const taskId='WORLD-BASELINE-001'
@@ -153,7 +153,9 @@ const studyOf=id=>typeof id==='string'?studies.find(study=>Object.hasOwn(study.k
 export const isResearchRun=id=>!!studyOf(id)
 export const researchControllerRoot=id=>{
   const study=studyOf(id)
-  return study&&study.kinds[id]==='research'?study.root:null
+  if(!study||study.kinds[id]!=='research')return null
+  if(![timingResearchRoot,pairedResearchRoot].includes(study.root)||!fs.existsSync('.runtime'))return study.root
+  return pairedFolder(runtimeRoot(process.cwd()),study)
 }
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -172,10 +174,77 @@ function runtimeRoot(projectRoot){
   return physical
 }
 
+const physicalStudy=(study,folder)=>folder===study.root||
+  [timingResearchRoot,pairedResearchRoot].includes(study.root)&&folder.startsWith(study.root)&&/^-g[a-f0-9]{32}$/.test(folder.slice(study.root.length))
+
+// Use only the controller's append-only issue index. A signed but unstarted
+// successor has no observation to replace the previous attempt.
+const receiptRoot=root=>path.join(root,'ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/natural-20261220-191620-NATURAL-1617-PAIRED')
+function signedRecoveryRecord(root,file,limit){
+  const stat=fs.lstatSync(file)
+  check(stat.isFile()&&stat.nlink===1&&stat.size<=limit&&equalPath(fs.realpathSync(file),file),'policy_invalid')
+  const publicKey=fs.readFileSync(path.join(root,'ai-painter/machine-keys/independence-164-paired-v1/public-key.pem'))
+  check(sha(publicKey)==='b2ba572d2275b8745d48fbe70cbf9475b7e573155fc585f6d6afa147330b0d8d','issuer_invalid')
+  const {body,signature}=JSON.parse(fs.readFileSync(file))
+  check(verifySignature(null,Buffer.from(JSON.stringify(body)),publicKey,Buffer.from(signature,'base64')),'signature_invalid')
+  return body
+}
+
+function supplementTiming(root,study,rows){
+  if(study.root!==timingResearchRoot||study.folder===study.root)return
+  const executionId=path.posix.basename(study.folder)
+  const file=path.join(receiptRoot(root),'settled-1650-g-'+executionId+'.json')
+  if(!fs.existsSync(file))return
+  const b=signedRecoveryRecord(root,file,131072)
+  const main=rows.find(x=>x.kind==='research')
+  check(b.scope==='WORLD-BASELINE-001/M02/1650-G/settlement'&&b.executionId===executionId&&
+    main?.status==='failed_closed'&&b.runId===main.runId&&b.task===taskId&&b.cleanup===true&&
+    b.timingQualified===false&&b.terminal.path===study.folder+'/terminal.json'&&
+    b.ownership.path===study.folder+'/first/ownership.json','settlement_conflict')
+  for(const ref of [b.terminal,b.ownership]){
+    check(digest(ref.sha256),'settlement_conflict')
+    read(root,ref.path,2**20,ref.sha256)
+  }
+  const {confirmed}=b.charge.actual
+  check(confirmed.D===main.metrics.D&&confirmed.G===main.metrics.G&&b.charge.actual.uncertain.length===0,'settlement_conflict')
+  for(const row of rows.filter(x=>x.kind==='research'||x.kind==='research_arm')){
+    // Append a verified correction to the historical projection, never rewrite a terminal.
+    row.resources.清场复核='进程已退出、Job 已清空、监管锁已释放'
+    row.metrics.计时资格='失败关闭，原更新已计费'
+    row.metrics.计时剩余D=b.charge.remaining.timing.D
+    row.metrics.计时剩余G=b.charge.remaining.timing.G
+    row.metrics.计时缺失D=b.assessment.minimum.D
+    row.metrics.普通研究保留包=b.charge.remaining.ordinaryOnly
+    row.metrics.受管CPU余额毫秒=b.charge.remaining.cpuMs
+    row.metrics.GPU外窗余额毫秒=b.charge.remaining.outerMs
+  }
+}
+
+function pairedFolder(root,study){
+  if(![timingResearchRoot,pairedResearchRoot].includes(study.root))return study.root
+  const key=path.posix.basename(study.root)
+  const records=receiptRoot(root)
+  let folder=study.root
+  for(let i=1;;i++){
+    const file=path.join(records,'issued-1650-g-'+key+'-'+i+'.json')
+    if(!fs.existsSync(file))break
+    const body=signedRecoveryRecord(root,file,8192)
+    const current=path.posix.dirname(folder)+'/'+body.executionId
+    check(body.sequence===i&&body.scope==='WORLD-BASELINE-001/M02/1650-G/issue'&&physicalStudy(study,current)&&
+      path.posix.basename(body.policy.path)==='ai-painter-'+body.executionId+'.json'&&digest(body.policy.sha256),'policy_invalid')
+    if(fs.existsSync(path.join(root,current.slice(9),'observation.json'))){
+      const pkg=JSON.parse(read(root,current+'/package.json',2**20).bytes)
+      check(pkg.executionId===body.executionId&&pkg.runId===key&&isDeepStrictEqual(pkg.policy,body.policy),'policy_invalid')
+      folder=current
+    }
+  }
+  return folder
+}
+
 // Only a fixed observation and its own named artifacts. No URL supplies a path.
 // Bind both the opened descriptor and the final name to the same physical file.
 function read(root,logical,limit,expected){
-  check(typeof logical==='string'&&logical.length<=512&&studies.some(study=>logical.startsWith(study.root+'/'))&&
+  check(typeof logical==='string'&&logical.length<=512&&studies.some(study=>physicalStudy(study,logical.split('/').slice(0,4).join('/')))&&
     logical.split('/').slice(1).every(p=>/^[a-z0-9][a-z0-9_.-]*$/i.test(p)),'path_invalid')
   const locate=()=>{
     let file=root
@@ -258,7 +327,7 @@ function reconcileStudy(records,errors,study){
 // supplied by an observation. Historical paired records predate 1642-C.
 function pairedDisplay(root,study){
   if(study.schedule.prior!==126)return study
-  const pkg=JSON.parse(read(root,pairedResearchRoot+'/package.json',2**20).bytes)
+  const pkg=JSON.parse(read(root,(study.folder??pairedResearchRoot)+'/package.json',2**20).bytes)
   if(pkg.policyText===undefined)return study
   check(typeof pkg.policyText==='string'&&pkg.policy?.sha256===sha(Buffer.from(pkg.policyText)),'policy_invalid')
   const policy=JSON.parse(pkg.policyText)
@@ -272,9 +341,12 @@ function pairedDisplay(root,study){
 
 function readStudy(projectRoot,study){
   let root,doc,sourceSha256
-  const source=study.root+'/observation.json'
+  let source=study.root+'/observation.json'
   try{
     root=runtimeRoot(projectRoot)
+    const folder=pairedFolder(root,study)
+    study={...study,folder}
+    source=folder+'/observation.json'
     const result=read(root,source,1024*1024)
     sourceSha256=result.sha256
     doc=JSON.parse(result.bytes)
@@ -297,6 +369,9 @@ function readStudy(projectRoot,study){
     }
   }
   const verified=structuredStudy(study)?reconcileStudy(records,errors,study):records
+  if(!errors.length){
+    try{supplementTiming(root,study,verified)}catch{errors.push('research_settlement_unverified')}
+  }
   const order=Object.keys(study.kinds)
   verified.sort((a,b)=>order.indexOf(a.runId)-order.indexOf(b.runId))
   return {available:errors.length===0,reasonCode:errors[0]??null,source,sourceSha256,records:verified}
@@ -333,8 +408,8 @@ function facts(input){
   }
   return input
 }
-function bind(runId,item,kind){
-  const {root:researchRoot}=studyOf(runId)
+function bind(runId,item,kind,researchRoot=studyOf(runId).root){
+  check(physicalStudy(studyOf(runId),researchRoot),'binding_invalid')
   check(item?.path?.startsWith(researchRoot+'/')&&item.path.length<=512&&
     item.path.slice(researchRoot.length+1).split('/').every(part=>/^[a-z0-9][a-z0-9_.-]*$/i.test(part))&&
     item.path.endsWith(kind)&&digest(item.sha256),'binding_invalid')
@@ -344,7 +419,7 @@ function bind(runId,item,kind){
 
 export function verifyResearchImage(projectRoot,image){
   const root=runtimeRoot(projectRoot)
-  const study=studies.find(study=>study.root+'/images'===path.posix.dirname(image.path))
+  const study=studies.find(study=>physicalStudy(study,path.posix.dirname(path.posix.dirname(image.path)))&&path.posix.basename(path.posix.dirname(image.path))==='images')
   check(study,'image_invalid')
   const {bytes}=read(root,image.path,1024*1024,image.sha256)
   check(bytes.length>=45&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&
@@ -493,10 +568,10 @@ function originalRecord(item){
 }
 
 function verifyRecord(root,item,study,observations){
-  const {root:researchRoot,kinds,imageLimit}=study
+  const {root:logical,kinds,imageLimit,folder:researchRoot=logical}=study
   const {runId,kind,status,updatedAtUtc,phase,modelVersion,dataIdentity,startedAtUtc,
     elapsedSeconds,updates,budget,errorCode,terminal,...other}=item
-  check(studyOf(runId)?.kinds===kinds&&studyOf(runId)?.root===researchRoot&&kind===kinds[runId],'identity_conflict')
+  check(studyOf(runId)?.kinds===kinds&&studyOf(runId)?.root===logical&&physicalStudy(study,researchRoot)&&kind===kinds[runId],'identity_conflict')
   check(['running','completed','failed_closed','stopped','blocked'].includes(status)&&text(phase),'status_invalid')
   check(utc(updatedAtUtc)&&(startedAtUtc===null||utc(startedAtUtc)&&Date.parse(startedAtUtc)<=Date.parse(updatedAtUtc))&&
     (elapsedSeconds===null||Number.isFinite(elapsedSeconds)&&elapsedSeconds>=0),'timing_invalid')
@@ -504,7 +579,7 @@ function verifyRecord(root,item,study,observations){
   check([updates,budget].every(n=>n===null||Number.isSafeInteger(n)&&n>=0&&n<=200)&&
     (updates===null||budget===null||updates<=budget),'updates_invalid')
   if(kind==='research_arm')check(registeredArms.has(runId),'identity_conflict')
-  if(researchRoot===independenceResearchRoot||successorPackages.has(researchRoot))verifyIndependence(item,study)
+  if(researchRoot===independenceResearchRoot||successorPackages.has(logical))verifyIndependence(item,study)
   if(researchRoot===preparationResearchRoot){
     check(kind==='offline_diagnostic'&&status==='completed'&&modelVersion==='spatial_joint_v1'&&
       other.metrics?.实验包==='independence-164-v1'&&other.metrics.实验组==='J+F'&&other.metrics.D===0&&other.metrics.G===0,
@@ -516,7 +591,7 @@ function verifyRecord(root,item,study,observations){
     check(terminal===null,'running_terminal_conflict')
   }else{
     check(terminal?.path===researchRoot+'/'+runId+'.json','terminal_invalid')
-    bound=bind(runId,terminal,'.json')
+    bound=bind(runId,terminal,'.json',researchRoot)
     const original=JSON.parse(read(root,bound.path,1024*1024,bound.sha256).bytes)
     const record=originalRecord(item)
     check(original.schema==='ai-painter-research-record-v1'&&original.taskId===taskId&&
@@ -544,7 +619,7 @@ function verifyRecord(root,item,study,observations){
     const record=originalRecord(item)
     check(terminal.runId===runId&&terminal.status===status&&terminal.trainingGranted===false&&
       isDeepStrictEqual(terminal.record,record),'controller_terminal_conflict')
-    if(successorPackages.has(researchRoot))check(terminal.executionState===status,'controller_terminal_conflict')
+    if(successorPackages.has(logical))check(terminal.executionState===status,'controller_terminal_conflict')
     if(staged(study)){
       const refs=terminal.evidence
       const childIds=Object.keys(kinds).filter(id=>id!==runId)
@@ -558,7 +633,7 @@ function verifyRecord(root,item,study,observations){
   const images=other.images.map(image=>{
     check(text(image?.label)&&image.path?.startsWith(researchRoot+'/images/')&&
       !image.path.slice(researchRoot.length+8).includes('/'),'image_invalid')
-    return {...bind(runId,image,'.png'),label:image.label}
+    return {...bind(runId,image,'.png',researchRoot),label:image.label}
   })
   return {runId,kind,modelVersion,dataIdentity,startedAtUtc,elapsedSeconds,updatedAtUtc,updates,budget,phase,status,errorCode,
     loss:facts(other.loss),metrics:facts(other.metrics),resources:facts(other.resources),images,terminal:bound,evidence}

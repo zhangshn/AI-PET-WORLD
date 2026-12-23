@@ -18,8 +18,20 @@ import {readResearchObservations,verifyResearchImage} from '../../src/server/ai-
 
 const layout=new URL(import.meta.url).searchParams.get('layout')
 assert(layout===null||['independence-164-v9','independence-164-timing-v1'].includes(layout))
-const id=layout??'independence-164-v8',dir='.runtime/ai-painter/learning-capacity-experiments/'+id
-const policy='data/ai-painter/system-governance/ai-painter-'+id+'.json'
+const id=layout??'independence-164-v8'
+const execution=new URL(import.meta.url).searchParams.get('execution')??id
+const runRoot=key=>'.runtime/ai-painter/learning-capacity-experiments/'+key
+const policyFile=key=>'data/ai-painter/system-governance/ai-painter-'+key+'.json'
+const dir=runRoot(execution),policy=policyFile(execution)
+const executionPattern=(run,physical)=>physical.startsWith(run)&&/^-g[0-9a-f]{32}$/.test(physical.slice(run.length))
+assert(execution===id||layout&&executionPattern(id,execution))
+function siblings(run){
+  const parent=path.dirname(runRoot(run))
+  return fs.readdirSync(parent).filter(key=>key===run||executionPattern(run,key))
+}
+function priorBytes(run,physical){
+  return siblings(run).filter(key=>key!==physical).reduce((n,key)=>n+directoryBytes(runRoot(key)),0)
+}
 const parent='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c'
 const extension1642='WORLD-BASELINE-001/M02/1642-C'
 const extension1644='WORLD-BASELINE-001/M02/1644-D'
@@ -179,10 +191,10 @@ function withinRoom(contract,current,history,extra=0,reserve=0){
 }
 function usage(){
   const records=layout?read(policy).storageContract.records:storage.records
-  const current=(fs.existsSync(dir)?directoryBytes(dir):0)+records
+  const current=(fs.existsSync(dir)?directoryBytes(dir):0)+records+(execution!==id?priorBytes(id,execution):0)
   if(layout){
     assert(directoryBytes(work)===94752227&&directoryBytes(authorityRoot)<=24*mib)
-    const history=[...retained,'independence-164-v8'].reduce((n,k)=>n+directoryBytes(dir.replace(id,k)),758307705)
+    const history=[...retained,'independence-164-v8'].reduce((n,k)=>n+directoryBytes(runRoot(k)),758307705)
     assert(history>=1005408766)
     return {current,history}
   }
@@ -259,6 +271,7 @@ export function expectedCalls(pairs,ordinary=0){
 }
 function verifyArrays(hashes,expanded,b=read(policy)){
   const names=read(checked(b.inputs.budgetAudit)).arrays
+  assert(Array.isArray(names),'missing budget array manifest')
   const expected=names.filter(x=>expanded||!(/^(native_|ground_|ctl_|soil_)/.test(x))||x.includes('remove'))
   assert.deepEqual(Object.keys(hashes).sort(),expected.sort())
   for(const value of Object.values(hashes))assert(/^[a-f0-9]{64}$/.test(value))
@@ -3868,13 +3881,81 @@ export function dispatchState(location){
 }
 // Read durable facts independently. A failed CPU phase spends an identity
 // even if the GPU controller never acquired a lease.
+// A worker can finish normally and its controller can reject the clock
+// after receipt. The worker exit and the phase qualification are independent.
+export function receivedCleanup(location,phase){
+  try{
+    const dir=location+'/'+phase
+    if(dispatchState(dir)!=='dispatched')return false
+    const ticket=read(dir+'/ticket.json'),receipt=read(dir+'/ownership.json').ownedReceipt
+    const received=read(dir+'/received.json'),accepted=read(dir+'/accepted.json')
+    const result=read(dir+'/result.json')
+    if(!confirmedResearchCleanup(receipt)||receipt.proof.exitCode!==0)return false
+    assert.equal(accepted.pid,receipt.proof.rootPid)
+    assert.equal(ticket.phase,phase)
+    assert.equal(ticket.executionId,path.basename(location))
+    assert.deepEqual(ticket.package,machineReference(location+'/package.json'))
+    for(const row of [result,received]){
+      assert.equal(row.runId,ticket.runId)
+      assert.equal(row.pid,accepted.pid)
+      assert.equal(row.phase,phase)
+    }
+    assert.deepEqual(result.ticket,accepted.ticket)
+    assert.equal(received.sha256,read(dir+'/ownership.json').stdout.trim().split(/\r?\n/).at(-1))
+    return true
+  }catch{return false}
+}
+
+export function timingReplayRequirement(rows,remaining){
+  const missing=rows.filter(row=>BigInt(row.endNs)===BigInt(row.startNs))
+    .map(({name,arm,pair})=>({name,arm,pair}))
+  const incomplete=missing.filter(row=>/^adamw[DG]$/.test(row.name))
+  const minimum={}
+  for(const key of ['D','G']){
+    assert(Number.isSafeInteger(remaining[key])&&remaining[key]>=0)
+    minimum[key]=new Set(incomplete.filter(row=>row.name==='adamw'+key).map(row=>row.arm+'/'+row.pair)).size
+  }
+  return {missing,minimum,remaining,insufficient:['D','G'].some(k=>minimum[k]>remaining[k])}
+}
+
+function rejectedTiming(issued,registry,program,ledger,forecast){
+  const b=issued.b,location=runRoot(b.executionId)
+  assert.equal(registry.registry.packageId,b.executionId)
+  const end=read(checked(registry.registry.terminalEvidence))
+  assert.equal(registry.registry.terminalEvidence.path,location+'/terminal.json')
+  assert.equal(end.executionState,'failed_closed')
+  assert.equal(end.runId,b.runId)
+  assert.deepEqual(machineAdmission(b),read(location+'/controller-started.json').admission)
+  const stage='first',stageRoot=location+'/'+stage
+  const job=studyStatus(location,b.arms,13,12)
+  const cleanup=receivedCleanup(location,stage)&&Object.entries(job.phases).every(([k,v])=>
+    ['cpu','reload','first'].includes(k)?v==='dispatched':v==='not_dispatched')
+  const charge=chargedUpdates(job.updates,6,!cleanup)
+  const first=read(stageRoot+'/result.json'),clock=read(checked(first.clock))
+  assert.deepEqual(first.clock,machineReference(stageRoot+'/update-clock.json'))
+  assert.deepEqual(clock.ticket,first.ticket)
+  assert.deepEqual(clock.identity,b.clockIdentity)
+  assert.equal(clock.pid,first.pid)
+  assert.deepEqual(clock.rows.map(({name,arm,pair,gpu})=>({name,arm,pair,gpu})),pairedClockSchedule(stage,timingId))
+  const replay=timingReplayRequirement(clock.rows,{D:6-charge.accounted.D,G:6-charge.accounted.G})
+  const issues=charge.locked?['unconfirmed_cleanup_or_updates']:
+    replay.insufficient?['insufficient_timing_updates_for_missing_samples']:['failed_execution_requires_distinct_recovery']
+  return {revision:renewed,ownerAuthorized:true,ledger,phase:'failed_closed',executionId:b.executionId,program,
+    sourceProgram:b.programDigest,registryRevision:registry.registry.registryRevision,forecast,states:{[timingId]:'failed_closed',[pairedId]:'unused'},
+    cleanup,originalCharge:end.charge,charge,replay,issues,reasons:issues,decision:'blocked',
+    issued:false,dispatched:false,nextPurpose:null,afterTiming:false,firstMeasurement:false}
+}
+
 export function studyStatus(location,armNames,stopAt=30,split=20){
   assert(Array.isArray(armNames)&&armNames.length&&new Set(armNames).size===armNames.length)
   assert(armNames.every(k=>k==='J'||k==='F'))
   assert(Number.isInteger(stopAt)&&stopAt>=10&&stopAt<=(continuous?finalEnd:30)&&Number.isInteger(split)&&split>=10&&split<=stopAt)
   const runId=location.split('/').at(-1),exists=k=>fs.existsSync(location+'/'+k)
-  const admitted=[timingId,pairedId].includes(runId)&&location===dir.replace(id,runId)&&fs.existsSync(admissionPath(runId))
-  const consumed=admitted||exists('package.json')||exists('controller-started.json')||exists('cpu/dispatch-intent.json')
+  const recovering=[timingId,pairedId].some(k=>executionPattern(k,runId))&&location===runRoot(runId)
+  const purpose=recovering?runId.split('-g')[0]:runId
+  const admitted=recovering?fs.existsSync(authorityRoot+'/accepted-'+runId+'.json'):
+    [timingId,pairedId].includes(runId)&&location===runRoot(runId)&&fs.existsSync(admissionPath(runId))
+  const consumed=recovering?admitted:admitted||exists('package.json')||exists('controller-started.json')||exists('cpu/dispatch-intent.json')
   const gpuClaimed=exists('controller-started.json')
   const phases=Object.fromEntries(['cpu','reload','first','review-first','last','review-last']
     .map(name=>[name,dispatchState(location+'/'+name)]))
@@ -3898,10 +3979,17 @@ export function studyStatus(location,armNames,stopAt=30,split=20){
         const original=read(location+'/'+intent)
         assert.equal(checked(original.ticket),folder+'/ticket.json')
         for(const item of [original,confirm]){
-          assert(item.runId===runId&&item.step===step&&item.key===key&&item.pid===read(folder+'/accepted.json').pid)
+          assert(item.runId===purpose&&item.step===step&&item.key===key&&item.pid===read(folder+'/accepted.json').pid)
         }
         if(exists('reservation.json')){
           const receipt=read(folder+'/'+arm+'/applied-'+step+'-'+key+'.json')
+          if(recovering){
+            const ticket=read(folder+'/ticket.json')
+            assert(ticket.executionId===runId&&ticket.runId===purpose&&ticket.phase===phase)
+            assert.deepEqual(ticket.package,machineReference(location+'/package.json'))
+            assert.deepEqual(receipt.ticket,original.ticket)
+            assert(receipt.arm===arm&&receipt.key===key&&receipt.stage===phase&&receipt.step===step)
+          }
           assert(receipt.pid===confirm.pid&&receipt.proof===machineReference(location+'/'+proof).sha256)
         }
         assert.deepEqual(confirm.completed,{D:step,G:step-(key==='D'?1:0)})
@@ -4054,6 +4142,10 @@ export function gateReason(gates){
 // controller can authenticate that policy and issue an execution receipt.
 function readCostSource(plan,root,key,name){
   const ref=plan.inputs[key]
+  if(plan.executionId&&['budgetAudit','metering','isolationRelease'].includes(key)){
+    assert(executionPattern(plan.runId,plan.executionId))
+    name+='-'+plan.executionId
+  }
   assert.equal(ref.path,root+'/'+name+'.json')
   assert.deepEqual(machineReference(ref.path),ref)
   const data=read(checked(ref))
@@ -4125,7 +4217,7 @@ function admissionPath(run){
 }
 function admissionBody(b){
   return {scope:extension1634,fixture:false,slot:admissionSlot(b.runId),runId:b.runId,
-    policy:machineReference(policy.replace(id,b.runId)).sha256,previous:b.predecessorRegistry,
+    policy:machineReference(policyFile(b.executionId??b.runId)).sha256,previous:b.predecessorRegistry,
     parent:b.inputs.parentCheckpoint.sha256,program:b.programDigest,segments:b.segments,
     purpose:b.purpose,meter:b.inputs.metering,budget:b.inputs.budgetAudit}
 }
@@ -4179,14 +4271,43 @@ function openPairedSigner(publicKey){
     return key
   }finally{plain.fill(0)}
 }
-function machineAdmission(b,accept=false){
-  const target=admissionPath(b.runId)
-  const output=preparedOutput(dir.replace(id,b.runId),b,machineReference(policy.replace(id,b.runId)),machineReference)
+const approvalFile=(b,prep=false)=>b.executionId?authorityRoot+'/'+(prep?'prepare-':'accepted-')+b.executionId+'.json':admissionPath(b.runId)
+function machineAdmission(b,accept=false,prep=false){
+  const target=approvalFile(b,prep)
+  assert(!prep||b.executionId)
+  const output=preparedOutput(runRoot(b.executionId??b.runId),b,machineReference(policyFile(b.executionId??b.runId)),machineReference)
   const body={...admissionBody(b),output}
+  if(b.executionId){
+    const root=runRoot(b.executionId)
+    assert(executionPattern(b.runId,b.executionId))
+    Object.assign(body,{executionId:b.executionId,requestId:b.requestId,request:b.inputs.executionRequest,
+      scope:prep?'WORLD-BASELINE-001/M02/1650-G/cpu':extension1634,stage:prep?'cpu_only':'admitted',
+      recovery:b.recovery,authority:b.inputs.recoveryReadback,source:b.inputs.inputAccess,
+      deployment:b.inputs.isolationRelease,outputRoot:root,cpuMs:b.remainingCpuMs,
+      gpu:!prep,updates:prep?0:b.budget,packages:prep?0:1})
+    if(!prep){
+      const permit=machineAdmission(b,false,true)
+      if(accept){
+        assert.equal(pairedAttemptState(root,b.runId,machineReference(policyFile(b.executionId)),b.predecessorRegistry),'prepared')
+        assert(!fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))
+      }
+      assert.deepEqual(read(root+'/package.json').preparationPermit,permit)
+      body.preparationPermit=permit
+      body.ready=['cpu','reload'].map(k=>{
+        const file=root+'/'+k+'/'
+        assert.deepEqual(read(file+'ticket.json').preparationPermit,permit)
+        return machineReference(file+'sealed.json')
+      })
+    }
+    if(accept){
+      assert.deepEqual(recoveryPolicies(b.runId).policy,machineReference(policyFile(b.executionId)))
+      assert(!fs.existsSync(root+'/cancel'))
+    }
+  }
   const publicKey=authorityKey()
   if(accept){
     assert(!fs.existsSync('.runtime/ai-painter/owned-worker-guards/reboot-recovery.claim.json'),'maintenance admission fence')
-    assert(!fs.existsSync(target)&&directoryBytes(authorityRoot)+65536<=24*mib)
+    assert((b.executionId||!fs.existsSync(target))&&directoryBytes(authorityRoot)+65536<=24*mib)
     assert.equal(checked(read(researchKeys+'/issuer.json').protectedPrivateKey),researchKeys+'/private-key.pkcs8.dpapi')
     const privateKey=openPairedSigner(publicKey)
     return pairedAdmissionReceipt(target,body,publicKey,privateKey)
@@ -4247,7 +4368,7 @@ function authorizedIsolation(b,inventory,supplement,program,registry,minimum){
   assert(Date.parse(access.body.validUntil)>=Date.parse(body.validUntil))
   const {files}=read(checked(access.body.manifest)).body
   assert.equal(files.length,sources.size)
-  const output=preparedOutput(dir.replace(id,b.runId),b,machineReference(policy.replace(id,b.runId)),machineReference)
+  const output=preparedOutput(runRoot(b.executionId??b.runId),b,machineReference(policyFile(b.executionId??b.runId)),machineReference)
   assert.deepEqual(output,body.output)
   const fileIds=new Set()
   for(const row of files){
@@ -4473,6 +4594,104 @@ function closedCpuPreparation(b,pin,previous){
     workerPid:receipt.proof.rootPid,exitCode:receipt.proof.exitCode,cleanup:true,retries:b.retries}
 }
 
+const renewed='WORLD-BASELINE-001/M02/1650-G'
+function recoveryAuthority(){
+  const pin=machineReference(authorityRoot+'/owner-1650-g.json')
+  const witness=machineReference(authorityRoot+'/owner-1650-g-readback.json')
+  assert.equal(pin.sha256,'2d8c9c175423cc9e47810af677c0d8cc06fa46c171b3859b53c6c568947ec335')
+  assert.equal(witness.sha256,'a1fb24e46f74073df4cab1ee85fd970d3e04c20e72c766e086b706bf4493b4e3')
+  const grant=read(pin.path),proof=read(witness.path)
+  assert.deepEqual(proof.authority,pin)
+  const db=new DatabaseSync('.runtime/local-backup/module.sqlite',{readOnly:true})
+  try{
+    const event=db.prepare('SELECT sha,payload_json FROM work_events WHERE rowid=? AND task_id=?').get(proof.ledger.row,taskId)
+    assert.equal(event.sha,proof.ledger.sha)
+    const payload=JSON.parse(event.payload_json)
+    assert.equal(payload.eventId,proof.ledger.receipt.eventIds[0])
+    assert(payload.evidenceReferences.some(x=>x.logicalPath===pin.path&&x.sha256===pin.sha256))
+  }finally{db.close()}
+  const failed=read(checked(grant.failure))
+  assert(failed.accepted&&failed.status==='failed_closed'&&failed.control.cleanupConfirmed&&failed.gpuJobs===0)
+  assert.deepEqual(failed.updates,{D:0,G:0,unknown:[]})
+  checked(failed.policy)
+  checked(failed.machine)
+  const history=read(checked(grant.budget)).accounting
+  assert.equal(history.remainingAuthorized.timingUses,0)
+  return {pin,witness,grant,history,row:proof.ledger.row}
+}
+
+// Every signed successor names the closed predecessor. A preparation
+// failure keeps its resource bill, but consumes no admission.
+export function recoveryCharge({kind,runId,spent,reserved,updates,previouslyAdmitted,attemptSpend}){
+  assert([timingId,pairedId].includes(runId)&&['timing_recovery','ordinary','engineering'].includes(kind))
+  const timing=runId===timingId
+  assert.equal(kind,previouslyAdmitted?'engineering':timing?'timing_recovery':'ordinary')
+  assert(Number.isSafeInteger(updates)&&updates>0&&updates%2===0&&updates<=(timing?6:194))
+  for(const side of ['D','G']){
+    assert.equal(reserved[side],timing?194:0)
+    assert(Number.isSafeInteger(spent[side])&&spent[side]>=(timing?120:126))
+    assert(spent[side]+updates+reserved[side]<=320,'cumulative updates')
+    for(const arm of ['F','J']){
+      const paid=attemptSpend[arm][side]
+      assert(Number.isSafeInteger(paid)&&paid>=0&&paid+updates/2<=(timing?3:97),'arm allocation')
+    }
+    assert.equal(spent[side],(timing?120:126)+attemptSpend.F[side]+attemptSpend.J[side])
+  }
+  assert(Number.isSafeInteger(spent.packages)&&spent.packages>=7+(timing?0:1))
+  assert(Number.isSafeInteger(spent.engineering)&&spent.engineering>=0)
+  assert.equal(spent.packages-spent.engineering,7+Number(!timing)+Number(previouslyAdmitted))
+  for(const [key,n,cap,min] of [['gpuJobs',2,20,8],['cpuMs',300000,3000000,1233579],['outerMs',1800000,18000000,4383217]]){
+    assert(Number.isSafeInteger(spent[key])&&spent[key]>=min&&Number.isSafeInteger(reserved[key])&&reserved[key]>=0)
+    assert(spent[key]+reserved[key]+n*(timing?2:1)<=cap,'protected '+key)
+  }
+  return {packages:1,engineering:Number(previouslyAdmitted),timingUses:0,ordinaryUses:Number(kind==='ordinary')}
+}
+function recoveryPolicies(run){
+  const {pin,witness,grant}=recoveryAuthority()
+  let result=null,last=null,admissions=0
+  const entries=fs.readdirSync(authorityRoot).filter(x=>x.startsWith('issued-1650-g-'+run+'-')&&x.endsWith('.json'))
+  for(let i=1;i<=entries.length;i++){
+    const file=machineReference(authorityRoot+'/issued-1650-g-'+run+'-'+i+'.json')
+    const {body,signature}=read(file.path)
+    assert(verifySignature(null,Buffer.from(JSON.stringify(body)),authorityKey(),Buffer.from(signature,'base64')))
+    assert.equal(body.scope,renewed+'/issue')
+    assert.deepEqual(body.previous,last)
+    assert.equal(body.sequence,i)
+    const b=read(checked(body.policy))
+    assert.deepEqual(b.inputs.recoveryOwner,pin)
+    assert.deepEqual(b.inputs.recoveryReadback,witness)
+    assert.deepEqual(b.recovery.original,grant.failure)
+    assert.equal(b.runId,run)
+    assert.equal(body.policy.path,policyFile(b.executionId))
+    assert(executionPattern(run,b.executionId)&&b.requestId===body.requestId&&b.executionId===body.executionId)
+    assert.match(b.requestId,/^[0-9a-f]{32}$/)
+    assert.deepEqual(b.recovery.coverage,{arms:['F','J'],start:'B10',resume:'same-arm-committed',normalSegmentPackageCost:0})
+    if(result){
+      const prior=result.b
+      const evidence=read(checked(b.recovery.remedy))
+      assert.deepEqual(evidence.failed,result.policy)
+      assert(evidence.stage&&evidence.engineering===true&&evidence.cause&&evidence.fix&&evidence.cleanupConfirmed===true)
+      for(const key of ['failure','cleanup','verification','charge'])checked(evidence[key])
+      assert.equal(evidence.program,b.programDigest)
+      assert.equal(evidence.afterAdmission,fs.existsSync(approvalFile(prior)))
+      assert(evidence.verification.sha256!==evidence.failure.sha256&&prior.requestId!==b.requestId&&prior.executionId!==b.executionId)
+      assert(!fs.existsSync(runRoot(prior.executionId)+'/cancel'),'operator stop')
+      if(evidence.afterAdmission){
+        machineAdmission(prior)
+        assert.equal(read(checked(evidence.failure)).executionState,'failed_closed')
+        admissions++
+      }
+      assert(read(checked(b.inputs.deploymentCharge)).cpuMs>=read(checked(evidence.charge)).cpuMs)
+    }
+    const {spent,reserved}=read(checked(b.inputs.budgetAudit)).charge
+    const consumption=recoveryCharge({kind:b.recovery.kind,runId:run,spent,reserved,updates:b.budget,previouslyAdmitted:admissions>0,attemptSpend:b.recovery.spent})
+    assert.deepEqual(consumption,b.recovery.consumption)
+    result={policy:body.policy,b,consumption}
+    last=file
+  }
+  return result
+}
+
 export async function readPairedAdmission(){
   const pinned=(name,digest)=>read(checked({path:authorityRoot+'/'+name+'.json',sha256:digest}))
   const owner=pinned('owner-1625-a',authorityHash)
@@ -4566,11 +4785,21 @@ export async function readPairedAdmission(){
   const costGaps=revised?revised.audit.missing:required
   if(revised)assert.deepEqual([...revised.audit.verified,...costGaps].sort(),[...required].sort())
   // These operation counts come from the bound coverage table, not a grant.
+  const recovery=fs.existsSync(authorityRoot+'/owner-1650-g-readback.json')?recoveryAuthority():null
+  if(recovery&&afterTiming&&registry.registry.executionState==='failed_closed'&&!registry.registry.activeExecution){
+    const failed=recoveryPolicies(timingId)
+    if(failed&&failed.b.executionId===registry.registry.packageId&&
+       read(checked(registry.registry.terminalEvidence)).error==='overlapping or empty interval'){
+      return rejectedTiming(failed,registry,program,recovery.row,forecast)
+    }
+  }
+  const purpose=afterTiming?pairedId:timingId
+  const issued=recovery?recoveryPolicies(purpose):null
   const policies={}
   const installation=[]
   for(const name of revised?[calibrationId,timingId,pairedId]:[calibrationId,pairedId]){
     if((afterTiming&&name===timingId)||(afterCalibration&&name===calibrationId))continue
-    const location=policy.replace(id,name)
+    const location=name===purpose&&issued?issued.policy.path:policy.replace(id,name)
     if(!fs.existsSync(location)){
       installation.push({runId:name,policy:null,reason:'no_issued_policy'})
       continue
@@ -4579,7 +4808,8 @@ export async function readPairedAdmission(){
     const item=machineReference(location)
     const submitted=read(location)
     assert.equal(submitted.runId,name)
-    if(name===timingId&&!afterTiming&&fs.existsSync(admissionPath(name))&&
+    if(submitted.executionId)assert.deepEqual(issued.policy,item)
+    if(name===timingId&&!issued&&!afterTiming&&fs.existsSync(admissionPath(name))&&
        fs.existsSync(dir.replace(id,name)+'/cpu/error.json')){
       const failure=closedCpuPreparation(submitted,item,registry.registrySha256)
       const states={[calibrationId]:pairedAttemptState(dir.replace(id,calibrationId),calibrationId,null,registry.registrySha256),[name]:'failed_closed',
@@ -4617,10 +4847,19 @@ export async function readPairedAdmission(){
   }
   const states={}
   for(const {runId:name,policy:item} of installation){
-    const state=pairedAttemptState(dir.replace(id,name),name,item,registry.registrySha256)
+    const candidate=policies[name]
+    const activeRoot=runRoot(candidate?.executionId??name)
+    const state=pairedAttemptState(activeRoot,name,item,registry.registrySha256)
     states[name]=state
     if(!['unused','reserved','prepared'].includes(state))issues.push(state+':'+name)
-    if(revised&&name!==calibrationId&&fs.existsSync(admissionPath(name))){
+    if(candidate?.executionId){
+      if(fs.existsSync(approvalFile(candidate))){
+        machineAdmission(candidate)
+        issues.push('already_accepted:'+candidate.executionId)
+      }else if(state==='prepared'){
+        assert.deepEqual(machineAdmission(candidate,false,true),read(activeRoot+'/package.json').preparationPermit)
+      }else if(state!=='reserved')issues.push('reservation_required:'+name)
+    }else if(revised&&name!==calibrationId&&fs.existsSync(admissionPath(name))){
       if(state!=='prepared'||!policies[name])issues.push('already_accepted:'+name)
       else assert.deepEqual(machineAdmission(policies[name]),read(dir.replace(id,name)+'/package.json').admission)
     }else if(revised&&name!==calibrationId&&state==='prepared')issues.push('unverified_admission:'+name)
@@ -4635,10 +4874,16 @@ export async function readPairedAdmission(){
   const registered=Object.keys(policies)
   if(registered.length>1)issues.push('ambiguous_preregistration')
   if(afterTiming){
-    const source=read(policy.replace(id,timingId))
-    const stored=read(dir.replace(id,timingId)+'/package.json')
-    assert.deepEqual(stored.admission,machineAdmission(source))
-    assert.deepEqual(stored.policy,machineReference(policy.replace(id,timingId)))
+    const timed=recovery?recoveryPolicies(timingId):null
+    const source=timed?.b??read(policyFile(timingId))
+    const folder=runRoot(source.executionId??timingId)
+    const stored=read(folder+'/package.json')
+    if(timed){
+      assert.deepEqual(read(folder+'/controller-started.json').admission,machineAdmission(source))
+      assert.equal(registry.registry.terminalEvidence.path,folder+'/terminal.json')
+      if(issued)assert.equal(issued.b.recovery.timingExecution,source.executionId)
+    }else assert.deepEqual(stored.admission,machineAdmission(source))
+    assert.deepEqual(stored.policy,machineReference(policyFile(source.executionId??timingId)))
   }
   if(registered.length===1&&policies[pairedId]&&!afterTiming){
     const plan=policies[pairedId]
@@ -4666,7 +4911,7 @@ export async function readPairedAdmission(){
   if(firstMeasurement){
     assert(revised&&costGaps.length&&!afterCalibration&&!afterTiming)
     if(states[calibrationId]!=='unused'||states[pairedId]!=='unused')issues.push('exclusive_purpose_conflict')
-    if(!fs.existsSync(authorityRoot+'/timing-plan-1646-e.json'))issues.push('no_frozen_timing_plan')
+    if(!fs.existsSync(issued?.b.inputs.budgetAudit.path??authorityRoot+'/timing-plan-1646-e.json'))issues.push('no_frozen_timing_plan')
   }
   if(fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))issues.push('active_worker_guard')
   const reasons=[...issues,...resource]
@@ -4675,8 +4920,8 @@ export async function readPairedAdmission(){
   const needed=installation.find(t=>t.runId===nextPurpose)
   if(!needed.policy)reasons.push(nextPurpose+':'+needed.reason)
   if(!timing&&!calibration&&!firstMeasurement&&!afterTiming)reasons.push(afterCalibration?'missing_learning_timing':'missing_update_bounds')
-  return {revision:version,ownerAuthorized:true,ledger:maintenance.receipt.ledger.row,
-    states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
+  return {revision:version,ownerAuthorized:true,ledger:recovery?.row??maintenance.receipt.ledger.row,
+    executionId:issued?.b.executionId,requestId:issued?.b.requestId,states,afterTiming,afterCalibration,firstMeasurement,required,verified:timing||calibration?required:revised?.audit.verified??[],
     phase:states[nextPurpose]==='prepared'?'ready_to_resume':'preparation_required',
     registryRevision:registry.registry.registryRevision,program,installation,issues,resource,isolation,forecast,
     sourceChecks:{integrityOnly:view,licensed},costGaps:timing||calibration?[]:costGaps,
@@ -4691,7 +4936,7 @@ const legacyBudget=budgetGate
 async function executePairedStudy(mode,api,assessment){
   assert(['hd-run','hd-prepare'].includes(mode))
   assert([pairedId,timingId].includes(assessment.nextPurpose))
-  const pairedModule=await import(import.meta.url+'?layout='+assessment.nextPurpose)
+  const pairedModule=await import(import.meta.url+'?layout='+assessment.nextPurpose+(assessment.executionId?'&execution='+assessment.executionId:''))
   return pairedModule.independenceStudy(mode,api)
 }
 
@@ -4724,7 +4969,7 @@ function pairedBudget(b,audit,used,elapsed=0,second=false){
   assert(Number.isSafeInteger(audit.peak)&&audit.peak>=storage.minimum&&audit.peak<=limits.package)
   const window=windowCostMs(second?1:2,review,closing)
   const {current,history}=used
-  const peak=Math.max(current+72*mib,audit.peak)
+  const peak=Math.max(current+72*mib,audit.peak+(b.executionId?priorBytes(id,execution):0))
   const jobs=audit.times.slice(second?1:0)
   assert.equal(jobs.length,second?1:2)
   const gates={both:b.limits.jobs===2,failure:limits.failureWithinProtection===64*mib,
@@ -4739,12 +4984,13 @@ function pairedInstallation(assessment){
   const b=read(policy)
   const item=assessment.installation.find(x=>x.runId===id)
   assert.deepEqual(machineReference(policy),item.policy)
+  assert.equal(execution,b.executionId??b.runId)
   assert.equal(assessment.nextPurpose,id)
   assert.equal(b.runId,id)
   assert.equal(b.programDigest,assessment.program)
   assert.deepEqual(b.inputs.extension,machineReference(authorityRoot+'/owner-1634-b.json'))
   assert.deepEqual(b.inputs.storageAdoption,machineReference(authorityRoot+'/adoption.json'))
-  assert.deepEqual(b.inputs.precedingPolicy,machineReference(policy.replace(id,'independence-164-v8')))
+  assert.deepEqual(b.inputs.precedingPolicy,machineReference(policyFile('independence-164-v8')))
   const base=read(checked(b.inputs.precedingPolicy))
   assert.equal(base.runId,'independence-164-v8')
   for(const k of ['target','held','model','seed','optimizer','transfer','trainingWorlds','windows','fit','programBase',
@@ -4760,6 +5006,7 @@ function pairedInstallation(assessment){
   const meter=verifiedMeter(b,assessment.program,authorityRoot)
   const audit=readCostSource(b,authorityRoot,'budgetAudit',first?'timing-plan-1646-e':'paired-projection-1646-e')
   assert.equal(audit.runId,id)
+  if(b.executionId)assert.deepEqual(audit.arrays,b.calls.arrays,'unbound array manifest')
   assert.deepEqual(audit.measurement,meter.measurement)
   assert.deepEqual(b.clockIdentity,audit.identity)
   assert.equal(audit.identity.program,assessment.program)
@@ -4769,9 +5016,16 @@ function pairedInstallation(assessment){
   assert.equal(audit.identity.optimizer,sha(JSON.stringify(b.optimizer)))
   assert.deepEqual(audit.charge.ceiling,{packages:10,gpuJobs:20,outerSeconds:18000,cpuSeconds:3000,D:320,G:320})
   const spent=audit.charge.spent
-  assert.equal(spent.packages,assessment.afterTiming?7:6)
-  assert.equal(spent.gpuJobs,assessment.afterTiming?10:8)
-  for(const key of ['D','G'])assert.equal(spent[key],assessment.afterTiming?126:120)
+  if(b.executionId){
+    assert.deepEqual(recoveryPolicies(id).policy,item.policy)
+    assert.equal(assessment.executionId,b.executionId)
+    assert.equal(b.recovery.retainedBytes,priorBytes(id,execution))
+    assert.equal(assessment.requestId,b.requestId)
+  }else{
+    assert.equal(spent.packages,assessment.afterTiming?7:6)
+    assert.equal(spent.gpuJobs,assessment.afterTiming?10:8)
+    for(const key of ['D','G'])assert.equal(spent[key],assessment.afterTiming?126:120)
+  }
   assert.deepEqual(audit.operationWindow,b.operationWindow)
   for(const phase of ['first','last']){
     assert.equal(b.storageContract.revision,extension1644)
@@ -4786,10 +5040,13 @@ function pairedInstallation(assessment){
     const revised=isContinuous(b.storageContract.revision)
     const updates=revised?shape.budget:(first?16:10)
     const next={cpuMs:300000*future,outerMs:1800000*future,packages:future,gpuJobs:2*future,D:updates,G:updates}
-    assert(other+value+next[key]<=maximum[key],'combined budget '+key)
+    if(key==='packages'&&b.executionId){
+      const base=value-spent.engineering+Number(b.recovery.kind!=='engineering')
+      assert(base+other+(first?2:1)<=maximum.packages,'ordinary package reservation')
+    }else assert(other+value+next[key]<=maximum[key],'combined budget '+key)
   }
   const deployment=read(checked(b.inputs.deploymentCharge))
-  assert(deployment.revision==='WORLD-BASELINE-001/M02/1648-F'&&deployment.program===b.programDigest&&deployment.cpuMs>=1171788&&spent.cpuMs>=deployment.cpuMs)
+  assert(deployment.revision===(b.executionId?renewed:'WORLD-BASELINE-001/M02/1648-F')&&deployment.program===b.programDigest&&deployment.cpuMs>=1171788&&spent.cpuMs>=deployment.cpuMs)
   const previousSpend=read(checked(b.inputs.engineeringCharge))
   assert.deepEqual(b.inputs.engineeringCharge,machineReference(authorityRoot+'/output-charge-1646-e.json'))
   assert.equal(previousSpend.revision,'WORLD-BASELINE-001/M02/1646-E')
@@ -4809,10 +5066,10 @@ function pairedInstallation(assessment){
     }
   }else{
     assert(assessment.afterTiming&&b.purpose==='ordinary_learning')
-    const root=dir.replace(id,timingId)
+    const root=runRoot(b.recovery?.timingExecution??timingId)
     const timed=read(checked(b.inputs.calibrationTerminal))
     assert.deepEqual(timed.updates,{D:6,G:6,unknown:[]})
-    const earlier=read(policy.replace(id,timingId))
+    const earlier=read(policyFile(b.recovery?.timingExecution??timingId))
     assert.deepEqual(earlier.clockIdentity,b.clockIdentity)
     for(const [i,phase] of ['first','last'].entries()){
       const location=root+'/'+phase+'/'
@@ -5158,7 +5415,8 @@ export async function independenceStudy(mode,api){
       const {D,G}=record.metrics
       const unknown=arms.flatMap(k=>['D','G'].filter(key=>byArm[k][key]===null).map(key=>k+'-'+key))
       const cleanup=tracked.filter(k=>dispatch[k]!=='not_dispatched').every(k=>dispatch[k]==='dispatched'&&
-        fs.existsSync(file(k,'sealed'))&&read(file(k,'sealed')).owned.cleanup===true)
+        (fs.existsSync(file(k,'sealed'))&&read(file(k,'sealed')).owned.cleanup===true||
+         !!b.executionId&&receivedCleanup(dir,k)))
       const journal=studyStatus(dir,arms,finalEnd,firstEnd)
       const charge=chargedUpdates(journal.updates,shape.budget,!cleanup||Object.values(dispatch).includes('unknown'))
       if(!failure){
@@ -5178,7 +5436,7 @@ export async function independenceStudy(mode,api){
     if(failure)throw failure
   }
   return managedStudy(mode,{...api,write},{id,dir,policy,worker,installation:layout?()=>pairedInstallation(admitted):installation,hd:{spatial:true,independent:true,stages,
-    ...layout?{accept:take=>machineAdmission(b,take),verifyReader:(body,token)=>
+    ...layout?{permit:take=>machineAdmission(b,take,true),accept:take=>machineAdmission(b,take),verifyReader:(body,token)=>
       checkPairedReader(body,token)}:{},
     dispatchWindow(phase,elapsed,started){
       return dispatchWindowMs(stages.length,phase,elapsed,started,b.reviewMs,audit.cpuAllocationMs.closing,b.limits.trainSeconds)

@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      45022,'c6577e4ed06dc2ca11f0b7a6ed2dde39ff1a7fe84b6664c2faa18661fa125b21'],
+      46932,'f55270184677d52802fc9547ccaf3aeb48730a7df7d170660eb857c09ea8053b'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      46785,'e7557a18a0e68198d94584649c956086ef8f35b56fc5083a8cefd31046599c97']
+      47223,'10d21e9b69bb2d05c7a21b63ba38001b3ef680379e170e355bc602210611ece6']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -3576,7 +3576,7 @@ test('1634-B timing evidence distinguishes measured pairs from projected pairs a
     bounds.expansionMs++
     assert.throws(check)
     bounds.expansionMs=1
-    for(const bad of [{before:null},{after:{...rows[0].after,stream:'1'}},{pair:99},{name:'intentD'},{endNs:rows[1].endNs}]){
+    for(const bad of [{endNs:rows[0].startNs},{before:null},{after:{...rows[0].after,stream:'1'}},{pair:99},{name:'intentD'},{endNs:rows[1].endNs}]){
       const original=rows[0]
       rows[0]={...original,...bad}
       assert.throws(check)
@@ -3837,4 +3837,59 @@ test('1648-F accepts ordered live update receipts and refuses mixed arms and pre
   assert.throws(()=>channel.record('P:'+JSON.stringify({pid:123,arm:'F',phase:'last',manifest:'b'.repeat(64)}),123))
   assert.deepEqual(output.map(x=>x[0]),['unit-only/last/F/applied-21-D.json','unit-only/last/F/applied-21-G.json'])
   await assert.rejects(channel.settled(),/missing paired checkpoint/)
+})
+
+test('1650-G preserves zero-width clock failures and counts distinct missing optimizer updates',async()=>{
+  const {timingReplayRequirement}=await import('../lib/ai-painter-independence.mjs')
+  const row={name:'adamwD',arm:'F',pair:12,startNs:'500',endNs:'500'}
+  const rows=[row,{...row,name:'snapshotD'},{...row,arm:'J',pair:11},{...row,arm:'J'},
+    {...row,name:'adamwG',endNs:'501'}]
+  const result=timingReplayRequirement(rows,{D:2,G:2})
+  assert.equal(result.missing.length,4)
+  assert.deepEqual(result.minimum,{D:3,G:0})
+  assert(result.insufficient)
+  assert.throws(()=>timingReplayRequirement(rows,{D:-1,G:2}))
+})
+
+test('1650-G bounds charged attempts, protects F/J and separates engineering spending',async()=>{
+  const {recoveryCharge}=await import('../lib/ai-painter-independence.mjs')
+  const input={runId:'independence-164-timing-v1',kind:'timing_recovery',updates:6,
+    spent:{packages:7,engineering:0,cpuMs:1233579,gpuJobs:8,outerMs:4383217,D:120,G:120},
+    reserved:{cpuMs:0,gpuJobs:0,outerMs:0,D:194,G:194},previouslyAdmitted:false,attemptSpend:{F:{D:0,G:0},J:{D:0,G:0}}}
+  assert.deepEqual(recoveryCharge(input),{packages:1,engineering:0,timingUses:0,ordinaryUses:0})
+  for(const key of ['D','G','cpuMs','gpuJobs','outerMs']){
+    assert.throws(()=>recoveryCharge({...input,spent:{...input.spent,[key]:1e8}}))
+  }
+  const retry={...input,kind:'engineering',previouslyAdmitted:true,spent:{...input.spent,engineering:4,packages:12}}
+  assert.equal(recoveryCharge(retry).engineering,1)
+  assert.throws(()=>recoveryCharge({...retry,kind:'ordinary'}))
+  assert.throws(()=>recoveryCharge({...retry,reserved:{...input.reserved,G:0}}))
+  const normal={...input,kind:'ordinary',runId:'independence-164-v9',updates:194,
+    reserved:{...input.reserved,D:0,G:0},spent:{...input.spent,packages:8,D:126,G:126,gpuJobs:10}}
+  assert.equal(recoveryCharge(normal).ordinaryUses,1)
+  assert.throws(()=>recoveryCharge({...normal,updates:196}))
+  assert.throws(()=>recoveryCharge({...normal,attemptSpend:{...input.attemptSpend,F:{D:1,G:0}}}))
+})
+
+test('1650-G CPU permit cannot admit GPU and retry reads one signed receipt',async t=>{
+  const {generateKeyPairSync}=await import('node:crypto')
+  const {pairedAdmissionReceipt}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const {tmpdir}=await import('node:os')
+  const here=fs.mkdtempSync(tmpdir()+'/paired-permit-')
+  t.after(()=>fs.rmSync(here,{recursive:true,force:true}))
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const runId='independence-164-timing-v1',executionId=runId+'-g'+'a'.repeat(32)
+  const body={scope:'WORLD-BASELINE-001/M02/1650-G/cpu',fixture:false,runId,executionId,slot:'measurement',
+    stage:'cpu_only',gpu:false,updates:0,parent:'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c',
+    previous:'e'.repeat(64),program:'d'.repeat(64),policy:'b'.repeat(64)}
+  const name=here+'/prepare-'+executionId+'.json',accepted=here+'/accepted-'+executionId+'.json'
+  const issue=(f,b)=>pairedAdmissionReceipt(f,b,publicKey,privateKey)
+  const a=issue(name,body)
+  assert.throws(()=>issue(name,{...body,gpu:true}))
+  assert.throws(()=>issue(accepted,body))
+  assert(!fs.existsSync(accepted))
+  const admit={...body,scope:'WORLD-BASELINE-001/M02/1634-B',stage:'admitted',gpu:true,updates:6,preparationPermit:a}
+  const receipt=issue(accepted,admit)
+  assert.deepEqual(issue(accepted,admit),receipt)
+  assert.throws(()=>issue(accepted,{...admit,policy:'f'.repeat(64)}))
 })

@@ -650,10 +650,14 @@ def failure_record(folder,phase,independent,error):
 
 def independent_identity(directory,pin):
     """Resolve only supported policies. The closed v7 CPU preparation is evidence only."""
+    import re
+    physical=os.environ.get("AI_PAINTER_EXECUTION")
     for name in (*w.SEGMENTED,w.ID_R2):
-        path=directory/("ai-painter-"+name+".json")
+        if physical and not (name in w.DUAL_IDS and re.fullmatch(re.escape(name)+r"(?:-g[0-9a-f]{32})?",physical)):
+            continue
+        path=directory/("ai-painter-"+(physical or name)+".json")
         if path.is_file() and c.binding(path)["sha256"]==pin:
-            need(c.read(path)["runId"]==name,"crossed study identity")
+            need(c.read(path)["runId"]==name and c.read(path).get("executionId",name)==(physical or name),"crossed study identity")
             if name in w.DUAL_IDS:
                 short=name==w.ID_TIMING
                 p=c.read(path)
@@ -676,17 +680,29 @@ def main():
     if independent:
         need(phase==sys.argv[1],"ambiguous research phase")
         ID=independent_identity(POLICY.parent,pin)
-        RUN=RUN.parent/ID
-        POLICY=POLICY.parent/("ai-painter-"+ID+".json")
+        RUN=RUN.parent/os.environ.get("AI_PAINTER_EXECUTION",ID)
+        POLICY=POLICY.parent/("ai-painter-"+RUN.name+".json")
         phase=phase.removeprefix("independence-")
     if independent and ID in w.DUAL_IDS:
         short=ID==w.ID_TIMING
         paired_policy=c.read(POLICY)
         if short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS):
             receipt_file=c.PAIRED_RECORDS/("accepted-"+("measurement" if short else "ordinary")+"-1634-b.json")
+            recovery=paired_policy.get("executionId")
+            preparing=recovery and phase in ("cpu","reload")
+            if recovery:
+                receipt_file=c.PAIRED_RECORDS/(("prepare-" if preparing else "accepted-")+recovery+".json")
             acceptance=c.binding(receipt_file)
             accepted=c.read(receipt_file)["body"]
-            need(accepted["scope"]==c.EXTENSION_1634 and accepted["fixture"] is False and
+            if recovery:
+                need(accepted["executionId"]==RUN.name==recovery and
+                     accepted["requestId"]==paired_policy["requestId"] and
+                     accepted["request"]==paired_policy["inputs"]["executionRequest"] and
+                     accepted["stage"]==("cpu_only" if preparing else "admitted"),"wrong execution permit")
+                if preparing:
+                    need(os.environ.get("CUDA_VISIBLE_DEVICES") == "" and accepted["gpu"] is False
+                         and accepted["updates"]==0,"CPU preparation only")
+            need(accepted["scope"]==("WORLD-BASELINE-001/M02/1650-G/cpu" if preparing else c.EXTENSION_1634) and accepted["fixture"] is False and
                  accepted["runId"]==ID and accepted["policy"]==pin and accepted["program"]==paired_policy["programDigest"] and
                  accepted["previous"]==paired_policy["predecessorRegistry"] and
                  accepted["parent"]==paired_policy["inputs"]["parentCheckpoint"]["sha256"] and
@@ -716,7 +732,17 @@ def main():
     need(ticket["phase"]==phase and ticket["policy"]==c.binding(POLICY) and ticket["runId"]==ID,"ticket")
     pkg=read(ticket["package"])
     if independent and ID in w.DUAL_IDS and (short or paired_policy["storageContract"].get("revision") in (c.EXTENSION_1634,*c.CONTINUOUS_REVISIONS)):
-        need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
+        if recovery:
+            permit=c.binding(c.PAIRED_RECORDS/("prepare-"+recovery+".json"))
+            need(ticket["executionId"]==pkg["executionId"]==recovery and
+                 permit==pkg["preparationPermit"]==ticket["preparationPermit"] and "admission" not in pkg,"wrong preparation permit")
+            if preparing:
+                need(permit==acceptance and "admission" not in ticket and ticket["claim"] is None,"premature admission")
+            else:
+                need(acceptance==ticket["admission"] and accepted["preparationPermit"]==permit and
+                     accepted["ready"]==[c.binding(RUN/k/"sealed.json") for k in ("cpu","reload")],"missing CPU readiness")
+        else:
+            need(acceptance==ticket["admission"]==pkg["admission"],"paired admission changed")
         if paired_policy["storageContract"]["revision"]==c.EXTENSION_1644:
             import paired_output_164 as paired_output
             output=accepted["output"]

@@ -1214,6 +1214,41 @@ class TestIndependentFailureEvidence(unittest.TestCase):
         self.assertNotIn("updates",legacy)
 
 
+class TestExecutionScope(unittest.TestCase):
+    def test_update_clock_preserves_sub_tick_intervals(self):
+        import time
+        w=study.w
+        policy=dict(operationWindow={"first":w.SUPERVISED_WINDOW},
+                    storageContract={"revision":w.c.EXTENSION_1644},clockIdentity={"program":"x"},programDigest="x")
+        with patch.object(time,"perf_counter_ns",side_effect=[1000,1100,1450,1600]), \
+                patch.object(time,"monotonic_ns",return_value=1000):
+            clock=w.UpdateClock(policy,"first",{})
+            clock.mark("intentD",arm="F",pair=11)
+            raw=clock.finish()
+        self.assertEqual(raw["rows"][0]["startNs"],"1100")
+        self.assertEqual(raw["rows"][0]["endNs"],"1450")
+        self.assertEqual(raw["counter"]["source"],time.get_clock_info("perf_counter").implementation)
+
+    def test_cpu_rock_output_scope(self):
+        import paired_output_164 as out
+        for obj in ("002","036","038"):
+            for step in (1,4):
+                key=f"rock-common-{obj}-{step}.f32.z"
+                self.assertEqual(out.destination("cpu",key),Path("cpu")/key)
+                for stage,bad in (("first",key),("cpu","../"+key),("cpu",key+".tmp"),("cpu",key.replace(obj,"001"))):
+                    with self.assertRaises(ValueError):
+                        out.destination(stage,bad)
+
+    def test_recovery_private_directory(self):
+        import paired_output_164 as out
+        nonce="98d7e054-60cc-47e2-8d1c-f7c4664b4a4b"
+        run=out.RUNS[0]
+        with patch.dict(os.environ,{"AI_PAINTER_EXECUTION":run+"-g"+"e"*32}):
+            self.assertEqual(out.layout(run,nonce).parent.name,run+"-g"+"e"*32)
+            with self.assertRaises((ValueError,RuntimeError,AssertionError)):
+                out.layout(out.RUNS[1],nonce)
+
+
 class TestContinueStudy(unittest.TestCase):
     """Exercise the policy, CPU captures and update barrier using temporary CPU fixtures."""
 
@@ -2767,19 +2802,22 @@ class LiveCheckpoint(unittest.TestCase):
         import time
         import hashlib
         with TemporaryDirectory() as tmp, patch.object(output,"STUDIES",Path(tmp)), patch("builtins.print"):
-            area=Path(tmp)/"staged"/"F"
+            run=output.RUNS[0]
+            execution=run+"-g"+"a"*32
+            self.enterContext(patch.dict(os.environ,{"AI_PAINTER_EXECUTION":execution}))
+            area=Path(tmp)/execution/"_incoming-98d7e054-60cc-47e2-8d1c-f7c4664b4a4b"/"first"/"F"
             area.mkdir(parents=True)
             row=dict(arm="F",checkpoint={"path":"first/F/research.pt.z"},end=12)
             entries=[]
             for name in ("research.pt.z","arm.json"):
                 (area/name).write_bytes(b"unit")
                 entries.append(["F/"+name,4,hashlib.sha256(b"unit").hexdigest()])
-            submit=lambda due:output.submit_checkpoint("unit","first",area,row,due)
+            submit=lambda due:output.submit_checkpoint(run,"first",area,row,due)
             with self.assertRaises(TimeoutError):
                 submit(time.time()-1)
-            reply=Path(tmp)/"unit"/"first"/"F"/"committed.json"
+            reply=Path(tmp)/execution/"first"/"F"/"committed.json"
             reply.parent.mkdir(parents=True)
-            ack=dict(**row,runId="unit",pid=os.getpid(),phase="first",complete=True,manifest=output.fingerprint(entries))
+            ack=dict(**row,runId=run,pid=os.getpid(),phase="first",complete=True,manifest=output.fingerprint(entries))
             for changes in (dict(arm="J"),dict(complete=False),dict(end=13),dict(pid=0),dict(runId="timer")):
                 reply.write_text(json.dumps({**ack,**changes}))
                 with self.assertRaises(ValueError):

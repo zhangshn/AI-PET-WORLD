@@ -450,14 +450,17 @@ export function pairedAdmissionReceipt(anchor,body,publicKey,privateKey=null){
   const {runId,previous,policy,program,slot}=body
   assert(['measurement','ordinary'].includes(slot))
   assert([previous,policy,program].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))
-  assert.equal(body.scope,'WORLD-BASELINE-001/M02/1634-B')
+  if(body.scope==='WORLD-BASELINE-001/M02/1650-G/cpu'){
+    assert(!body.fixture&&body.stage==='cpu_only'&&body.gpu===false&&body.updates===0)
+    assert.equal(anchor.split('/').at(-1),'prepare-'+body.executionId+'.json')
+  }else assert.equal(body.scope,'WORLD-BASELINE-001/M02/1634-B')
   assert.equal(body.fixture,runId.startsWith('fixture-paired-'))
   if(!body.fixture){
     assert.equal(runId,slot==='measurement'?'independence-164-timing-v1':'independence-164-v9')
     assert.equal(body.parent,'02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c')
   }
   const content=(nonce,at)=>Buffer.from(JSON.stringify({body,nonce,at}))
-  if(privateKey){
+  if(privateKey&&!(body.executionId&&fs.existsSync(anchor))){
     const nonce=randomUUID(),at=utc()
     const signature=sign(null,content(nonce,at),privateKey)
     assert(verifySignature(null,content(nonce,at),publicKey,signature))
@@ -508,7 +511,7 @@ export function pairedStudyPredecessor(previous,plan){
   if(plan.runId===pairedId&&plan.storageContract.calibration>0){
     const predecessor=revised?timingId:calibrationId
     assert.equal(registry.runId,predecessor)
-    assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+predecessor+'/terminal.json')
+    assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+(plan.recovery?.timingExecution??predecessor)+'/terminal.json')
     assert(registry.registryRevision>632)
     assert.deepEqual(registry.terminalEvidence,plan.inputs.calibrationTerminal)
     const end=json(plan.inputs.calibrationTerminal)
@@ -551,7 +554,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   assert(Number.isSafeInteger(cpuBudgetMs)&&cpuBudgetMs>0&&cpuBudgetMs<=300000)
   const start={utc:utc(),ms:performance.now()}
   let failure,phase=cpu?'cpu':hd&&!comparison?'A':'first',timer,heartbeatFailure,registered=false
-  const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:id,taskId:id,runId:id,
+  const cpuPath=dir+'/cpu/result.json',task={projectRoot:root,capabilityVersion:id,packageId:b.executionId??id,taskId:id,runId:id,
     taskKind:'bounded_train_only_learning_capacity_experiment',taskGoal:comparison?'164 '+b.mode+' '+b.factor+' from B10, research only':hd?'164 joint native windows A/B, no formal training':'164 full native object fitting, no promotion or formal training',lifecycleStage:'isolated_implementation',nextMachineAction:null}
   async function commit(active,evidence,succeeded){
     const file=dir+(active?'/cpu-capsule.json':'/terminal-capsule.json')
@@ -572,7 +575,11 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert.deepEqual(ref(policy),pin)
     installation()
     if(hd?.accept&&fs.existsSync(dir+'/package.json')){
-      assert.deepEqual(read(dir+'/package.json').admission,hd.accept(false))
+      const pkg=read(dir+'/package.json')
+      if(b.executionId){
+        assert.deepEqual(pkg.preparationPermit,hd.permit(false))
+        if(!cpu&&claim)hd.accept(false)
+      }else assert.deepEqual(pkg.admission,hd.accept(false))
     }
   }
   let lease,claim,registeredSha
@@ -627,7 +634,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       assert(timeout>0)
       Object.assign(ticket,{authorization,claim:cpu?null:claim})
       if(hd.accept){
-        ticket.admission=hd.accept(false)
+        if(b.executionId)Object.assign(ticket,{executionId:b.executionId,preparationPermit:hd.permit(false)})
+        if(!cpu||!b.executionId)ticket.admission=hd.accept(false)
         ticket.outputNonce=preparedOutput(dir,b,pin,ref).nonce
       }
       if(name==='last')ticket.continuation=hd.stageDecision()
@@ -737,7 +745,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
         throw error
       }
     }
-    const admission=hd?.accept?.(true)
+    const preparationPermit=b.executionId?hd.permit(true):null
+    const admission=preparationPermit?null:hd?.accept?.(true)
     const variants=comparison?inputs:inputs.map(({key,table,digest,bytes})=>{
       const file=dir+'/'+key+'.deflate'
       publishFileAtomic(file,bytes,{exclusive:true})
@@ -746,7 +755,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const display=b.runId==='independence-164-v9'&&continuousRevisions.includes(b.storageContract?.revision)?
       {policyText:fs.readFileSync(policy,'utf8')}:{}
     if(display.policyText!==undefined)assert.deepEqual(ref(policy),pin)
-    write(pkg,{policy:pin,runId:id,variants,...display,...admission?{admission}:{}})
+    write(pkg,{policy:pin,runId:id,variants,...display,...preparationPermit?{executionId:b.executionId,preparationPermit}:{},...admission?{admission}:{}})
     const recordPreparation=()=>write(dir+'/preparation-time.json',{
       start:start.utc,end:utc(),elapsedMs:elapsed(),allowance:cpuBudgetMs})
     try{
@@ -796,7 +805,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   assert.deepEqual(read(pkg).policy,pin)
   const initial=entryResources(m)
   assert(!fs.existsSync(dir+'/cancel'),'experiment stopped')
-  const identity={capabilityVersion:id,packageId:id,runId:id,processId:process.pid,processStartIdentity:processIdentity()}
+  const identity={capabilityVersion:id,packageId:b.executionId??id,runId:id,processId:process.pid,processStartIdentity:processIdentity()}
   const lock=dir+'/execution-lock.json',hb=dir+'/heartbeat.json'
   if(comparison){
     check()
@@ -807,7 +816,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     checkEntry('first')
     hd.dispatchWindow('first',elapsed(),0)
   }
-  write(dir+'/controller-started.json',{...identity,at:start.utc,package:ref(pkg),initial,
+  // The signed admission is the single charge. Exclusive controller-started
+  // remains the dispatch fence even if a response is lost.
+  const accepted=b.executionId?{admission:hd.accept(true),executionId:b.executionId}:{}
+  write(dir+'/controller-started.json',{...identity,...accepted,at:start.utc,package:ref(pkg),initial,
     ...(comparison?{previous:previous.registrySha256,revision:previous.registry.registryRevision}: {})})
   const beat=()=>write(hb,{schemaVersion:'ai-painter-current-active-execution-heartbeat-v1',...identity,executionState:'executing',heartbeatAtUtc:utc(),ttlSeconds:120},true)
   try{
