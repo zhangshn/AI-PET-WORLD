@@ -1677,12 +1677,24 @@ def restore_parent(base,policy,arm,dev):
     return trial,data,state
 
 
-def child(base,lineage,parent,cp,step,device):
+def source_root(policy,stage):
+    prefix=(policy or {}).get("recovery",{}).get("prefix") if stage=="first" else None
+    if not prefix:
+        return w.RUN
+    key=prefix["executionId"]
+    need(w.ID=="independence-164-timing-v1" and key.startswith(w.ID+"-g") and
+         len(key)==len(w.ID)+34 and all(ch in "0123456789abcdef" for ch in key[-32:])
+         and key!=w.RUN.name and prefix["depth"]==prefix["remaining"]==2,"invalid source root")
+    return w.RUN.parent/key
+
+
+def child(base,lineage,parent,cp,step,device,policy=None):
     depths=lineage["endpoints"] if w.ID in w.SEGMENTED else [20,30]
     arms=treatments_for_study() if w.ID in w.SEGMENTED else ARMS
     need(step in depths and lineage["research"]==lineage["runId"]==w.ID in (ID,*w.SEGMENTED) and
          lineage["origin"]==SHA and lineage["treatment"]==arms[lineage["arm"]],"invalid child identity")
-    c.bound(cp,w.RUN/("first" if step==depths[0] else "last")/lineage["arm"]/"research.pt.z")
+    stage="first" if step==depths[0] else "last"
+    c.bound(cp,source_root(policy,stage)/stage/lineage["arm"]/"research.pt.z")
     q=w.trial_for(base,lineage["policySha256"])
     q.lineage=dict(lineage)
     x=unpack(checked(cp).read_bytes(),lineage["arm"],q,parent)
@@ -2109,7 +2121,7 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effe
         check_parent(arrays,policy)
     if arm!=primary and common:
         need(hashes(arrays)==hashes(ref),"arm inputs/precision")
-        file=c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]
+        file=c.read(source_root(policy,"first")/"first"/primary/"obs-10.json")["arrays"]
     else:
         raw=encode(arrays,ref,compact_zero=effective and successor and compact_zero_enabled(policy))
         if common and successor:
@@ -2142,7 +2154,7 @@ def record(r,trial,samples,variants,inputs,targets,arm,k,policy,ref,calls,*,effe
 def verify_zero(row,anchor,policy=None,*,cores=None):
     """Bind the actual zero-update treatment and the common B10 to the sealed arm."""
     arm=row["arm"]
-    folder=w.RUN/"first"/arm
+    folder=source_root(policy,"first")/"first"/arm
     c.bound(row["baseline"],folder/"obs-10.json")
     c.bound(row["zero"],folder/"obs-zero.json")
     common,zero=read(row["baseline"]),read(row["zero"])
@@ -2153,7 +2165,7 @@ def verify_zero(row,anchor,policy=None,*,cores=None):
         need(frame["step"]==10 and frame["counts"]==dict(generator=10,discriminator=10) and
              frame["arm"]==arm and frame["baseline"]==kind and frame["detail"] is detail and
              frame["state"]==row["parent"],"wrong zero-step identity")
-    c.bound(common["arrays"],w.RUN/"first"/primary/"frame-10.bin")
+    c.bound(common["arrays"],source_root(policy,"first")/"first"/primary/"frame-10.bin")
     need(common["hashes"]==hashes(anchor),"wrong B10 arrays")
     if arm=="F" and not successor:
         need(zero==dict(common,baseline="effective"),"Full-Base differs from B10")
@@ -2181,7 +2193,8 @@ def endpoint_frame(row,anchor,policy=None):
     successor=w.ID in w.SEGMENTED
     first=stage_bounds(policy,"first")[1]
     ends=(first,10+policy["pairsPerArm"]) if successor else (20,30)
-    folder=w.RUN/("first" if end==first else "last")/arm
+    stage="first" if end==first else "last"
+    folder=source_root(policy,stage)/stage/arm
     tag="zero" if end==10 else str(end)
     c.bound(row["endpoint"],folder/f"obs-{tag}.json")
     frame=read(row["endpoint"])
@@ -2277,8 +2290,8 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
     ref=None
     primary=policy["arms"][0] if successor else "F"
     if start>10 or arm!=primary:
-        item=c.read(w.RUN/"first"/primary/"obs-10.json")["arrays"]
-        c.bound(item,w.RUN/"first"/primary/"frame-10.bin")
+        item=c.read(source_root(policy,"first")/"first"/primary/"obs-10.json")["arrays"]
+        c.bound(item,source_root(policy,"first")/"first"/primary/"frame-10.bin")
         ref=read_common(policy,"gpu",item) if successor else decode(checked(item).read_bytes())
     guard.charge=True
     w.research_room(reserve=72*c.MIB)
@@ -2302,17 +2315,20 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
             need(verify_zero(result,ref,policy,cores=cores)==frame and result["probe"]["parent"]==initial,"zero-step publication")
     else:
         prior=read(read(ticket["previous"])["result"])["arms"][arm]
-        need(prior["arm"]==arm and prior["end"]==start and prior["armPin"]==arm_pin and
+        source_policy=policy.get("recovery",{}).get("prefix",{}).get("policy",ticket["policy"])
+        need(prior["arm"]==arm and prior["end"]==start and prior["armPin"]==digest((source_policy["sha256"]+arm).encode()) and
              prior["parent"]==initial and prior["checkedReload"] is True,"prior segment")
         verify_zero(prior,ref,policy,cores=cores)
         result.update(baseline=prior["baseline"],zero=prior["zero"])
         lineage=trial.lineage
         del trial
         if w.ID in w.DUAL_IDS and c._incoming is not None:
-            ack=c.read(w.RUN/"first"/arm/"committed.json")
+            ack=c.read(source_root(policy,"first")/"first"/arm/"committed.json")
             need(ack["complete"] is True and ack["runId"]==w.ID and ack["arm"]==arm and ack["phase"]=="first"
-                 and ack["end"]==start and ack["checkpoint"]==prior["checkpoint"] and ack["policy"]==ticket["policy"],"uncommitted resume")
-        trial,_=child(base,lineage,parent,prior["checkpoint"],start,dev)
+                 and ack["end"]==start and ack["checkpoint"]==prior["checkpoint"] and ack["policy"]==source_policy,"uncommitted resume")
+        lineage=dict(lineage,policySha256=prior["armPin"])
+        trial,_=child(base,lineage,parent,prior["checkpoint"],start,dev,policy)
+        trial.lineage["policySha256"]=arm_pin
         need(c.state_digests(trial)==prior["endStates"] and signatures(trial)==prior["after"],"restored segment")
         frame,prev=endpoint_frame(prior,ref,policy)
         with count_networks(trial,entrance,expected_entrance):
@@ -2593,7 +2609,7 @@ def review_observations(policy,row,anchor,stage,start,end):
     points=[k for k in policy["observations"] if start<k<=end]
     need(row["observed"]==points and row["start"]==start and row["end"]==end,"observation order")
     arm=row["arm"]
-    folder=w.RUN/stage/arm
+    folder=source_root(policy,stage)/stage/arm
     proof=[]
     for step in points:
         frame=c.read(folder/f"obs-{step}.json")
@@ -2622,10 +2638,11 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
     verify_policy(policy)
     stage=ticket["phase"].removeprefix("review-")
     start,end=stage_bounds(policy,stage)
+    source_policy=policy.get("recovery",{}).get("prefix",{}).get("policy",ticket["policy"]) if stage=="first" else ticket["policy"]
     need(ticket["phase"]=="review-"+stage and stage in ("first","last") and
          source["runId"]==ticket["runId"]==w.ID and source["phase"]==stage and
-         source["pid"]!=os.getpid() and read(source["ticket"])["policy"]==ticket["policy"],"review origin")
-    folder=w.RUN/"first"/policy["arms"][0]
+         source["pid"]!=os.getpid() and read(source["ticket"])["policy"]==source_policy,"review origin")
+    folder=source_root(policy,"first")/"first"/policy["arms"][0]
     item=c.read(folder/"obs-10.json")["arrays"]
     c.bound(item,folder/"frame-10.bin")
     anchor=read_common(policy,"gpu",item) if w.ID in w.SEGMENTED else decode(checked(item).read_bytes())
@@ -2638,11 +2655,11 @@ def verify_endpoint(r,policy,base,pkg,ticket,source,monitor):
         need(row["end"]==end and row["arm"]==arm and row["treatment"]==policy["trainable"][arm] and
              row["checkedReload"] is True,"unsealed endpoint")
         trial,parent,initial=restore_parent(base,policy,arm,None)
-        need(initial==row["parent"] and row["armPin"]==digest((ticket["policy"]["sha256"]+arm).encode()),"parent drift")
+        need(initial==row["parent"] and row["armPin"]==digest((source_policy["sha256"]+arm).encode()),"parent drift")
         verify_zero(row,anchor,policy,cores=cores)
         lineage=dict(trial.lineage,executionDevice="cuda:0",policySha256=row["armPin"])
         del trial
-        trial,cuda_rng=child(base,lineage,parent,row["checkpoint"],end,None)
+        trial,cuda_rng=child(base,lineage,parent,row["checkpoint"],end,None,policy)
         identity=c.state_digests(trial)
         identity["cudaRng"]=cuda_rng
         need(identity==row["endStates"] and signatures(trial)==row["after"],"review state")

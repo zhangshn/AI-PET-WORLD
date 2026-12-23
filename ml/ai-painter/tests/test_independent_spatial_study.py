@@ -2031,7 +2031,9 @@ class TestContinueStudy(unittest.TestCase):
             if "checkpointEncoding" in policy:
                 t.lineage["checkpointEncoding"]=policy["checkpointEncoding"]
             return t,TestFullSpatialStudy.snapshot(t),study.c.state_digests(t)
-        def child(base,lineage,parent,cp,step,dev):
+        def child(base,lineage,parent,cp,step,dev,source_policy=None):
+            if source_policy is not None:
+                self.assertEqual(source_policy,policy)
             self.assertEqual(lineage.get("checkpointEncoding"),encoding)
             arm=lineage["arm"]
             t=self.trial(arm,0,policy)
@@ -2851,3 +2853,18 @@ class PrivateTemporaryEnvironment(unittest.TestCase):
                 output.verify_temporary(area,"cpu")
             with self.assertRaises(ValueError):
                 output.verify_temporary(area,"reload")
+
+
+class TimingPrefixTest(unittest.TestCase):
+    def test_source_is_pinned_and_only_first_segment_is_inherited(self):
+        key="independence-164-timing-v1"
+        current=Path("runs")/(key+"-g"+"2"*32)
+        old=key+"-g"+"1"*32
+        policy={"recovery":{"prefix":{"executionId":old,"depth":2,"remaining":2}}}
+        with patch.object(study.w,"ID",key),patch.object(study.w,"RUN",current):
+            self.assertEqual(study.source_root(policy,"first"),current.parent/old)
+            self.assertEqual(study.source_root(policy,"last"),current)
+            for bad in [current.name,"../"+old,"independence-164-v9"]:
+                policy["recovery"]["prefix"]["executionId"]=bad
+                with self.assertRaises(Exception):
+                    study.source_root(policy,"first")

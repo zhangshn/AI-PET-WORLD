@@ -507,6 +507,19 @@ export function pairedStudyPredecessor(previous,plan){
   if(plan.runId===calibrationId)assert(plan.storageContract.calibration>0)
   assert.equal(plan.inputs.precedingTerminal.sha256,'628c86ea5f5aaf9cd7aaebad7ab543cfed889b917beea66f3067dbcdd8f9156c')
   assert.equal(plan.inputs.parentCheckpoint.sha256,parent)
+  if(plan.runId===timingId&&plan.inputs.updateAuthorization){
+    assert.equal(registry.executionState,'failed_closed')
+    assert.equal(registry.runId,timingId)
+    assert.equal(plan.recovery.kind,'engineering')
+    assert.notEqual(plan.executionId,registry.packageId)
+    const bill=json(plan.recovery.balance).body
+    assert(bill.cleanup&&!bill.timingQualified&&bill.executionId===registry.packageId)
+    assert.equal(bill.registry.sha256,registrySha256)
+    assert.equal(bill.terminal.sha256,registry.terminalEvidence.sha256)
+    assert.equal(bill.terminal.path,registry.terminalEvidence.path)
+    assert.equal(json(bill.terminal).executionState,'failed_closed')
+    return
+  }
   assert.equal(registry.executionState,'completed')
   if(plan.runId===pairedId&&plan.storageContract.calibration>0){
     const predecessor=revised?timingId:calibrationId
@@ -518,10 +531,16 @@ export function pairedStudyPredecessor(previous,plan){
     assert.equal(end.runId,predecessor)
     assert(end.executionState==='completed'&&end.cleanup===true)
     if(revised){
-      assert.equal(registry.registryRevision,634)
+      if(plan.inputs.updateAuthorization)assert(registry.registryRevision>634&&registry.packageId===plan.recovery.timingExecution)
+      else assert.equal(registry.registryRevision,634)
       assert.equal(end.purpose,'timing_with_updates')
-      assert.deepEqual(end.updates,{D:6,G:6,unknown:[]})
-      assert.deepEqual(end.byArm,{F:{D:3,G:3,end:13},J:{D:3,G:3,end:13}})
+      assert.deepEqual(end.protocol??end.updates,{D:6,G:6,unknown:[]})
+      if(end.prefix){
+        assert.deepEqual(end.byArm,{F:{D:1,G:1,end:13},J:{D:1,G:1,end:13}})
+        assert.deepEqual(end.updates,{D:2,G:2,unknown:[]})
+        assert.equal(end.prefix.depth,2)
+        assert.deepEqual(end.prefix,json(plan.recovery.balance).body.prefix)
+      }else assert.deepEqual(end.byArm,{F:{D:3,G:3,end:13},J:{D:3,G:3,end:13}})
     }else assert.deepEqual(end.updates,{D:0,G:0,unknown:[]})
   }else{
     assert.equal(registry.registryRevision,632)
@@ -536,6 +555,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
   const {id,dir,worker,policy,installation,hd}=config
   const comparison=hd?.independent===true
   const {b,m}=installation(),pin=ref(policy),exe=m.service.interpreter
+  const resume=comparison&&b.recovery?.prefix
   const phases=comparison?independentStages(b.segments,hd.stages,b):hd?['A','B']:['first','last']
   const registry=async()=>{
     const seen=await readCurrentExecutionRegistry(root)
@@ -627,7 +647,11 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     assert(timeout>0&&timeout<=(cpu?300000:840000))
     const args=['-I','-B',path.resolve(worker),comparison?'independence-'+name:hd?.spatial?'spatial-'+name:name,pin.sha256],cmd=sha(JSON.stringify(args))
     const ticket={runId:id,phase:name,policy:pin,package:ref(pkg),ownerRunnerPid:process.pid,resources,
-      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first','review-first':'first','review-last':'last'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
+      deadlineUtc:new Date(Date.now()+timeout).toISOString(),previous: name==='cpu'||resume&&(name==='last'||name==='review-first')?null:ref(dir+'/'+(comparison?{reload:'cpu',first:'reload',last:'first','review-first':'first','review-last':'last'}[name]:hd?{reload:'cpu',A:'reload',B:'A'}[name]:name==='first'?'cpu':'first')+'/sealed.json')}
+    if(resume&&(name==='last'||name==='review-first')){
+      assert.deepEqual(resume.first,ref(resume.first.path))
+      ticket.previous=resume.first
+    }
     const authorization=comparison?await checkOwner(name,started):null
     if(comparison){
       if(cpu)timeout=cpuBudgetMs-elapsed()
@@ -648,6 +672,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu||review?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
     if(hd?.accept)Object.assign(env,phaseEnvironment(dir,id,ticket.outputNonce,name))
+    const checkStorage=()=>{
+      if(supervised&&b.inputs.updateAuthorization)hd.checkStageCache(env.CUDA_CACHE_PATH)
+    }
+    checkStorage()
     delete env.PYTORCH_CUDA_ALLOC_CONF
     const dispatchAt=performance.now()
     if(comparison){
@@ -670,7 +698,10 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       }
       try{
         const value=await runOwnedWorker(exe.path,args,{cwd:root,timeout,env,pairedReader:!!hd?.accept,onEvidence:stream?.record,
-        abortReason:()=>cancelled(name)?'stop':supervised&&Date.now()>=ticket.control.request?'supervised_deadline':null})
+        abortReason:()=>{
+          try{checkStorage()}catch(error){return error.message}
+          return heartbeatFailure?'heartbeat_integrity_failure':cancelled(name)?'stop':supervised&&Date.now()>=ticket.control.request?'supervised_deadline':null
+        }})
         if(stream)await stream.settled()
         return value
       }catch(error){
@@ -679,6 +710,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
       }
     },write,location,comparison?recordTime:null)
     write(location+'/ownership.json',out)
+    checkStorage()
     if(supervised){
       const receipt=out.ownedReceipt
       assert(receipt.ownerClosed&&receipt.cleanupConfirmed&&receipt.guardReleaseConfirmed&&
@@ -722,6 +754,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     check()
     if(hd?.accept)assert(Date.now()<=Date.parse(ticket.deadlineUtc)&&!cancelled(name),'late or cancelled, no seal')
     write(location+'/sealed.json',{runId:id,name,owned,receipt:ref(location+'/ownership.json'),result:ref(location+'/result.json')})
+    if(hd?.accept)assert(Date.now()<=Date.parse(ticket.deadlineUtc)&&!cancelled(name),'seal confirmation late')
   }
   if(cpu){
     const reserved=!!(hd?.accept&&b.inputs.executionRequest)
@@ -837,15 +870,30 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     if(comparison)registeredSha=(await registry()).registrySha256
     const live=()=>hd?hd.live(start,phase):project(write,summarize(b,start,phase,'running'))
     live()
-    timer=setInterval(()=>{try{beat();live();check()}catch(e){heartbeatFailure=e}},10000)
+    timer=setInterval(()=>{
+      if(heartbeatFailure)return
+      let source='heartbeat'
+      try{
+        beat()
+        source='projection'
+        live()
+        source='binding'
+        check()
+      }catch(e){
+        heartbeatFailure=e
+        console.error(JSON.stringify({source,phase,at:utc(),error:e.stack??String(e)}))
+      }
+    },10000)
     for(phase of phases){
       if(comparison&&phase==='last'&&!hd.continueStudy(start)){phase='first';break}
       assert(performance.now()-start.ms+840000<=1800000&&!heartbeatFailure&&!fs.existsSync(dir+'/cancel'))
-      await launch(phase,840000)
+      if(!(resume&&phase==='first'))await launch(phase,840000)
       if(heartbeatFailure)throw heartbeatFailure
       if(comparison){
         const since=elapsed()
-        await launch('review-'+phase,b.reviewMs,since)
+        if(b.inputs.updateAuthorization)hd.reviewStorage(true)
+        try{await launch('review-'+phase,b.reviewMs,since)}
+        finally{if(b.inputs.updateAuthorization)hd.reviewStorage(false)}
         const chargedMs=elapsed()-since
         write(dir+'/review-'+phase+'/charge.json',{chargedMs,at:utc()})
         assert(chargedMs<=b.reviewMs,'endpoint verification window exceeded')

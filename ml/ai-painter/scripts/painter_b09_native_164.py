@@ -122,6 +122,11 @@ def research_room(additional=0, reserve=0):
 
 def put(path, obj, *, replace=False, reserve=0):
     raw = obj if isinstance(obj, bytes) else c.encoded(obj)
+    if ID in DUAL_IDS and RUN.name != ID:
+        if path.name.startswith("frame-") and path.suffix == ".bin":
+            need(len(raw) <= 6*c.MIB, "encoded frame budget")
+        if path.name == "research.pt.z":
+            need(len(raw) <= 32*c.MIB, "checkpoint budget")
     if ID in INDEPENDENT:
         if ID in (ID_R2,*SEGMENTED) and path.name not in ("failure.json","gradient-failure.pt","failed-optimizers.pt.z","probe-failure.json"):
             computing=ID in SEGMENTED or getattr(globals().get("guard"),"charge",False)

@@ -761,12 +761,29 @@ def main():
         need(prev["runId"]==ID and prev["name"]==(phase[7:] if review else stages[stages.index(phase)-1]) and prev["owned"]["cleanup"],"predecessor")
         checked(prev["receipt"])
         prior=read(prev["result"])
-        need(read(prior["ticket"])["package"]==ticket["package"],"input drift")
+        prefix=paired_policy.get("recovery",{}).get("prefix") if ID in w.DUAL_IDS and prev["name"]=="first" else None
+        source_root=RUN
+        if prefix:
+            need(ID=="independence-164-timing-v1" and phase in ("last","review-first") and
+                 accepted["updates"]==prefix["remaining"]==2 and ticket["previous"]==prefix["first"] and
+                 accepted["recovery"]["prefix"]==prefix,"unauthorized timing prefix")
+            source_root=RUN.parent/prefix["executionId"]
+            need(source_root.parent==RUN.parent and source_root!=RUN,"prefix root")
+            c.bound(ticket["previous"],source_root/"first/sealed.json")
+            c.bound(prefix["package"],source_root/"package.json")
+            need(read(prefix["package"])["policy"]==prefix["policy"]==read(prior["ticket"])["policy"],"source policy")
+            for arm in ("F","J"):
+                commit=prefix["commits"][arm]
+                c.bound(commit,source_root/"first"/arm/"committed.json")
+                row=read(commit)
+                need(row["complete"] is True and row["arm"]==arm and row["end"]==12 and
+                     row["policy"]==prefix["policy"] and row["checkpoint"]==prior["arms"][arm]["checkpoint"],"source state")
+        need(read(prior["ticket"])["package"]==(prefix["package"] if prefix else ticket["package"]),"input drift")
         if independent:
             name=prev["name"]
             need(prior["runId"]==ID and prior["phase"]==name and
                  prior["pid"]==prev["owned"]["workerPid"] and
-                 prior["ticket"]==c.binding(RUN/name/"ticket.json"),"prior identity")
+                 prior["ticket"]==c.binding(source_root/name/"ticket.json"),"prior identity")
             if name in ("cpu","reload"):
                 need(prior["executionState"]=="completed" and prior["status"]=="research_inputs_verified"
                      and prior["checkedReload"] is True and prior["cuda"] is False,"prior CPU terminal")

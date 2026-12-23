@@ -85,7 +85,7 @@ export function phaseEnvironment(dir,runId,nonce,phase){
   assert.deepEqual(fs.readdirSync(local),[],'occupied temporary area')
   const temp=path.resolve(local)
   return {AI_PAINTER_EXECUTION:path.basename(dir),TEMP:temp,TMP:temp,TMPDIR:temp,TORCHINDUCTOR_CACHE_DIR:path.join(temp,'inductor'),
-    TRITON_CACHE_DIR:path.join(temp,'triton'),CUDA_CACHE_PATH:path.join(temp,'cuda'),
+    TRITON_CACHE_DIR:path.join(temp,'triton'),CUDA_CACHE_DISABLE:'1',CUDA_CACHE_MAXSIZE:String(16*1048576),CUDA_CACHE_PATH:path.join(temp,'cuda'),
     TORCH_EXTENSIONS_DIR:path.join(temp,'extensions')}
 }
 
@@ -243,9 +243,12 @@ export function stageChannel({b,ticket,dir,exe,write,ref,cancelled}){
       for(const k of ['networks','adamw','cudaRng','rng','modes','history','counts'])assert.match(x.endStates[k],/^[a-f0-9]{64}$/)
       let parent=b.inputs.parentCheckpoint
       if(stage==='last'){
-        const prior=read(dir+'/first/'+arm+'/committed.json')
+        const prefix=b.recovery?.prefix
+        const version=prefix?.commits[arm]
+        if(prefix)assert.deepEqual(ref(version.path),version)
+        const prior=read(prefix?version.path:dir+'/first/'+arm+'/committed.json')
         assert(prior.complete&&prior.arm===arm&&prior.runId===b.runId&&prior.end===start)
-        assert.deepEqual(prior.policy,ticket.policy)
+        assert.deepEqual(prior.policy,prefix?.policy??ticket.policy)
         assert.deepEqual(x.initial,prior.state)
         assert.deepEqual(x.before,prior.after)
         parent=prior.checkpoint

@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      46932,'f55270184677d52802fc9547ccaf3aeb48730a7df7d170660eb857c09ea8053b'],
+      48215,'d2a9115ff7c910d1e643b52d2e1289646bf06265330e3c936ef18e4280174277'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      47223,'10d21e9b69bb2d05c7a21b63ba38001b3ef680379e170e355bc602210611ece6']
+      47497,'bec54f9ca260206340a27b98fddd4f1dd897c8ccbb270aa89a52923a9d6ac416']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -3892,4 +3892,68 @@ test('1650-G CPU permit cannot admit GPU and retry reads one signed receipt',asy
   const receipt=issue(accepted,admit)
   assert.deepEqual(issue(accepted,admit),receipt)
   assert.throws(()=>issue(accepted,{...admit,policy:'f'.repeat(64)}))
+})
+
+test('1660-H settles prior charges once, protects ordinary holds and only grants the shortfall',async()=>{
+  const {pairedBalances,timingIncrement,encodedPeak}=await import('../lib/ai-painter-independence.mjs')
+  const used={D:124,G:123,cpuMs:1648665}
+  const held={D:194,G:194,cpuMs:300000}
+  const total={D:320,G:320,cpuMs:3000000}
+  const balances=pairedBalances(used,{},held,total)
+  const need={D:6,G:6}
+  assert.equal(balances.cpuMs.free,1051335)
+  const next=timingIncrement(balances,need)
+  assert.deepEqual(next,{increment:{D:4,G:3},ceiling:{D:324,G:323}})
+  assert.deepEqual(timingIncrement(pairedBalances(used,{},held,next.ceiling),need).increment,{D:0,G:0})
+  assert.throws(()=>timingIncrement(pairedBalances(used,{D:1},held,total),need))
+  assert.throws(()=>timingIncrement(balances,{D:7,G:6}))
+  assert.throws(()=>pairedBalances(used,{D:3},held,total))
+  const peak=encodedPeak({frame:20709376,checkpoint:33554432,trace:8260064,other:6291456,records:25165824})
+  assert.equal(peak,472546336)
+  assert(peak+155411902<=640*1048576)
+  assert(peak+200000000>640*1048576)
+})
+
+test('1661-I requests the residual once, never charges own reservation twice',async()=>{
+  const {resourceDelta}=await import('../lib/ai-painter-independence.mjs')
+  const limit={cpuMs:3000000,gpuJobs:20,outerMs:18000000}
+  const used={cpuMs:1648665,gpuJobs:9,outerMs:4733753}
+  const need={cpuMs:300000,gpuJobs:2,outerMs:1800000}
+  assert.deepEqual(Object.values(resourceDelta(limit,used,{},need,need)).map(x=>x.add),[0,0,0])
+  const result=resourceDelta(limit,used,{gpuJobs:1},{},{...need,gpuJobs:13})
+  assert.equal(result.gpuJobs.add,3)
+  assert.equal(resourceDelta({...limit,gpuJobs:23},used,{gpuJobs:1},{},{...need,gpuJobs:13}).gpuJobs.add,0)
+})
+
+test('1661-I limits a sealed timing prefix to the remaining two updates and one device stage',async()=>{
+  const {encodedPeak,timingPrefix,pairedContinuation}=await import('../lib/ai-painter-independence.mjs')
+  const sizes={frame:20709376,checkpoint:33554432,trace:8260064,other:6291456,records:25165824}
+  assert.equal(encodedPeak(sizes,true),320434500)
+  assert(encodedPeak(sizes,true)<encodedPeak(sizes))
+  assert.throws(()=>timingPrefix({scope:'wrong'}))
+  const audit={continuation:{expandedMs:8863,gapMs:807},times:[{},{ms:300000}],cpuAllocationMs:{review:22000,closing:16000}}
+  assert.throws(()=>pairedContinuation(audit,298654,30))
+  assert(pairedContinuation(audit,298654,30,true).eligible)
+  assert(!pairedContinuation(audit,298654,950,true).eligible)
+})
+
+test('1661-I covers the full remaining inherited depth without recharging a consumed hold',async()=>{
+  const {ordinaryEnvelope,resourceDelta}=await import('../lib/ai-painter-independence.mjs')
+  const stages=[8,9,...Array(10).fill(8)]
+  const demand=ordinaryEnvelope(stages,0)
+  assert.deepEqual(demand,{cpuMs:1800000,outerMs:10800000,gpuJobs:12})
+  assert.deepEqual(ordinaryEnvelope(stages.slice(2),17),{cpuMs:1500000,outerMs:9000000,gpuJobs:10})
+  assert.throws(()=>ordinaryEnvelope(stages,1))
+  const need=resourceDelta({cpuMs:3000000,outerMs:18000000,gpuJobs:20},{cpuMs:2321071,outerMs:5415059,gpuJobs:12},{},{},demand)
+  assert.deepEqual([need.cpuMs.add,need.gpuJobs.add,need.outerMs.add],[1121071,4,0])
+})
+
+test('1661-I retains earlier storage on re-entry and detects CUDA cache overrun',async()=>{
+  const {remainingWindowStorage,enforceCacheLimit}=await import('../lib/ai-painter-independence.mjs')
+  const sizes={frame:20709376,checkpoint:33554432,trace:8260064,other:6291456,records:25165824}
+  assert.equal(remainingWindowStorage(sizes,278208840,570425344).shortfall,180329832)
+  assert.equal(remainingWindowStorage(sizes,123478328,570425344).shortfall,25599320)
+  const bytes=16*1048576
+  assert.equal(enforceCacheLimit(bytes),bytes)
+  assert.throws(()=>enforceCacheLimit(bytes+1),/CUDA cache exceeded/)
 })

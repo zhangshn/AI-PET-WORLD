@@ -190,6 +190,33 @@ function signedRecoveryRecord(root,file,limit){
   return body
 }
 
+function supplementOrdinary(root,study,rows){
+  if(study.root!==pairedResearchRoot||study.folder===study.root)return
+  const executionId=path.posix.basename(study.folder)
+  const file=path.join(receiptRoot(root),'settled-1661-i-'+executionId+'.json')
+  if(!fs.existsSync(file))return
+  const b=signedRecoveryRecord(root,file,131072)
+  const main=rows.find(x=>x.kind==='research')
+  check(b.scope==='WORLD-BASELINE-001/M02/1660-H/settlement'&&b.executionId===executionId&&
+    b.runId===main?.runId&&b.task===taskId&&b.cleanup&&b.terminal.path===study.folder+'/terminal.json'&&
+    digest(b.terminal.sha256)&&b.charge.actual.uncertain.length===0,'settlement_conflict')
+  const end=JSON.parse(read(root,b.terminal.path,2**20,b.terminal.sha256).bytes)
+  check(isDeepStrictEqual(end.charge,b.charge.actual)&&isDeepStrictEqual(end.updates,b.updates)&&
+    end.cleanup&&main.metrics.D===b.updates.D&&main.metrics.G===b.updates.G,'settlement_conflict')
+  for(const arm of b.arms){
+    check(['F','J'].includes(arm.arm)&&arm.depth===end.byArm[arm.arm].end-10,'settlement_conflict')
+    for(const proof of [arm.first,arm.last]){
+      check(proof.path.startsWith(study.folder+'/')&&digest(proof.sha256),'settlement_conflict')
+      read(root,proof.path,2**20,proof.sha256)
+    }
+  }
+  const {remaining}=b.charge
+  Object.assign(main.metrics,{F有效对数:b.depth.F,J有效对数:b.depth.J,F待完成:remaining.F,J待完成:remaining.J,
+    受管CPU余额毫秒:remaining.cpuMs,GPU外窗余额毫秒:remaining.outerMs,作业余额:remaining.gpuJobs,
+    普通续窗存储缺口字节:b.storage.nextWindowGap,缓存超额:!b.storageConformant?'有':'无',
+    完整目标:b.complete?'已完成':'未完成',普通研究保留包:remaining.ordinaryOnly})
+}
+
 function supplementTiming(root,study,rows){
   if(study.root!==timingResearchRoot||study.folder===study.root)return
   const executionId=path.posix.basename(study.folder)
@@ -325,6 +352,44 @@ function reconcileStudy(records,errors,study){
 
 // Use the policy recorded with the accepted package, never a depth
 // supplied by an observation. Historical paired records predate 1642-C.
+function signedSchedule(root,study){
+  if(study.folder===study.root||![timingResearchRoot,pairedResearchRoot].includes(study.root))return study
+  const id=path.posix.basename(study.folder),base=receiptRoot(root)
+  const pkg=JSON.parse(read(root,study.folder+'/package.json',2**20).bytes)
+  const permit=path.join(base,'prepare-'+id+'.json')
+  if(!pkg.preparationPermit)return study
+  const load=(file,digest)=>{
+    const s=fs.lstatSync(file)
+    check(s.isFile()&&s.nlink===1&&s.size>0&&s.size<2**20,'policy_invalid')
+    const raw=fs.readFileSync(file)
+    check(sha(raw)===digest,'policy_invalid')
+    return JSON.parse(raw)
+  }
+  const {body,nonce,at,signature}=load(permit,pkg.preparationPermit.sha256)
+  const pub=fs.readFileSync(path.join(root,'ai-painter/machine-keys/independence-164-paired-v1/public-key.pem'))
+  check(sha(pub)==='b2ba572d2275b8745d48fbe70cbf9475b7e573155fc585f6d6afa147330b0d8d'&&
+    verifySignature(null,Buffer.from(JSON.stringify({body,nonce,at})),pub,Buffer.from(signature,'base64'))&&
+    body.policy===pkg.policy.sha256&&body.executionId===id&&body.runId===pkg.runId&&body.stage==='cpu_only','policy_invalid')
+  const auth=body.recovery?.authorization
+  if(!auth)return study
+  const file=path.posix.basename(auth.path)
+  check(/^increment-1660-h-[a-f0-9]{64}\.json$/.test(file),'policy_invalid')
+  const grant=load(path.join(base,file),auth.sha256)
+  check(verifySignature(null,Buffer.from(JSON.stringify(grant.body)),pub,Buffer.from(grant.signature,'base64'))&&
+    grant.body.scope==='WORLD-BASELINE-001/M02/1660-H/increment','policy_invalid')
+  const budget=load(path.join(base,path.posix.basename(body.budget.path)),body.budget.sha256)
+  check(isDeepStrictEqual(budget.charge.authorization,auth)&&budget.runId===body.runId,'policy_invalid')
+  const {spent,ceiling}=budget.charge
+  for(const side of ['D','G'])check(ceiling[side]===grant.body.ceiling[side]&&
+    Number.isSafeInteger(spent[side])&&spent[side]>=120&&spent[side]<=ceiling[side],'policy_invalid')
+  const [a,b]=body.segments
+  check(Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=2&&b>=1&&a+b<=97,'schedule_invalid')
+  const prefix=body.recovery?.prefix
+  if(prefix)check(body.runId==='independence-164-timing-v1'&&prefix.depth===2&&prefix.remaining===2&&a===2&&b===1&&
+    grant.body.needed.D===2&&grant.body.needed.G===2&&grant.body.previousExecution===prefix.executionId,'schedule_invalid')
+  return {...study,schedule:{...study.schedule,ends:[a,a+b],spent,ceiling,inherited:prefix?.depth??0}}
+}
+
 function pairedDisplay(root,study){
   if(study.schedule.prior!==126)return study
   const pkg=JSON.parse(read(root,(study.folder??pairedResearchRoot)+'/package.json',2**20).bytes)
@@ -353,6 +418,7 @@ function readStudy(projectRoot,study){
     if(study.root===pairedResearchRoot){
       try{study=pairedDisplay(root,study)}catch{throw Error('research_policy_invalid')}
     }
+    study=signedSchedule(root,study)
     check(doc.schema==='ai-painter-research-observation-v1'&&doc.taskId===taskId&&
       Array.isArray(doc.records)&&doc.records.length<=Object.keys(study.kinds).length,'source_invalid')
   }catch(error){
@@ -370,7 +436,7 @@ function readStudy(projectRoot,study){
   }
   const verified=structuredStudy(study)?reconcileStudy(records,errors,study):records
   if(!errors.length){
-    try{supplementTiming(root,study,verified)}catch{errors.push('research_settlement_unverified')}
+    try{supplementTiming(root,study,verified);supplementOrdinary(root,study,verified)}catch{errors.push('research_settlement_unverified')}
   }
   const order=Object.keys(study.kinds)
   verified.sort((a,b)=>order.indexOf(a.runId)-order.indexOf(b.runId))
@@ -381,7 +447,7 @@ export function readResearchObservations(projectRoot){
   const sources=[],records=[]
   for(const study of studies){
     const timing=records.find(r=>r.runId==='independence-164-timing-v1')
-    const counted=timing?.terminal&&timing.status==='completed'&&timing.metrics.D===6&&timing.metrics.G===6&&
+    const counted=timing?.terminal&&timing.status==='completed'&&[2,6].includes(timing.metrics.D)&&timing.metrics.D===timing.metrics.G&&
       timing.metrics.未知更新===0&&timing.metrics.已达深度===13&&sources[0]?.available
     const result=readStudy(projectRoot,counted&&study.root===pairedResearchRoot?
       {...study,schedule:{...study.schedule,prior:126}}:study)
@@ -473,7 +539,7 @@ function verifyDepth(item,study){
   const {count,ends}=study.schedule??legacySchedule
   const first=10+ends[0]
   check(plan===10+ends.at(-1)&&(depth===null||Number.isSafeInteger(depth)&&depth>=10&&depth<=plan)&&
-    (arm?depth===metrics.累计对数:depth===null||updates!==null&&count*(depth-10)<=updates),'depth_conflict')
+    (arm?depth===metrics.累计对数:depth===null||updates!==null&&count*(depth-10-(study.schedule?.inherited??0))<=updates),'depth_conflict')
   if(count===1&&!arm)check(depth===null?updates===null||updates===0:depth===10+updates,'depth_conflict')
   check(['待判定','未执行','执行中','已完成','中止','未知'].includes(stage)&&
     text(conclusion)&&conclusion.trim()&&(reason===null||text(reason)&&reason.trim()),'stage_invalid')
@@ -506,9 +572,9 @@ function verifyContinuationMetrics(item,plan){
     const value=metrics[key]
     check(value===null||Number.isSafeInteger(value),'updates_invalid')
     if(value===null)unknown++
-    const total=value===null?null:plan.prior+value
+    const total=value===null?null:(plan.spent?.[key]??plan.prior)+value
     check(metrics['新增'+key]===value&&metrics['累计'+key]===total&&
-      metrics['剩余'+key]===(total===null?null:plan.limit-total),'updates_invalid')
+      metrics['剩余'+key]===(total===null?null:(plan.ceiling?.[key]??plan.limit)-total),'updates_invalid')
   }
   check(metrics.未知更新===unknown,'updates_invalid')
 }
@@ -526,13 +592,13 @@ function verifyIndependence(item,study){
   check(group&&metrics?.实验包===run&&metrics.实验组===group&&
     modelVersion==='spatial_joint_v1'&&dataIdentity==='mvp64-slot164-objects-v5-20261020'&&
     metrics.父断点==='02d760392cd4c3cb149cae266a125179d3b7b2e09e3fc17e2a3db8592887062c','identity_conflict')
-  const perArm=ends.at(-1)
+  const perArm=ends.at(-1)-(study.schedule?.inherited??0)
   check(budget===(arm?perArm:kind==='research'?count*perArm:0),'budget_invalid')
   if(study.schedule)verifyContinuationMetrics(item,study.schedule)
   // Only an individual arm has a cumulative cursor. The inherited ten
   // pairs are never added to the controller's total or to a blocked arm.
   if(arm){
-    const cursor=status==='blocked'||updates===null?null:10+updates
+    const cursor=status==='blocked'||updates===null?null:10+(study.schedule?.inherited??0)+updates
     check(metrics.累计对数===cursor,'cursor_conflict')
   }else check(metrics.累计对数==null,'cursor_conflict')
   if(!budget)check(metrics.D===0&&metrics.G===0,'updates_invalid')
@@ -550,7 +616,7 @@ function verifyStudyCounts(item,study){
   const {D,G}=metrics??{}
   if(staged(study)){
     const {count,ends}=study.schedule??legacySchedule
-    const stages=arm?ends:ends.map(end=>end*count)
+    const stages=ends.map(end=>(end-(study.schedule?.inherited??0))*(arm?1:count))
     check(stages.includes(budget),'budget_invalid')
     check(D!==undefined&&G===updates&&(status!=='completed'||(stages.includes(updates)&&D===G&&item.errorCode===null)),'updates_invalid')
   }
