@@ -2749,3 +2749,67 @@ class RestrictedOutputTests(unittest.TestCase):
                     os.link(area/"F/obs-10.json",area/"F/obs-11.json")
                     with self.assertRaises(ValueError):
                         output.announced(area,"first")
+
+class LiveCheckpoint(unittest.TestCase):
+    def test_pinned_compression_and_truncation(self):
+        import paired_output_164 as output
+        from io import BytesIO
+        wire=b"\x02"+zlib.compress(b"record")
+        stream=BytesIO(wire)
+        output.validate_record(stream,len(wire))
+        self.assertEqual(stream.tell(),0)
+        for damaged in (wire[:-1],wire+b"extra",b"\x00"+wire[1:]):
+            with self.assertRaises(ValueError):
+                output.validate_record(BytesIO(damaged),len(damaged))
+
+    def test_acknowledgement_is_bound_to_the_live_checkpoint(self):
+        import paired_output_164 as output
+        import time
+        import hashlib
+        with TemporaryDirectory() as tmp, patch.object(output,"STUDIES",Path(tmp)), patch("builtins.print"):
+            area=Path(tmp)/"staged"/"F"
+            area.mkdir(parents=True)
+            row=dict(arm="F",checkpoint={"path":"first/F/research.pt.z"},end=12)
+            entries=[]
+            for name in ("research.pt.z","arm.json"):
+                (area/name).write_bytes(b"unit")
+                entries.append(["F/"+name,4,hashlib.sha256(b"unit").hexdigest()])
+            submit=lambda due:output.submit_checkpoint("unit","first",area,row,due)
+            with self.assertRaises(TimeoutError):
+                submit(time.time()-1)
+            reply=Path(tmp)/"unit"/"first"/"F"/"committed.json"
+            reply.parent.mkdir(parents=True)
+            ack=dict(**row,runId="unit",pid=os.getpid(),phase="first",complete=True,manifest=output.fingerprint(entries))
+            for changes in (dict(arm="J"),dict(complete=False),dict(end=13),dict(pid=0),dict(runId="timer")):
+                reply.write_text(json.dumps({**ack,**changes}))
+                with self.assertRaises(ValueError):
+                    submit(time.time()+5)
+            reply.write_text(json.dumps(ack))
+            submit(time.time()+5)
+            submit(time.time()+5)
+            (area/"arm.json").write_bytes(b"drift")
+            with self.assertRaises(ValueError):
+                submit(time.time()+5)
+
+class PrivateTemporaryEnvironment(unittest.TestCase):
+    @unittest.skipUnless(os.name=="nt","Windows restricted Job")
+    def test_no_fallback_to_host_or_another_phase(self):
+        import paired_output_164 as output
+        import tempfile
+        with TemporaryDirectory() as directory, patch.dict(os.environ), patch.object(tempfile,"tempdir",None):
+            root=Path(directory)
+            area=root/"cpu"
+            scratch=root/"tmp-cpu"
+            area.mkdir()
+            scratch.mkdir()
+            self.assertEqual(output.verify_temporary(area,"cpu",probing=True),scratch)
+            self.assertEqual(output.verify_temporary(area,"cpu"),scratch)
+            self.assertEqual(list(scratch.iterdir()),[])
+            for name in ("TEMP","TMP","TMPDIR","TORCHINDUCTOR_CACHE_DIR","TRITON_CACHE_DIR",
+                         "CUDA_CACHE_PATH","TORCH_EXTENSIONS_DIR"):
+                with patch.dict(os.environ,{name:str(root)}),self.assertRaises(ValueError):
+                    output.verify_temporary(area,"cpu")
+            with patch.object(tempfile,"tempdir",str(root)),self.assertRaises(ValueError):
+                output.verify_temporary(area,"cpu")
+            with self.assertRaises(ValueError):
+                output.verify_temporary(area,"reload")

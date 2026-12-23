@@ -73,7 +73,11 @@ export function createNativeOwnerCommand(executable,args,cwd,deadline,cleanupMs,
     const declaration='public static class EndpointCpuOwnedJob {';
     assert.equal(original.split(call).length,2);assert.equal(original.split(declaration).length,2);
     const unit=original.replace(declaration,'public static partial class EndpointCpuOwnedJob {')
-      .replace(call,'Check(StartRestricted(executable,command,');
+      .replace(call,'Check(StartRestricted(executable,command,')
+      .replace('Check(job!=IntPtr.Zero,"create_job");','if(job==IntPtr.Zero){var failure=new Exception("create_job:"+Marshal.GetLastWin32Error());Stage(binding,job,new ProcessInfo(),false,failure);throw failure;}')
+      .replace('Check(ResumeThread(pi.thread)', 'Stage(binding,job,pi,assigned,null);Check(ResumeThread(pi.thread)')
+      .replace('try{using(var f=new FileStream(receiptPath+".error"','Stage(binding,job,pi,assigned,ex);try{using(var f=new FileStream(receiptPath+".error"');
+    assert.equal(unit.split('Stage(binding,').length,4,'paired stage recording');
     const derived=path.join(directory,'paired-owner.cs'),extra=path.join(directory,'paired-reader.cs');
     const extension=fs.readFileSync(reader);put(derived,Buffer.from(unit));put(extra,extension);
     readerBuild={reader,extra,derived,sha256:digest(extension),ownerSha256:digest(Buffer.from(unit))};

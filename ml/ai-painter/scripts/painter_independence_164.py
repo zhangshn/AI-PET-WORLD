@@ -2308,6 +2308,10 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
         result.update(baseline=prior["baseline"],zero=prior["zero"])
         lineage=trial.lineage
         del trial
+        if w.ID in w.DUAL_IDS and c._incoming is not None:
+            ack=c.read(w.RUN/"first"/arm/"committed.json")
+            need(ack["complete"] is True and ack["runId"]==w.ID and ack["arm"]==arm and ack["phase"]=="first"
+                 and ack["end"]==start and ack["checkpoint"]==prior["checkpoint"] and ack["policy"]==ticket["policy"],"uncommitted resume")
         trial,_=child(base,lineage,parent,prior["checkpoint"],start,dev)
         need(c.state_digests(trial)==prior["endStates"] and signatures(trial)==prior["after"],"restored segment")
         frame,prev=endpoint_frame(prior,ref,policy)
@@ -2426,6 +2430,9 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
     result.update(peaks=guard.peaks,checkedReload=True,finished=c.now())
     w.measure_part()
     put(w.folder/"arm.json",result)
+    if w.ID in w.DUAL_IDS and c._incoming is not None:
+        from paired_output_164 import submit_checkpoint
+        submit_checkpoint(w.ID,ticket["phase"],w.folder,result,w.deadline)
     return result,dev
 
 

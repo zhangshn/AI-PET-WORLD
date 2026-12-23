@@ -111,12 +111,38 @@ def deny(path, mask):
     require(c.get_last_error()==5,"unverified deny: "+str(path)+" "+str(c.get_last_error()))
 
 
+
+def verify_temporary(area, phase, *, probing=False):
+    import tempfile
+    require(phase in PHASES,"unknown temporary phase")
+    temp=area.parent/("tmp-"+phase)
+    require(temp.is_dir() and not temp.lstat().st_file_attributes&1024
+            and temp.resolve(strict=True)==area.parent.resolve(strict=True)/temp.name,"temporary alias")
+    expected={k:temp for k in ("TEMP","TMP","TMPDIR")}
+    expected.update(TORCHINDUCTOR_CACHE_DIR=temp/"inductor",TRITON_CACHE_DIR=temp/"triton",
+                    CUDA_CACHE_PATH=temp/"cuda",TORCH_EXTENSIONS_DIR=temp/"extensions")
+    if probing:
+        # Exercise each real phase on this same restricted token, before admission.
+        for k,p in expected.items():
+            os.environ[k]=str(p)
+        tempfile.tempdir=None
+    require(all(os.environ.get(k)==str(p) for k,p in expected.items()),"unbound temporary environment")
+    require(Path(tempfile.gettempdir())==temp,"temporary fallback")
+    with tempfile.TemporaryDirectory(dir=temp) as child:
+        round_trip(Path(child))
+    return temp
+
 def probe(run, nonce):
     ident, area = identity(run,"probe",nonce)
     cfg = json.loads((area.parent.parent/"reservation.json").read_bytes())
     lease = ROOT/cfg["grant"]["path"]
     require(hashlib.sha256(lease.read_bytes()).hexdigest()==cfg["grant"]["sha256"], "source receipt")
-    files = json.loads(lease.read_bytes())["body"]["files"]
+    grant = json.loads(lease.read_bytes())["body"]
+    if "manifest" in grant:
+        src=ROOT/grant["manifest"]["path"]
+        require(hashlib.sha256(src.read_bytes()).hexdigest()==grant["manifest"]["sha256"],"source inventory")
+        grant=json.loads(src.read_bytes())["body"]
+    files = grant["files"]
     require(len(files)==1066 and len({row["f"] for row in files})==1066,"source coverage")
     places = {TREE/"owned-worker-guards",TREE/"current-execution-registry",STUDIES,
               area.parent.parent,area.parent,lease.parent,TREE/"machine-keys"/"independence-164-paired-v1"}
@@ -147,10 +173,12 @@ def probe(run, nonce):
     for p in places:
         for right in (2,4,64,65536,262144,524288):
             deny(p,right)
+    verify_temporary(area,'cpu')
     for phase in PHASES:
         round_trip(area.parent/phase)
+        verify_temporary(area,phase,probing=True)
     print(json.dumps(dict(token=ident,pid=os.getpid(),runId=run,nonce=nonce,protected=len(files),
-                          ancestors=len(places),phases=PHASES,roundTrip=True)))
+                          ancestors=len(places),phases=PHASES,temporary=PHASES,roundTrip=True)))
 
 
 def round_trip(area):
@@ -204,7 +232,48 @@ def announced(area, phase):
     return fingerprint(rows)
 
 
-def receive(run, phase, nonce, expected, pid):
+
+def submit_checkpoint(run, phase, area, row, deadline):
+    import time
+    arm=row["arm"]
+    require(arm in ("F","J") and phase in ("first","last") and area.name==arm,"wrong checkpoint")
+    entries=[]
+    for name in ("research.pt.z","arm.json"):
+        p=area/name
+        with p.open("rb") as fp:
+            entries.append([arm+"/"+name,p.stat().st_size,hashlib.file_digest(fp,"sha256").hexdigest()])
+    manifest=fingerprint(entries)
+    print("P:"+json.dumps(dict(pid=os.getpid(),arm=arm,phase=phase,manifest=manifest),separators=(",",":")),flush=True)
+    job=STUDIES/run
+    reply=job/phase/arm/"committed.json"
+    while time.time()<deadline:
+        require(not (job/"cancel").exists() and not (job/phase/"cancel").exists()
+                and not (job/phase/arm/"commit-failed.json").exists(),"checkpoint rejected or cancelled")
+        if reply.exists():
+            ack=json.loads(reply.read_bytes())
+            require(ack["manifest"]==manifest and ack["arm"]==arm and ack["pid"]==os.getpid()
+                    and ack["runId"]==run and ack["phase"]==phase and ack["checkpoint"]==row["checkpoint"]
+                    and ack["end"]==row["end"] and ack["complete"] is True,"commit mismatch")
+            return
+        time.sleep(.025)
+    raise TimeoutError("checkpoint commit deadline")
+
+
+def validate_record(fp, size):
+    # Verify bounded compression on the same pinned handle independently of
+    # the worker's full deserialize, optimizer/RNG comparison and replay.
+    import zlib
+    require(1<size<=64*1048576,"unknown payload")
+    stream=zlib.decompressobj()
+    mod=fp.read(1)[0]
+    count=0
+    while data:=fp.read(65536):
+        count+=len(stream.decompress(data,64*1048576+1-count))
+        require(count<=64*1048576,"checkpoint expansion")
+    require(stream.eof and not stream.unused_data and count>0 and mod==count%4,"checkpoint encoding")
+    fp.seek(0)
+
+def receive(run, phase, nonce, expected, pid, arm=None):
     # No low-integrity process may publish, including by invoking this helper itself.
     me = token()
     incoming = layout(run,nonce)
@@ -225,8 +294,13 @@ def receive(run, phase, nonce, expected, pid):
     area = incoming/phase
     ticket = job/phase/"ticket.json"
     policy = json.loads(ticket.read_bytes())
+    pin=policy["policy"]
+    if pin!=cfg["policy"]:
+        source=ROOT/"data/ai-painter/system-governance"/("ai-painter-"+run+".json")
+        require(hashlib.sha256(source.read_bytes()).hexdigest()==pin["sha256"],"policy digest")
+        pin=json.loads(source.read_bytes())["inputs"]["executionRequest"]
     require(policy["runId"]==run and policy["phase"]==phase and policy["outputNonce"]==nonce
-            and policy["policy"]==cfg["policy"] and policy["ownerRunnerPid"]==os.getppid(),"controller ticket")
+            and pin==cfg["policy"] and policy["ownerRunnerPid"]==os.getppid(),"controller ticket")
     result_hash = hashlib.sha256(ticket.read_bytes()).hexdigest()
     attrs = api("kernel32","GetFileInformationByHandleEx",w.BOOL,w.HANDLE,c.c_int,c.c_void_p,w.DWORD)
     info = api("kernel32","SetFileInformationByHandle",w.BOOL,w.HANDLE,c.c_int,c.c_void_p,w.DWORD)
@@ -273,14 +347,29 @@ def receive(run, phase, nonce, expected, pid):
                     rows.append([key,n,digest])
         for p in (TREE,STUDIES,job,incoming,area,job/phase):
             pin(p,True)
-        scan(area,0)
-        require(expected==fingerprint(rows),"output changed after worker exit")
-        for name in ("accepted.json","result.json"):
+        if arm is not None:
+            require(phase in ("first","last") and arm in ("F","J"),"unregistered checkpoint")
+            pin(area/arm,True)
+            for name in ("research.pt.z","arm.json"):
+                key=arm+"/"+name
+                fp,n=pin(area/key,False)
+                if name=="research.pt.z":
+                    validate_record(fp,n)
+                else:
+                    require(n<=8*1048576,"arm metadata too large")
+                rows.append([key,n,hashlib.file_digest(fp,"sha256").hexdigest()])
+                fp.seek(0)
+                held[key]=fp,job/destination(phase,key)
+        else:
+            scan(area,0)
+        require(expected==fingerprint(rows),"output changed after sealing")
+        for name in (() if arm else ("accepted.json","result.json")):
             fp = held[name][0]
             obj = json.loads(fp.read(8*1048576))
             fp.seek(0)
             require(obj["ticket"]["sha256"]==result_hash and obj["pid"]==int(pid),"receipt binding")
-        require(obj["phase"]==phase and obj["runId"]==run,"result ownership")
+        if not arm:
+            require(obj["phase"]==phase and obj["runId"]==run,"result ownership")
         # A new medium-integrity file inherits from the controller's directory.
         # Never move a low-integrity file (its DACL/label would travel with it).
         def used():
@@ -324,6 +413,8 @@ def receive(run, phase, nonce, expected, pid):
 if __name__ == "__main__":
     if sys.argv[1:] == ["identity"]:
         print(json.dumps(token()))
+    elif len(sys.argv)==8 and sys.argv[1]=="checkpoint":
+        receive(*sys.argv[2:])
     elif len(sys.argv)==7 and sys.argv[1]=="receive":
         receive(*sys.argv[2:])
     elif len(sys.argv)==4 and sys.argv[1]=="probe":

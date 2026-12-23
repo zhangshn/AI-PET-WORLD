@@ -1289,6 +1289,18 @@ for(const id of ['independence-164-v7','independence-164-v8'])test(id+' single J
   assert.deepEqual(f.rows(f.make()),[])
 })
 
+test('1648-F preparation failure keeps the controller F+J label without inventing updates',async t=>{
+  const f=fixture(t),x=await independenceResearchFixture(f,{timing:true,preparationFailed:true})
+  const row=group=>x.store({...x.offline,metrics:{...x.offline.metrics,实验组:group}})
+  x.publish([row('F+J')])
+  const data=x.read()
+  assert.equal(data.available,true,data.reasonCode)
+  assert.deepEqual(data.records.map(x=>[x.kind,x.status,x.metrics.实验组,x.updates]),
+    [['offline_diagnostic','failed_closed','F+J',0]])
+  x.publish([row('F+F')])
+  assert.equal(x.read().reasonCode,'research_identity_conflict')
+})
+
 for(const depth of [2,3])test('1634-B real-update timing projection with inherited B10 at '+(10+depth),async t=>{
   const f=fixture(t),ctx=f.make()
   const x=await independenceResearchFixture(f,{timing:true,depth})

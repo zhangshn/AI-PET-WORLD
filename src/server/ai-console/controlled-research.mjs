@@ -442,7 +442,11 @@ function verifyIndependence(item,study){
   const {kind,runId,updates,budget,status,modelVersion,dataIdentity,metrics}=item
   const arm=kind==='research_arm'
   const {count,ends}=study.schedule??legacySchedule
-  const group=arm?registeredArms.get(runId)?.group:count===1?'J':'J+F'
+  // The paired controller emits its actual arm order. Historical observations
+  // use the reverse display order. Never apply this to an individual arm.
+  const currentPair=[timingResearchRoot,pairedResearchRoot].includes(study.root)&&metrics?.模式==='paired'
+  const group=arm?registeredArms.get(runId)?.group:count===1?'J':
+    currentPair&&metrics?.实验组==='F+J'?'F+J':'J+F'
   const run=successorPackages.get(study.root)??'independence-164-v2'
   check(group&&metrics?.实验包===run&&metrics.实验组===group&&
     modelVersion==='spatial_joint_v1'&&dataIdentity==='mvp64-slot164-objects-v5-20261020'&&

@@ -300,7 +300,22 @@ function verifyObserver(root,spec){
     fail('历史资格报告程序前身身份不符')
   // Only the read-only observer accepts this successor. Keep the signed execution manifest unchanged.
   const reader={path:host,bytes:148864,sha256:'e864ad462c02878bbc375e75e2438c98b001d427395807d1663e1bee88f1cac0'}
-  for(const binding of [reader,...dependencies,...spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs'))]){
+  // Reporter only. Authenticate both sides of the paired supervisor changes.
+  // Formal execution continues to use the exact programs in its signed spec.
+  const observers=spec.programs.filter(p=>p.path!==host&&p.path.endsWith('.mjs')).map(binding=>{
+    if(binding.path==='scripts/lib/ai-painter-owned-worker-v1.mjs'){
+      if(binding.bytes!==10271||binding.sha256!=='0e15284e320123e361b49d8b28731559b31f45e3057ac8a6deac99d951672af6')
+        fail('历史监管程序前身身份不符')
+      return {path:binding.path,bytes:13032,sha256:'8ce42bd237c2b3895df7a100181e6ec44399e124de6e60c78af9015226d2986d'}
+    }
+    if(binding.path==='scripts/lib/ai-painter-owned-worker-native-v1.mjs'){
+      if(binding.bytes!==5726||binding.sha256!=='bce9ab526a10e64ea34e8880230fad79458a78ac7b6b9d7bc2582a78629b1068')
+        fail('历史监管适配程序前身身份不符')
+      return {path:binding.path,bytes:7747,sha256:'f784611e8b0a3a6d6bc6cf3fa9da1b4cd4e12055bc29ec018adfd1ca9a8cb749'}
+    }
+    return binding
+  })
+  for(const binding of [reader,...dependencies,...observers]){
     const b=installedBytes(root,binding.path,binding.bytes)
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }

@@ -7,7 +7,7 @@ import {deflateSync} from 'node:zlib'
 import {createHash,randomUUID,sign,verify as verifySignature} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import os from 'node:os'
-import {preparePairedOutput,preparedOutput,receivePairedOutput} from './ai-painter-paired-output.mjs'
+import {preparePairedOutput,preparedOutput,receivePairedOutput,stageChannel,phaseEnvironment} from './ai-painter-paired-output.mjs'
 import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
 import {checkedOwner} from './native-stage0-qualification.mjs'
 import {workerEntryForecast} from './native-stage0-formal-review.mjs'
@@ -639,6 +639,7 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     write(location+'/ticket.json',ticket)
     const env={...process.env,CUDA_VISIBLE_DEVICES:cpu||review?'':gpu,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
       MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1'}
+    if(hd?.accept)Object.assign(env,phaseEnvironment(dir,id,ticket.outputNonce,name))
     delete env.PYTORCH_CUDA_ALLOC_CONF
     const dispatchAt=performance.now()
     if(comparison){
@@ -649,7 +650,8 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     }
     const recordTime=()=>write(location+'/elapsed.json',{phase:name,finished:utc(),
       durationMs:Math.ceil(performance.now()-dispatchAt),chargedMs:elapsed()-started,elapsedMs:elapsed()})
-    const out=await dispatchWithReceipts(()=>{
+    const stream=hd?.accept&&supervised?stageChannel({b,ticket,dir,exe,write,ref,cancelled:()=>cancelled(name)}):null
+    const out=await dispatchWithReceipts(async()=>{
       assert(!cancelled(name),'stop during dispatch')
       refreshWindow()
       if(supervised){
@@ -658,8 +660,15 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
         timeout=Math.min(timeout,ticket.control.confirm-now)
         assert(timeout>b.operationWindow[name].requestBeforeMs,'no cancellation window')
       }
-      return runOwnedWorker(exe.path,args,{cwd:root,timeout,env,pairedReader:!!hd?.accept,
+      try{
+        const value=await runOwnedWorker(exe.path,args,{cwd:root,timeout,env,pairedReader:!!hd?.accept,onEvidence:stream?.record,
         abortReason:()=>cancelled(name)?'stop':supervised&&Date.now()>=ticket.control.request?'supervised_deadline':null})
+        if(stream)await stream.settled()
+        return value
+      }catch(error){
+        if(stream)await stream.settled().catch(()=>{})
+        throw error
+      }
     },write,location,comparison?recordTime:null)
     write(location+'/ownership.json',out)
     if(supervised){
@@ -707,15 +716,19 @@ export async function managedStudy(mode,{processIdentity,write,bind},config){
     write(location+'/sealed.json',{runId:id,name,owned,receipt:ref(location+'/ownership.json'),result:ref(location+'/result.json')})
   }
   if(cpu){
-    assert(!fs.existsSync(dir),'dedicated directory occupied')
+    const reserved=!!(hd?.accept&&b.inputs.executionRequest)
+    assert(reserved||!fs.existsSync(dir),'dedicated directory occupied')
     const inputs=comparison?hd.boundVariants():conditions(b,{renumber:!!hd,category:!!hd?.spatial})
     if(comparison){await checkOwner('cpu');check();checkEntry('cpu')}
-    fs.mkdirSync(dir,{recursive:!comparison})
+    if(!reserved)fs.mkdirSync(dir,{recursive:!comparison})
     if(hd?.accept){
       // An exclusive directory serializes reservations. A crash at any boundary
       // leaves either an unconsumed reservation or one durable admission anchor.
       try{
-        await preparePairedOutput({dir,b,pin,exe,ref,write,verifyReader:hd.verifyReader,timeout:()=>cpuBudgetMs-elapsed()})
+        if(reserved){
+          const slot=preparedOutput(dir,b,pin,ref)
+          assert.deepEqual(fs.readdirSync(dir).sort(),['_incoming-'+slot.nonce,'reader-proof.json','reservation.json'])
+        }else await preparePairedOutput({dir,b,pin,exe,ref,write,verifyReader:hd.verifyReader,timeout:()=>cpuBudgetMs-elapsed()})
         check();checkEntry('cpu');await checkOwner('cpu')
         assert(elapsed()<cpuBudgetMs&&!fs.existsSync('.runtime/ai-painter/owned-worker-guards/active.json'))
       }catch(error){

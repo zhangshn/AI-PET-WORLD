@@ -490,11 +490,19 @@ def measure_part(name=None, **scope):
         update_clock.mark(name, **scope)
 
 
+def update_limit():
+    if ID in DUAL_IDS and c._incoming is not None:
+        end=guard.ticket["endPair"]
+        need(type(end) is int and 10<end<=(13 if ID==ID_TIMING else 107),"paired endpoint")
+        return end
+    return 50
+
+
 def measure_update(snapshot,parameters,opt,key):
     params=list(parameters)
     def before(*unused):
         guard.check()
-        need(1<=step<=50 and guard.completed[key]==step-1 and guard.completed["D"]==step-(key=="D") and guard.completed["G"]==step-1,"research update order/budget")
+        need(1<=step<=update_limit() and guard.completed[key]==step-1 and guard.completed["D"]==step-(key=="D") and guard.completed["G"]==step-1,"research update order/budget")
         if ID in SEGMENTED:
             need(guard.ticket["startPair"]<step<=guard.ticket["endPair"] and
                  guard.authorized_step==step,"no verified observation before update")
@@ -510,8 +518,10 @@ def measure_update(snapshot,parameters,opt,key):
     def after(*unused):
         measure_part("confirmed"+key)
         guard.completed[key]+=1
-        put(folder/f"{step}-{key}-confirmed.json",dict(at=c.now(),step=step,key=key,runId=ID,intent=snapshot["intent"],
+        proof=put(folder/f"{step}-{key}-confirmed.json",dict(at=c.now(),step=step,key=key,runId=ID,intent=snapshot["intent"],
              completed=guard.completed,pid=os.getpid()))
+        if ID in DUAL_IDS and c._incoming is not None:
+            print("U:"+json.dumps(dict(arm=folder.name,step=step,key=key,pid=os.getpid(),proof=proof["sha256"]),separators=(",",":")),flush=True)
         measure_part("fitAfter"+key)
         guard.last_heartbeat=0.
         guard.check(key+"_confirmed")
@@ -541,7 +551,7 @@ def fit_step(trial,sample,extra,*,joint=None,object_only=False,cpu_fixture=False
     if cpu_fixture:
         need(not torch.cuda.is_initialized() and not next(trial.g.parameters()).is_cuda and
              os.environ.get("CUDA_VISIBLE_DEVICES")=="" and not guard.charge,"isolated CPU fixture only")
-    need(step<=50 and trial.counts==dict(generator=step-1,discriminator=step-1),"step limit")
+    need(step<=update_limit() and trial.counts==dict(generator=step-1,discriminator=step-1),"step limit")
     need(sample["split"]=="train" and sample["sampleId"]==TARGET,"train only")
     trial.reader_check()
     params=list(trial.g.parameters())

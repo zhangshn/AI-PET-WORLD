@@ -106,9 +106,9 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      44967,'6f4a26be61a4ba25467af89a40429312344cdcdeb97adb607d24551cd8b21f61'],
+      45022,'c6577e4ed06dc2ca11f0b7a6ed2dde39ff1a7fe84b6664c2faa18661fa125b21'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
-      46320,'a57385407285d15a40caba13bfc75c7e68b196c1a8a049fb21ed865822ed6a1a']
+      46785,'e7557a18a0e68198d94584649c956086ef8f35b56fc5083a8cefd31046599c97']
   ]
   for(const [name,oldBytes,oldDigest,bytes,sha256] of workers){
     const path='ml/ai-painter/scripts/painter_'+name+'_164.py'
@@ -3794,4 +3794,47 @@ test('1646-E reservations block competing starts and cannot certify or refund in
   assert(charge.locked)
   assert.deepEqual(charge.held,{D:6,G:6})
   assert.deepEqual(charge.confirmed,{D:0,G:0})
+})
+
+test('1648-F corroborates creation order, rejects uncertain PID or live Job owner',async()=>{
+  const {verifyProbeStage,verifyStopped}=await import('../lib/ai-painter-paired-maintenance.mjs')
+  const src=fs.readFileSync('scripts/windows/ai-painter-owned-worker-owner.cs','utf8')
+    .replace('Check(CreateProcess(executable,','Check(StartRestricted(executable,')
+  const sid='if(logon==null)throw new InvalidOperationException("missing logon SID"); Check(CreateProcessAsUser('
+  const msg='System.InvalidOperationException: missing logon SID\nEndpointCpuOwnedJob.StartRestricted('
+  assert.equal(verifyProbeStage(src,sid,msg).workerCreated,false)
+  assert.throws(()=>verifyProbeStage(src,'Check(CreateProcessAsUser('+sid,msg))
+  assert.throws(()=>verifyProbeStage(src,sid,'access denied'))
+  const boot={MachineIdentitySha256:'fixture',OsBootUtc:'start',BootEventRecordId:1,BootEventUtc:'event'}
+  const history={boot,owner:{pid:7,executable:'owner.exe'},original:{runnerPid:9}}
+  const host={...boot,BootEventId:12,BootProvider:'Microsoft-Windows-Kernel-General',ProcessQueryComplete:true,Processes:[{Pid:12}]}
+  const seen={processes:[7,9].map(pid=>({pid,status:'no_process',win32:87}))}
+  assert(verifyStopped(host,seen,history))
+  assert.throws(()=>verifyStopped({...host,Processes:[{Pid:7}]},seen,history))
+  assert.throws(()=>verifyStopped({...host,BootEventRecordId:2},seen,history))
+  assert.throws(()=>verifyStopped({...host,ProcessQueryComplete:false},seen,history))
+  seen.processes[0].win32=5
+  assert.throws(()=>verifyStopped(host,seen,history))
+})
+
+test('1648-F accepts ordered live update receipts and refuses mixed arms and premature publication',async()=>{
+  const {stageChannel}=await import('../lib/ai-painter-paired-output.mjs')
+  const output=[]
+  const write=(key,value)=>output.push([key,value])
+  const ref=path=>({path,sha256:'a'.repeat(64)})
+  const b={runId:'independence-164-v9',segments:[10,87]}
+  const ticket={phase:'last',runId:b.runId,control:{request:Date.now()+5000}}
+  const channel=stageChannel({b,ticket,dir:'unit-only',write,ref})
+  const send=(key,step=21,pid=123,arm='F')=>channel.record('U:'+JSON.stringify({pid,arm,key,step,proof:'a'.repeat(64)}),123)
+  assert.throws(()=>send('D',11))
+  assert.throws(()=>send('G'))
+  assert.throws(()=>send('D',21,321))
+  assert.throws(()=>send('D',21,123,'B'))
+  send('D')
+  assert.throws(()=>send('D'))
+  assert.throws(()=>send('G',21,123,'J'))
+  send('G')
+  assert.throws(()=>channel.record('P:'+JSON.stringify({pid:123,arm:'F',phase:'last',manifest:'b'.repeat(64)}),123))
+  assert.deepEqual(output.map(x=>x[0]),['unit-only/last/F/applied-21-D.json','unit-only/last/F/applied-21-G.json'])
+  await assert.rejects(channel.settled(),/missing paired checkpoint/)
 })

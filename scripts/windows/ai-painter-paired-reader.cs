@@ -26,6 +26,20 @@ public static partial class EndpointCpuOwnedJob {
      return sid.Value;
    } finally {Marshal.FreeHGlobal(buffer);}
  }
+
+ // Live initialization frames are tied to this owner and its exact command.
+ static void Stage(string binding,IntPtr job,ProcessInfo pi,bool assigned,Exception error) {
+   try {
+     uint? active=null;
+     string cleanupError=null;
+     if(job!=IntPtr.Zero)try{active=Stats(job).active;}catch(Exception ex){cleanupError=ex.Message;}
+     var row=new {bindingBase64=binding,ownerPid=GetCurrentProcessId(),rootPid=pi.pid,
+       jobCreated=job!=IntPtr.Zero,childCreated=pi.process!=IntPtr.Zero,assigned=assigned,
+       active=active,cleanupError=cleanupError,failure=error==null?null:error.Message};
+     string json=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(row);
+     lock(outputLock){Console.Out.WriteLine("I:"+B64(json));Console.Out.Flush();}
+   } catch(Exception ex){Console.Error.WriteLine("stage observation failed: "+ex.Message);}
+ }
  static TokenSid Sid(string value,uint attributes) {
    SecurityIdentifier sid=new SecurityIdentifier(value);
    byte[] raw=new byte[sid.BinaryLength];sid.GetBinaryForm(raw,0);

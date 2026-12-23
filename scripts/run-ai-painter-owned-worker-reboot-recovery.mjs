@@ -2,6 +2,11 @@ import path from 'node:path'
 import { loadRecoveryProfile, auditBoundRecovery, quarantineRecovery, saveRecoveryAudit, registerTrainingKernelInterruption, verifyHistoricalInputs, isKernelInterruptionProfile, verifyKernelInterruptionHost, queryNativeHost } from './lib/ai-painter-owned-worker-reboot-recovery-v1.mjs'
 
 const args = process.argv.slice(2)
+if(args.length===2&&args[0]==='--paired-initialization'&&args[1]==='--apply'){
+  const {recoverPairedProbe}=await import('./lib/ai-painter-paired-maintenance.mjs')
+  try{console.log(JSON.stringify(await recoverPairedProbe()))}
+  catch(error){console.error(JSON.stringify({status:'blocked',error:error.message,location:error.stack.split('\n').slice(1,4)}));process.exitCode=2}
+}else{
 const get = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
 const allowed = new Set(['--profile', '--sha256', '--audit-output', '--apply'])
 for (let i = 0; i < args.length; i++) {
@@ -30,4 +35,5 @@ try {
 } catch (error) {
   console.error(JSON.stringify({ status: 'blocked', error: error.message, historicalCleanupCertified: false, trainingQualificationGranted: false }))
   process.exitCode = 2
+}
 }

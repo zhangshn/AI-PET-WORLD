@@ -8,7 +8,7 @@ import { createNativeOwnerCommand, nativeOwnerSourceIdentity } from "./ai-painte
 const SELF = fileURLToPath(import.meta.url);
 
 // Invocation-local Windows containment. No service, replay selection or retry.
-export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedReader = false, maxBuffer = 8 * 1024 * 1024, abortReason = () => null } = {}) {
+export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedReader = false, onEvidence = null, maxBuffer = 8 * 1024 * 1024, abortReason = () => null } = {}) {
   assert.equal(process.platform, "win32", "owned_worker_windows_required");
   assert.ok(Number.isInteger(timeout) && timeout > 0 && timeout <= 900000);
   assert.equal(maxBuffer, 8 * 1024 * 1024, "AB stream limit must remain 8 MiB");
@@ -20,6 +20,9 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
   const guardRoot = path.resolve(cwd, ".runtime/ai-painter/owned-worker-guards");
   fs.mkdirSync(guardRoot, { recursive: true });
   const guardPath = path.join(guardRoot, "active.json"), guardIdentity = crypto.randomUUID();
+  const recovering = () => fs.lstatSync(path.join(guardRoot,"reboot-recovery.claim.json"),{throwIfNoEntry:false});
+  const revoked = () => fs.existsSync(path.join(guardRoot,"reboot-recovery-"+guardIdentity,"invalidated.json"));
+  assert(!recovering(),"owned worker maintenance in progress");
   const guardRecord = { identity: guardIdentity, runnerPid: process.pid, recordedAtUtc: new Date().toISOString(), executable,
     executableSha256: crypto.createHash("sha256").update(fs.readFileSync(executable)).digest("hex"),
     helperSha256: crypto.createHash("sha256").update(fs.readFileSync(SELF)).digest("hex"),
@@ -29,6 +32,7 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
     startedEvidence: path.join(guardRoot, guardIdentity + "-started.json") };
   const guardBytes = JSON.stringify(guardRecord);
   const takeGuard=()=>{
+    assert(!recovering()&&!revoked(),"owned worker admission fenced");
     try { fs.writeFileSync(guardPath, guardBytes, { flag: "wx" }); }
     catch (error) { Object.assign(error, { code: "OWNED_GUARD_BUSY", ownedReceipt: { cleanupConfirmed: false, cleanupState: "unknown", guard: { path: guardPath, state: "existing_guard_refused" } } }); throw error; }
   };
@@ -61,6 +65,7 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
       commandSha256: crypto.createHash("sha256").update(JSON.stringify(command.args)).digest("hex"),
       spawnedAtUtc: new Date().toISOString(), identitySource: "retained_child_handle" };
     let firstStop = null, termination = null, proof = null, settled = false, ownerClosed = false;
+    let init = null, evidence = '', updated = false;
     let protocol = "", ownerError = "", protocolError = null;
     const buffers = { stdout: [], stderr: [] }, counts = { stdout: 0, stderr: 0 };
     function stop(code, reason) {
@@ -85,8 +90,11 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
       const liveOwnerCleanupConfirmed = ownerClosed && !protocolError && proof?.ownerPid === child.pid
         && proof?.bindingBase64 === command.bindingBase64
         && proof?.assignedBeforeResume === true && proof?.activeProcessesAfterCleanup === 0;
-      const cleanupConfirmed = liveOwnerCleanupConfirmed && !proof?.observationError;
+      const initOnly = pairedReader && ownerClosed && !protocolError && init?.failure && !init.childCreated && !init.assigned &&
+        !init.cleanupError && (!init.jobCreated || init.active===0) && !proof && !updated;
+      const cleanupConfirmed = !!initOnly || (liveOwnerCleanupConfirmed && !proof?.observationError);
       const receipt = { ownerIdentity, ownerClosed, liveOwnerCleanupConfirmed,
+        ...(pairedReader?{initialization:init,updateObserved:updated,initializationFailureClosed:!!initOnly}:{}),
         cleanupConfirmed: false, cleanupState: "unknown", guardReleaseConfirmed: false,
         evidenceRole: "live_owner_response_before_guard_release_not_recovery_authority",
         firstStop, termination, proof, protocolError, ownerError, streamBytes: counts, elapsedMs: Date.now() - started,
@@ -96,13 +104,15 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
         const history = path.join(guardRoot, guardIdentity + "-terminal.json");
         fs.writeFileSync(history, JSON.stringify(receipt), { flag: "wx" });
         if (cleanupConfirmed) {
+          assert(!revoked(),"retired owner cannot release");
           assert.equal(fs.readFileSync(guardPath, "utf8"), guardBytes, "guard identity changed");
-          fs.unlinkSync(guardPath); receipt.guard.state = "released_after_confirmed_cleanup";
-          receipt.cleanupConfirmed = true; receipt.cleanupState = "confirmed_empty_job"; receipt.guardReleaseConfirmed = true;
+          fs.unlinkSync(guardPath); receipt.guard.state = initOnly?'released_after_no_child_failure':"released_after_confirmed_cleanup";
+          receipt.cleanupConfirmed = true; receipt.cleanupState = initOnly?"confirmed_initialization_failure_no_child":"confirmed_empty_job"; receipt.guardReleaseConfirmed = true;
         }
         receipt.guard.terminalEvidence = history;
       } catch (error) { receipt.guard.error = String(error.message).slice(0, 1024); receipt.cleanupConfirmed = false; receipt.cleanupState = "unknown"; }
       let code = firstStop?.code ?? (protocolError ? "OWNED_PROTOCOL_ERROR" : null);
+      if (!code && initOnly) code = "OWNED_INITIALIZATION_FAILED";
       if (!code && receipt.guard.error) code = "OWNED_GUARD_PERSISTENCE_ERROR";
       if (!code && !cleanupConfirmed) code = "OWNED_CLEANUP_UNKNOWN";
       if (!code && (counts.stdout > maxBuffer || counts.stderr > maxBuffer || proof.stdoutBytes > maxBuffer || proof.stderrBytes > maxBuffer)) code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
@@ -124,9 +134,26 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
         try {
           if (line.startsWith("O:") || line.startsWith("E:")) {
             const name = line[0] === "O" ? "stdout" : "stderr", b = Buffer.from(line.slice(2), "base64");
+            if (name==="stdout" && onEvidence) {
+              assert(pairedReader&&init?.assigned&&init.rootPid>0);
+              evidence+=b.toString("ascii");
+              let newline;
+              while ((newline=evidence.indexOf("\n"))>=0) {
+                const event=evidence.slice(0,newline).trimEnd(); evidence=evidence.slice(newline+1);
+                if(event.startsWith("U:")||event.startsWith("P:")){
+                  onEvidence(event,init.rootPid);updated ||= event.startsWith("U:");
+                }
+              }
+              assert(evidence.length<=4096);
+            }
             const keep = Math.max(0, maxBuffer - counts[name]); counts[name] += b.length;
             if (keep) buffers[name].push(b.subarray(0, keep));
             if (counts[name] > maxBuffer) stop("ERR_CHILD_PROCESS_STDIO_MAXBUFFER", name + " maxBuffer exceeded");
+          } else if(pairedReader&&line.startsWith("I:")) {
+            const next=JSON.parse(Buffer.from(line.slice(2),"base64"));
+            assert(next.ownerPid===child.pid&&next.bindingBase64===command.bindingBase64);
+            assert(!init||(next.failure&&next.rootPid===init.rootPid&&next.childCreated===init.childCreated));
+            init=next;
           } else if (line.startsWith("R:")) {
             assert.equal(proof, null, "duplicate owner receipt"); proof = JSON.parse(Buffer.from(line.slice(2), "base64").toString("utf8"));
           } else throw new Error("unexpected owner frame");

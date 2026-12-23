@@ -724,6 +724,7 @@ def main():
             c.bound(output["proof"],RUN/"reader-proof.json")
             need(output["nonce"]==ticket["outputNonce"],"wrong output reservation")
             token,area=paired_output.identity(ID,phase,output["nonce"])
+            paired_output.verify_temporary(area,phase)
             need(token==c.read(RUN/"reader-proof.json")["reader"]["token"],"reader identity changed")
         if paired_policy["storageContract"]["revision"]==c.EXTENSION_1644 and phase in ("first","last"):
             w.deadline=w.supervised_deadline(ticket,paired_policy["operationWindow"][phase],w.deadline)
