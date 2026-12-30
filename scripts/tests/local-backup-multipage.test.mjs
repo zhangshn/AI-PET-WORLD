@@ -33,13 +33,49 @@ test('eight-page platform panels query only their responsibility and neither she
  }
  assert(!fs.existsSync(root+'local-backup-panel.tsx'),'the giant component must be removed')
 })
-test('each route has one active main navigation item and the matching page title, with no business queries',async()=>{
+test('each workbench route uses the shared navigation exactly once and shows the matching page title',async()=>{
+ const ts=(await import('typescript')).default
+ const {default:React}=await import('react'),{renderToStaticMarkup}=await import('react-dom/server')
+ let pathname='/local-backup'
+ // Execute both real shells, the route catalogue and the local layout. Stub only
+ // Next's browser context, unrelated chrome and the live transport during SSR.
+ const modules={
+  react:React,'react/jsx-runtime':await import('react/jsx-runtime'),
+  'next/navigation':{usePathname:()=>pathname,useRouter:()=>({})},
+  'next/link':({prefetch,...props})=>React.createElement('a',{...props,'data-prefetch':String(prefetch)}),
+  './admin-icons':{Icon:()=>null,Logo:()=>null},
+  './admin-preferences':{useLayout:()=>({rail:false,folded:[]})},
+  './admin-observation':{AdminObservation:({children})=>children,useObservation:()=>({alerts:[]})},
+  './admin-dialog':{AdminDialog:()=>null},
+ }
+ modules['./ai-console-catalog']=load('src/shared/ai-console/ai-console-catalog.ts')
+ modules['./local-backup-navigation']=load(root+'local-backup-navigation.ts')
+ modules['../local-backup/local-backup-navigation']=modules['./local-backup-navigation']
+ function load(file){
+  const result={}
+  const src=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
+  new Function('require','exports',src)(name=>{
+   if(name.endsWith('.css'))return {}
+   assert(Object.hasOwn(modules,name),'unexpected shell dependency '+name)
+   return modules[name]
+  },result)
+  return result
+ }
+ modules['./admin-navigation']=load('src/app/ai-console/admin-navigation.ts')
+ modules['../ai-console/admin-shell']=load('src/app/ai-console/admin-shell.tsx')
+ modules['./local-backup-shell']=load(root+'local-backup-shell.tsx')
+ const Layout=load(root+'layout.tsx').default
  for(const [suffix,title] of [['','工作台总览'],['/inventory','数据资产'],['/backups','备份任务'],['/work','工作记录'],['/git','Git版本提交'],['/documents','相关文档'],['/diagrams','设计图总览'],['/business-map','业务全景']]){
-  const ui=uiHarness(root+'local-backup-shell.tsx','LocalBackupShell',{fetch:normalFetch,pathname:'/local-backup'+suffix,props:{children:'child'}});await ui.tick()
-  const nav=ui.nodes().find(node=>node.type==='nav'&&node.props['aria-label']==='数据管理主导航')
-  const links=nav.props.children;assert.equal(links.length,8);assert.equal(links.filter(link=>link.props['aria-current']==='page').length,1)
-  assert.equal(links.find(link=>link.props['aria-current']==='page').props.href,'/local-backup'+suffix)
-  assert(ui.nodes().some(node=>node.type==='h1'&&node.props.children===title));assert.equal(ui.requests.length,0)
+  pathname='/local-backup'+suffix
+  const html=renderToStaticMarkup(React.createElement(Layout,{},'child'))
+  const nav=html.match(/<nav[^>]*aria-label="主导航"[^>]*>([\s\S]*?)<\/nav>/g)??[]
+  assert.equal(nav.length,1,pathname)
+  assert(!html.includes('数据管理主导航'))
+  const selected=nav[0].match(/<a\b[^>]*aria-current="page"[^>]*>/g)??[]
+  assert.equal(selected.length,1)
+  assert(selected[0].includes('href="'+pathname+'"'))
+  assert.equal((html.match(/<h1\b/g)??[]).length,1)
+  assert(html.includes('<h1>'+title+'</h1>'))
  }
 })
 test('legacy hash links map only to fixed functional routes, including optional journal, and never accept arbitrary destinations',async()=>{

@@ -2,7 +2,7 @@
 
 import { millisecondTime, ageMilliseconds } from "./ai-console-training-time"
 
-import type { CSSProperties } from "react"
+import { useState, type CSSProperties } from "react"
 import { refreshAiConsoleLiveObservability, type AiConsoleLiveHistoryPoint, useAiConsoleLiveObservability } from "./ai-console-live-observability"
 import styles from "./ai-console-live-status.module.css"
 import { AiConsoleTrainingSummary } from "./ai-console-training-summary"
@@ -18,11 +18,25 @@ function bytes(value: number | null): string {
 }
 
 function Sparkline({ field, history, maximum = 100 }: { field: keyof AiConsoleLiveHistoryPoint; history: readonly AiConsoleLiveHistoryPoint[]; maximum?: number }) {
-  const values = history.map((point) => point[field]).filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+  const samples = history.map(point => point[field])
+  const values = samples.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
   if (values.length < 2) return <div className={styles.sparklineEmpty}>等待连续采样</div>
   const max = Math.max(maximum, ...values, 1)
-  const points = values.map((value, index) => `${(index / Math.max(1, values.length - 1)) * 300},${64 - (value / max) * 58}`).join(" ")
-  return <svg aria-hidden="true" className={styles.sparkline} preserveAspectRatio="none" viewBox="0 0 300 64"><polyline points={points} /></svg>
+  const extent = samples.length - 1
+  const path = samples.map((v,i) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return ""
+    const gap = i === 0 || !Number.isFinite(samples[i-1]) ||
+      Date.parse(history[i].observedAtUtc) - Date.parse(history[i-1].observedAtUtc) >= 2000
+    return (gap ? "M" : "L") + ((i / extent) * 300).toFixed(2) + " " + (62 - (v / max) * 58).toFixed(2)
+  }).join(" ")
+  const suffix = field === "temperature" ? "℃" : field === "power" ? "W" : field === "loss" ? "" : "%"
+  return <>
+    <svg className={styles.sparkline} preserveAspectRatio="none" viewBox="0 0 300 64" role="img" aria-label={field + " 采样序列"}>
+      <path d="M0 16H300M0 32H300M0 48H300" fill="none" stroke="#30313a" />
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+    </svg>
+    <small>最小 {metricValue(Math.min(...values), suffix)}　最大 {metricValue(Math.max(...values), suffix)}　有效 {values.length} 次</small>
+  </>
 }
 
 function ResourceGauge({ label, value, detail }: { label: string; value: number | null; detail: string }) {
@@ -39,7 +53,7 @@ function ProcessTable({ records }: { records: readonly {
 }[] }) {
   return (
     <section className={styles.processPanel}>
-      <header><div><span>DIRECT PROCESS OBSERVATION</span><strong>训练进程观测</strong></div><small>{records.length} PROCESSES</small></header>
+      <header><div><span>进程特征匹配</span><strong>训练进程观测</strong></div><small>{records.length} 条</small></header>
       <div className={styles.processTable}>
         <div><span>PID</span><span>进程</span><span>工作集</span><span>GPU显存</span><span>观测边界</span></div>
         {records.length > 0 ? records.map((record) => (
@@ -52,23 +66,25 @@ function ProcessTable({ records }: { records: readonly {
 
 export function AiConsoleObservabilityPanel({ mode }: { mode: ObservabilityPanelMode }) {
   const { connection, snapshot, history, errorCode, roundTripDurationMs } = useAiConsoleLiveObservability()
+  const [windowSize, setWindowSize] = useState(120)
+  const visibleHistory = history.slice(-windowSize)
   const telemetry = snapshot?.trainingTelemetry.latest
   const snapshotAgeMs = ageMilliseconds(snapshot?.sampleCompletedAtUtc)
   const gpuAgeMs = ageMilliseconds(snapshot?.channelTimings.gpu.sampledAtUtc)
   const heading = mode === "training" ? "训练实时仪表盘" : mode === "telemetry" ? "浏览会话遥测趋势" : "本机资源实时仪表盘"
-  const caption = mode === "training" ? "TRAINING LIVE OPERATIONS" : mode === "telemetry" ? "SESSION TELEMETRY TREND" : "LOCAL MACHINE OBSERVABILITY"
+
 
   return (
     <section className={styles.observabilityPanel} aria-label={heading}>
       <header className={styles.observabilityHeader}>
-        <div><span>{caption}</span><h3>{heading}</h3><p>250毫秒目标刷新 · 毫秒时间合同 · 新平台本机探针</p></div>
+        <div><h3>{heading}</h3><p>250 毫秒目标刷新 · 北京时间</p></div>
         <div><small className={connection === "connected" ? styles.connectedState : connection === "failed" ? styles.failedState : styles.connectingState}>{connection.toUpperCase()}</small><strong>{millisecondTime(snapshot?.sampleCompletedAtUtc)}</strong><code>AGE {snapshotAgeMs ?? "—"} ms</code><button onClick={() => { void refreshAiConsoleLiveObservability() }} type="button">立即刷新</button></div>
       </header>
 
-      {connection === "failed" ? <div className={styles.observabilityFailure}><strong>实时探针暂时不可用</strong><code>{errorCode}</code></div> : null}
+      {connection === "failed" ? <div className={styles.observabilityFailure}><strong>实时探针暂时不可用 · 保留上次快照</strong><code>{errorCode}</code></div> : null}
 
       {mode === "training" ? (
-        <><AiConsoleTrainingSummary /><details><summary>原始遥测与会话 Loss 趋势（非当前执行判定，可能已过期）</summary>
+        <><details><summary>公共登记与原始遥测（独立记录，不用于判定 V30 活动状态）</summary><AiConsoleTrainingSummary />
         <div className={styles.trainingCommandDeck}>
           <section className={styles.trainingIdentityPanel}>
             <header><span>RAW TRAINING REPORT</span><strong>{telemetry ? "原始最近上报 · 非当前指标，可能已过期" : "训练语义等待上报"}</strong></header>
@@ -100,20 +116,21 @@ export function AiConsoleObservabilityPanel({ mode }: { mode: ObservabilityPanel
         <div><span>GPU温度</span><strong>{metricValue(snapshot?.resources.gpuTemperatureCelsius ?? null, "°C", 0)}</strong><small>nvidia-smi 直接观测</small></div>
         <div><span>GPU功耗</span><strong>{metricValue(snapshot?.resources.gpuPowerDrawWatts ?? null, " W", 1)}</strong><small>上限 {metricValue(snapshot?.resources.gpuPowerLimitWatts ?? null, " W", 0)}</small></div>
         <div><span>磁盘占用</span><strong>{metricValue(snapshot?.resources.diskUtilization ?? null)}</strong><small>可用 {bytes(snapshot?.resources.diskFreeBytes ?? null)}</small></div>
-        <div><span>训练进程</span><strong>{snapshot?.trainingProcesses.records.length ?? 0}</strong><small>只读进程特征匹配</small></div>
+        <div><span>训练进程</span><strong>{snapshot?.trainingProcesses.status === "connected" ? snapshot.trainingProcesses.records.length : "—"}</strong><small>只读进程特征匹配</small></div>
         <div><span>采样序号</span><strong>{snapshot ? `#${snapshot.sampleSequence}` : "—"}</strong><small>{millisecondTime(snapshot?.sampleCompletedAtUtc)} · AGE {snapshotAgeMs ?? "—"} ms</small></div>
         <div><span>采样时延</span><strong>{roundTripDurationMs === null ? "—" : `${roundTripDurationMs.toFixed(1)} ms`}</strong><small>窗口 {snapshot?.sampleDurationMs.toFixed(3) ?? "—"} ms · GPU年龄 {gpuAgeMs ?? "—"} ms</small></div>
       </div>
 
+      <div className={styles.trendControls}><strong>会话趋势</strong><small>按采样顺序 · 断线不插值</small><select aria-label="会话样本范围" value={windowSize} onChange={event => setWindowSize(Number(event.target.value))}>{[60,120,300,600].map(n => <option key={n} value={n}>最近 {n} 次</option>)}</select></div>
       <div className={styles.trendGrid}>
         {([[
-          "CPU趋势", "cpu"], ["内存趋势", "memory"], ["GPU趋势", "gpu"], ["显存趋势", "vram"],
+          "CPU趋势", "cpu"], ["内存趋势", "memory"], ["GPU趋势", "gpu"], ["显存趋势", "vram"], ["GPU 温度", "temperature"], ["GPU 功耗", "power"],
         ] as const).map(([label, field]) => (
-          <article key={field}><header><span>{label}</span><strong>{history.length} SAMPLES</strong></header><Sparkline field={field} history={history} /></article>
+          <article key={field}><header><span>{label}</span><strong>{millisecondTime(visibleHistory.at(-1)?.observedAtUtc)}</strong></header><Sparkline field={field} history={visibleHistory} /></article>
         ))}
       </div>
 
-      <ProcessTable records={snapshot?.trainingProcesses.records ?? []} />
+      {snapshot?.trainingProcesses.status === "connected" ? <ProcessTable records={snapshot.trainingProcesses.records} /> : <p role="status">尚未取得进程观测 · {snapshot?.trainingProcesses.reasonCode}</p>}
       <footer className={styles.observabilityBoundary}><strong>观察边界</strong><span>时间戳精确到毫秒，目标刷新周期为250毫秒；硬件计数器仍服从操作系统与驱动自身刷新粒度。浏览会话曲线不是不可变证据，正式训练指标只接受新平台训练遥测登记。</span></footer>
     </section>
   )

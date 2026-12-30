@@ -86,7 +86,7 @@ for (const [moduleSlug, workspaceSlugs] of Object.entries(expectedWorkspaces)) {
 }
 
 for (const presentation of requiredPresentations) {
-  if (!catalogSource.includes(`"${presentation}"`) || !rendererSource.includes(`${presentation}:`)) {
+  if (!catalogSource.includes(`"${presentation}"`) || !fs.readFileSync(interactionsPath,'utf8').includes(`${presentation}:`)) {
     failures.push(`missing_presentation:${presentation}`)
   }
 }
@@ -196,10 +196,10 @@ for (const [sourcePath, markers] of [
   [path.join(observabilityServiceRoot, "local-observability.ts"), ["nvidia-smi", "--query-gpu=index,name,uuid,driver_version,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed", "training_process_pattern_match", "sampleAiConsoleLiveObservability", "targetRefreshIntervalMs = 250", "channelTimings"]],
   [path.join(observabilityServiceRoot, "training-telemetry-store.ts"), ["training-telemetry-v1.sqlite", "ai_console_training_telemetry_writer_v1", "BEGIN IMMEDIATE", "recordSha256", "new_platform_training_telemetry_not_reported"]],
   [liveClientPath, ["useSyncExternalStore", "/api/ai-console/observability/live", "targetRefreshIntervalMs = 250", "sessionStorage", "maximumHistoryPoints = 600", "roundTripDurationMs"]],
-  [liveStatusPath, ["AiConsoleLiveStatus", "LIVE OBSERVABILITY", "/ai-console/system/resources", "/ai-console/training/overview"]],
+  [liveStatusPath, ["AiConsoleLiveStatus", "channelTimings", "sampleDurationMs", "incidents", "/ai-console/system/resources", "/ai-console/training/overview"]],
   [observabilityPanelPath, ["AiConsoleObservabilityPanel", "训练实时仪表盘", "进程匹配，不等于正式Run", "Sparkline"]],
   [controlSurfacePath, ["AiConsoleRegistryVerificationControl", "AiConsoleCapabilityLifecycleControl", "AiConsoleTrainingDesignControl", "AiConsoleReviewAdjudicationControl", "AiConsoleRuntimeReleaseControl", "AiConsoleWorldControl", "x-ai-console-csrf", "verify_primary_registry", "EXACT RECEIPT LOOKUP", "lookupReceiptByCommandId", "transactionRecordSha256", "register_capability_candidate", "record_capability_qualification", "register_qualified_capability_release", "register_model_structure", "register_training_plan", "register_review_contract", "register_machine_review_observation", "activate_qualified_release", "register_runtime_frame_candidate", "publish_reviewed_runtime_frame", "consume_registered_runtime_frame", "pause_frame_publish", "resume_frame_publish", "rollback_runtime_frame", "freeze_visual_updates", "服务端按冻结合同重新计算结果"]],
-  [interactionsPath, ["EvidenceArtifactContentInspector", "EXACT CONTENT INSPECTION", "verified_utf8_preview", "binary_metadata_only", 'workspace.slug === "capsules"', "fieldNamesByView", "正式边界报告", "policyBoundaryReportId", "AiConsoleTaskRegistryControl", "AiConsoleCapabilityLifecycleControl", "AiConsoleTrainingDesignControl", "AiConsoleReviewAdjudicationControl", "AiConsoleRuntimeReleaseControl", "AiConsoleWorldControl", "7 SAFE COMMANDS READY", "4 SAFE COMMANDS READY", "3 SAFE COMMANDS READY", "2 SAFE COMMANDS READY"]],
+  [interactionsPath, ["EvidenceArtifactContentInspector", "EXACT CONTENT INSPECTION", "verified_utf8_preview", "binary_metadata_only", 'workspace.slug === "capsules"', "fieldNamesByView", "正式边界报告", "policyBoundaryReportId", "AiConsoleTaskRegistryControl", "AiConsoleCapabilityLifecycleControl", "AiConsoleTrainingDesignControl", "AiConsoleReviewAdjudicationControl", "AiConsoleRuntimeReleaseControl", "AiConsoleWorldControl", "record.commandDefinitionId", "record.requiredRole", "record.validationRuleSetId", "record.parameterSchemaId", "仅登记了执行器身份的命令提供本地入口"]],
 ]) {
   const source = sourcePath === controlSurfacePath ? controlSurfaceSource : fs.existsSync(sourcePath) ? fs.readFileSync(sourcePath, "utf8") : ""
   if (!source) failures.push(`control_source_missing:${path.relative(projectRoot, sourcePath)}`)
@@ -212,8 +212,12 @@ if (!controlSurfaceSource.includes("不访问训练Run、Checkpoint、审核、R
   failures.push("control_surface_boundary_missing")
 }
 
-if (!rendererSource.includes("<AiConsoleLiveStatus />") || !fs.readFileSync(path.join(consoleRoot, "page.tsx"), "utf8").includes("<AiConsoleLiveStatus />")) {
-  failures.push("global_live_observability_bar_missing")
+const ui = name => fs.readFileSync(path.join(consoleRoot,name),"utf8")
+const shell = ui("admin-shell.tsx")
+if (!ui("layout.tsx").includes("<AdminShell") || !ui("../local-backup/layout.tsx").includes("<AdminShell")
+    || !shell.includes("<AdminObservation") || !ui("admin-observation.tsx").includes("useAiConsoleLiveObservability()")
+    || !rendererSource.includes("<AiConsoleLiveStatus />") || !ui("admin-overview.tsx").includes("<Resources")) {
+  failures.push("shared_live_observability_missing")
 }
 
 for (const sourceFile of collectSourceFiles(projectionRoot)) {
@@ -227,50 +231,18 @@ for (const sourceFile of collectSourceFiles(projectionRoot)) {
   }
 }
 
-for (const [styleName, source] of [["root", rootStyleSource], ["workspace", workspaceStyleSource]]) {
-  if (!source.includes("height: 100dvh") || !source.includes("overflow: hidden")) {
-    failures.push(`fixed_shell_contract_missing:${styleName}`)
-  }
-  if (!source.includes("@media (max-width:") || !source.includes("height: auto") || !source.includes("overflow: visible")) {
-    failures.push(`responsive_shell_contract_missing:${styleName}`)
-  }
+const shellStyle=ui("admin-shell.module.css").replace(/\s/g,"")
+for(const marker of ["height:100dvh","overflow:hidden","overflow:auto","@media(max-width:","grid-template-columns:var(--rail)","[data-mini=true]"]){
+  if(!shellStyle.includes(marker)) failures.push("shared_shell_missing:"+marker)
 }
-
-for (const marker of [
-  "color-scheme: light",
-  "--console-canvas",
-  "--console-shell: #ffffff",
-  "--console-text: #172033",
-  "--console-surface-3",
-  "--console-action",
-  "--console-success",
-  "--console-warning",
-  "--console-danger",
-  'data-module="training"',
-  'data-module="system"',
-  'data-module="control"',
-  'data-framework="FRAME-04"',
-]) {
-  if (!themeStyleSource.includes(marker)) failures.push(`semantic_color_contract_missing:${marker}`)
-}
-
-for (const marker of [
-  "Professional console palette V19: light-first enterprise layers plus module semantics.",
-  "V19 inner-workspace surfaces: every secondary page stays inside the light shell.",
-  ".projectionNotice",
-  ".controlExecutionSurface",
-  ".fieldTools input",
-]) {
-  if (!workspaceStyleSource.includes(marker)) failures.push(`light_workspace_surface_contract_missing:${marker}`)
-}
-
-if (!rendererSource.includes("themeStyles.theme") || !rendererSource.includes("data-module={consoleModule.slug}")) {
-  failures.push("workspace_semantic_theme_not_connected")
-}
-
-if (!liveStyleSource.includes(".metric:nth-child(5)") || !liveStyleSource.includes(".resourceGauge:nth-child(4)")) {
-  failures.push("observability_metric_color_channels_missing")
-}
+for(const [name,source,markers] of [
+  ["theme",themeStyleSource,["color-scheme: dark","--console-canvas: #101116","--console-shell: #14151a","--console-text: #ededef","--console-surface-3","--console-action","--console-success","--console-warning","--console-danger",'data-module="control"']],
+  ["workspace",workspaceStyleSource,[".projectionNotice",".controlExecutionSurface",".fieldTools",".recordSearch","@media"]],
+  ["overview",rootStyleSource,[".comparison",".world",".meter",".grid","@media"]],
+  ["navigation",shell,["useLayout","theme.theme","aria-current","AdminDialog","remember(","'hashchange'"]],
+  ["renderer",rendererSource,["data-module={consoleModule.slug}","data-framework={framework.id}","<TrainingProgress","/ai-console/training/painting"]],
+  ["telemetry",liveStyleSource,[".channelGrid",".incidents",".connectedState",".failedState",".trendGrid"]],
+]) for(const marker of markers) if(!source.includes(marker)) failures.push(name+"_missing:"+marker)
 
 const uiSourceFiles = isolatedConsoleSources.filter((sourceFile) => sourceFile.endsWith(".tsx"))
 

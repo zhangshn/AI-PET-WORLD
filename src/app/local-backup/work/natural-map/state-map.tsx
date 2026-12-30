@@ -29,6 +29,9 @@ export function StateMap({now,then}:{now:MapData;then:MapData}){
   const [items,setItems]=useState(true),[bounds,setBounds]=useState(false),[walk,setWalk]=useState(false)
   const [pixel,setPixel]=useState<Point|null>(null)
   const [zoom,setZoom]=useState(false)
+  const [term,setTerm]=useState('')
+  const matches=now.objects.filter(o=>(o.id+' '+(kinds[o.kind]??o.kind)).toLowerCase().includes(term.trim().toLowerCase()))
+  const previous=pixel?inspectPixel(then,pixel):null
   const hit=pixel?inspectPixel(now,pixel):null
   const selected=hit?.objects as Item[]|undefined
   const changes=roadChanges(now,then) as {from:Point;to:Point;index:number}[]|null
@@ -92,17 +95,20 @@ export function StateMap({now,then}:{now:MapData;then:MapData}){
       </span>)}
     </div>
     <div className={css.lookup}>
+      <input type="search" value={term} onChange={e=>setTerm(e.target.value)} aria-label="搜索地图对象" placeholder="输入编号或类型" />
       <select aria-label="定位对象" value={selected?.at(-1)?.id??''} onChange={e=>{
         const o=now.objects.find(v=>v.id===e.target.value)
         setPixel(o?center(o):null)
         if(o){setZoom(false);setItems(true)}
       }}>
-        <option value="">定位对象</option>
-        {now.objects.map(o=><option key={o.id} value={o.id}>{o.id} · {kinds[o.kind]??o.kind}</option>)}
+        <option value="">定位对象 · {matches.length}</option>
+        {matches.map(o=><option key={o.id} value={o.id}>{o.id} · {kinds[o.kind]??o.kind}</option>)}
       </select>
       <div aria-live="polite">
         {pixel&&hit?<><b>({xy(pixel)})</b> · {hit.terrain.map((k:string)=>terrain[k]?.[0]??k).join(' / ')} · {hit.movement==='walkable'?'可通行':hit.movement==='blocked'?'碰撞阻挡':'通行区外'}
           {selected?.map(o=><div key={o.id}>{kinds[o.kind]??o.kind} {o.id} · 左上 ({xy(o)}) · {o.width} × {o.height} · {o.blocksMovement?'阻挡移动':'不阻挡移动'}</div>)}
+          {previous&&<p className={css.note}>{JSON.stringify(hit)===JSON.stringify(previous)?'与所选历史事件相比，该点地形、通行与对象记录一致。':
+            '所选历史事件　'+previous.terrain.map((k:string)=>terrain[k]?.[0]??k).join(' / ')+' · '+(previous.movement==='walkable'?'可通行':previous.movement==='blocked'?'碰撞阻挡':'通行区外')+' · '+(previous.objects.map((o:Item)=>o.id).join('、')||'无对象')}</p>}
         </>:<>点地图查坐标和通行状态，点图标定位对象中心。<br/>原点在左上，横轴向右、纵轴向下，1024 × 768。</>}
       </div>
       {pixel&&<button onClick={()=>setPixel(null)}>清除</button>}

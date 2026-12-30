@@ -132,5 +132,10 @@ export function createGitService(projectRoot,stateRoot,options={}) {
     }
     return{dataStatus:'connected',replayed:false,operation:result}
   }
-  return{preview,publish,operation,operationBinding}
+  function inspect(input) {
+    fields(input,input?.kind==='diff'?['kind','path']:['kind'])
+    need(input.kind==='diff'||input.kind==='history'||input.kind==='changes','invalid_inspection')
+    return repo().inspect(input.kind,input.path)
+  }
+  return{preview,publish,operation,operationBinding,inspect}
 }

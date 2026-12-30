@@ -1,12 +1,13 @@
 'use client'
 import {useEffect,useState} from 'react'
+import styles from './review.module.css'
 type Row={sample:string;rgbMae:number;baselineRgbMae:number;objects:Record<string,number|null>}
 type DrySubject={sample:string;numericPassed:boolean;detailPassed:boolean;aestheticPassed:boolean;alignmentPassed:boolean;
   localResponseMissing:string[];referenceMismatch:string[]}
 function DrySubjectResult({value}:{value:DrySubject}){
   const list=(keys:string[])=>keys.map(k=>labels[k]).join('、')
   const result=(ok:boolean)=>ok?'通过':'未通过'
-  return <aside aria-label="指定样本专项审核" style={{borderLeft:'3px solid #587a94',padding:'0.25rem 1rem',margin:'1rem 0',background:'#f3f7fb'}}>
+  return <aside aria-label="指定样本专项审核" className={styles.subject}>
     <h3>指定样本专项审核 · {result(value.numericPassed)}</h3>
     <p>细节{result(value.detailPassed)}，画面风格与美感{result(value.aestheticPassed)}，条件对齐{result(value.alignmentPassed)}。</p>
     {value.localResponseMissing.length>0&&<p>缺少局部颜色或结构变化的区域有{list(value.localResponseMissing)}。</p>}
@@ -29,7 +30,11 @@ export function DevelopmentGallery({epoch,batch,label,expectedRunId}:{epoch:numb
     }).catch(e=>{if(!ac.signal.aborted){setData(null);setMessage(e.message)}})
     return ()=>ac.abort()
   },[urlBase,expectedRunId,epoch])
-  return <section>
+  const [query,setQuery]=useState(''),[sort,setSort]=useState('source')
+  const rows=data?.rows.map((r,i)=>({r,i})).filter(({r})=>r.sample.toLowerCase().includes(query.trim().toLowerCase()))??[]
+  if(sort==='error')rows.sort((a,b)=>b.r.rgbMae-a.r.rgbMae)
+  if(sort==='delta')rows.sort((a,b)=>(b.r.rgbMae-b.r.baselineRgbMae)-(a.r.rgbMae-a.r.baselineRgbMae))
+  return <section className={styles.review}>
     <h1>{label} · 第 {epoch} 轮固定验证</h1>
     <p>{epoch===12?'第 12 轮仅用于观察。':'第 24 轮为唯一可选权重，模型资格还需独立重载和完整审核。'} 预测图尺寸为 256 × 192。</p>
     {data?.runId===expectedRunId&&data.epoch===epoch&&<>
@@ -39,10 +44,17 @@ export function DevelopmentGallery({epoch,batch,label,expectedRunId}:{epoch:numb
       <p>与固定基线相比，整图误差{data.summary.retention.meanRgbDoesNotRegress?'未增加':'增加'}，最弱对象区域的相关系数{data.summary.retention.worstObjectStrictlyImproves?'提高':'未提高'}。</p>
       {epoch===24&&<p><strong>{data.status==='stage0_quality_passed'?'固定画质审核通过。':'固定画质审核未通过。'}</strong>
         {data.summary.retention.passed?'8 张图的对照要求通过。':'8 张图的对照要求未通过。'}
-        {data.subject&&<>指定样本专项审核{data.subject.numericPassed?'通过':'未通过'}。<a href="#selected-review">查看专项审核</a></>}
+        {data.subject&&<>指定样本专项审核{data.subject.numericPassed?'通过':'未通过'}。<a href="#selected-review" onClick={()=>setQuery('')}>查看专项审核</a></>}
       </p>}
+      <div className={styles.filters}>
+        <input type="search" aria-label="筛选审核样本" value={query} onChange={e=>setQuery(e.target.value)} placeholder="按样本标识筛选"/>
+        <select aria-label="审核排序" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="source">按审核顺序</option><option value="error">整图误差 ↓</option><option value="delta">误差变化 ↓</option>
+        </select>
+        <span>{rows.length} / {data.rows.length} 份</span>
+      </div>
     </>}
-    {!data||data.runId!==expectedRunId||data.epoch!==epoch?<p role="status">{message}</p>:data.rows.map((r,i)=><article key={r.sample} id={data.subject?.sample===r.sample?'selected-review':undefined} style={{borderTop:'1px solid #b0becc',padding:'1rem 0'}}>
+    <div className={styles.gallery}>{!data||data.runId!==expectedRunId||data.epoch!==epoch?<p role="status">{message}</p>:rows.map(({r,i})=><article key={r.sample} id={data.subject?.sample===r.sample?'selected-review':undefined}>
       <h2 style={{overflowWrap:'anywhere'}}>{i+1}. {r.sample}</h2>
       {data.subject?.sample===r.sample&&<DrySubjectResult value={data.subject}/>}
       <div style={{display:'flex',flexWrap:'wrap',gap:'1rem'}}>
@@ -57,6 +69,6 @@ export function DevelopmentGallery({epoch,batch,label,expectedRunId}:{epoch:numb
         })}
       </div>
       <p>整图 RGB 平均绝对误差 {r.rgbMae.toFixed(4)}，历史基线 {r.baselineRgbMae.toFixed(4)}。对象区域亮度相关系数为 {Object.entries(r.objects).map(([k,v])=>labels[k]+' '+(v===null?'无可计算分数':v.toFixed(3))).join('，')}。</p>
-    </article>)}
+    </article>)}</div>
   </section>
 }

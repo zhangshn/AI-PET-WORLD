@@ -2,7 +2,7 @@
 
 import { currentExecutionRefreshMs, useAiConsoleCurrentExecution } from "./ai-console-current-execution-store"
 import { AiConsoleTrainingSummary } from "./ai-console-training-summary"
-import styles from "./page.module.css"
+import styles from "./ai-console-workspace.module.css"
 
 const refreshIntervalMs = currentExecutionRefreshMs
 
@@ -22,12 +22,13 @@ export function AiConsoleCurrentExecutionStatus() {
   return (
     <section className={styles.currentExecutionPanel} aria-label="AI Painter当前执行受信投影">
       <header>
-        <div><span>CURRENT EXECUTION REGISTRY</span><strong>AI Painter 当前执行</strong></div>
+        <strong>公共任务登记 · AI Painter</strong>
         <div className={verified ? styles.currentExecutionVerified : styles.currentExecutionUnavailable}>
           <i />{state.connection === "connecting" ? "正在核验" : state.connection === "failed" ? "断线／旧快照已过期" : verified ? "已核验登记" : "不可用／过期"}
         </div>
       </header>
-      <AiConsoleTrainingSummary />
+      <p>{verified ? task?.taskId ?? "无任务身份" : "未核验"} · {verified ? task?.lifecycleStage ?? "未登记阶段" : "未知阶段"} · 审核 {verified ? reviewSummary : "未核验"}</p>
+      <details><summary>公共登记训练摘要与研究记录</summary><AiConsoleTrainingSummary /></details>
       <details><summary>登记技术详情与机器审核</summary><div className={styles.currentExecutionGrid}>
         <div><span>登记修订</span><strong>{snapshot?.registryRevision ?? "不可用"}</strong><code>registryRevision</code></div>
         <div><span>当前项目任务</span><strong>{task?.taskId ?? "不可用"}</strong><code>currentProjectTask.taskId</code></div>

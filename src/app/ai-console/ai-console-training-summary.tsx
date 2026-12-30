@@ -85,6 +85,6 @@ export function AiConsoleTrainingSummary() {
   const current = useAiConsoleCurrentExecution()
   const live = useAiConsoleLiveObservability()
   const summary = mapTrainingSummary(current, live)
-  return <><TrainingSummaryView summary={summary} />
-    <ControlledResearch data={summary.registryFresh ? current.snapshot?.controlledResearch : null} /></>
+  return <div className={styles.registry}><TrainingSummaryView summary={summary} />
+    <ControlledResearch data={summary.registryFresh ? current.snapshot?.controlledResearch : null} /></div>
 }

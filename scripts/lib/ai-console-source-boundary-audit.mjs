@@ -79,6 +79,14 @@ function property(node, name) {
 // A permitted path used as fetch/readFile/import input is still inspected.
 function permittedLiteral(node, filePath, file) {
   const value = node.text
+  // Only the verified native V30 read bridge may resolve these two identities.
+  if (filePath === server + 'native-painting-telemetry.mjs') {
+    if (value === namespace + 'owned-worker-guards/' && variable(node,'guards')) return 'v30-observed-guard-directory'
+    const p=node.parent
+    if (value === namespace + 'native-stage0-formal-training/' && ts.isBinaryExpression(p)
+        && p.left === node && p.operatorToken.kind === ts.SyntaxKind.PlusToken
+        && ts.isIdentifier(p.right) && p.right.text === 'runId' && variable(p,'base')) return 'v30-observed-run-prefix'
+  }
   if (filePath === server + 'controlled-research.mjs') {
     // Only an exact exported constant at module scope, never a directory prefix or call argument.
     const declaration = node.parent

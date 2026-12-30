@@ -1,0 +1,40 @@
+.root {
+  margin-bottom: 20px;
+  background: #191a20;
+  border: 1px solid #2b2c34;
+  border-radius: 10px;
+  padding: clamp(16px,1.4vw,32px);
+}
+.board { display: grid; grid-template-columns: 1fr clamp(190px,16vw,300px); gap: 36px; align-items: center; }
+.root :is(header,footer) { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.board h2 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 20px; }
+.root :is(small,dt,footer,p) { color: #a0a2b0; font-size: 13px; font-weight: 400; }
+.board header span { color: #f0b570; }
+.board header span[data-active=true] { color: #56d3a5; }
+.board b { font-size: 30px; color: #ededef; }
+.board p { margin: 8px 0 0; }
+.board progress { width: 100%; accent-color:#9692fc; height: 11px; }
+.board dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin: 14px 0 0; }
+.board dd { margin: 3px 0 0; }
+.thumbnail { position: relative; justify-self:center; display:block; max-width:100%; }
+.thumbnail img { display:block; width:100%; height:auto; border-radius:6px; }
+.thumbnail span { position:absolute; bottom:8px; left:8px; padding:3px 7px; background:#101116c9; color:white; font-size:12px; border-radius:4px; }
+.records,.charts { margin-top: 20px; border-top:1px solid #2b2c34; padding-top:18px; }
+.charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:36px; }
+.charts svg { width:100%; height:clamp(66px,7vh,118px); margin:8px 0; color:#9692fc; }
+.charts [data-series=g] svg { color:#56d3a5; }
+.records table { width:100%; border-collapse:collapse; text-align:left; white-space:nowrap; }
+.records :is(td,th) { padding:10px; border-bottom:1px solid #2b2c34; }
+.records th { position:sticky; top:0; background:#202129; color:#a0a2b0; font-weight:500; }
+.scroller { overflow:auto; max-height:42vh; margin-top:16px; }
+.compare { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin-top:10px; }
+.compare label { display:flex;align-items:center;gap:8px;color:#a0a2b0 }
+@media(max-width:940px) {
+  .board,.charts { grid-template-columns:minmax(0,1fr);gap:16px }
+  .board dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+
+.board progress { appearance:none; background:#343540; border:none; border-radius:4px; overflow:hidden }
+.board progress::-webkit-progress-bar { background:#343540 }
+.board progress::-webkit-progress-value { background:#9692fc }
+.board progress::-moz-progress-bar { background:#9692fc }

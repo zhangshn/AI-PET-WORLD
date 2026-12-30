@@ -1,10 +1,10 @@
 # AI控制台数据字典与API合同
 
-更新时间：2026-12-22 16:55:30 +08:00
+更新时间：2026-12-30 20:59:44 +08:00
 
 状态：active-normative-target
 
-文档版本：`AI-CONSOLE-DATA-API-1.50`
+文档版本：`AI-CONSOLE-DATA-API-1.51`
 
 替代版本：`AI-CONSOLE-DATA-API-1.46`
 
@@ -450,6 +450,12 @@ V5后的成功命令响应还必须返回`eventLedgerStatus=connected`、固定`
 V6后的成功命令响应还必须返回`transactionStoreStatus=connected`、固定`transactionStoreLogicalPath`和`transactionBinding`。`transactionBinding`至少包含事务身份、事务序号、提交状态、恢复状态和事务记录摘要。V6以前事件的精确GET允许`transactionBinding=null`，不得为补齐而扫描旧事件。
 
 V7后的成功命令响应还必须返回`evidenceIndexStatus=connected`、固定`evidenceIndexLogicalPath`、`evidenceRegistration`和本批`evidenceRecordSet`。精确GET只返回与命令身份相同的登记批次；V7以前命令允许`evidenceRegistration=null`，不得为补齐而扫描回执目录或旧平台内容。
+
+### 3.5 项目总览与学习工作区
+
+正式 V30 进度和实际绘图使用 GET /api/ai-console/training/painting。按签发版本核验正式段与原生保护记录，按各自摘要读取签名图像。训练登记旧研究与当前 V30 投影必须分开。固定执行合同为 256×192、24 轮、每段 24 对、总目标 1152 对，界面不能外推至其他候选。上次有效画面可保留且明示对数，终态与断线不能冒充活动。资源与历史仍使用原观测及历史服务。
+
+GET /api/local-backup/natural-map-review?view=state 仅供本机读取开发地图。首页使用与观测页相同的最新事件、对应几何和已验证服务状态。无证据不生成待处理项。页面检索仅使用同权限目录、当前执行和 work-records。不得经客户端提供任意路径。
 
 ## 4. 连接状态语义
 

@@ -113,10 +113,15 @@ export function refreshAiConsoleLiveObservability(): Promise<void> {
   return requestInFlight
 }
 
+function sampleVisiblePage() {
+  if (document.visibilityState !== "hidden") void refreshAiConsoleLiveObservability()
+}
+
 function startPolling() {
   if (intervalId !== null) return
-  void refreshAiConsoleLiveObservability()
-  intervalId = window.setInterval(() => { void refreshAiConsoleLiveObservability() }, targetRefreshIntervalMs)
+  sampleVisiblePage()
+  document.addEventListener("visibilitychange", sampleVisiblePage)
+  intervalId = window.setInterval(sampleVisiblePage, targetRefreshIntervalMs)
 }
 
 function subscribe(listener: () => void) {
@@ -125,6 +130,7 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0 && intervalId !== null) {
+      document.removeEventListener("visibilitychange", sampleVisiblePage)
       window.clearInterval(intervalId)
       intervalId = null
     }

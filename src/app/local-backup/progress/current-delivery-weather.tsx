@@ -24,10 +24,10 @@ export function CommittedWeatherDays({head}:{head:NonNullable<CurrentWorldBaseli
       <p>下列卡片显示前三日与当前日的原始天气。累计数量取自本世界账本和当前存档。</p>
     </div>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,17rem),1fr))',gap:'0.65rem'}}>
-      {head.days.map(day=><article key={day.tick} data-weather-day={day.tick} style={{background:'#fff',color:'#233b53',border:'1px solid #dbe5ef',borderRadius:'0.45rem',padding:'0.65rem'}}>
+      {head.days.map(day=><article key={day.tick} data-weather-day={day.tick} style={{background:'var(--lb-panel)',color:'var(--lb-text)',border:'1px solid var(--lb-line)',borderRadius:'0.45rem',padding:'0.65rem'}}>
         <h5 style={{margin:0}}>第 {day.tick} 日</h5><p>{day.logicalStartUtc.slice(0,10)} 至 {day.logicalEndUtc.slice(0,10)}</p>
         <dl style={{margin:0,fontVariantNumeric:'tabular-nums'}}>{day.after.map((v,i)=><div key={day.fields[i]}
-          style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',columnGap:'0.5rem',padding:'0.3rem 0',borderTop:'1px solid #e7edf3'}}>
+          style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',columnGap:'0.5rem',padding:'0.3rem 0',borderTop:'1px solid var(--lb-line)'}}>
           <dt>{fieldNames[day.fields[i]]??day.fields[i]}（{day.units[i]}）</dt><dd style={{margin:0}}>{printed(day.before[i])} → {printed(v)}</dd>
         </div>)}</dl>
       </article>)}

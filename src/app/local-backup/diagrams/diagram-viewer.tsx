@@ -11,7 +11,7 @@ export function DiagramViewer({diagram}:{diagram:DiagramBody}){
  async function render(){if(busy)return;setBusy(true);setError('');try{
   if(diagram.source.length>65536||/[<&\\]|%%|(?:^|\n)\s*(?:click|link|style|classDef|class |config|init)\b|https?:|javascript:|data:|file:|url\s*\(/i.test(diagram.source))throw Error('diagram_unsafe_source')
   const {default:mermaid}=await import('mermaid')
-  mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'neutral',htmlLabels:false,maxTextSize:65536,maxEdges:256,flowchart:{htmlLabels:false,useMaxWidth:false},suppressErrorRendering:true})
+  mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'dark',htmlLabels:false,maxTextSize:65536,maxEdges:256,flowchart:{htmlLabels:false,useMaxWidth:false},suppressErrorRendering:true})
   const result=await mermaid.render('registered-'+crypto.randomUUID().replaceAll('-',''),diagram.source)
   setImage(checkedSvgImage(result.svg))
  }catch(e){setError(e instanceof Error&&/^diagram_[a-z_]{1,80}$/.test(e.message)?e.message:'diagram_render_failed_or_unsafe_output')}finally{setBusy(false)}}

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import theme from '../ai-console/ai-console-theme.module.css'
+import { AdminShell } from '../ai-console/admin-shell'
 import { LocalBackupShell } from './local-backup-shell'
 
-export default function LocalBackupLayout({children}:{children:ReactNode}) {
-  return <div className={theme.theme} lang="zh-CN"><LocalBackupShell>{children}</LocalBackupShell></div>
+export default function LocalBackupLayout({children}:{children:ReactNode}){
+  return <AdminShell><LocalBackupShell>{children}</LocalBackupShell></AdminShell>
 }

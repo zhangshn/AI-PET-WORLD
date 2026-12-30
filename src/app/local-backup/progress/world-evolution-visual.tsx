@@ -6,10 +6,10 @@ import type {WorldEvolutionProjection, WorldEvolutionStep} from './world-evoluti
 import styles from './world-evolution-visual.module.css'
 
 const metrics = [
-  {key: 'temperature', title: '温度', unit: '°C', color: '#ba631e'},
-  {key: 'humidity', title: '空气湿度', unit: '%', color: '#2777b5'},
-  {key: 'precipitation', title: '降水', unit: 'mm/day', color: '#328b80'},
-  {key: 'windSpeed', title: '风速', unit: 'm/s', color: '#7557aa'},
+  {key: 'temperature', title: '温度', unit: '°C', color: '#f0b570'},
+  {key: 'humidity', title: '空气湿度', unit: '%', color: '#77bdf3'},
+  {key: 'precipitation', title: '降水', unit: 'mm/day', color: '#56d3a5'},
+  {key: 'windSpeed', title: '风速', unit: 'm/s', color: '#a6a0fc'},
 ] as const
 const number = (value: number) => Number(value.toPrecision(6)).toString()
 const date = (value: string) => value.slice(0, 10)

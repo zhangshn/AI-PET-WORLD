@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import Link from 'next/link'
 import type {StateView} from '@/server/local-backup/natural-world-state'
 import {StateMap} from './state-map'
@@ -42,12 +42,12 @@ function Weather({entries,selected,onSelect}:{entries:Entry[];selected:Entry;onS
       <div className={css.row}><b>{label} · {days.length} 条日值</b><span>{low.toFixed(n)} – {high.toFixed(n)} {unit}</span></div>
       <svg className={css.line} viewBox="0 0 320 84" aria-label={'已保存的'+label+'历史，点选日期比较'}>
         <defs><linearGradient id="trend" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#198868" stopOpacity=".23"/><stop offset="1" stopColor="#198868" stopOpacity=".01"/></linearGradient></defs>
-        {[12,42,72].map(y=><path key={y} d={'M8 '+y+'h304'} stroke="#cbdbd4" strokeDasharray="3 3"/>)}
+        {[12,42,72].map(y=><path key={y} d={'M8 '+y+'h304'} stroke="#575967" strokeDasharray="3 3"/>)}
         <polygon points={'8,78 '+path+' '+dots.at(-1)!.x+',78'} fill="url(#trend)"/>
-        <polyline points={path} stroke="#217c62" strokeWidth="2.2" strokeLinejoin="round" fill="none"/>
+        <polyline points={path} stroke="#56d3a5" strokeWidth="2.2" strokeLinejoin="round" fill="none"/>
         {dots.map((pt,i)=><g key={days[i].cursor} onClick={()=>onSelect(days[i].cursor)}>
           {i===chosen&&<path d={'M'+pt.x+' 6V78'} stroke="#bd5a2c" strokeDasharray="3 2"/>}
-          <circle cx={pt.x} cy={pt.y} r={i===chosen?5:2} fill={i===chosen?'#c25522':'#217c62'} stroke="#fff" strokeWidth="1"/>
+          <circle cx={pt.x} cy={pt.y} r={i===chosen?5:2} fill={i===chosen?'#f0b570':'#56d3a5'} stroke="#fff" strokeWidth="1"/>
           <rect x={pt.x-5} width={10} height={82} fill="transparent"><title>{days[i].weather?.dayUtc} · {values[i].toFixed(n)} {unit}</title></rect>
         </g>)}
       </svg>
@@ -78,6 +78,12 @@ function Observer({data}:{data:StateView}){
   const {events,maps}=data,head=events[0]
   const [cursor,setCursor]=useState(events.find(e=>e.tick<head.tick)?.cursor??head.cursor)
   const selected=events.find(e=>e.cursor===cursor)??head
+  const eventStrip=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const row=eventStrip.current,item=row?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    if(row&&item)row.scrollLeft=item.offsetLeft-(row.clientWidth-item.clientWidth)/2
+  },[selected.cursor])
+  const index=events.indexOf(selected)
   const now=maps[head.geometryIndex],then=maps[selected.geometryIndex]
   const changed=roadChanges(now,then) as {from:Point;to:Point;index:number}[]|null
   const sameObjects=JSON.stringify(now.objects)===JSON.stringify(then.objects)
@@ -96,14 +102,24 @@ function Observer({data}:{data:StateView}){
         <Status data={data}/>
       </div>
     </div>
-    <section className={css.panel} aria-label="事件与当前差异">
+    <section id="events" className={css.panel} aria-label="事件与当前差异">
       <div className={css.row}><h3>事件与当前差异</h3><span>按提交顺序 · 最近 {events.length} 条</span></div>
+      <div className={css.timeline} ref={eventStrip} aria-label="按事件时间从早到晚排列">
+        {events.slice().reverse().map(event=><button key={event.cursor} aria-pressed={event.cursor===selected.cursor}
+          title={event.date+' · 版本 '+event.stateVersion} onClick={()=>setCursor(event.cursor)}>
+          <span>第 {event.tick} 日 · #{event.cursor}</span>
+          <strong>{title(event)}</strong>
+          <small>{event.changes} 项变更{event.road>0?' · 含道路':''}</small>
+        </button>)}
+      </div>
       <div className={css.compare}>
         <select aria-label="选择历史事件" value={selected.cursor} onChange={e=>setCursor(Number(e.target.value))}>
           {events.map(e=><option key={e.cursor} value={e.cursor}>#{e.cursor} · {e.date} · {title(e)}</option>)}
         </select>
         <span>对比当前 #{head.cursor}</span>
         <button onClick={()=>setCursor(events.at(-1)!.cursor)}>最早可见</button>
+        <button disabled={!events[index+1]} onClick={()=>setCursor(events[index+1].cursor)}>上次提交</button>
+        <button disabled={!events[index-1]} onClick={()=>setCursor(events[index-1].cursor)}>下次提交</button>
         <button onClick={()=>setCursor(head.cursor)}>最近提交</button>
       </div>
       <div className={css.readout} aria-live="polite">
@@ -144,10 +160,11 @@ export function NaturalWorldObserver(){
     <div className={css.intro}>
       <div>
         <span className={css.tag}>开发视图 · 只读</span>
-        <h2>首区世界观测</h2>
+        <h1>首区世界观测</h1>
         <p>按存档几何绘制的状态图，图标仅标识对象。此处不展示 AI 正式画面。</p>
       </div>
       <nav>
+        <a href="#events">事件时间线 ↓</a>
         <Link href="/local-backup/work/natural-map">查看画面候选 ↗</Link>
         <button disabled={phase==='pending'} onClick={()=>{setPhase('pending');refresh(n=>n+1)}}>{phase==='pending'?'核对中…':'刷新存档'}</button>
       </nav>

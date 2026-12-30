@@ -1,115 +1,67 @@
 "use client"
 
-import { millisecondTime, ageMilliseconds } from "./ai-console-training-time"
-
-import type { CSSProperties } from "react"
 import Link from "next/link"
 import { useState } from "react"
-import { refreshAiConsoleLiveObservability, useAiConsoleLiveObservability } from "./ai-console-live-observability"
+import { millisecondTime } from "./ai-console-training-time"
+import { useAiConsoleLiveObservability, type AiConsoleLiveHistoryPoint } from "./ai-console-live-observability"
 import styles from "./ai-console-live-status.module.css"
-import { useAiConsoleCurrentExecution } from "./ai-console-current-execution-store"
-import { mapTrainingSummary } from "./ai-console-training-summary-model"
-import { AiConsoleTrainingSummary } from "./ai-console-training-summary"
 
-function percent(value: number | null): string {
-  return value === null ? "—" : `${value.toFixed(1)}%`
+function incidents(history: readonly AiConsoleLiveHistoryPoint[]) {
+  const output: { at: string; end: string; message: string; count: number }[] = []
+  let last: typeof output[number] | undefined
+  for (const point of history) {
+    const message = point.temperature != null && point.temperature >= 85
+      ? "GPU 温度达到 85 ℃ 或以上"
+      : point.gpu === null && point.vram === null ? "GPU 和显存采样均缺失"
+      : point.memory === null || point.cpu === null ? "主机采样不完整" : null
+    if (!message) { last = undefined; continue }
+    if (last && message === last.message && Date.parse(point.observedAtUtc) - Date.parse(last.end) < 2000) {
+      last.count++
+      last.end = point.observedAtUtc
+    } else {
+      last = { at: point.observedAtUtc, end: point.observedAtUtc, message, count: 1 }
+      output.push(last)
+    }
+  }
+  return output.reverse()
 }
 
-function numberWithUnit(value: number | null, unit: string, digits = 0): string {
-  return value === null ? "—" : `${value.toFixed(digits)}${unit}`
-}
-
-function bytes(value: number | null): string {
-  if (value === null) return "—"
-  return `${(value / 1024 ** 3).toFixed(1)} GiB`
-}
-
-function milliseconds(value: number | null, digits = 0): string {
-  return value === null ? "—" : `${value.toFixed(digits)} ms`
-}
-
-function Metric({ label, value, utilization }: { label: string; value: string; utilization: number | null }) {
-  const meterStyle = { "--live-meter": `${Math.max(0, Math.min(100, utilization ?? 0))}%` } as CSSProperties
-  return <div className={styles.metric} style={meterStyle}><span>{label}</span><strong>{value}</strong><i /></div>
-}
+const channels = [
+  ["cpu", "CPU"], ["memory", "内存"], ["disk", "磁盘"], ["gpu", "GPU / 显存 / 温度"],
+  ["trainingProcesses", "进程观察"], ["trainingTelemetry", "训练遥测"],
+] as const
 
 export function AiConsoleLiveStatus() {
-  const live = useAiConsoleLiveObservability()
-  const { connection, snapshot, errorCode, roundTripDurationMs } = live
-  const current = useAiConsoleCurrentExecution()
-  const [expanded, setExpanded] = useState(false)
-  const snapshotAgeMs = ageMilliseconds(snapshot?.sampleCompletedAtUtc)
-  const gpuAgeMs = ageMilliseconds(snapshot?.channelTimings.gpu.sampledAtUtc)
-  const telemetry = snapshot?.trainingTelemetry.latest
-  const observedProcessCount = snapshot?.trainingProcesses.records.length ?? 0
-  const trainingSummary = mapTrainingSummary(current, live).status
-
-  return (
-    <section className={styles.liveBar} aria-label="全局实时运行状态">
-      <button
-        aria-expanded={expanded}
-        className={styles.liveIdentity}
-        onClick={() => setExpanded((current) => !current)}
-        type="button"
-      >
-        <span className={connection === "connected" ? styles.livePulse : connection === "failed" ? styles.failedPulse : styles.connectingPulse} />
-        <div><small>{snapshot ? `LIVE · #${snapshot.sampleSequence} · ${snapshotAgeMs ?? "—"}MS` : "LIVE OBSERVABILITY"}</small><strong>{connection === "connected" ? "本机精确实时状态" : connection === "failed" ? "实时探针中断" : "正在连接探针"}</strong></div>
-        <i>{expanded ? "收起" : "展开"}</i>
-      </button>
-      <div className={styles.compactMetrics} aria-live="polite">
-        <Metric label="CPU" value={percent(snapshot?.resources.cpuUtilization ?? null)} utilization={snapshot?.resources.cpuUtilization ?? null} />
-        <Metric label="内存" value={percent(snapshot?.resources.memoryUtilization ?? null)} utilization={snapshot?.resources.memoryUtilization ?? null} />
-        <Metric label="GPU" value={percent(snapshot?.resources.gpuUtilization ?? null)} utilization={snapshot?.resources.gpuUtilization ?? null} />
-        <Metric label="显存" value={percent(snapshot?.resources.vramUtilization ?? null)} utilization={snapshot?.resources.vramUtilization ?? null} />
-        <Metric label="温度" value={numberWithUnit(snapshot?.resources.gpuTemperatureCelsius ?? null, "°C")} utilization={snapshot?.resources.gpuTemperatureCelsius ?? null} />
-      </div>
-      <button className={styles.trainingSummary} onClick={() => setExpanded(true)} type="button">
-        <span>TRAINING</span><strong>{trainingSummary}</strong><i>›</i>
-      </button>
-
-      {expanded ? (
-        <div className={styles.liveDrawer}>
-          <header>
-            <div><span>GLOBAL LIVE OBSERVABILITY</span><strong>不离开当前页面的实时观察面</strong></div>
-            <div><small>{snapshot ? `${millisecondTime(snapshot.sampleCompletedAtUtc)} · AGE ${snapshotAgeMs ?? "—"} ms` : "等待首个采样"}</small><button onClick={() => { void refreshAiConsoleLiveObservability() }} type="button">立即刷新</button><button onClick={() => setExpanded(false)} type="button">关闭</button></div>
-          </header>
-          <div className={styles.drawerGrid}>
-            <section>
-              <span>RESOURCE SNAPSHOT</span><strong>本机资源</strong>
-              <dl>
-                <div><dt>CPU</dt><dd>{percent(snapshot?.resources.cpuUtilization ?? null)}</dd></div>
-                <div><dt>内存</dt><dd>{bytes(snapshot?.resources.memoryUsedBytes ?? null)} / {bytes(snapshot?.resources.memoryTotalBytes ?? null)}</dd></div>
-                <div><dt>GPU</dt><dd>{percent(snapshot?.resources.gpuUtilization ?? null)}</dd></div>
-                <div><dt>显存</dt><dd>{bytes(snapshot?.resources.gpuMemoryUsedBytes ?? null)} / {bytes(snapshot?.resources.gpuMemoryTotalBytes ?? null)}</dd></div>
-                <div><dt>温度</dt><dd>{numberWithUnit(snapshot?.resources.gpuTemperatureCelsius ?? null, "°C")}</dd></div>
-                <div><dt>功耗</dt><dd>{numberWithUnit(snapshot?.resources.gpuPowerDrawWatts ?? null, " W", 1)}</dd></div>
-                <div><dt>采样序号</dt><dd>{snapshot ? `#${snapshot.sampleSequence}` : "—"}</dd></div>
-                <div><dt>采样完成</dt><dd>{millisecondTime(snapshot?.sampleCompletedAtUtc)}</dd></div>
-                <div><dt>采样耗时</dt><dd>{milliseconds(snapshot?.sampleDurationMs ?? null, 3)}</dd></div>
-                <div><dt>往返 / GPU年龄</dt><dd>{milliseconds(roundTripDurationMs, 3)} / {milliseconds(gpuAgeMs)}</dd></div>
-              </dl>
-              <Link href="/ai-console/system/resources">打开完整资源仪表盘 <i>→</i></Link>
-            </section>
-            <section>
-              <AiConsoleTrainingSummary />
-              <details><summary>最近原始遥测（非当前执行判定，可能已过期）</summary>
-              {telemetry ? (
-                <dl>
-                  <div><dt>Run</dt><dd>{telemetry.runId}</dd></div>
-                  <div><dt>Stage / Epoch</dt><dd>{telemetry.trainingStage ?? "—"} / {telemetry.epoch ?? "—"}</dd></div>
-                  <div><dt>优化步</dt><dd>{telemetry.optimizationStep ?? "—"}</dd></div>
-                  <div><dt>Loss</dt><dd>{telemetry.loss?.toFixed(6) ?? "—"}</dd></div>
-                  <div><dt>吞吐</dt><dd>{numberWithUnit(telemetry.throughputSamplesPerSecond, " samples/s", 2)}</dd></div>
-                  <div><dt>预计完成</dt><dd>{telemetry.estimatedCompletionAtUtc ? new Date(telemetry.estimatedCompletionAtUtc).toLocaleString("zh-CN", { hour12: false }) : "—"}</dd></div>
-                </dl>
-              ) : (
-                <div className={styles.telemetryEmpty}><strong>{observedProcessCount > 0 ? `已直接观测到 ${observedProcessCount} 个疑似训练进程` : "当前没有新平台训练语义上报"}</strong><p>硬件仍持续采样；进程观测不会被冒充为正式Run、Epoch或Loss。</p><code>{snapshot?.trainingTelemetry.reasonCode ?? errorCode ?? "awaiting_live_snapshot"}</code></div>
-              )}
-              </details><Link href="/ai-console/training/overview">打开完整训练仪表盘 <i>→</i></Link>
-            </section>
-          </div>
+  const { connection, snapshot, history, errorCode } = useAiConsoleLiveObservability()
+  const [expanded,setExpanded] = useState(false)
+  const events = incidents(history)
+  const disconnected = connection === "failed"
+  return <section className={styles.alerts} aria-label="本机精确实时状态">
+    <header>
+      <strong>监测通道与告警</strong>
+      <span>{disconnected ? "探针断线 · 显示上次快照" : snapshot ? "采样 #" + snapshot.sampleSequence : "等待采样"}</span>
+      <Link prefetch={false} href="/ai-console/system/services">后台服务 ↗</Link>
+      <Link prefetch={false} href="/ai-console/system/resources">资源详情 ↗</Link>
+      <Link prefetch={false} href="/ai-console/training/overview">训练仪表 ↗</Link>
+    </header>
+    {disconnected && <p role="alert">{errorCode}</p>}
+    {snapshot?.reasonCodes.map(reason => <code key={reason}>{reason}</code>)}
+    <div className={styles.channelGrid}>
+      {channels.map(([key,label]) => {
+        const timing = snapshot?.channelTimings[key]
+        return <div key={key}>
+          <strong>{label}</strong>
+          <small>{timing ? millisecondTime(timing.sampledAtUtc) : "—"}</small>
+          <span>{timing ? timing.sampleDurationMs.toFixed(2) + " ms" : "—"}</span>
         </div>
-      ) : null}
-    </section>
-  )
+      })}
+    </div>
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>最近 {history.length} 次会话采样 · {events.length} 组异常 {expanded ? "↑" : "↓"}</button>
+    {expanded && <div className={styles.incidents}>
+      <p>按连续采样合并温度越界和通道缺值，仅供排查。未采集区间无法判断。</p>
+      {events.map(event => <div key={event.at}>
+        <strong>{event.message}</strong><span>{millisecondTime(event.at)} — {millisecondTime(event.end)}</span><span>{event.count} 次采样</span>
+      </div>)}
+    </div>}
+  </section>
 }

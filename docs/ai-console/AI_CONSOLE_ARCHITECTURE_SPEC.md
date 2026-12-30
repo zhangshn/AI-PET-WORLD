@@ -1,10 +1,10 @@
 # AI控制台系统架构规格
 
-更新时间：2026-12-05 02:28:30 +08:00
+更新时间：2026-12-30 20:59:44 +08:00
 
 状态：active-normative-target
 
-文档版本：`AI-CONSOLE-ARCHITECTURE-1.15`
+文档版本：`AI-CONSOLE-ARCHITECTURE-1.16`
 
 Codex等外部执行智能体不得超出当前用户任务范围；本地程序在生效业务、安全和机器合同内自主运行，不从聊天或本句推导逐步Owner审批。
 
@@ -47,24 +47,7 @@ AP-10控制页面
 
 ## 3. 前端应用壳架构
 
-```text
-ApplicationShell
-├─ Topbar                         固定主体框架
-├─ Body
-│  ├─ PrimaryNavigation          固定主体框架
-│  ├─ Workspace                  框架内独立滚动
-│  │  ├─ PlatformHeader
-│  │  ├─ OperatingLoop
-│  │  └─ FrameworkStack
-│  │     ├─ Framework            外层大Frame
-│  │     │  └─ ModuleFrame[]     内层小Frame
-│  │     └─ ...
-│  └─ ContextRail                框架内平台上下文
-├─ LiveObservabilityBar           跨页面固定实时资源与训练摘要，可页内展开
-└─ Statusbar                     固定路由与合同状态摘要
-```
-
-外层`Framework`表达业务责任边界，内层`ModuleFrame`表达一级模块，模块内部目录进入二级工作页。不得把模块Frame放到外层Frame之外，也不得把全部模块做成无所属关系的卡片墙。
+两个原有 layout 复用 AdminShell，业务目录仍由 aiConsoleModules、secondaryModules 与 backupPages 提供。工作区按路由挂载，原控制 API 保持本机边界。世界观测与项目总览使用相同的已提交状态投影，绘画与训练复用一份有界、不可重叠的画面订阅，硬件仍订阅原实时服务。客户端关闭不会改变任一作业。
 
 ## 4. 代码分层
 
@@ -92,7 +75,7 @@ ApplicationShell
 | V20全局与专业UI | `src/app/ai-console/ai-console-live-status.tsx`、`ai-console-observability-panel.tsx` | 在全部页面固定显示实时条、序号和快照年龄，并在AP-03/AP-08呈现含毫秒时间、采样窗口和通道年龄的专业实时仪表盘 |
 | V21当前执行桥接 | `src/server/ai-console/ai-painter-current-execution-projection.ts` | 唯一允许读取AI Painter正式当前执行登记的适配器；调用正式验证器，分离四类运行身份，复核绑定机器审核证据，禁止历史扫描回退 |
 | V21当前执行API | `src/app/api/ai-console/observability/current-execution/route.ts` | 无缓存、无参数、无写入GET；只返回受验证当前任务、活动执行、最近训练终态、显式历史选择和机器审核绑定 |
-| V19明亮企业主题层 | `src/app/ai-console/ai-console-theme.module.css` | 统一定义暖灰白Canvas、白色壳与内容、冷灰白导航/字段层、模块与Frame身份、状态和数据通道Token；一级页、七类二级呈现、控制合同和实时观察面只消费语义角色，不各自发明调色板 |
+| 共用语义主题 | `src/app/ai-console/ai-console-theme.module.css` | 深色表面与交互、警告、失败和控制语义 |
 | AP-05投影适配器 | `src/server/ai-console/data-projection.ts` | 从新平台正式工作页目录投影实体与字段字典，从正式产品文档投影数据发布准入、六类条件Schema和质量门禁；真实发布、Runtime使用与质量报告身份保持未接入 |
 | AP-02投影适配器 | `src/server/ai-console/capability-projection.ts` | 从V12固定能力生命周期库投影候选、门禁、资格和发布基础记录，并联合V15固定运行发布库裁决当前激活、被取代与未激活状态；资格图与迁移门禁继续分层 |
 | AP-01投影适配器 | `src/server/ai-console/task-projection.ts` | 当前任务与活动执行读取V21当前执行桥接；排队任务和平台任务事件读取V11固定任务库；闭环拓扑继续投影版本化产品目录 |

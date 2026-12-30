@@ -52,7 +52,10 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     const fsmonitor=config('core.fsmonitor');need(fsmonitor===null||['true','false'].includes(fsmonitor),'git_custom_fsmonitor_unsupported',409)
     return {root,gitRoot}
   }
-  function guard() {
+  // No public guard parameter can change publication checks. Only inspection
+  // calls this reader with the local filter driver masked for raw text reads.
+  function guard() { return repositoryState(false) }
+  function repositoryState(inspectOnly) {
     const {root,gitRoot}=boundary()
     for(const name of ['index.lock','HEAD.lock','MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply'])need(!fs.existsSync(path.join(gitRoot,name)),'git_existing_lock_or_operation',409)
     need(!fs.existsSync(path.join(gitRoot,'objects/info/alternates')),'git_alternate_objects_unsupported',409)
@@ -62,7 +65,12 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     const hookRoot=path.join(gitRoot,'hooks')
     if(fs.existsSync(hookRoot)){need(fs.lstatSync(hookRoot).isDirectory()&&!fs.lstatSync(hookRoot).isSymbolicLink(),'git_hooks_unsupported',409);for(const entry of fs.readdirSync(hookRoot))need(entry.endsWith('.sample'),'git_hooks_unsupported',409)}
     need(!['true','yes','on','1'].includes((config('commit.gpgsign')??'false').toLowerCase()),'git_signing_unsupported',409)
-    const filters=git(['config','--get-regexp','^filter\.'],{allowFailure:true});need(!filters.error&&[0,1].includes(filters.status)&&filters.stdout.length===0,'git_filters_unsupported',409)
+    const filters=git(['config','--name-only','--get-regexp','^filter\\.'],{allowFailure:true})
+    need(!filters.error&&[0,1].includes(filters.status),'git_filters_unsupported',409)
+    const configured=filters.stdout.toString('utf8').split('\n').filter(Boolean)
+    const raw=inspectOnly&&configured.length>0
+    need(!configured.length||(raw&&configured.every(k=>/^filter\.lfs\.(clean|smudge|process|required)$/i.test(k))),'git_filters_unsupported',409)
+    const noDriver=raw?['-c','filter.lfs.process=','-c','filter.lfs.clean=','-c','filter.lfs.smudge=']:[]
     const branch=text(['symbolic-ref','--quiet','--short','HEAD']);need(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,127}$/.test(branch),'git_branch_unsupported',409)
     const head=text(['rev-parse','HEAD']);need(oid.test(head),'git_head_unavailable',409)
     const aliases=text(['remote']).split('\n');need(aliases.includes('origin'),'git_origin_not_configured',409)
@@ -79,7 +87,7 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     } else {target=endpoint(pushUrl);need(JSON.stringify(endpoint(fetchUrl))===JSON.stringify(target),'git_fetch_push_target_conflict',409)}
     const index=path.join(gitRoot,'index');let indexSha=null
     if(fs.existsSync(index)){const s=fs.lstatSync(index);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=16*1024*1024,'git_index_boundary',409);indexSha=hash(fs.readFileSync(index))}
-    const status=git(['status','--porcelain=v1','-z','--untracked-files=all']).stdout
+    const status=git([...noDriver,'status','--porcelain=v1','-z','--untracked-files=all']).stdout
     const records=[];const parts=status.toString('utf8').split('\0')
     for(let i=0;i<parts.length;i++) {
       const line=parts[i];if(!line)continue
@@ -91,7 +99,11 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     need(records.length<=2000,'git_candidate_limit',409)
     const coreFilemode=config('core.filemode')!=='false'
     const indexEntries=git(['ls-files','--stage','-z']).stdout.toString('utf8').split('\0').filter(Boolean)
-    return {root,gitRoot,branch,head,indexSha,remoteAlias:'origin',target,pushUrl,records,coreFilemode,indexEntries}
+    return {root,gitRoot,branch,head,indexSha,raw,noDriver,remoteAlias:'origin',target,pushUrl,records,coreFilemode,indexEntries}
+  }
+  function checkText(bytes) {
+    const content=bytes.toString('utf8')
+    need(!bytes.includes(0)&&!/(?:-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-proj-)[a-zA-Z0-9_]{16,}|(?:password|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["'][^"'\s]{12,}["'])/i.test(content),'git_sensitive_content_blocked',409)
   }
   function capture(file,snapshot) {
     need(allowedPath(file),'git_file_scope_blocked',409)
@@ -105,8 +117,7 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     const before=fs.lstatSync(absolute,{bigint:true});need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size<=2*1024*1024,'git_file_boundary',409)
     const bytes=fs.readFileSync(absolute),after=fs.lstatSync(absolute,{bigint:true})
     need(after.isFile()&&!after.isSymbolicLink()&&after.nlink===1n&&before.ino===after.ino&&before.dev===after.dev&&before.size===after.size&&before.mtimeNs===after.mtimeNs&&before.ctimeNs===after.ctimeNs,'git_file_changed',409)
-    const content=bytes.toString('utf8')
-    need(!bytes.includes(0)&&!/(?:-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-proj-)[a-zA-Z0-9_]{16,}|(?:password|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["'][^"'\s]{12,}["'])/i.test(content),'git_sensitive_content_blocked',409)
+    checkText(bytes)
     const attr=git(['check-attr','-z','filter','working-tree-encoding','--',file]).stdout.toString('utf8').split('\0')
     for(let i=0;i+2<attr.length;i+=3)need(['unspecified','unset'].includes(attr[i+2]),'git_attributes_unsupported',409)
     const converted=textWithInput(['hash-object',`--path=${file}`,'--stdin'],bytes)
@@ -124,5 +135,35 @@ export function createRepository(projectRoot,{privateFixture=false}={}) {
     actual.sort((a,b)=>a.path.localeCompare(b.path));need(JSON.stringify(actual)===JSON.stringify(expected),'git_commit_tree_conflict',409)
     return actual
   }
-  return{git,text,guard,capture,expectedChanges,verifyCommit}
+  // Read only. Resolve files against the same allow-list, tree and index as
+  // preview, but never allocate a preview, operation, or temporary Git index.
+  function inspect(kind,file) {
+    const snapshot=repositoryState(true),{head}=snapshot
+    if(kind==='changes'){
+      const {branch,remoteAlias,target,records}=snapshot
+      return {repository:{head,branch,remoteAlias,target},records,readOnly:true}
+    }
+    if(kind==='history') {
+      const rows=text(['log','--no-show-signature','-24','--format=%H%x09%aI%x09%s',head,'--'])
+      checkText(Buffer.from(rows))
+      return {commits:rows.split('\n').filter(Boolean).map(line=>{
+        const [oid,at,...parts]=line.split('\t')
+        return {oid,at,subject:parts.join(' ').slice(0,240)}
+      })}
+    }
+    need(kind==='diff'&&snapshot.records.some(item=>item.allowed&&item.path===file),'git_file_scope_blocked',409)
+    const before=capture(file,snapshot)
+    let output
+    if(before.newFile) {
+      const bytes=fs.readFileSync(path.join(snapshot.root,file))
+      need(hash(bytes)===before.workingSha256,'git_file_changed',409)
+      output=Buffer.from('--- /dev/null\n+++ b/'+file+'\n+'+bytes.toString('utf8').replaceAll('\n','\n+'))
+    } else {
+      output=git([...snapshot.noDriver,'diff','--no-ext-diff','--no-textconv','--no-color','--unified=3',head,'--',file]).stdout
+    }
+    checkText(output)
+    need(text(['rev-parse','HEAD'])===head&&hash(capture(file,snapshot))===hash(before),'git_file_changed',409)
+    return {path:file,head,diff:output.subarray(0,128*1024).toString('utf8'),truncated:output.length>128*1024}
+  }
+  return{git,text,guard,capture,expectedChanges,verifyCommit,inspect}
 }

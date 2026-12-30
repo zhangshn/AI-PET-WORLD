@@ -73,9 +73,9 @@ export function NaturalMapReview(){
     <p>{frame.publication?.status==='no_matching_receipt'?'当前存档和审核版本没有对应的发布回执。':'暂时无法核对当前发布回执。'}这张候选图仅供本机审核。</p>}
    <button type="button" onClick={reloadCurrent}>重新核对当前存档与画面</button>
   </div>
-  <NaturalMapInspector key={frame.token} width={frame.width} height={frame.height} imageLabel="当前存档的本地模型自然地图候选" imageUrl={imageUrl} imageRef={imageRef}
+  <div className={styles.comparison}><div><NaturalMapInspector key={frame.token} width={frame.width} height={frame.height} imageLabel="当前存档的本地模型自然地图候选" imageUrl={imageUrl} imageRef={imageRef}
    selected={selected} onInspect={inspect} onImageError={()=>{pending.current?.abort();setHit(null);setFrame(null);setError('unavailable')}}/>
-  <div className={styles.result} aria-live="polite" aria-label="所选位置的世界记录">
+  </div><div className={styles.result} aria-live="polite" aria-label="所选位置的世界记录">
    <h2>{selected?'原图坐标 ('+selected.x+', '+selected.y+')':'所选位置'}</h2>
    {busy?<p>正在读取这个位置的世界记录…</p>:!hit?<p>点击图中位置，或输入原图坐标。</p>:<>
     <dl><dt>地形</dt><dd>{hit.terrain.map(t=>words[t.kind]??t.kind).join('、')||'没有命中地形区域'}</dd>
@@ -91,7 +91,7 @@ export function NaturalMapReview(){
     <details><summary>地形、通行与碰撞的来源记录</summary><p>地形 {hit.terrain.map(t=>t.sourceId).join('、')||'无'}</p>
      <p>通行区域 {hit.walkableRegionIds.join('、')||'无'}</p><p>碰撞区域 {hit.collisionRegionIds.join('、')||'无'}</p></details>
    </>}
-  </div><details ref={auditRef} id="frame-audit" className={styles.source}><summary>本图机器审核 · {frame.audit?(verdict[frame.audit.status]??'未知状态'):'尚无报告'}</summary>
+  </div></div><details ref={auditRef} id="frame-audit" className={styles.source}><summary>本图机器审核 · {frame.audit?(verdict[frame.audit.status]??'未知状态'):'尚无报告'}</summary>
    {frame.audit?.gates.map(g=><p key={g.id}><b>{verdict[g.status]}</b> · {g.summary}{g.styleDistance&&<> 距离 {g.styleDistance.actual}，校准上限 {g.styleDistance.maximum}。</>}{g.repair&&<><br/>{g.repair}</>}</p>)}
   </details><details className={styles.source}><summary>查看画面身份</summary><p>世界 {frame.worldId}</p>
    {frame.renderOrigin&&<><p>本次出图调用生成器 {frame.renderOrigin.generatorForwards} 次，读取来源 RGB 图 {frame.renderOrigin.sourceRgbReads} 次。</p>

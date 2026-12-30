@@ -12,6 +12,8 @@ const files = {
   summary: "src/app/ai-console/ai-console-training-summary.tsx",
   panel: "src/app/ai-console/ai-console-observability-panel.tsx",
   rootPage: "src/app/ai-console/page.tsx",
+  overview: "src/app/ai-console/admin-overview.tsx",
+  observation: "src/app/ai-console/admin-observation.tsx",
   workspace: "src/app/ai-console/ai-console-workspace.tsx",
   systemProjection: "src/server/ai-console/system-projection.ts",
   trainingProjection: "src/server/ai-console/training-observability-projection.ts",
@@ -34,9 +36,9 @@ const required = {
   telemetry: ["ai_console_training_telemetry_v1", "ai_console_training_telemetry_writer_v1", "training-telemetry-v1.sqlite", "BEGIN IMMEDIATE", "heartbeatAtUtc", "recordSha256"],
   endpoint: ["ai_console_live_observability_v2", "no-store", "sampleAiConsoleLiveObservability"],
   client: ["useSyncExternalStore", "setInterval", "targetRefreshIntervalMs = 250", "sessionStorage", "600", "roundTripDurationMs", "sampleCompletedAtUtc", "ai_console_live_observability_v2"],
-  status: ["AiConsoleLiveStatus", "本机精确实时状态", "CPU", "内存", "GPU", "显存", "温度", "<AiConsoleTrainingSummary />", "sampleSequence", "AGE"],
+  status: ["AiConsoleLiveStatus", "本机精确实时状态", "CPU", "内存", "GPU", "显存", "温度", "channelTimings", "sampleSequence", "sampleDurationMs", "incidents"],
   summary: ["mapTrainingSummary", "当前指标来源", "未上报"],
-  panel: ["训练实时仪表盘", "本机资源实时仪表盘", "250毫秒目标刷新", "毫秒时间合同", "GPU年龄", "Sparkline", "进程匹配，不等于正式Run"],
+  panel: ["训练实时仪表盘", "本机资源实时仪表盘", "250 毫秒目标刷新", "时间戳精确到毫秒", "GPU年龄", "Sparkline", "进程匹配，不等于正式Run"],
   systemProjection: ["gpuTemperatureCelsius", "gpuPowerDrawWatts", "detectedTrainingProcessCount"],
   trainingProjection: ["runId", "epoch", "loss", "detectedTrainingProcessCount"],
 }
@@ -47,7 +49,9 @@ for (const [name, markers] of Object.entries(required)) {
   }
 }
 
-if (!sources.rootPage.includes("<AiConsoleLiveStatus />")) failures.push("root_live_status_missing")
+if (!sources.rootPage.includes("<AdminOverview") || !sources.overview.includes("<Resources")
+    || !sources.overview.includes("useAiConsoleLiveObservability()") || !sources.observation.includes("usePainting()")
+    || !sources.workspace.includes("<TrainingProgress")) failures.push("root_live_status_missing")
 if (!sources.workspace.includes("<AiConsoleLiveStatus />")) failures.push("workspace_live_status_missing")
 for (const marker of ['mode="resources"', 'mode="telemetry"', 'mode="training"']) {
   if (!sources.workspace.includes(marker)) failures.push(`workspace_panel_missing:${marker}`)

@@ -408,18 +408,42 @@ export function AiConsoleTrainingHistory() {
     detail.record.runId === sectionPage?.record.runId
   const { pairs, remaining } = nativeRun ? groupNativeImages(images) : { pairs: [], remaining: images }
   const events = section === 'events' ? (sectionPage?.items ?? []) as RegistryEvent[] : []
+  const [match,setMatch] = useState("")
+  const [kindFilter,setKindFilter] = useState("")
+  const [sort,setSort] = useState("")
+  const kinds = Array.from(new Set(listing?.records.map(kindLabel) ?? []))
+  const visible = (listing?.records ?? []).filter(run =>
+    (!kindFilter || kindLabel(run) === kindFilter) &&
+    [run.recordId,run.runId,kindLabel(run),runStatusLabel(run),run.terminalStatus].some(value => value?.toLowerCase().includes(match.trim().toLowerCase())))
+  if (sort === "name") visible.sort((a,b) => (a.runId ?? a.recordId ?? "").localeCompare(b.runId ?? b.recordId ?? ""))
+  if (sort === "end") visible.sort((a,b) => (Date.parse(b.finishedAtUtc ?? "") || 0) - (Date.parse(a.finishedAtUtc ?? "") || 0))
   return <section className={styles.history} aria-label="真实训练历史">
-    <AiConsoleTrainingSummary />
-    <header><h2>真实训练历史与制品</h2><p>目标2秒自动查询 · 当前执行与历史选择相互独立 · 不执行训练或修改证据</p></header>
+    <details><summary>公共登记训练摘要与研究记录</summary><AiConsoleTrainingSummary /></details>
+    <header><h2>真实训练历史与制品</h2><p>历史记录 · 每 2 秒更新 · 选择不影响执行</p></header>
     <form className={styles.lookup} onSubmit={event => { event.preventDefault(); const identity = runQuery.trim(); if (/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,191}$/.test(identity)) selectRun(identity) }}>
       <label>查询完整Run标识<input value={runQuery} maxLength={192} onChange={event => setRunQuery(event.target.value)} placeholder="粘贴Run标识，直接查询历史图像与证据" /></label>
       <button type="submit" disabled={!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,191}$/.test(runQuery.trim())}>查看该Run图像与证据</button>
     </form>
-    {!selected && <p>先选择下方任一历史记录，或粘贴完整Run标识查询。已登记的原图、结果图及失败证据在详情中查看；不会用历史图替代当前训练预览。</p>}
+
     <p role="status">{error ?? (listing ? '查询已连接' : '正在连接')} · 最近成功查询：{lastSuccess ?? '尚未取得'} · 登记修订：{listing?.sourceRevision ?? '未知'} · 索引修订：{listing?.indexRevision ?? '未连接'}</p>
     {listing && <details><summary>登记覆盖与限制（不等于磁盘全部历史）</summary><pre>{JSON.stringify(listing.coverage, null, 2)}</pre></details>}
     <nav aria-label="历史分页"><button disabled={!cursor} onClick={() => setCursor(null)}>最新首页</button><button disabled={!listing?.nextCursor} onClick={() => setCursor(listing?.nextCursor ?? null)}>下一页</button><span>总数：{listing?.total ?? '覆盖未完整核验'}</span></nav>
-    <div className={styles.runs}>{listing?.records.map(run => <button key={run.recordId ?? run.runId} aria-pressed={selected === (run.recordId ?? run.runId)} onClick={() => selectRun(run.recordId ?? run.runId)}><strong>{runStatusLabel(run)}</strong><span>{run.runId ?? run.recordId}</span><small>{kindLabel(run)}{run.terminalStatus !== 'sealed_progress_only' && <> · 训练终态：{run.terminalStatus}</>}<br /><RunTiming run={run} compact />{run.runKind !== 'native_stage0_formal_training' && <><br />最近登记时间：{timeLabel(run.registeredAtUtc ?? run.recordedAtUtc)}</>}</small><b>查看图像、详情与登记事件 ↓</b></button>)}</div>
+    <div className={styles.filter}>
+      <input type="search" aria-label="筛选本页训练记录" value={match} placeholder="筛选本页标识、状态或类型" onChange={e => setMatch(e.target.value)} />
+      <select aria-label="训练记录类型" value={kindFilter} onChange={e => setKindFilter(e.target.value)}>
+        <option value="">全部类型</option>
+        {kindFilter && !kinds.includes(kindFilter) && <option value={kindFilter}>{kindFilter}</option>}
+        {kinds.map(kind => <option key={kind} value={kind}>{kind}</option>)}
+      </select>
+      <select aria-label="本页排序" value={sort} onChange={e => setSort(e.target.value)}>
+        <option value="">登记顺序</option>
+        <option value="name">标识升序</option>
+        <option value="end">结束时间降序</option>
+      </select>
+      <small>本页 {visible.length} / {listing?.records.length ?? "—"}</small>
+    </div>
+    {listing && !visible.length && <p>本页没有匹配的记录。</p>}
+    <div className={styles.runs}>{visible.map(run => <button key={run.recordId ?? run.runId} aria-pressed={selected === (run.recordId ?? run.runId)} onClick={() => selectRun(run.recordId ?? run.runId)}><strong>{runStatusLabel(run)}</strong><span>{run.runId ?? run.recordId}</span><small>{kindLabel(run)}{run.terminalStatus !== 'sealed_progress_only' && <> · 训练终态：{run.terminalStatus}</>}<br /><RunTiming run={run} compact />{run.runKind !== 'native_stage0_formal_training' && <><br />最近登记时间：{timeLabel(run.registeredAtUtc ?? run.recordedAtUtc)}</>}</small><b>查看详情 ↓</b></button>)}</div>
     {selected && <article ref={detailRef} tabIndex={-1} aria-label="选中Run详情" className={styles.detail}><h3>所选实验详情</h3><code>{selected}</code>{detailError && <p role="alert">{detailError}{detail ? ' 详情元数据为上次成功快照，已过期；恢复连接前不代表最新状态。内容页连接状态独立列示。' : ''}</p>}{!detail ? <p role="status">{detailError ? '未取得可显示详情；将在下一轮自动重试，内容页独立查询。' : '正在查询选中Run的精确绑定与登记事件；内容页独立查询…'}</p> : <>
       <p>{runStatusLabel(detail.record)} · {kindLabel(detail.record)}</p><p>{reasonLabel(detail.reasonCode)}</p><RunTiming run={detail.record} stale={Boolean(detailError)} /></>}
       {detail?.record.runKind === 'native_stage0_formal_training' && <p>查看本次训练的启动、分段封存和结束记录，请选“历史程序日志”。“登记事件”只显示已核验的执行登记。</p>}
