@@ -72,6 +72,8 @@ def execution_programs(policy):
             need(original == change["before"] and change["after"]["path"] == original["path"], "continuation source identity")
         programs.append(change["after"] if change else original)
     need(not changes, "unknown continuation source")
+    if CONTINUATION.get("executionId") == "owner-1683":
+        programs.extend(CONTINUATION["additionalPrograms"])
     return programs
 
 
@@ -424,6 +426,12 @@ def bind_natural_paired(root, policy, ticket, allocation):
 
 def room(root, additional=0, reserve=0):
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
+    if CONTINUATION is not None and root == RUN and CONTINUATION.get("executionId") == "owner-1683":
+        storage = CONTINUATION["budget"]["storage"]
+        need(storage["recoveryBytes"] == 128*MIB and storage["totalBytes"] == storage["oldBytes"]+128*MIB,
+             "formal retained history allowance")
+        need(used + additional + reserve <= storage["totalBytes"], "formal combined output budget")
+        used = usage(root)
     if _natural_bound == root and root in (_NATURAL_PAIRED, _NATURAL_TIMING) and CONTINUATION is None:
         need(all(type(n) is int and n >= 0 for n in (additional,reserve)) and
              used + additional + reserve + _paired_limits.get("retainedAttempts",0) + _paired_limits["records"] <= _paired_limits["package"], "1617 output budget")
@@ -558,6 +566,16 @@ class TrainingHeartbeat:
 def verify_ticket(root, segment, *, cpu, policy_sha, current_time):
     need(root == (CPU_RUN if cpu else RUN) and type(segment) is int and 1 <= segment <= (2 if cpu else 48), "ticket root/segment")
     directory=root/"segments"/f"{segment:02d}"; ticket_file=directory/"ticket.json"; t=read(ticket_file)
+    if CONTINUATION is not None and CONTINUATION.get("executionId") == "owner-1683":
+        opening = read(root/"opening.json")
+        receipt = t["recovery"]
+        allocation = receipt["balance"]["execution"]
+        need(receipt["permit"] == opening["continuation"] and receipt["resourceLedger"] == opening["resourceLedger"]
+             and t["runDeadlineUtc"] == opening["runDeadlineUtc"] and segment >= 2
+             and allocation["remainingD"] == allocation["remainingG"] == 1152-(segment-1)*24
+             and allocation["segments"] == 49-segment and allocation["workerJobs"] == 50-segment
+             and allocation["usableMs"] == round(1000*(timestamp(t["runDeadlineUtc"])-timestamp(t["issuedAtUtc"]))),
+             "V30 segment allocation")
     phase="cpu_rehearsal" if cpu else "train"
     need(all(type(t[k]) is int for k in ("segment","startPair","endPair","ownerRunnerPid")) and t["runId"]==RUN_ID and t["phase"]==phase and t["segment"]==segment and
          t["startPair"]==(segment-1)*24 and t["endPair"]==segment*24 and t["policySha256"]==policy_sha,"ticket counted business identity")

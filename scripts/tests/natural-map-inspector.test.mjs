@@ -2,6 +2,7 @@ import {installArchivedNaturalFrameFixture} from './helpers/natural-frame-store.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {nativePixelAt} from '../../src/world/game-map-frame/natural-map-inspector-coordinates.mjs'
+import {inspectPixel,roadChanges} from '../../src/app/local-backup/work/natural-map/state-geometry.mjs'
 import fs from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {naturalMapReview,parseNaturalMapReview,projectObjectDiagnostic,safeMapPoint,safeMapSummary} from '../../src/server/local-backup/natural-map-review.mjs'
@@ -20,6 +21,31 @@ test('click keeps native pixel centres under zoom, mobile layout and scrolling',
     assert.equal(nativePixelAt(0,0,{...rect,width:0},1024,768),null)
   }
 })
+test('development map request accepts no external world, snapshot, path or image selectors',()=>{
+  assert.deepEqual(parseNaturalMapReview(url+'?view=state'),{kind:'state'})
+  for(const args of ['view=stale','view=state&worldId=other','view=state&view=state',
+    'view=state&path=../source','view=state&image=1','view=state&token='+token]){
+    assert.throws(()=>parseNaturalMapReview(url+'?'+args),{status:400})
+  }
+})
+
+test('development map uses native pixel centres, exclusive footprint ends and collision precedence',()=>{
+  const points=[{x:1,y:1},{x:4,y:1},{x:4,y:4},{x:1,y:4}]
+  const obj={id:'001',x:1,y:1,width:2,height:2}
+  const map={terrain:[{kind:'path_ground',points}],walkable:[points],objects:[obj],collision:[]}
+  assert.deepEqual(inspectPixel(map,{x:0,y:1}),{objects:[],terrain:[],movement:'outside'})
+  assert.deepEqual(inspectPixel(map,{x:2,y:2}),{objects:[obj],terrain:['path_ground'],movement:'walkable'})
+  assert.deepEqual(inspectPixel({...map,collision:[points]},{x:3,y:2}),{objects:[],terrain:['path_ground'],movement:'blocked'})
+})
+
+test('development map compares like road polygons without fabricating missing coordinates',()=>{
+  const map=points=>({terrain:[{kind:'path_ground',points}]})
+  const a={x:10,y:3},b={x:8,y:5},c={x:12,y:9},d={x:14,y:10}
+  assert.deepEqual(roadChanges(map([a,b,c]),map([a,b,c])),[])
+  assert.deepEqual(roadChanges(map([a,b,d]),map([a,b,c])),[{index:2,from:c,to:d}])
+  assert.equal(roadChanges(map([a,b,c,d]),map([a,b,c])),null)
+})
+
 test('API accepts exactly the current summary, bound bitmap or integer pixel',()=>{
   assert.deepEqual(parseNaturalMapReview(url),{kind:'summary'})
   assert.deepEqual(parseNaturalMapReview(url+'?token='+token+'&image=1'),{kind:'image',token})

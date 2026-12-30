@@ -1,3 +1,4 @@
+import {readSignedResumption} from './native-stage0-v30-recovery-status.mjs'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -215,7 +216,7 @@ function readStage1ParentEvidence(s,view,root,{runId:correctedRun,policy:correct
 // Bind the reporter's observation to the receipt the review page will open.
 function fixedReviewAvailable(s,observation,root){
   const {epoch,review,source}=observation
-  const run='.runtime/ai-painter/native-stage0-formal-training/'+s.runId
+  const run=readSignedResumption(root,{...currentRun,runId:s.runId})?.runRoot??('.runtime/ai-painter/native-stage0-formal-training/'+s.runId)
   if(!review||path.resolve(root)!==path.resolve(process.cwd())||s.sourceRunRoot!==run||
     s.sealedSegments<epoch*2||observation.eligibility!==(epoch===12?'observation_only':'sole_selection_candidate'))return false
   try{
@@ -275,7 +276,7 @@ const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
 const legacyCache=globalThis[cacheKey]??=emptyCache()
 const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
 const observerDigest='3ecb3b2d13ea02ceb38b4e32be7c0d71e89cf8fd65d3b79b8a9a563e5c916f78'
-function verifyObserver(root,spec){
+function verifyObserver(root,spec,resume){
   const raw=installedBytes(root,observerContract,32*1024)
   if(hash(raw)!==observerDigest)fail('资格报告程序登记已变化')
   const pack=JSON.parse(raw)
@@ -315,7 +316,11 @@ function verifyObserver(root,spec){
     }
     return binding
   })
-  for(const binding of [reader,...dependencies,...observers]){
+  // A signed recovery authenticates the active host and its own module graph.
+  // The historical reader and every independent qualification dependency
+  // still need the checks above even when the old executable is not selected.
+  const installed=resume?dependencies:[reader,...dependencies,...observers]
+  for(const binding of installed){
     const b=installedBytes(root,binding.path,binding.bytes)
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
   }
@@ -383,7 +388,7 @@ export function qualificationView(q){
     trainingGranted:false,summary:summary+'。不计入正式训练。'}
 }
 
-const correctedCache=globalThis[Symbol.for('ai-pet-world.local-backup.'+currentRun.policyHash+'.'+observerDigest)]??=emptyCache()
+const correctedCache=globalThis[Symbol.for('ai-pet-world.local-backup.'+currentRun.policyHash+'.'+observerDigest+'.official-recovery')]??=emptyCache()
 function installedBytes(root,relative,limit){
   const file=path.join(root,relative),st=fs.lstatSync(file)
   if(!st.isFile()||st.nlink!==1||st.size<=0||st.size>limit||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())fail('报告程序文件边界不符')
@@ -428,11 +433,20 @@ export async function readNativeQualificationForWork(root){
 }
 async function currentProjection(root,corrected){
   if(corrected){
-    const result=await report(root,entry,['--candidate',currentRun.runId])
+    const resume=readSignedResumption(root,currentRun)
+    const result=await report(root,entry,['--candidate',currentRun.runId,...(resume?['--v30-recovery']:[])])
+    if(resume){
+      const again=readSignedResumption(root,currentRun)
+      if(!isDeepStrictEqual(again,resume)||result.sourceRunRoot!==resume.runRoot||
+         result.startedAtUtc!==resume.opening.startedAtUtc||result.runDeadlineUtc!==resume.opening.runDeadlineUtc||
+         (result.currentSegment>1&&result.lastSegmentTicket&&!isDeepStrictEqual(result.lastSegmentTicket.recovery?.permit,resume.permit)))
+        fail('恢复报告与正式签发不符')
+      result.qualifications=resume.qualifications
+    }
     if(result.runId!==currentRun.runId)fail('返回的训练批次与当前登记不符')
     const limits=verifyCorrectedReporter(root)
     const view=projectCorrectedStage0Status(result,root)
-    view.qualification=qualificationView(result.qualification)
+    view.qualification=resume?{state:'completed',summary:'独立资格已完成。V30 正式恢复单独签发，起点 24 对。',trainingGranted:false}:qualificationView(result.qualification)
     const ticket=result.lastSegmentTicket
     // A guard alone may belong to a final verifier or to an earlier segment.
     view.segmentBound=Boolean(view.status==='active'&&view.workerOwned&&view.workerPid&&view.heartbeatAt&&
@@ -484,7 +498,7 @@ function verifyCorrectedReporter(root){
   if(hash(bytes)!==correctedDigest)fail('修正数据批次的正式合同已变化')
   const spec=JSON.parse(bytes)
   if(spec.runId!==correctedRun||spec.service.runId!==correctedRun)fail('正式训练批次不符')
-  verifyObserver(root,spec)
+  verifyObserver(root,spec,readSignedResumption(root,currentRun))
   return spec.service.resourceLimits
 }
 export function readNativeStage0TrainingProgress(projectRoot){

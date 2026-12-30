@@ -12,7 +12,12 @@ export async function GET(request:Request){
  const origin=request.headers.get('origin')
  if(request.headers.get('sec-fetch-site')==='cross-site'||(origin&&origin!==new URL(request.url).origin))return denied('same_origin_required',403)
  try{
-  const q=parseNaturalMapReview(request.url),data=await naturalMapReview(q)
+  const q=parseNaturalMapReview(request.url)
+  if(q.kind==='state'){
+   const {readNaturalWorldState}=await import('@/server/local-backup/natural-world-state')
+   return Response.json({ok:true,data:await readNaturalWorldState()},{headers})
+  }
+  const data=await naturalMapReview(q)
   if(q.kind==='image'&&'bytes' in data)return new Response(new Uint8Array(data.bytes),{headers:{...headers,'Content-Type':'image/png','Content-Security-Policy':"default-src 'none'; sandbox"}})
   return Response.json({ok:true,data},{headers})
  }catch(e){

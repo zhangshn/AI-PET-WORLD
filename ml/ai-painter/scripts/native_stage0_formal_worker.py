@@ -638,6 +638,33 @@ def run_registered_worker():
         qualification_token = tuple(received[-2:])
         del sys.argv[-2:]
         constrain_stage0_job()
+    if len(sys.argv) == 6 and sys.argv[3].startswith("--v30-recovery="):
+        c.need(sys.argv[1:3] == ["--candidate", c.WORKER_ENTRY_RUN]
+               and sys.argv[4] in ("--segment", "--verify-final")
+               and sys.argv[5].isdigit() and 2 <= int(sys.argv[5]) <= 48, "invalid V30 recovery")
+        # The host verifies the signature and passes the exact digest inside the
+        # independently checked native Job command below, before main().
+        base = ROOT / ".runtime/ai-painter/native-stage0-formal-training" / c.WORKER_ENTRY_RUN
+        run = base / "continuations/owner-1683"
+        opening = c.read(run / "opening.json")
+        package = ROOT / ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/formal-resume-1683-v30/formal-dispatch.json"
+        c.need(c.binding(package)["sha256"] == sys.argv[3].split("=", 1)[1], "V30 package command binding")
+        permit = c.read(c.bound(opening["continuation"], package))["body"]
+        c.need(permit["domain"] == "WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30"
+               and permit["runId"] == c.WORKER_ENTRY_RUN and permit["root"] == run.relative_to(ROOT).as_posix()
+               and permit["policy"] == c.binding(DEVICE_TRAINING_POLICIES[c.WORKER_ENTRY_RUN])
+               and (permit["startPair"], permit["endPair"], permit["sealedSegments"]) == (24, 1152, 1),
+               "V30 signed continuation identity")
+        c.bound(permit["oldTerminal"], base / "terminal.json")
+        c.bound(permit["oldSeal"], base / "segments/01/seal.json")
+        c.bound(permit["checkpoint"], base / "segments/01/recovery.pt")
+        budget = c.read(c.bound(opening["resourceLedger"], package.parent / "resource-ledger-v1.json"))
+        c.need(budget == permit["budget"] and budget["execution"]["remainingD"] == budget["execution"]["remainingG"] == 1128
+               and budget["execution"]["usableMs"] + budget["original"]["elapsedMs"] == 32400000
+               and round(1000*(c.timestamp(opening["runDeadlineUtc"])-c.timestamp(opening["startedAtUtc"]))) == budget["execution"]["usableMs"],
+               "V30 resource binding or cumulative deadline")
+        c.CONTINUATION_BASE, c.RUN, c.CONTINUATION = base, run, permit
+        del sys.argv[3]
     if len(sys.argv) == 6 and sys.argv[3] in ("--heartbeat-continuation", "--heartbeat-continuation=2"):
         c.need(sys.argv[2] == OUTPUT_TRAINING and sys.argv[4] in ("--segment", "--verify-final")
                and sys.argv[5].isdigit() and 5 <= int(sys.argv[5]) <= 48, "invalid continuation command")

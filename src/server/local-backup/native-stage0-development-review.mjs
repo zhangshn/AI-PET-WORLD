@@ -1,3 +1,4 @@
+import {readSignedResumption} from './native-stage0-v30-recovery-status.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
@@ -114,7 +115,8 @@ export function readDevelopmentReview(query,{root=process.cwd(),includeImageBind
   const batch=query.batch===undefined?nativeReviewRuns.historical:nativeBatchBinding(query.batch)
   if(!batch)throw error('invalid_review_batch',400)
   const {runId,policy,policyHash}=batch
-  const run='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  const originalRun='.runtime/ai-painter/native-stage0-formal-training/'+runId
+  const run=readSignedResumption(root,batch)?.runRoot??originalRun
   const dir=run+'/segments/'+epoch*2,review=run+'/review/epoch-'+epoch+'.json',receiptPath=run+'/review/receipt-'+epoch+'.json'
   let receiptBytes
   try{receiptBytes=reader.read(receiptPath,16384)}catch(e){if(e.code==='ENOENT')throw error('fixed_review_not_sealed',404);throw e}
@@ -126,7 +128,7 @@ export function readDevelopmentReview(query,{root=process.cwd(),includeImageBind
   }
   const spec=parse(bound({path:policy,sha256:policyHash},policy))
   assert.equal(spec.runId,runId)
-  assert.equal(spec.service.realRunRoot,run)
+  assert.equal(spec.service.realRunRoot,originalRun)
   const release=parse(bound(spec.sourceRelease,spec.sourceRelease.path))
   assert.equal(release.splits.validation.sha256,spec.validationMembership.sha256)
   const split=parse(bound(spec.validationMembership,release.splits.validation.path))

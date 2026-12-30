@@ -11,6 +11,7 @@ function need(ok){if(!ok)throw problem('natural_map_source_unavailable',503)}
 export function parseNaturalMapReview(url){
   const p=new URL(url).searchParams,keys=[...p.keys()]
   if(!keys.length)return {kind:'summary'}
+  if(keys.length===1&&p.get('view')==='state')return {kind:'state'}
   if(new Set(keys).size!==keys.length||!hex(p.get('token')))throw problem('invalid_natural_map_query',400)
   const token=p.get('token')
   if(keys.length===2&&p.get('image')==='1')return {kind:'image',token}
@@ -52,6 +53,41 @@ async function currentAudit(frame){
   if(report)need(report.token===frame.token&&report.worldId===frame.snapshot.identity.worldId&&report.tick===frame.snapshot.tick&&
     report.stateVersion===frame.snapshot.stateVersion&&report.eventCursor===frame.snapshot.eventCursor&&report.releaseEligible===false)
   return report
+}
+
+// Resolve only repository-owned readers. The state view never enters the Painter path.
+export async function committedMapSources(){
+  const {createEvolutionInputReader,EVOLUTION_STORE}=await loadOriginal('natural-world-evolution-input.mjs')
+  const {readCommittedHeadBundle}=await loadOriginal('natural-world-current-head-baseline.mjs')
+  const root=runtimeWorkingDirectory(),reader=createEvolutionInputReader(root)
+  function file(logical,max=256*1024){
+    const bytes=reader.read(logical,max)
+    return {bytes,sha256:createHash('sha256').update(bytes).digest('hex')}
+  }
+  return {
+    current:()=>file(EVOLUTION_STORE),
+    bundle:(live,key,eventSha)=>{
+      need(hex(key)&&hex(eventSha))
+      const marker=file(EVOLUTION_STORE+'.evolution/'+key+'.'+eventSha+'.commit.json',65536)
+      return readCommittedHeadBundle(file,root,EVOLUTION_STORE,live,JSON.parse(marker.bytes).before.fileSha256)
+    }
+  }
+}
+// Coalesce overlapping reads. Retain no settled status between requests.
+let weatherRead
+export async function weatherServiceEvidence(){
+  if(!weatherRead){
+    const {Worker}=process.getBuiltinModule('node:worker_threads')
+    const entry=path.join(runtimeWorkingDirectory(),'src/server/local-backup/natural-weather-snapshot.mjs')
+    weatherRead=new Promise((resolve,reject)=>{
+      const worker=new Worker(entry,{execArgv:[]})
+      let reply=null
+      worker.once('message',data=>{reply=data})
+      worker.once('error',reject)
+      worker.once('exit',code=>code===0&&reply?resolve(reply):reject(Error('weather_read_unavailable')))
+    }).finally(()=>{weatherRead=null})
+  }
+  return weatherRead
 }
 
 async function objectDiagnostics(frame,objects){

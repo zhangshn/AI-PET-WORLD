@@ -287,7 +287,7 @@ def _review_feedback(spec, report):
     reference = policy["reference"]
     baseline = report["baseline"]
     rows = report["rows"]
-    need(report["schema"] == "native-stage0-fixed-development-review-v1"
+    need(report["schema"] == f"native-stage{spec.get('stage', 0)}-fixed-development-review-v1"
          and report["runId"] == spec["runId"] and report["epoch"] == epoch
          and report["source"] == spec["sourceRelease"] and report["validationSplit"] == spec["validationMembership"]
          and len(rows) == len({r["sampleId"] for r in rows}) == spec["dataRoles"]["developmentCount"] == 8
@@ -386,7 +386,7 @@ def _review_feedback(spec, report):
     issues = ([] if retained else ["validation_not_improved_without_mean_rgb_regression"]) + codes
     passed = retained and numeric
     need(report["issues"] == issues and report["qualityPassed"] is passed
-         and report["status"] == ("stage0_quality_passed" if passed else "stage0_quality_rejected"), "review issues")
+         and report["status"] == f"stage{spec.get('stage', 0)}_quality_{'passed' if passed else 'rejected'}", "review issues")
     regressions = []
     for row in rows:
         delta = row["floatRgbMae"] - row["baselineRgbMae"]
@@ -642,27 +642,34 @@ class _NativeParent:
             self.verify_fresh_opening(spec, opening, accepted)
         result = {"runId": self.run, "policySha256": self.policy["sha256"], "targetStage": self.source.geometry.stage,
                   "sourceReleaseSha256": spec["sourceRelease"]["sha256"], "automaticRetries": spec["automaticRetries"]}
-        prior, count = None, 0
-        history = sha(b"native-stage0-original-order-v1")
-        for n in range(1, budget["segments"] + 1):
+        return self.observe_chain(spec, result)
+
+    def observe_chain(self, spec, result, *, prior=None, inherited=0, history=None):
+        """Replay sealed rows from the authenticated boundary, never from the failed reservation."""
+        budget = spec["budget"]
+        stage = spec.get("stage", 0)
+        count = inherited
+        if history is None:
+            history = sha(f"native-stage{stage}-original-order-v1".encode())
+        for n in range(inherited + 1, budget["segments"] + 1):
             d = f"segments/{n:02d}/"
             if not self.present(d + "seal.json"):
                 break
             commit = self.event(f"committed-{n:02d}")
             seal = self.read(d + "seal.json", commit["receipt"])
             end = n * budget["pairsPerSegment"]
-            need(seal["schema"] == "native-stage0-durable-segment-v1" and seal["mode"] == "train"
+            need(seal["schema"] == f"native-stage{stage}-durable-segment-v1" and seal["mode"] == "train"
                  and seal["runId"] == self.run and seal["segment"] == commit["segment"] == n
                  and seal["endPair"] == commit["endPair"] == end
                  and seal["previousSealSha256"] == (prior["receipt"]["sha256"] if prior else None)
                  and seal["checkpoint"]["path"] == self.prefix + "/" + d + "recovery.pt", "committed segment")
-            if "predecessorClosure" in spec:
+            if stage or "predecessorClosure" in spec:
                 history = self.verify_sealed_pairs(spec, d, n, seal, prior, history)
             prior = {"receipt": commit["receipt"], "checkpoint": seal["checkpoint"]}
             count = n
         pairs = count * budget["pairsPerSegment"]
         result.update(sealedSegments=count, sealedPairs=pairs, requiredPairs=budget["maxG"])
-        if count and "predecessorClosure" in spec:
+        if count and (stage or "predecessorClosure" in spec):
             result.update(verifiedTrainPairs=pairs, verifiedFullEpochs=pairs // len(self.source.ids),
                           verifiedOrderSha256=history)
         if prior:
@@ -906,7 +913,7 @@ class _NativeParent:
              and all(c in "0123456789abcdef" for c in generator_digest), "checkpoint reconstruction")
         val = worker["validation"]
         need(ticket["previous"] == prior and ticket["startPair"] == check["startPair"] == pairs
-             and check["schema"] == "native-stage0-formal-final-readback-v1"
+             and check["schema"] == f"native-stage{spec.get('stage', 0)}-formal-final-readback-v1"
              and check["stateDigest"] == worker["stateDigest"] == seal["stateDigest"] == val["stateAfter"] == val["stateBefore"]
              and val["checkpoint"] == prior["checkpoint"] and val["eligibility"] == "sole_selection_candidate"
              and val["epoch"] == epoch and len(check["rows"]) == len(val["rows"]) == 8, "final reload")
@@ -918,7 +925,7 @@ class _NativeParent:
         receipt = self.read(f"review/receipt-{epoch}.json")
         reviewed = self.event(f"review-{epoch}")
         report = self.read(f"review/epoch-{epoch}.json", receipt["report"])
-        need(report["schema"] == "native-stage0-fixed-development-review-v1"
+        need(report["schema"] == f"native-stage{spec.get('stage', 0)}-fixed-development-review-v1"
              and report["runId"] == self.run and report["epoch"] == epoch and report["source"] == spec["sourceRelease"]
              and report["validationSplit"] == spec["validationMembership"] and report["workerResult"] == seal["result"]
              and receipt["seal"] == prior["receipt"] and receipt["checkpoint"] == report["checkpoint"] == prior["checkpoint"]
@@ -930,10 +937,10 @@ class _NativeParent:
                   report["absolute"]["decision"]["status"] == "dry_single_world_numeric_passed_visual_approval_pending")
         need(report["qualityPassed"] is reviewed["qualityPassed"] is terminal["reason"]["qualityPassed"] is passed
              and terminal["status"] == ("training_completed_fixed_review_passed" if passed else "training_completed_fixed_review_failed")
-             and report["status"] == ("stage0_quality_passed" if passed else "stage0_quality_rejected")
+             and report["status"] == f"stage{spec.get('stage', 0)}_quality_{'passed' if passed else 'rejected'}"
              and report["stageAdvanceAllowed"] is terminal["stageAdvanceAllowed"] is False, "fixed review verdict")
         # A consistent quality pass is still not a separately registered Stage1 transfer.
-        result.update(reason="transfer_contract_required" if passed else "stage0_quality_rejected",
+        result.update(reason="transfer_contract_required" if passed else f"stage{spec.get('stage', 0)}_quality_rejected",
                       reviewStatus=report["status"], reviewSha256=receipt["report"]["sha256"],
                       finalReload="verified_records", predictionEvidence="not_read",
                       recordedGeneratorStateSha256=generator_digest,

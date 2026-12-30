@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 import styles from "./ai-console-workspace.module.css"
 import type { OperatorSession, WorldControlServiceState, WorldControlCommandResponse } from "./ai-console-control-types"
@@ -85,7 +86,7 @@ export function AiConsoleWorldControl() {
   return (
     <section className={styles.controlExecutionSurface} aria-label="新平台世界控制登记">
       <header>
-        <div><span>LOCAL WORLD CONTROL REGISTRY</span><strong>Frame消费与世界控制登记</strong></div>
+        <div><span>LOCAL WORLD CONTROL REGISTRY</span><strong>Frame消费与世界控制登记</strong><Link href="/local-backup/work/natural-map?view=state">查看首区存档地图与事件 ↗</Link></div>
         <small className={canWrite ? styles.controlServiceReady : styles.controlServicePending}>{state === "connecting" ? "CONNECTING" : state === "submitting" ? "COMMITTING" : service ? "READY" : "FAILED CLOSED"}</small>
       </header>
       <div className={styles.controlExecutionFacts}>

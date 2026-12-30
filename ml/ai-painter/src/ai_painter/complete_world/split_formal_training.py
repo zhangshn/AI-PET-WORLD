@@ -181,8 +181,11 @@ def _verify_native_archive(raw, spec, proof, evidence, seal):
     from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
 
     data = deserialize_checkpoint(raw)
+    stage = spec.get("stage", 0)
+    _require(type(stage) is int and stage in (0, 1), "invalid native predecessor stage")
     steps = spec["budget"]["maxG"]
-    _require(data["schema"] == GPU_SCHEMA and len(data["models"]) == len(data["optimizers"]) == 2
+    schema = GPU_SCHEMA if stage == 0 else "native-stage1-device-resume-v1"
+    _require(data["schema"] == schema and len(data["models"]) == len(data["optimizers"]) == 2
              and data["counts"] == {"generator": steps, "discriminator": steps}
              and data["historySha256"] == evidence["verifiedOrderSha256"],
              "native final checkpoint cursor or training order differs")
@@ -194,7 +197,7 @@ def _verify_native_archive(raw, spec, proof, evidence, seal):
 
     with torch.random.fork_rng(devices=[]):
         network = native.build_fresh_terrain_ecology_native_recomputed_stage(
-            geometry=NativeStageGeometry(0), condition_channel_order=proof.source.order, capability=spec["model"])
+            geometry=NativeStageGeometry(stage), condition_channel_order=proof.source.order, capability=spec["model"])
         network.load_state_dict(data["models"][0], strict=True)
     lineage = data["lineage"]
     expected = dict(scope="native_stage0_formal_training_v2", runId=proof.run, pair=proof.run,
@@ -212,7 +215,15 @@ def _verify_native_archive(raw, spec, proof, evidence, seal):
                     "ml/ai-painter/scripts/prepare_native_stage0_gate.py",
                     "ml/ai-painter/scripts/painter_stage4_rock_background_training_profile_v1.py",
                     "ml/ai-painter/scripts/painter_stage4_decode1_entry_weight_training_profile_v1.py")
+    if stage == 1:
+        from .native_formal_successor import _PROGRAMS
+        source_names = _PROGRAMS
     expected["sources"] = {name: programs[name] for name in source_names}
+    if stage == 1:
+        # The signed stage policy fixes the actual Stage0 transfer. A Stage1
+        # archive cannot simply change its dimensions and claim a fresh origin.
+        expected.update(scope="native_stage1_formal_training_v1", stage=1,
+                        origin="native_stage0_formal_transfer", parent=spec["parent"])
     _require(canonical_bytes(lineage) == canonical_bytes(expected),
              "native final checkpoint source or model differs")
     generator_sha = native_hash(network)
@@ -320,6 +331,15 @@ def load_formal_parent_checkpoint(*, model, root, parent_terminal_binding,
     # The V2 loader below has a different stage schedule, state layout and
     # provenance model. Never route a native checkpoint or target through it.
     from .native_stage1_train_source import NativeStageTrainSource, SOURCE_POLICIES
+    from .native_formal_successor import RECOVERY, load_registered_successor
+    if (isinstance(parent_terminal_binding, dict)
+            and str(parent_terminal_binding.get("path", "")).startswith(RECOVERY + "/")):
+        check_identity(batch_run_id)
+        check_identity(package_id)
+        return load_registered_successor(model=model, root=root, terminal=parent_terminal_binding,
+                                         batch=batch_run_id, package=package_id, source_run=source_run_id,
+                                         stage=stage_index, max_bytes=max_checkpoint_bytes)
+
     native_terminal = (isinstance(parent_terminal_binding, dict)
                        and str(parent_terminal_binding.get("path", "")).startswith(
                            ".runtime/ai-painter/native-stage0-formal-training/"))

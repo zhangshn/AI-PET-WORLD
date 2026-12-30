@@ -517,7 +517,22 @@ export async function readNativeStage0FormalReview(epoch,{root=process.cwd(),run
   assert([12,24].includes(epoch),'only immutable development epochs 12 and 24')
   const s=sources(root),policy=await readReviewPolicy(s,runId)
   let runRoot=policy.runRoot
-  if(heartbeatContinuation){
+  if(heartbeatContinuation==='owner-1683'){
+    const {verifySignature,packagePath,recoveryRoot}=await import('./native-stage0-formal-recovery-v30.mjs')
+    assert.equal(runId,'stage0-native-256-support-structure-v30')
+    assert.equal(recoveryRoot,runRoot+'/continuations/owner-1683')
+    const opening=json(s.raw(recoveryRoot+'/opening.json'))
+    const envelope=json(s.bound(opening.continuation,packagePath))
+    const grant=verifySignature(envelope,s.raw('.runtime/ai-painter/machine-keys/native-stage0-formal-recovery-v30/public-key.pem'))
+    assert.equal(grant.policy.sha256,policy.policySha256)
+    assert.equal(grant.root,recoveryRoot)
+    assert.equal(grant.startPair,24)
+    assert.equal(grant.endPair,1152)
+    assert.equal(Date.parse(opening.runDeadlineUtc)-Date.parse(opening.startedAtUtc),grant.budget.execution.usableMs)
+    s.bound(grant.oldTerminal,runRoot+'/terminal.json')
+    s.bound(grant.oldSeal,runRoot+'/segments/01/seal.json')
+    runRoot=recoveryRoot
+  }else if(heartbeatContinuation){
     assert.equal(runId,'stage0-native-256-support-structure-v8')
     const original=json(s.raw(runRoot+'/opening.json'))
     const session=heartbeatContinuation===true?'heartbeat-1':heartbeatContinuation
