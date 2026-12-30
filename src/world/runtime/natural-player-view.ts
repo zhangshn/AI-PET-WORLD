@@ -1,5 +1,6 @@
 import {resolveRuntimePath} from '../../../scripts/lib/runtime-working-directory.mjs'
 
+import { createHash } from "node:crypto"
 import { NextResponse } from "next/server"
 import { authorizeWorldPlayerRead } from "@/server/world-player-access/session.mjs"
 import { readLatestGameMapRuntimeFrameRecord } from "@/world/game-map-frame"
@@ -36,7 +37,50 @@ async function confirmedHeadEvent(record: NaturalWorldRuntimeSaveRecord, fileSha
   return event.event.eventKind
 }
 
+type PlayerFrame =
+  | {status:"missing"|"conflict"|"unavailable"|"unverified"; revision?:string}
+  | {status:"published"; revision:string; imageSha256:string; bytes:Uint8Array}
+
+const validDigest = (value:unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value)
+
+async function readPlayerFrame(grant: ReadGrant, record: NaturalWorldRuntimeSaveRecord, fileSha256: string): Promise<PlayerFrame> {
+  try {
+    const {readPublishedNaturalFrame} = await import("../game-map-frame/natural-frame-publication.mjs")
+    const publication = await readPublishedNaturalFrame({record, fileSha256})
+    if (publication.status === "published") {
+      if (record.ownerId !== grant.ownerId || record.playerId !== grant.playerId || record.worldId !== grant.worldId ||
+        publication.width !== 1024 || publication.height !== 768 || !Buffer.isBuffer(publication.bytes) ||
+        !publication.bytes.length || !validDigest(publication.publishIdentity) || !validDigest(publication.pixelSha256)) return {status:"conflict"}
+      // Never reopen a path after the publication gate has verified the snapshot and its native pixels.
+      const bytes = new Uint8Array(publication.bytes)
+      const digest = createHash("sha256").update(bytes).digest("hex")
+      if (digest !== publication.imageSha256) return {status:"conflict"}
+      return {status:"published", revision:publication.publishIdentity, imageSha256:digest, bytes}
+    }
+    if (publication.status === "unavailable") return {status:"unavailable"}
+    if (publication.status === "unverified") return {status:"unverified"}
+    if (publication.status !== "missing") return {status:"conflict"}
+
+    // Retain legacy journal diagnostics for an empty native slot. A compositor
+    // record can never qualify as a natural frame or supply its image bytes.
+    const legacy = await readLatestGameMapRuntimeFrameRecord({ownerId:grant.ownerId, worldId:grant.worldId, currentTick:record.tick})
+    if (legacy.status === "empty") return {status:"missing"}
+    if (legacy.status === "failed") return {status:"unavailable"}
+    if (legacy.status === "invalid" && !legacy.warnings.includes("legacy_runtime_frame_missing_natural_world_authority")) {
+      return {status:"conflict"}
+    }
+    return {status:"unverified", revision:legacy.status + ":" + (legacy.record?.recordId ?? "")}
+  } catch {
+    return {status:"unavailable"}
+  }
+}
+
 export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = false, historyCursor?: string | string[]) {
+  const snapshot = await readPlayerSnapshot(grant,includeHistory,historyCursor)
+  return snapshot?.view ?? null
+}
+
+async function readPlayerSnapshot(grant: ReadGrant, includeHistory = false, historyCursor?: string | string[]) {
   if (grant.permission !== "world.read" || grant.worldId !== "mvp-natural-world-001") return null
   const root = resolveRuntimePath("data/world-runtime")
   const store = createProductionWorldRuntimeStore(root)
@@ -46,15 +90,15 @@ export async function readNaturalPlayerView(grant: ReadGrant, includeHistory = f
   let result = await readNatural(query)
   for (let attempt = 0; attempt < 2; attempt++) {
     if (result.status !== "found" || !result.record || !result.fileSha256) return null
-    const view = await projectNaturalPlayerView(grant, root, result.path, result.fileSha256, result.record,
+    const snapshot = await projectNaturalPlayerView(grant, root, result.path, result.fileSha256, result.record,
       readNaturalTransition, includeHistory, historyCursor)
     // Frame, service and history reads can span a commit. Rebuild once from the new head.
     const latest = await readNatural(query)
     if (latest.status === "found" && latest.fileSha256 === result.fileSha256) {
       // The final frame lookup can outlive the receipt checked during projection.
       // An unchanged Store hash alone cannot confirm a separate transaction file.
-      if (view?.lastEvent && await confirmedHeadEvent(result.record,result.fileSha256,readNaturalTransition) !== view.lastEvent) return null
-      return view
+      if (snapshot?.view.lastEvent && await confirmedHeadEvent(result.record,result.fileSha256,readNaturalTransition) !== snapshot.view.lastEvent) return null
+      return snapshot
     }
     result = latest
   }
@@ -71,8 +115,7 @@ async function projectNaturalPlayerView(
   const key = object(evolution?.commit)?.businessKey
   let lastEvent: "maintenance" | "evolution" | null = null
   let history: PlayerHistory | null = null
-  const frameQuery = {ownerId:grant.ownerId,worldId:grant.worldId,currentTick:record.tick}
-  const frame = await readLatestGameMapRuntimeFrameRecord(frameQuery)
+  let frame = await readPlayerFrame(grant,record,fileSha256)
   let weatherProgress: PlayerWeatherProgress | null = null
   if (includeHistory) {
     weatherProgress = {status:"unavailable"}
@@ -102,31 +145,23 @@ async function projectNaturalPlayerView(
     lastEvent = await confirmedHeadEvent(record,fileSha256,readTransition)
     if (!lastEvent) return null
   }
-  // The legacy visual frame record does not certify a native, semantically approved
-  // frame for the current natural snapshot. Keep candidates behind that release gate.
-  function disposition(read: typeof frame) {
-    if (read.status === "empty") return "missing" as const
-    if (read.status === "failed") return "unavailable" as const
-    if (read.status === "invalid" && !read.warnings.includes("legacy_runtime_frame_missing_natural_world_authority")) {
-      return "conflict" as const
-    }
-    return "unverified" as const
-  }
-  let frameStatus = disposition(frame)
-  if (includeHistory || typeof key === "string") {
-    // Publication has a separate transaction from the save. A receipt/history
-    // read can span its commit even when the Store SHA and tick stay fixed.
-    const latest = await readLatestGameMapRuntimeFrameRecord(frameQuery)
-    const next = disposition(latest)
-    if (next === "unavailable" || frameStatus === "unavailable") frameStatus = "unavailable"
-    else if (next !== frameStatus || latest.status !== frame.status || latest.record?.recordId !== frame.record?.recordId) {
-      frameStatus = "conflict"
+  // Publication has its own transaction. A Store match cannot pin a publication across a history read.
+  if (includeHistory || typeof key === "string" || frame.status === "published") {
+    const latest = await readPlayerFrame(grant,record,fileSha256)
+    if (latest.status === "unavailable" || frame.status === "unavailable") frame = {status:"unavailable"}
+    else if (latest.status !== frame.status || latest.revision !== frame.revision ||
+      (latest.status === "published" && frame.status === "published" && latest.imageSha256 !== frame.imageSha256)) {
+      frame = {status:"conflict"}
     }
   }
-  return {worldId:record.worldId,tick:record.tick,stateVersion:record.stateVersion,eventCount:record.eventCursor,lastEvent,history,weatherProgress,
+  const view = {
+    worldId:record.worldId,tick:record.tick,stateVersion:record.stateVersion,eventCount:record.eventCursor,lastEvent,history,weatherProgress,
     date:typeof logicalEnd === "string" ? logicalEnd.slice(0,10) : null,
     weather,
-    frameStatus} as const
+    ...(frame.status === "published" ? {frameStatus:frame.status, imageSha256:frame.imageSha256, publishIdentity:frame.revision} as const
+      : {frameStatus:frame.status} as const),
+  }
+  return {view, frame}
 }
 
 // A maintenance event can advance the save version without advancing the simulation day.
@@ -143,8 +178,8 @@ function optionalSnapshotNumber(params: URLSearchParams, key: string): number | 
 export function checkRuntimeImageSha(params: URLSearchParams, publishedSha?: string) {
   const values = params.getAll("sha")
   if (values.length > 1) return "duplicate"
-  if (values.length && !/^[a-f0-9]{64}$/u.test(values[0])) return "invalid"
-  if (!publishedSha || !/^[a-f0-9]{64}$/u.test(publishedSha)) return "unbound"
+  if (values.length && !validDigest(values[0])) return "invalid"
+  if (!validDigest(publishedSha)) return "unbound"
   if (values.length && values[0] !== publishedSha) return "mismatch"
   return "compatible"
 }
@@ -165,17 +200,32 @@ export async function readNaturalPlayerFrameResponse(request:Request,worldId:str
     return blocked(400, "runtime_sha_invalid")
   }
 
-  const view = await readNaturalPlayerView(grant)
-  if (!view) return blocked(503, "world_state_unavailable")
+  const publication = params.getAll("publication")
+  if (publication.length > 1 || (publication.length && !validDigest(publication[0]))) return blocked(400,"runtime_publication_invalid")
+  const snapshot = await readPlayerSnapshot(grant)
+  if (!snapshot) return blocked(503,"world_state_unavailable")
+  const {view,frame} = snapshot
   if (tick !== undefined && tick !== view.tick) return blocked(409, "natural_frame_tick_mismatch")
   if (stateVersion !== undefined && stateVersion !== view.stateVersion) return blocked(409, "natural_frame_state_version_mismatch")
-  // Only a published native image can supply an authoritative digest for comparison.
+  if (frame.status === "published") {
+    if (checkRuntimeImageSha(params, frame.imageSha256) !== "compatible") return blocked(409, "natural_frame_image_mismatch")
+    if (publication.length && publication[0] !== frame.revision) return blocked(409, "natural_frame_publication_mismatch")
+    // A logout while the server verifies the frame must also revoke this in-flight read.
+    const latest = await authorizeWorldPlayerRead(request,worldId)
+    if (!latest.ok) return blocked(latest.status,latest.errorCode)
+    if (latest.accountId !== grant.accountId || latest.ownerId !== grant.ownerId || latest.playerId !== grant.playerId ||
+        latest.worldId !== grant.worldId || latest.permission !== grant.permission) return blocked(403,"world_access_denied")
+    return new Response(new Uint8Array(frame.bytes), {headers:{
+      ...headers, "Content-Type":"image/png", "Content-Length":String(frame.bytes.byteLength),
+      "Cross-Origin-Resource-Policy":"same-origin", "X-Content-Type-Options":"nosniff",
+    }})
+  }
   const responses = {
     missing: [404, "natural_frame_unpublished"],
     unverified: [409, "natural_frame_unqualified"],
     conflict: [409, "natural_frame_record_conflict"],
     unavailable: [503, "natural_frame_read_unavailable"],
   } as const
-  const [status, reason] = responses[view.frameStatus]
+  const [status, reason] = responses[frame.status]
   return blocked(status, reason)
 }

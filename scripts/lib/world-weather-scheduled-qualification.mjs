@@ -74,9 +74,21 @@ function compareContracts(r,t,formal,policy,historicalDisplay){
   assert.deepEqual(formal.workerLimits,original.resources);assert.deepEqual(formal.clock,original.timePolicy)
   assert.deepEqual(formal.model,original.checkpoint);assert.deepEqual(formal.interpreter,original.interpreter)
   assert.equal(formal.workerLimits.gpu,false);assert.equal(formal.workerLimits.trainingUpdates,0)
-  for(const role of ['supervisor','nativeOwner','worker'])r.bytes(original[role])
-  if(historicalDisplay)verifyArchivedBuilder(original.nativeBuilder)
-  else r.bytes(original.nativeBuilder)
+  for(const role of ['nativeOwner','worker'])r.bytes(original[role])
+  if(historicalDisplay){
+    // The completed service used the very same supervisor bytes archived by the
+    // rolling trial. Only read data under the digest in the signed source budget.
+    const {supervisor}=original
+    assert.equal(supervisor.path,'scripts/lib/ai-painter-owned-worker-v1.mjs')
+    assert.equal(supervisor.bytes,10271)
+    assert.match(supervisor.sha256,/^[a-f0-9]{64}$/u)
+    const archive='.runtime/ai-painter/controller-repair-reviews/world-server-rolling-schedule-190-20261103/source-by-sha/'
+    r.bytes({...supervisor,path:archive+supervisor.sha256+'.txt'})
+    verifyArchivedBuilder(original.nativeBuilder)
+  }else{
+    r.bytes(original.supervisor)
+    r.bytes(original.nativeBuilder)
+  }
   assert.deepEqual(policy.inputSchemaRef,ref(formal.historyReader));assert.equal(policy.scopeId,'world_evolution')
   r.bytes(formal.qualification);return original
 }

@@ -874,4 +874,43 @@ class LocalFormalStageTests(unittest.TestCase):
         old[0]["modules"][0]=("",1)
         with self.assertRaises(ValueError):c.primitive_modes(old)
 
+class FormalHandoffTests(unittest.TestCase):
+    def test_denied_subtree_does_not_become_zero_capacity_used(self):
+        def denied(root, onerror):
+            onerror(PermissionError("cannot account for retained files"))
+        with patch.object(c.os, "walk", side_effect=denied):
+            with self.assertRaises(PermissionError):
+                c.usage(Path("parent"))
+
+    def test_file_and_reserve_must_fit_before_write(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            target = root/"recovery.pt"
+            target.write_bytes(b"prior")
+            free = 2048*c.MIB + 3 + 1
+            with patch.object(c, "RUN", root), patch.object(c.shutil, "disk_usage") as disk:
+                disk.return_value.free = free-1
+                with self.assertRaisesRegex(ValueError, "volume floor"):
+                    c._stage(target, b"new", root, 1)
+                self.assertEqual(list(root.iterdir()), [target])
+                disk.return_value.free = free
+                staged = c._stage(target, b"new", root, 1)
+                self.assertEqual(staged.read_bytes(), b"new")
+                self.assertEqual(target.read_bytes(), b"prior")
+
+    def test_worker_timings_include_device_fence_and_are_disjoint(self):
+        from ai_painter.complete_world import native_stage0_formal_device as worker
+        with patch.object(worker.torch.cuda, "is_initialized", return_value=True), \
+                patch.object(worker.torch.cuda, "synchronize") as fence, \
+                patch.object(worker.time, "monotonic_ns", side_effect=[2, 6, 14, 15]):
+            clock = worker._SegmentTiming()
+            clock.mark("load")
+            clock.mark("updates")
+            self.assertEqual(clock.report()["intervals"], {"load": 4, "updates": 8})
+            self.assertEqual(clock.report()["totalNs"], 12)
+            self.assertEqual(fence.call_count, 2)
+            with self.assertRaisesRegex(ValueError, "segment clock"):
+                clock.mark("updates")
+
+
 if __name__=="__main__":unittest.main()

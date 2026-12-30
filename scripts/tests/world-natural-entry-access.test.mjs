@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {createHash} from 'node:crypto'
 import test from 'node:test'
 import ts from 'typescript'
 import * as jsx from 'react/jsx-runtime'
@@ -11,7 +12,12 @@ import * as scheduledWeather from '../../src/world/environment/scheduled-weather
 import * as daylight from '../../src/world/environment/astronomical-daylight.mjs'
 import {requiresNaturalWorldPlayerGrant} from '../../src/world/runtime/natural-world-client-access.ts'
 
+const absentPublication = {
+  'node:crypto':{createHash},
+  '../game-map-frame/natural-frame-publication.mjs': {readPublishedNaturalFrame:async()=>({status:'missing'})},
+}
 function load(file, modules) {
+  if(file==='src/world/runtime/natural-player-view.ts')modules={...absentPublication,...modules}
   const source = fs.readFileSync(file, 'utf8')
   const {outputText} = ts.transpileModule(source, {compilerOptions: {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
@@ -23,6 +29,97 @@ function load(file, modules) {
 
 const playerHistory = load('src/world/runtime/natural-player-history.ts', {'../environment/astronomical-daylight.mjs':daylight,'../environment/scheduled-weather-fields':scheduledWeather})
 const file = 'src/app/world/world-live-runtime-page.tsx'
+// Isolated transport seam. No publication, model or audit qualification is created by this fixture.
+test('the player page and both natural image routes pin the same current publication and return its exact bytes', async () => {
+  const sharp = (await import('sharp')).default
+  const bytes = await sharp({create:{width:1024,height:768,channels:3,background:'#458760'}}).png().toBuffer()
+  const sha = data => createHash('sha256').update(data).digest('hex')
+  const imageSha256 = sha(bytes), publishIdentity = 'c'.repeat(64)
+  const published = {status:'published',bytes,imageSha256,publishIdentity,width:1024,height:768,
+    pixelSha256:sha(await sharp(bytes).raw().toBuffer())}
+  const grant = {ok:true,accountId:'account',username:'fixture',ownerId:'private-owner',playerId:'private-player',
+    worldId:'mvp-natural-world-001',permission:'world.read'}
+  const record = {worldId:grant.worldId,ownerId:grant.ownerId,playerId:grant.playerId,tick:30,stateVersion:32,
+    eventCursor:0,worldState:{payload:{}}}
+  const fileSha256 = '1'.repeat(64)
+  let read = () => published, auth = () => grant
+  const session = {authorizeWorldPlayerRead:async()=>auth()}
+  const api = load('src/world/runtime/natural-player-view.ts',{
+    'next/server':{NextResponse},'./natural-player-history':playerHistory,
+    '../../../scripts/lib/runtime-working-directory.mjs':runtimePaths,
+    '@/server/world-player-access/session.mjs':session,
+    './world-runtime-production-store':{createProductionWorldRuntimeStore:() => ({
+      readNatural:async()=>({status:'found',record,fileSha256}),readNaturalTransition:()=>assert.fail('unexpected transition'),
+    })},
+    '../game-map-frame/natural-frame-publication.mjs':{readPublishedNaturalFrame: async input => {
+      assert.deepEqual(input,{record,fileSha256})
+      return read()
+    }},
+  })
+  const page = load('src/app/world/natural-world-player-page.tsx',{
+    'next/headers':{headers:async()=>new Headers()},
+    '@/server/world-player-access/session.mjs':session,
+    '@/world/runtime/natural-player-view':api,
+    './natural-world-session-form':{NaturalWorldSessionForm:()=>null},
+    'react/jsx-runtime':jsx,'./natural-world-player.module.css':{default:{}},
+  })
+  const render = async()=>renderToStaticMarkup(await page.NaturalWorldPlayerPage({worldId:grant.worldId}))
+  const html = await render()
+  assert.doesNotMatch(html,/private-owner|private-player|data:image|srcset=|_next\/image/)
+  const url = new URL(html.match(/<img[^>]+src="([^"]+)"/)[1].replaceAll('&amp;', '&'), 'http://localhost')
+  assert.equal(url.pathname,'/api/world/game-map-runtime-frame/image')
+  assert.deepEqual(Object.fromEntries(url.searchParams),{
+    worldId:grant.worldId,tick:'30',stateVersion:'32',sha:imageSha256,publication:publishIdentity,
+  })
+  assert(!JSON.stringify(await api.readNaturalPlayerView(grant)).includes('"bytes"'))
+  for (const route of ['world','ai-painter']) {
+    const {GET} = load('src/app/api/'+route+'/game-map-runtime-frame/image/route.ts',{
+      'next/server':{NextResponse}, '@/world/runtime/natural-world-client-access':{requiresNaturalWorldPlayerGrant},
+      '@/world/runtime/natural-player-view':api,
+    })
+    const request = (query=url.search)=>GET(new NextRequest(url.origin+'/api/'+route+'/game-map-runtime-frame/image'+query))
+    const ok = await request()
+    assert.equal(ok.status,200)
+    assert.equal(ok.headers.get('Cache-Control'),'private, no-store')
+    assert.equal(ok.headers.get('Vary'),'Cookie')
+    assert.equal(ok.headers.get('Content-Type'),'image/png')
+    assert.equal(ok.headers.get('Content-Length'),String(bytes.length))
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()),bytes)
+    for (const [key,value] of [['sha','0'.repeat(64)],['publication','1'.repeat(64)],['tick','31'],['stateVersion','33']]) {
+      const params = new URLSearchParams(url.search)
+      params.set(key,value)
+      assert.equal((await request('?'+params)).status,409)
+    }
+    assert.equal((await request(url.search+'&publication='+publishIdentity)).status,400)
+    assert.equal((await request('?worldId='+grant.worldId+'&publication=bad')).status,400)
+    for(const change of [{status:'unverified'},{status:'conflict'},{bytes:Buffer.from('tampered')},{width:256},
+      {pixelSha256:null},{publishIdentity:'bad'},{publishIdentity:[publishIdentity]}]) {
+      read=()=>({...published,...change})
+      assert.equal((await request()).status,409)
+      assert.doesNotMatch(await render(),/<img/)
+    }
+    read=()=>{throw new Error('private-storage-location')}
+    const unavailable=await request()
+    assert.equal(unavailable.status,503)
+    assert.doesNotMatch(await unavailable.text(),/private-storage-location/)
+    for (const change of [{status:'unverified'},{publishIdentity:'2'.repeat(64)},
+       {bytes:Buffer.from('changed'),imageSha256:sha('changed')}]) {
+      let calls=0
+      read=()=>++calls===1?published:{...published,...change}
+      assert.equal((await request()).status,409)
+      assert.equal(calls,2)
+    }
+    read=()=>published
+    let grants=0
+    auth=()=>++grants===1?grant:{ok:false,status:401,errorCode:'player_login_required'}
+    assert.equal((await request()).status,401)
+    auth=()=>grant
+    record.playerId='somebody-else'
+    assert.equal((await request()).status,409)
+    record.playerId=grant.playerId
+  }
+})
+
 test('authorized natural image reads distinguish a missing publication from a broken record or an unreadable store',async()=>{
   const worldId='mvp-natural-world-001',ownerId='test-owner',playerId='test-player'
   const source=fs.readFileSync('src/world/runtime/natural-player-view.ts','utf8')
@@ -36,6 +133,7 @@ test('authorized natural image reads distinguish a missing publication from a br
     ['found',[],409,'natural_frame_unqualified'],
   ]){
     const api={},modules={
+      ...absentPublication,
       '../../../scripts/lib/runtime-working-directory.mjs':runtimePaths,
       'node:path':await import('node:path'),
       'next/server':{NextResponse},

@@ -3,11 +3,32 @@ import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {test} from 'node:test'
 import {nativeStage0ServiceCommand as command,nativeStage0ServiceLimits as budget,nativeStage0CardStream,
-  confirmCardReceipt,nativeStage0EntryFailure,waitForStage0EntryMemory} from '../lib/native-stage0-formal-service.mjs'
+  verifyStage0Commit,verifySegmentTimings,confirmCardReceipt,nativeStage0EntryFailure,waitForStage0EntryMemory} from '../lib/native-stage0-formal-service.mjs'
 import {bind,json,read,safe,sha} from '../lib/world-initialized-evolution.mjs'
 
 const prep='.runtime/ai-painter/controller-repair-reviews/native-stage0-formal-training-229-20261103/service'
 const fixture=prep+'/cpu-fixture'
+
+test('Stage0 commit must name the exact current seal before handoff or retirement',()=>{
+  const receipt={path:'segments/02/seal.json',sha256:'7'.repeat(64),bytes:100}
+  const event={runId:'r',phase:'train',eventId:'committed-02',segment:2,endPair:48,receipt}
+  const check=patch=>verifyStage0Commit({...event,...patch},'r','train',2,receipt)
+  check({})
+  check({atUtc:'2026-12-18T01:02:03Z'})
+  for(const patch of [{receipt:null},{receipt:{...receipt,sha256:'1'.repeat(64)}},
+    {receipt:{...receipt,path:'segments/01/seal.json'}},{receipt:{...receipt,bytes:99}},
+    {phase:'cpu'},{runId:'other'},{segment:1},{eventId:'committed-01'},{endPair:47}])
+    assert.throws(()=>check(patch))
+})
+test('Stage0 timings count the bounded worker path once and reject missing phases',()=>{
+  const intervals={prepare:1,load:2,updates:8,save:3,verify:2,observe:0,finish:4}
+  const clock={clock:'monotonic_ns',totalNs:20,intervals}
+  verifySegmentTimings(clock,1)
+  for(const patch of [{totalNs:19},{clock:'utc'},{intervals:{...intervals,load:-1}},
+    {intervals:{...intervals,save:undefined}},{intervals:{...intervals,updates:0,prepare:9}}])
+    assert.throws(()=>verifySegmentTimings({...clock,...patch},1))
+  assert.throws(()=>verifySegmentTimings(clock,1e-9))
+})
 test('registered segment and total budgets are separate, and normal commands reject path/authority injection',async()=>{
   assert.equal(budget.segmentSeconds*1000,840000);assert.equal(budget.totalSeconds,32400)
   assert.equal(budget.segmentPairs*budget.segments,1152);assert.equal(budget.failureReserveBytes,64*1024**2)

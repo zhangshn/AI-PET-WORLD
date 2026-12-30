@@ -212,7 +212,7 @@ export async function assertNaturalFrameGateEvidence(report, frame, adapter, mac
 // The visual input producer already verified this pair of Store transitions.
 // Rebind the exact six files it enrolled, without a writable Store or recovery.
 // A detached audit can still be inspected without claiming a current refusal.
-function assertPublicationTransitions(frame) {
+export function assertPublicationTransitions(frame) {
   const reader = createEvolutionInputReader(process.cwd())
   const {store:head, descriptor} = frame.sources
   const d = JSON.parse(readBound(reader, descriptor, 256 * 1024))

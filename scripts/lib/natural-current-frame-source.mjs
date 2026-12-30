@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import {validateNativeJobReceipt} from './ai-painter-owned-worker-native-v1.mjs'
 import {baselineDigest} from './natural-world-baseline-proof.mjs'
 import {createEvolutionInputReader} from './natural-world-evolution-input.mjs'
-import {candidateHome, candidateRequestDirectory, identifyNaturalCandidate, originalCandidateKey, verifyCandidateDispatch} from './natural-world-candidate-identity.mjs'
+import {candidateHome, candidateRequestDirectory, identifyNaturalCandidate, naturalCandidateKey, originalCandidateKey, verifyCandidateDispatch} from './natural-world-candidate-identity.mjs'
 import {inspectNaturalFrameRgbPng} from '../../src/world/game-map-frame/natural-frame-snapshot.mjs'
 import {assembleNaturalCurrentFrame,staleNaturalMap} from '../../src/world/game-map-frame/natural-current-frame.mjs'
 
@@ -124,6 +124,36 @@ function checkRendererJob(read, base, reservation, render, owned) {
   assert.equal(native.guard.commandSha256, hash(JSON.stringify(argv)), 'renderer command differs')
 }
 
+// The maintained day-30 image has its own sealed enrollment. Changing the
+// supervisor must not relabel an old diagnostic as a new render. Only read
+// these exact bytes on the same Store and descriptor, after normal lookup.
+// No history scan, caller-selected path or transfer of execution authority.
+const maintained = {
+  key:'6a23a531425a3253e7083eb75ef785d114a2575a0d3100de37ea7e9f9e767ab5',
+  candidate:'9a5ef8f0d6cc6301306daa62579b0c84f88cfd9c01a652eb51fca21134820bec',
+  reservation:'9ca10d19a23ee07c506a220cfdcb32ffa40f0e331ee88ebfcce10352c7676620',
+  store:'c332e70428226a65c4c467ad3a5a8f7b80a79d5820a3b59899b480832ce9f719',
+  descriptor:'77d098d4a4b25a411d17060c93bdb7e6bccd2d7a8c5f16ae29801d91181c6d38',
+}
+function readDiagnosticEnrollment(installed,read){
+  const name=candidateHome+'/'+installed.key+'/candidate.json'
+  try{return {...installed,candidateBytes:read(name,65536)}}catch(error){
+    if(error.code!=='ENOENT'||installed.key===maintained.key||
+       installed.payload.store.sha256!==maintained.store||installed.payload.descriptor.sha256!==maintained.descriptor)throw error
+    const base=candidateHome+'/'+maintained.key+'/'
+    const raw=read(base+'reservation.json',256*1024)
+    assert.equal(hash(raw),maintained.reservation,'maintained reservation changed')
+    const old=parse(raw).plan.identityPayload
+    assert.equal(naturalCandidateKey(old),maintained.key)
+    const supervisor=new Set(['scripts/lib/ai-painter-owned-worker-v1.mjs','scripts/lib/ai-painter-owned-worker-native-v1.mjs'])
+    const programs=installed.payload.programs.map((row,i)=>supervisor.has(row.path)&&old.programs[i]?.path===row.path?old.programs[i]:row)
+    if(!isDeepStrictEqual({...installed.payload,programs},old))throw error
+    const candidateBytes=read(base+'candidate.json',65536)
+    assert.equal(hash(candidateBytes),maintained.candidate,'maintained candidate changed')
+    return {key:maintained.key,payload:old,candidateBytes,absent:name}
+  }
+}
+
 function fixedMissing(error){
   if(error?.code==='ENOENT')throw Object.assign(new Error('no immutable candidate for current natural map'),{code:'current_natural_map_candidate_missing'})
   throw error
@@ -144,11 +174,15 @@ export async function readCurrentNaturalFrameCandidate({expectedToken}={}){
   let descriptorBytes
   try{descriptorBytes=read(descriptorPath,256*1024)}catch(error){if(expectedToken&&error.code==='ENOENT')throw staleNaturalMap();fixedMissing(error)}
   const descriptor=binding(descriptorPath,descriptorBytes),d=parse(descriptorBytes)
-  const {key,payload}=identifyNaturalCandidate({world:d.identity,store:pair(store),descriptor:pair(descriptor)},read)
+  const installed=identifyNaturalCandidate({world:d.identity,store:pair(store),descriptor:pair(descriptor)},read)
+  let enrollment
+  try{enrollment=readDiagnosticEnrollment(installed,read)}catch(error){
+    if(expectedToken&&error.code==='ENOENT')throw staleNaturalMap()
+    fixedMissing(error)
+  }
+  const {key,payload,candidateBytes,absent}=enrollment
   const base=candidateHome+'/'+key+'/'
   const path=base+'candidate.json'
-  let candidateBytes
-  try{candidateBytes=read(path,65536)}catch(error){if(expectedToken&&error.code==='ENOENT')throw staleNaturalMap();fixedMissing(error)}
   const candidate=binding(path,candidateBytes),c=parse(candidateBytes)
   // The original enrolled image already has an independently read-back receipt.
   if(key===originalCandidateKey){
@@ -244,6 +278,9 @@ export async function readCurrentNaturalFrameCandidate({expectedToken}={}){
         const bytes = fresh.read(source.path, source.bytes)
         if (hash(bytes) !== source.sha256) throw staleNaturalMap()
       }
+      if(absent){
+        try{fresh.read(absent,65536);throw staleNaturalMap()}catch(error){if(error.code!=='ENOENT')throw error}
+      }
       // Take a fresh Store read after the other sources, outside the reader's cache.
       const head = createEvolutionInputReader(root).read(store.path, store.bytes)
       if (hash(head) !== store.sha256) throw staleNaturalMap()
@@ -255,6 +292,7 @@ export async function readCurrentNaturalFrameCandidate({expectedToken}={}){
   const frame=assembleNaturalCurrentFrame({storeBytes,descriptorBytes,snapshot,candidate:c,imageBytes,assertCurrent})
   if(expectedToken!==undefined&&expectedToken!==frame.token)throw staleNaturalMap()
   const view={...frame,renderOrigin:{checkpointSha256:render.parent.checkpoint.sha256,
+    ...(absent?{readOnlyHistoricalSupervisor:true,installedCandidateKey:installed.key,sealedCandidateKey:key}:{}),
     generatorForwards:render.counts.generatorForwards,sourceRgbReads:render.counts.sourceRgbReads},
     sources:{store,descriptor,candidate,image:c.artifacts[png],render:c.execution,ownership:c.owned,channels:channelSources}}
   const {query, readImage, assertCurrent:guard, ...data} = view

@@ -257,6 +257,7 @@ class NativeFinalFileAuditTests(unittest.TestCase):
         self.assertEqual(result["verifiedGeneratorStateSha256"],
                          "c154e0ed114bce495e495ac8f1912364d4a3d51ac59854ae9e9f46effa07c5b6")
         self.assertEqual(result["verifiedFields"], ["adamw", "counts", "cudaRng", "history", "modes", "networks", "rng"])
+        self.assertIsNone(result["adjacentStageReadback"])
         self.assertIs(result["stageAdvanceAllowed"], False)
         self.assertEqual((result["modelForwards"], result["optimizerUpdates"]), (0, 0))
         with patch("ai_painter.complete_world.split_formal_training.apply_formal_parent_state") as load:
@@ -329,6 +330,32 @@ class NativeFormalParentTensorTests(unittest.TestCase):
         with torch.random.fork_rng(devices=[]):
             return build_fresh_terrain_ecology_native_recomputed_stage(
                 geometry=NativeStageGeometry(stage), **options)
+
+    def test_isolated_readback_consumes_only_the_verified_generator(self):
+        from ai_painter.complete_world.split_formal_training import _native_copy_readback
+        from ai_painter.complete_world.native_stage_geometry_v1 import NativeStageGeometry
+        from check_stage4_mvp_structured_object_v18_cpu_acceptance import state_hash as native_hash
+
+        source = self.graph(0)
+        with torch.no_grad():
+            next(source.parameters()).fill_(0.125)
+        state = source.state_dict()
+        saved = native_hash(source)
+        rng = torch.get_rng_state()
+        def readback(stage=1, sha=saved):
+            return _native_copy_readback(state, sha, NativeStageGeometry(stage),
+                                         source.condition_channel_order, source.capability_version)
+        receipt = readback()
+        self.assertEqual(receipt["sourceStateSha256"], saved)
+        self.assertNotEqual(receipt["destinationStateBeforeSha256"], receipt["loadedGeneratorStateSha256"])
+        self.assertFalse(receipt["stageAdvanceAllowed"])
+        json.dumps(receipt)
+        with self.assertRaisesRegex(ValueError, "adjacent"):
+            readback(2)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            readback(sha="0" * 64)
+        self.assertTrue(torch.equal(rng, torch.get_rng_state()))
+        self.assertEqual(native_hash(source), saved)
 
     def test_adjacent_native_parameters_move_but_identities_and_qualification_do_not(self):
         from itertools import product

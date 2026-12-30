@@ -93,6 +93,9 @@ function rejectNaturalRequest() {
 
 async function writeCurrentNaturalFrame() {
   try {
+    const {publishReviewedNaturalFrame} = await import("./lib/natural-frame-publication.mjs")
+    const published = await publishReviewedNaturalFrame()
+    if (published) return writeReport(published)
     const {assessCurrentNaturalFrameForPublication} = await import("./lib/natural-frame-publication-admission.mjs")
     const decision = await assessCurrentNaturalFrameForPublication()
     writeReport(decision)

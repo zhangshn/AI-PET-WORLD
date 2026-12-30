@@ -830,7 +830,26 @@ def validation(trial,ids,epoch,folder,root,guard,checkpoint):
             "stateBefore":digest,"stateAfter":after,"reloadedBoundary":True,**extra}
 
 
+class _SegmentTiming:
+    """Non-overlapping intervals inside the accepted worker, including CUDA completion."""
+    def __init__(self):
+        self.start = self.last = time.monotonic_ns()
+        self.intervals = {}
+
+    def mark(self, phase):
+        if torch.cuda.is_initialized():
+            torch.cuda.synchronize()
+        stamp = time.monotonic_ns()
+        c.need(phase not in self.intervals and stamp >= self.last, "invalid segment clock")
+        self.intervals[phase] = stamp - self.last
+        self.last = stamp
+
+    def report(self):
+        return {"clock": "monotonic_ns", "intervals": self.intervals, "totalNs": self.last-self.start}
+
+
 def device_segment(ticket,root,folder,inspect):
+    timer = _SegmentTiming()
     import prepare_native_stage0_training as entry
     c.need(sys.argv[1]=="--segment","final replay is owned by an independent accepted read-only invocation")
     checker=Guard(root,folder,ticket,inspect);checker.check("entry")
@@ -843,6 +862,7 @@ def device_segment(ticket,root,folder,inspect):
         trial.lineage.update(scope="native_stage0_formal_training_v2",pair=c.RUN_ID,objectSupportStructureWeight=0.1 if c.RUN_ID in CORE_RUNS else 1.0)
         bind_training_precision(trial)
     n=ticket["segment"];start=ticket["startPair"];end=ticket["endPair"]
+    timer.mark("prepare")
     if n==1:
         trial.install_cuda(device)
     else:
@@ -852,6 +872,7 @@ def device_segment(ticket,root,folder,inspect):
         c.need(recovered==expected,"actual GPU continuation fields")
         c.publish(folder/"restore-proof.json",c.encoded({"runId":c.RUN_ID,"segment":n,"workerPid":os.getpid(),
             "checkpoint":cp,"counts":dict(trial.counts),"stateDigest":recovered,"receipt":ticket["previous"]["receipt"]}),root,reserve=65536)
+    timer.mark("load")
     output=[];hooks=[];calls=[0,0];schedule=[]
     def applied(name):
         def cb(*args):
@@ -885,13 +906,18 @@ def device_segment(ticket,root,folder,inspect):
             append_pair(folder,root,row);output.append(row)
         checker.charge=False
         c.need(len(output)==24 and schedule==["D","G"]*24 and trial.counts=={"generator":end,"discriminator":end},"segment incomplete")
+        timer.mark("updates")
         states=c.state_digests(trial)
         checkpoint=c.publish(folder/"recovery.pt",trial.save_bytes(),root,reserve=65536)
+        timer.mark("save")
         proof=verify_checkpoint(folder/"recovery.pt",trial,states,end)
+        timer.mark("verify")
         observation=validation(trial,ids,n//2,folder,root,checker,checkpoint) if n in (24,48) else None
+        timer.mark("observe")
         c.need(calls==[48+(8 if observation else 0),72] and c.state_digests(trial)==states,"forward count or final state changed")
         checker.check("segment_complete")
-        return {"schema":"native-stage0-formal-segment-result-v1","counts":trial.counts,"checkpoint":checkpoint,
+        timer.mark("finish")
+        return {"schema":"native-stage0-formal-segment-result-v1","segmentTiming":timer.report(),"counts":trial.counts,"checkpoint":checkpoint,
             "checkpointVerification":proof,"stateDigest":states,"historySha256":trial.history_hash,"trainingRows":output,
             "validation":observation,"pairLedger":c.binding(folder/"pairs.jsonl"),"forwardCounts":{"G":calls[0],"D":calls[1]},"peaks":dict(checker.peaks)}
     finally:

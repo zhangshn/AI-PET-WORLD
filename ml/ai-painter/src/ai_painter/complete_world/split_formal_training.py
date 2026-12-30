@@ -122,9 +122,6 @@ def apply_formal_parent_state(*, model, parent_state, expected_state_sha256,
     No file, checkpoint selection, fallback or runtime registration is involved.
     """
     import torch
-    from ai_painter_stage4_semantic_transport_v2_trainer_support import (
-        state_dict_sha256, validate_stage4_semantic_transport_v2_autoencoder_boundary,
-    )
 
     _integer(stage_index, 1, 2, "parent-state destination stage")
     _integer(parent_stage_index, 0, 1, "parent-state source stage")
@@ -135,6 +132,9 @@ def apply_formal_parent_state(*, model, parent_state, expected_state_sha256,
     if hasattr(model, "native_stage_geometry"):
         return _apply_native_parent_state(model, parent_state, expected_state_sha256,
                                           stage_index, parent_stage_index)
+    from ai_painter_stage4_semantic_transport_v2_trainer_support import (
+        state_dict_sha256, validate_stage4_semantic_transport_v2_autoencoder_boundary,
+    )
     destination = model.denoiser.state_dict()
     _require(isinstance(parent_state, dict) and parent_state and set(parent_state) == set(destination),
              "parent Denoiser state keys must match exactly")
@@ -219,7 +219,26 @@ def _verify_native_archive(raw, spec, proof, evidence, seal):
     _require(generator_sha == evidence["recordedGeneratorStateSha256"]
              and state_fingerprints(network.state_dict()) == state_fingerprints(data["models"][0]),
              "native final generator differs from independent reload")
-    return generator_sha
+    return generator_sha, data["models"][0]
+
+
+def _native_copy_readback(state, expected_sha, geometry, order, capability):
+    """Check the decoded parent against an isolated next-size CPU graph.
+
+    No live destination, optimizer or training authorization is returned.
+    """
+    import torch
+    from . import terrain_ecology_native_recomputed_stage_v1 as native
+    from .native_stage_geometry_v1 import NativeStageGeometry
+
+    _require(geometry == NativeStageGeometry(1), "native Stage0 needs an adjacent Stage1 target")
+    with torch.random.fork_rng(devices=[]):
+        target = native.build_fresh_terrain_ecology_native_recomputed_stage(
+            geometry=geometry, condition_channel_order=order, capability=capability)
+        receipt = apply_formal_parent_state(
+            model=target, parent_state=state, expected_state_sha256=expected_sha,
+            stage_index=1, parent_stage_index=0)
+    return dict(receipt, destination="disposable_cpu", stageAdvanceAllowed=False)
 
 
 def audit_native_parent_checkpoint(*, root, source_run_id, parent_terminal_binding, max_checkpoint_bytes):
@@ -257,13 +276,20 @@ def audit_native_parent_checkpoint(*, root, source_run_id, parent_terminal_bindi
                  "native final checkpoint file changed")
         return raw
 
-    generator_sha = _verify_native_archive(read_exact(), spec, proof, evidence, seal)
+    generator_sha, tensors = _verify_native_archive(read_exact(), spec, proof, evidence, seal)
+    transfer = None
+    if evidence["reason"] == "transfer_contract_required":
+        # The archived verdict still withholds formal stage advancement. Use
+        # the exact decoded bytes, never a fresh read or a caller-selected model.
+        transfer = _native_copy_readback(tensors, generator_sha, source.geometry,
+                                         source.order, spec["model"])
     proof.verify_stable(evidence)
     _require(evidence["predictionEvidence"] == "verified", "native validation changed during checkpoint audit")
     read_exact()
     return {"runId": source_run_id, "terminal": evidence["terminal"], "checkpoint": binding,
             "reviewStatus": evidence["reviewStatus"], "reviewSha256": evidence["reviewSha256"],
             "verifiedGeneratorStateSha256": generator_sha, "verifiedFields": sorted(seal["stateDigest"]),
+            "adjacentStageReadback": transfer,
             "stageAdvanceAllowed": False, "optimizerUpdates": 0, "modelForwards": 0}
 
 

@@ -76,12 +76,21 @@ export async function NaturalWorldPlayerPage({worldId,historyCursor}:{worldId:st
         </>}
       </section>}
       <h2>当前地图</h2>
-      <p>{{
+      {view.frameStatus === "published" ? <figure className={styles.map}>
+        {/* Use the session-bound endpoint directly. An optimizer cannot forward the player cookie. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img width={1024} height={768} alt={`首区第 ${view.tick} 个模拟日的自然地图`}
+          src={"/api/world/game-map-runtime-frame/image?"+new URLSearchParams({
+            worldId:view.worldId, tick:String(view.tick), stateVersion:String(view.stateVersion),
+            sha:view.imageSha256, publication:view.publishIdentity,
+          }).toString()} />
+        <figcaption>第 {view.tick} 个模拟日 · 存档版本 {view.stateVersion}。画面加载失败时请重新读取最新状态。</figcaption>
+      </figure> : <p>{{
         missing: "这一时刻还没有发布游戏画面。",
         unverified: "当前画面缺少完整的自然世界审核凭证。",
         conflict: "地图发布记录未通过一致性检查。当前世界的画面暂时无法显示。",
         unavailable: "服务器暂时无法读取地图发布记录。请稍后重试。",
-      }[view.frameStatus]}</p>
+      }[view.frameStatus]}</p>}
       <a className={styles.refresh} href={"/world?worldId="+encodeURIComponent(worldId)}>读取最新世界状态</a>
     </> : <><h1>暂时无法读取这个世界</h1><p>请保留当前世界链接，稍后重新读取。</p></>}
     <NaturalWorldSessionForm signedIn />

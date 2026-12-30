@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {Worker} from 'node:worker_threads'
 import {once} from 'node:events'
 import {test,before,after} from 'node:test'
-import {verifyScheduledWeatherReleaseDomain} from '../lib/world-weather-scheduled-qualification.mjs'
+import {verifyArchivedScheduledWeatherDomain,verifyScheduledWeatherReleaseDomain} from '../lib/world-weather-scheduled-qualification.mjs'
 import {recomputeScopedWeatherReleaseDomain,loadAndValidateReleasedCapabilityBinding,TRUSTED_RELEASE_REGISTRY_PATH,
   FIRST_WEATHER_SCOPED_PATH,ROLLING_WEATHER_RELEASE_PATH,SCHEDULED_WEATHER_RELEASE_PATH,SCHEDULED_WEATHER_VERSION} from '../lib/ai-painter-autonomous-package-decision-core-v3.mjs'
 import {publishMachineAdjudicatedCapability} from '../lib/ai-painter-machine-capability-release-orchestrator-v1.mjs'
@@ -27,6 +27,30 @@ test('historical released v3 and v4 remain readable; v5 recomputes the standard 
   assert.equal(Object.keys(d.bindings).length,5)
   for(const ref of d.releaseEvidence)assert.deepEqual(Object.keys(ref).sort(),['path','sha256'])
 })
+test('v5 completed display reads only the sealed supervisor and cannot qualify a changed live worker',()=>{
+  const fixture=createHistoricalWeatherFixture()
+  try{
+    const base=fixture.root
+    const {supervisor}=JSON.parse(fs.readFileSync(path.join(base,'data/ai-painter/system-governance/sakaerat-first-weather-execution-budget-v1.json')))
+    const deployed=path.join(base,supervisor.path)
+    const archive=path.join(base,'.runtime/ai-painter/controller-repair-reviews/world-server-rolling-schedule-190-20261103/source-by-sha',supervisor.sha256+'.txt')
+    const original=fs.readFileSync(deployed)
+    fs.mkdirSync(path.dirname(archive),{recursive:true})
+    fs.writeFileSync(archive,original,{flag:'wx'})
+    const expected=verifyScheduledWeatherReleaseDomain(base)
+    const other=Buffer.from(original)
+    other[0]^=1
+    fs.writeFileSync(deployed,other)
+    assert.throws(()=>verifyScheduledWeatherReleaseDomain(base),/ai-painter-owned-worker-v1/)
+    assert.deepEqual(verifyArchivedScheduledWeatherDomain(base),expected)
+    fs.writeFileSync(deployed,original)
+    fs.writeFileSync(archive,other)
+    assert.throws(()=>verifyArchivedScheduledWeatherDomain(base),/source-by-sha/)
+    fs.unlinkSync(archive)
+    assert.throws(()=>verifyArchivedScheduledWeatherDomain(base),{code:'ENOENT'})
+  }finally{fixture.dispose()}
+})
+
 test('v5 denies fabricated approvals, caller evidence, a generic scope or an unknown release identity',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'weather-v5-empty-'))
   try{

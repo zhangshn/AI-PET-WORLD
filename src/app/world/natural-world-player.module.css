@@ -14,4 +14,7 @@
 .conditions div {background:#1e372c;border-radius:.45rem;padding:.8rem}
 .conditions dt {font-size:.8rem;color:#bfd3c4}
 .conditions dd {margin:.35rem 0 0;font-weight:600}
+.map {margin:1rem 0}
+.map img {display:block;width:100%;height:auto}
+.map figcaption {font-size:.9rem;line-height:1.6;color:#bfd3c4;margin-top:.6rem}
 .refresh {display:inline-block;margin-top:1rem}

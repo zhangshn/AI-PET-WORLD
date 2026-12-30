@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import threading
@@ -145,7 +146,9 @@ def bound(ref, expected):
 def usage(root):
     # The production RUN is an explicitly registered volume; descendants cannot redirect reads/writes.
     total = 0
-    for directory, dirs, names in os.walk(root):
+    def unreadable(error):
+        raise error
+    for directory, dirs, names in os.walk(root, onerror=unreadable):
         for name in dirs:
             child = Path(directory)/name
             need(not child.is_symlink() and not (getattr(child.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024), "redirected output directory")
@@ -452,6 +455,8 @@ def replace_status(temp, path, deadline):
 def _stage(path, raw, root, reserve):
     need(path.is_relative_to(root) and ".." not in path.parts and isinstance(raw, bytes), "output location or bytes")
     room(root, len(raw), reserve)
+    if root == RUN and _natural_bound != root:
+        need(shutil.disk_usage(root).free >= 2048*MIB + len(raw) + reserve, "formal output volume floor")
     temp = path.with_name("." + path.name + "." + str(os.getpid()) + ".pending")
     with temp.open("xb") as f:
         f.write(raw); f.flush(); os.fsync(f.fileno())

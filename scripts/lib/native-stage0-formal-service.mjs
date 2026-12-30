@@ -52,11 +52,20 @@ function verified(r,expected){assert(r&&hx(r.sha256));if(expected)assert.equal(r
 function save(p,body){
   // Publish immutable records whole; a losing writer can only adopt identical bytes.
   const target=safe(p),tmp=target+'.'+randomUUID()+'.tmp',raw=Buffer.from(JSON.stringify(body,null,2)+'\n')
-  if(!exists(p)){
+  if(exists(p)){
+    // No second temporary copy on an idempotent retry, even at the byte ceiling.
+    return verified({path:p,bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')})
+  }
+  {
     const runs=['stage0-native-256-formal-229',successorId,...deviceTrainingPolicies.keys()]
       .map(id=>'.runtime/ai-painter/native-stage0-formal-training/'+id)
     const run=[...runs,q.root,...runs.map(r=>r+'-qualification'),task+'/service/cpu-fixture'].find(v=>p.startsWith(v+'/'))
-    if(run)assert(usage(run)+raw.length+(p.endsWith('/terminal.json')||p.endsWith('/terminal.json.tmp')?0:65536)<=128*MiB,'aggregate artifact quota')
+    if(run){
+      const reserve=p.endsWith('/terminal.json')?0:65536
+      assert(usage(run)+raw.length+reserve<=nativeStage0ServiceLimits.maxArtifactBytes,'aggregate artifact quota')
+      const stat=fs.statfsSync(path.dirname(target))
+      assert(stat.bavail*stat.bsize>=nativeStage0ServiceLimits.minimumDiskMiB*MiB+raw.length+reserve,'insufficient output volume space')
+    }
   }
   try{
     fs.writeFileSync(tmp,raw,{flag:'wx',flush:true})
@@ -318,6 +327,31 @@ function archivedWorkerRoot(owned){
   assert.equal(path.win32.join(scope,globalGuard,guard.identity+'-started.json'),guard.startedEvidence)
   return scope
 }
+// Verify the durable, local handoff even if a host restarts with an existing event.
+export function verifyStage0Commit(event,runId,phase,segment,receipt){
+  assert(Number.isSafeInteger(segment)&&segment>=1&&segment<=48)
+  assert.equal(event.eventId,'committed-'+two(segment))
+  assert.equal(event.runId,runId)
+  assert.equal(event.phase,phase)
+  assert.equal(event.segment,segment)
+  assert.equal(event.endPair,segment*24)
+  assert.deepEqual(event.receipt,receipt,'committed receipt does not identify the verified seal')
+}
+
+export function verifySegmentTimings(timing,elapsedSeconds){
+  assert.equal(timing.clock,'monotonic_ns')
+  const fields=['prepare','load','updates','save','verify','observe','finish']
+  assert.deepEqual(Object.keys(timing.intervals).sort(),[...fields].sort())
+  let sum=0
+  for(const phase of fields){
+    const interval=timing.intervals[phase]
+    assert(Number.isSafeInteger(interval)&&interval>=0)
+    sum+=interval
+  }
+  assert(Number.isSafeInteger(sum)&&sum===timing.totalNs&&timing.intervals.updates>0)
+  assert(Number.isFinite(elapsedSeconds)&&sum<=Math.ceil(elapsedSeconds*1e9),'worker time exceeds enclosing interval')
+}
+
 function formalService(candidate,recoveryRoute=null){
   const recovery=continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
   const successor=Boolean(candidate)
@@ -466,6 +500,7 @@ function validateResult(a,n,withCheckpoint){
   if(a.cpu){assert.equal(out.optimizerUpdates,0);assert.equal(out.scope,'cpu_rehearsal')}
   else{
     assert.equal(out.phase,'train');assert(hx(out.historySha256))
+    if(Object.hasOwn(out,'segmentTiming'))verifySegmentTimings(out.segmentTiming,out.elapsedSeconds)
     const check=out.checkpointVerification
     assert(check.independentCpuReconstruction&&check.deviceRngBytesVerified)
     assert.deepEqual(check.stateDigest,out.stateDigest);assert(same(check.checkpoint,out.checkpoint))
@@ -543,6 +578,11 @@ function terminal(a,status,reason){
     mostRecentSealedCheckpoint:end?.checkpoint??null,actualOutputBytesBeforeTerminal:usage(a.run),stageAdvanceAllowed:false,worldEntryAllowed:false}
   save(file,value);events(a,'terminal',{status,source:ref(file)});return value
 }
+function checkCommit(a,n){
+  const receipt=ref(seal(a,n))
+  verifyStage0Commit(json(a.run+'/events/committed-'+two(n)+'.json'),name,a.phase,n,receipt)
+  return receipt
+}
 function reclaim(a,n){
   if(n===1)return
   const current=json(seal(a,n)),old=json(seal(a,n-1));verified(current.checkpoint,segment(a,n)+'/recovery.pt')
@@ -551,7 +591,7 @@ function reclaim(a,n){
     assert(same(old.checkpoint,permit.checkpoint)&&verified(permit.archive).sha256===old.checkpoint.sha256,'retained original checkpoint missing')
   }
   const exact=segment(a,n-1)+'/recovery.pt';assert.equal(old.checkpoint.path,exact)
-  const dir=segment(a,n-1),intent=dir+'/reap-intent.json',done=dir+'/reaped.json',value={old:old.checkpoint,replacement:current.checkpoint,committed:ref(seal(a,n))}
+  const dir=segment(a,n-1),intent=dir+'/reap-intent.json',done=dir+'/reaped.json',value={old:old.checkpoint,replacement:current.checkpoint,committed:checkCommit(a,n)}
   if(exists(done)){assert.deepEqual(json(done),value);assert(!exists(exact));return}
   if(exists(intent))assert.deepEqual(json(intent),value)
   else{verified(old.checkpoint,exact);save(intent,value)}
@@ -646,6 +686,7 @@ async function finish(a,n){
   if(exists(sf))assert.deepEqual(json(sf),nativeProof(a,n))
   else save(sf,nativeProof(a,n))
   events(a,'committed-'+two(n),{segment:n,endPair:n*24,receipt:ref(sf)})
+  checkCommit(a,n)
   if(!a.cpu&&n===48)await finalReadback(a)
   await review(a,n)
   reclaim(a,n)
@@ -673,7 +714,9 @@ async function runOne(a,n,opening){
   let previous=null
   if(n>1){
     const latest=json(seal(a,n-1));verified(latest.checkpoint,segment(a,n-1)+'/recovery.pt')
-    previous={receipt:ref(seal(a,n-1)),checkpoint:latest.checkpoint}
+    // A legacy continuation explicitly pins the preceding run's seal.
+    const receipt=recovery&&n===5?ref(seal(a,n-1)):checkCommit(a,n-1)
+    previous={receipt,checkpoint:latest.checkpoint}
   }
   fs.mkdirSync(safe(dir))
   const t={runId:name,phase:a.phase,segment:n,startPair:(n-1)*24,endPair:n*24,policySha256:policyHash(a),ownerRunnerPid:process.pid,
