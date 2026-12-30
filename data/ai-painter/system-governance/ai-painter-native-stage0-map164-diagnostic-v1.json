@@ -1,0 +1,80 @@
+{
+  "schema": "native-stage0-map164-diagnostic/v1",
+  "taskId": "WORLD-BASELINE-001",
+  "owner": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/formal-resume-1683-v30/painting-1687/alignment.json",
+    "sha256": "e8dedba2ca35dc21a37d66a266298cfd8afd9223f80db3abde6ba7dae42ec3d1",
+    "bytes": 5184
+  },
+  "dispatch": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/formal-resume-1683-v30/formal-dispatch.json",
+    "sha256": "c724c1b5d479a3bce2685d328135ee6d3f025ec03c77d786007fff24102854bd",
+    "bytes": 10501
+  },
+  "runId": "stage0-native-256-support-structure-v30",
+  "runRoot": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/continuations/owner-1683",
+  "policy": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json",
+    "sha256": "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d",
+    "bytes": 124911
+  },
+  "sample": {
+    "id": "mvp64-slot164-objects-v5-20261020",
+    "input": {
+      "image": "695c0c6929f4198ee159eeeb3841b806f8dcd22ab8e3bb9c8b59024a4a954394",
+      "conditions": "b698bf3e02ecf3716aa2d680e6123d7c4ca6aaae91474272f125f8ae827c8e0b",
+      "appearance_regime": "ccaf6f183579497e8bfcd71045c04286fd3c2e60f3641e3eea164b761a4494b7",
+      "ecology_regime": "5d9fd5e0959822cd94105e518fc2e03b75685231d689fddc26dcedda8d8be06a",
+      "instanceTableSha256": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    "image": {
+      "path": "data/world-samples/original-image-library/natural-home-v1/complete-maps/mvp64-slot164-objects-v5-20261020/source/original.png",
+      "sha256": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b"
+    },
+    "pack": {
+      "path": ".runtime/ai-painter/earth-geospatial-v7-mvp-slot-condition-runs/earth-geospatial-v7-slot-condition-v7-capacity-slot-164-2026-07-31T15-16-35-713Z/complete-map-condition-task/compiled-conditions/condition-pack.json",
+      "sha256": "d67d989338738507a903919bae8f4580cc89373b0f29f7b45b7fffa28b86698a"
+    }
+  },
+  "output": ".runtime/ai-painter/native-stage0-diagnostics/owner-1683-map164",
+  "geometry": [
+    256,
+    192,
+    23
+  ],
+  "dtype": "float32",
+  "device": "cpu",
+  "mode": "eval",
+  "grad": false,
+  "updates": 0,
+  "formalBudget": false,
+  "frames": 48,
+  "pairs": 24,
+  "concurrent": 1,
+  "threads": 1,
+  "priority": "idle",
+  "jobBytes": 1677721600,
+  "controllerReserve": 134217728,
+  "hostEntryGiB": 13,
+  "hostRuntimeGiB": 10,
+  "diskFloor": 2147483648,
+  "wallMs": 90000,
+  "cpuSeconds": 60,
+  "maximumJobs": 48,
+  "maximumForwardsPerCommit": 1,
+  "outputCapBytes": 67108864,
+  "frameCapBytes": 1048576,
+  "earlySegmentPairs": 14,
+  "hostLimitMs": 32400000,
+  "managementBytes": 8388608,
+  "readOnly": true,
+  "release": false,
+  "review": false,
+  "selection": false,
+  "calculation": {
+    "priorCPUPeak": 1102831616,
+    "checkpointCopies": 4,
+    "checkpointSize": 30107293,
+    "activationReserveMiB": 384
+  }
+}

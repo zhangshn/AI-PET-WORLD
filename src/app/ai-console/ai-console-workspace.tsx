@@ -22,6 +22,7 @@ import { getAiConsoleTaskProjectionAvailability } from "@/server/ai-console/task
 import { queryAiConsoleWorkspaceProjection } from "@/server/ai-console/workspace-projection"
 import styles from "./ai-console-workspace.module.css"
 import themeStyles from "./ai-console-theme.module.css"
+import { AiPainting } from "./ai-console-painting"
 import { AiConsoleLiveStatus } from "./ai-console-live-status"
 import { AiConsoleObservabilityPanel } from "./ai-console-observability-panel"
 
@@ -202,6 +203,7 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
 
             <nav className={styles.secondaryNavigation} aria-label={`${consoleModule.title}二级目录`}>
               <Link className={!selectedWorkspace ? styles.secondaryLinkActive : styles.secondaryLink} href={consoleModule.route}>模块总览</Link>
+              {moduleSlug === "training" && <Link className={styles.secondaryLink} href="/ai-console/training#painting">AI绘画学习过程</Link>}
               {workspaces.map((workspaceDefinition) => (
                 <Link
                   className={workspaceDefinition.slug === workspaceSlug ? styles.secondaryLinkActive : styles.secondaryLink}
@@ -213,6 +215,8 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
                 </Link>
               ))}
             </nav>
+
+            {moduleSlug === "training" && !selectedWorkspace && <AiPainting />}
 
             {selectedWorkspace ? (
               <div className={styles.contentWorkspace}>

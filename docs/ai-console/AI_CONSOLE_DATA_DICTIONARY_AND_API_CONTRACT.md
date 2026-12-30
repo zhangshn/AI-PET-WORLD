@@ -375,6 +375,10 @@ worker计时范围包含原认证、数据加载、模型准备、训练、Check
 
 1.16原文保存在项目外冷归档，供对应历史复核。
 
+#### 原生 V30 固定地图观察
+
+AP-03 训练视图通过同源只读 GET `/api/ai-console/training/painting` 读取独立 CPU 诊断投影。无参返回 world、frames、missing、diagnostic、training。图像查询仅接受已登记 pair、kind 和摘要，kind 限 target、prediction、heat。无写入、启动或路径参数。当前训练由现有签发恢复桥关联实际进程，逐对损失来自同链日志，显存与利用率分列。不可用为 null，时长及余量是明确标记的估计。图像标注实际 pair、提交与绘制时间、来源和训练用途，局部同坐标同尺度，相关性样本不足或退化时显示证据不足。回放按有效帧跳过缺失，不插值。诊断故障与正式训练状态分离。
+
 ### 3.2.5 兼容训练进度接口的日志观测
 
 `GET /api/ai-painter/training-progress`完整响应保留`logs: string[]`，增加`logObservation`；`view=summary`不读取或增加日志。状态仅描述控制器日志读取，不代表模型、任务或资格状态。

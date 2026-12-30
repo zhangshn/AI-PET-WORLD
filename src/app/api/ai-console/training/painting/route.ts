@@ -1,0 +1,26 @@
+import { guardHistoryRequest, historyHeaders } from "@/server/ai-console/training-history-http"
+import { imageRequest, paintingImage, readPainting } from "@/server/ai-console/native-painting.mjs"
+
+export const dynamic = "force-dynamic"
+
+export async function GET(request: Request) {
+  const rejected = guardHistoryRequest(request, ["pair", "kind", "sha"])
+  if (rejected) return rejected
+  const url = new URL(request.url)
+  const origin = request.headers.get("origin")
+  if (request.headers.get("sec-fetch-site") === "cross-site" || (origin && origin !== url.origin)) {
+    return new Response(null, { status: 403, headers: historyHeaders })
+  }
+  const params = url.searchParams
+  if (!params.size) return Response.json(await readPainting(), { headers: historyHeaders })
+  const query = Object.fromEntries(params)
+  if (!imageRequest(query)) return new Response(null, { status: 400, headers: historyHeaders })
+  try {
+    const png = paintingImage(query)
+    return new Response(new Uint8Array(png), {
+      headers: { ...historyHeaders, "Content-Type": "image/png", "Cross-Origin-Resource-Policy": "same-origin" },
+    })
+  } catch {
+    return new Response(null, { status: 404, headers: historyHeaders })
+  }
+}
