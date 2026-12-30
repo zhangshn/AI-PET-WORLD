@@ -77,12 +77,22 @@ def check_transform(trial,arm,common=False):
         need(trial.g._natural_r1_detail is (not common and arm=="J"),"arm transform")
 
 
+def window_start(policy):
+    depth=(policy or {}).get("recovery",{}).get("window",{}).get("depth",0)
+    need(type(depth) is int and 0<=depth<=97,"ordinary depth")
+    if depth:
+        need(policy["runId"]==w.ID_PAIRED and policy["storageContract"].get("adjustment")==c.STORAGE_K
+             and depth+sum(policy["segments"])<=97,"ordinary window limit")
+    return 10+depth
+
+
 def stage_bounds(policy,phase):
     need(phase in ("first","last"),"unknown study segment")
     segments=policy["segments"] if w.ID in w.SEGMENTED else [10,10]
     i=int(phase=="last")
     need(i<len(segments),"unregistered segment")
-    return 10+sum(segments[:i]),10+sum(segments[:i+1])
+    origin=window_start(policy)
+    return origin+sum(segments[:i]),origin+sum(segments[:i+1])
 
 
 def segment_schedule(segments,arms,continuous=False):
@@ -1669,7 +1679,7 @@ def restore_parent(base,policy,arm,dev):
         if "checkpointEncoding" in policy:
             trial.lineage["checkpointEncoding"]=policy["checkpointEncoding"]
         trial.lineage.update(switches=switches(arm),mode=policy["mode"],
-                             endpoints=[10+sum(policy["segments"][:i+1]) for i in range(len(policy["segments"]))])
+                             endpoints=[window_start(policy)+sum(policy["segments"][:i+1]) for i in range(len(policy["segments"]))])
     trial.lineage.update(research=w.ID,scope="isolated_spatial_continuation",origin=SHA,arm=arm,
                          treatment=(treatments_for_study() if w.ID in w.SEGMENTED else ARMS)[arm],
                          policySha256=digest((w.receipt["sha256"]+arm).encode()),
@@ -1688,13 +1698,13 @@ def source_root(policy,stage):
     return w.RUN.parent/key
 
 
-def child(base,lineage,parent,cp,step,device,policy=None):
+def child(base,lineage,parent,cp,step,device,policy=None,*,committed_root=None):
     depths=lineage["endpoints"] if w.ID in w.SEGMENTED else [20,30]
     arms=treatments_for_study() if w.ID in w.SEGMENTED else ARMS
     need(step in depths and lineage["research"]==lineage["runId"]==w.ID in (ID,*w.SEGMENTED) and
          lineage["origin"]==SHA and lineage["treatment"]==arms[lineage["arm"]],"invalid child identity")
     stage="first" if step==depths[0] else "last"
-    c.bound(cp,source_root(policy,stage)/stage/lineage["arm"]/"research.pt.z")
+    c.bound(cp,(committed_root or source_root(policy,stage))/stage/lineage["arm"]/"research.pt.z")
     q=w.trial_for(base,lineage["policySha256"])
     q.lineage=dict(lineage)
     x=unpack(checked(cp).read_bytes(),lineage["arm"],q,parent)
@@ -1785,9 +1795,12 @@ def paired_schedule(policy):
     segments=c.paired_segments(policy)
     continuous=not short and policy.get("storageContract",{}).get("revision") in c.CONTINUOUS_REVISIONS
     points,calls=segment_schedule(segments,["F","J"],continuous)
+    start=window_start(policy)
+    if start>10:
+        points=[10,*[n+start-10 for n in points if n!=10]]
     expected=dict(runId=w.ID_TIMING if short else PAIRED_ID,revision=c.EXTENSION_1634 if short else PAIRED_REVISION,
                   mode="paired",segments=segments,arms=["F","J"],budget=2*sum(segments),pairsPerArm=sum(segments),
-                  observations=points,stops=[10+segments[0],10+sum(segments)])
+                  observations=points,stops=[start+segments[0],start+sum(segments)])
     need(all(c.encoded(policy.get(k))==c.encoded(v) for k,v in expected.items()),"paired study schedule")
     bound=policy.get("calls")
     need(type(bound) is dict and c.encoded(bound.get("schedule"))==c.encoded(calls) and
@@ -2188,13 +2201,13 @@ def verify_zero(row,anchor,policy=None,*,cores=None):
     return zero
 
 
-def endpoint_frame(row,anchor,policy=None):
+def endpoint_frame(row,anchor,policy=None,*,committed_root=None):
     arm,end=row["arm"],row["end"]
     successor=w.ID in w.SEGMENTED
     first=stage_bounds(policy,"first")[1]
-    ends=(first,10+policy["pairsPerArm"]) if successor else (20,30)
+    ends=(first,window_start(policy)+policy["pairsPerArm"]) if successor else (20,30)
     stage="first" if end==first else "last"
-    folder=source_root(policy,stage)/stage/arm
+    folder=(committed_root or source_root(policy,stage))/stage/arm
     tag="zero" if end==10 else str(end)
     c.bound(row["endpoint"],folder/f"obs-{tag}.json")
     frame=read(row["endpoint"])
@@ -2214,8 +2227,8 @@ def endpoint_frame(row,anchor,policy=None):
 
 def entrance_counts(start,arm,policy=None):
     if w.ID in w.SEGMENTED:
-        need((start in (10,10+c.paired_segments(policy)[0] if policy is not None else (12 if w.ID==w.ID_TIMING else 14)) if w.ID in w.DUAL_IDS else 10<=start<=20) and arm in CONTINUE_ARMS,"1503 arm entry")
-        return dict(G=27,D=3,native=34) if start==10 else dict(G=13,D=0,native=17)
+        need((start in (window_start(policy),window_start(policy)+c.paired_segments(policy)[0] if policy is not None else (12 if w.ID==w.ID_TIMING else 14)) if w.ID in w.DUAL_IDS else 10<=start<=20) and arm in CONTINUE_ARMS,"1503 arm entry")
+        return dict(G=27,D=3,native=34) if start==window_start(policy) else dict(G=13,D=0,native=17)
     need(start in (10,20) and arm in ARMS,"arm entry")
     if start==20:
         return dict(G=1,D=0,native=1)
@@ -2270,6 +2283,45 @@ def replay_all(r,trial,samples,variants,inputs,targets,policy,frame,calls,label)
     return evidence
 
 
+def resume_committed_arm(base,policy,arm,trial,parent,device,anchor):
+    # Read one precise version. The B10 parent is required to decode the
+    # lossless delta, but its optimizer and RNG are not the continuation.
+    recovery=policy["recovery"]
+    source=recovery["commits"][arm]
+    previous=recovery["window"]
+    run=previous["executionId"]
+    need(w.ID==w.ID_PAIRED and run.startswith(w.ID+"-g") and len(run)==len(w.ID)+34
+         and all(ch in "0123456789abcdef" for ch in run[-32:]) and run!=w.RUN.name,"ordinary predecessor")
+    root=w.RUN.parent/run
+    phase="first" if recovery.get("fromFirst") else "last"
+    folder=root/phase/arm
+    prior_policy=previous["policy"]
+    c.bound(prior_policy,c.ROOT/"data"/"ai-painter"/"system-governance"/("ai-painter-"+run+".json"))
+    old=read(prior_policy)
+    need(old["runId"]==w.ID and old["executionId"]==run and all(
+        c.encoded(old[k])==c.encoded(policy[k]) for k in ("objective","switches","optimizer","target",
+        "trainable","trainingWorlds","model","precision","seed","factor","parent","mode","arms")),
+        "incompatible study")
+    c.bound(source["commit"],folder/"committed.json")
+    ack=read(source["commit"])
+    step=window_start(policy)
+    need(ack["complete"] is True and ack["runId"]==w.ID and ack["arm"]==source["arm"]==arm
+         and ack["end"]==source["end"]==step==old["stops"][0 if phase=="first" else 1] and ack["phase"]==phase
+         and ack["policy"]==prior_policy and ack["state"]==source["state"]
+         and ack["checkpoint"]==source["checkpoint"],"ordinary handoff")
+    c.bound(ack["metadata"],folder/"arm.json")
+    prior=read(ack["metadata"])
+    need(prior["armPin"]==digest((prior_policy["sha256"]+arm).encode()) and
+         prior["checkedReload"] is True and prior["checkpoint"]==ack["checkpoint"] and
+         prior["arm"]==arm and prior["endStates"]==ack["state"] and prior["end"]==step,"endpoint metadata")
+    lineage=dict(trial.lineage,endpoints=old["stops"],policySha256=prior["armPin"])
+    restored,_=child(base,lineage,parent,ack["checkpoint"],step,device,old,committed_root=root)
+    need(c.state_digests(restored)==ack["state"] and signatures(restored)==prior["after"],"ordinary resume state")
+    frame,_=endpoint_frame(prior,anchor,old,committed_root=root)
+    restored.lineage=dict(trial.lineage)
+    return restored,frame,ack["checkpoint"]
+
+
 def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev):
     phase=ticket["phase"]
     successor=w.ID in w.SEGMENTED
@@ -2289,7 +2341,7 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
                 inherited=SHA,inputs=policy["target"],device=str(dev))
     ref=None
     primary=policy["arms"][0] if successor else "F"
-    if start>10 or arm!=primary:
+    if phase!="first" or arm!=primary:
         item=c.read(source_root(policy,"first")/"first"/primary/"obs-10.json")["arrays"]
         c.bound(item,source_root(policy,"first")/"first"/primary/"frame-10.bin")
         ref=read_common(policy,"gpu",item) if successor else decode(checked(item).read_bytes())
@@ -2298,21 +2350,23 @@ def enter_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,d
     entrance=call_scope(arm,"entrance")
     cores={}
     expected_entrance=entrance_counts(start,arm,policy)
-    if start==10:
+    if phase=="first":
         with count_networks(trial,entrance,expected_entrance):
             select_transform(trial,arm)
             result["probe"]=probe(r,trial,samples[w.TARGET],guard)
             # Fixed B10 is measured with the original transform on both arms.
             select_transform(trial,arm,common=True)
-            frame,ref=record(r,trial,samples,variants,inputs,targets,arm,start,policy,ref,entrance)
+            frame,ref=record(r,trial,samples,variants,inputs,targets,arm,10,policy,ref,entrance)
             result["baseline"]=c.binding(w.folder/"obs-10.json")
             select_transform(trial,arm)
             if successor or arm=="J":
-                frame=record(r,trial,samples,variants,inputs,targets,arm,start,policy,ref,entrance,effective=True)[0]
+                frame=record(r,trial,samples,variants,inputs,targets,arm,10,policy,ref,entrance,effective=True)[0]
             else:
                 frame=dict(frame,baseline="effective")
             result["zero"]=c.binding(w.folder/"obs-zero.json") if successor else put(w.folder/"obs-zero.json",frame)
             need(verify_zero(result,ref,policy,cores=cores)==frame and result["probe"]["parent"]==initial,"zero-step publication")
+        if start>10:
+            trial,frame,result["prior"]=resume_committed_arm(base,policy,arm,trial,parent,dev,ref)
     else:
         prior=read(read(ticket["previous"])["result"])["arms"][arm]
         source_policy=policy.get("recovery",{}).get("prefix",{}).get("policy",ticket["policy"])
@@ -2386,7 +2440,7 @@ def run_arm(r,policy,base,samples,variants,inputs,targets,ticket,monitor,arm,dev
                 check_transform(trial,arm)
                 joint=r.Joint(trial.g,inputs,targets,"B",guard.check,native_calls=calls)
                 try:
-                    verify_training_frame(frame,arm,w.step,joint.meta["prediction"],policy["observations"])
+                    verify_training_frame(frame,arm,w.step,joint.meta["prediction"],[*policy["observations"],start])
                     if successor:
                         guard.authorized_step=w.step
                     with intervention(trial,arm,joint) as proof:
@@ -2496,6 +2550,21 @@ def verify_continuation(gate,first,expected_arms,continuous=False):
              "continuous observations")
 
 
+def verify_pending_entry(policy,phase,arm,current,common):
+    need(current["parent"]==common["parent"],"inconsistent parent")
+    if phase!="first":
+        return  # validated against this arm's committed first-stage state in enter_arm
+    if window_start(policy)==10:
+        need(current["before"]==common["before"],"inconsistent parent")
+        return
+    # resume_committed_arm already compared the model and optimizer signatures
+    # with this exact previous arm. F and J have different trained parameters.
+    prior=policy["recovery"]["commits"][arm]
+    need(prior["arm"]==arm==current["arm"] and prior["end"]==current["start"]==window_start(policy)
+         and current["prior"]==prior["checkpoint"] and current["initial"]==prior["state"],
+         "inconsistent committed arm")
+
+
 def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result):
     import gc
     phase=ticket["phase"]
@@ -2541,8 +2610,7 @@ def execute(r,policy,base,samples,variants,inputs,targets,ticket,monitor,result)
             device=pending[arm]["dev"]
         first=pending[policy["arms"][0]]["result"]
         for k,item in pending.items():
-            need(item["result"]["parent"]==first["parent"] and
-                 (phase=="last" or item["result"]["before"]==first["before"]),"inconsistent parent")
+            verify_pending_entry(policy,phase,k,item["result"],first)
             require_safe(item["frame"]["neighbors"],k+" preflight")
         if w.ID in w.DUAL_IDS:
             require_zero_contrast({k:item.pop("zeroCore") for k,item in pending.items()})

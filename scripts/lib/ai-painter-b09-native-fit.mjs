@@ -486,6 +486,14 @@ export function spatialEntryRequirement(forecast,comparison=true,name='first'){
     shortfallBytes:Math.max(0,minimumAvailableBytes-availableBytes)}
 }
 
+// A registry event carries status. A file pin instead carries byte length.
+export function verifyCompletedTerminal(event,pin){
+  assert(Number.isSafeInteger(pin.bytes)&&pin.bytes>0)
+  assert.deepEqual(event,{path:pin.path,sha256:pin.sha256,status:'completed'})
+  const end=json(pin)
+  assert(end.executionState==='completed'&&end.cleanup===true)
+  return end
+}
 export function pairedStudyPredecessor(previous,plan){
   const pairedId='independence-164-v9',calibrationId='independence-164-calibration-v1'
   const extension1625='WORLD-BASELINE-001/M02/1625-A'
@@ -520,8 +528,55 @@ export function pairedStudyPredecessor(previous,plan){
     assert.equal(json(bill.terminal).executionState,'failed_closed')
     return
   }
-  assert.equal(registry.executionState,'completed')
+  if(plan.runId===pairedId&&plan.recovery?.interruption){
+    assert.equal(registry.executionState,'failed_closed')
+    const verdict=json(plan.recovery.interruption).body
+    assert(verdict.executionId===registry.packageId&&verdict.runId===pairedId&&verdict.cleanup)
+    assert.equal(verdict.registry.sha256,registrySha256)
+    assert.deepEqual(verdict.source,plan.recovery.balance)
+    assert.deepEqual(registry.terminalEvidence,{path:verdict.terminal.path,sha256:verdict.terminal.sha256,status:'failed_closed'})
+    assert.equal(json(verdict.terminal).executionState,'failed_closed')
+    assert(!verdict.charge.actual.locked&&verdict.charge.actual.uncertain.length===0)
+  }else if(plan.runId===pairedId&&(plan.recovery?.fromFirst||plan.recovery?.afterReview)){
+    assert.equal(registry.executionState,'failed_closed')
+    const verdict=json(plan.recovery.balance).body
+    assert((verdict.partial||verdict.resolution)&&verdict.cleanup&&verdict.executionId===registry.packageId)
+    assert.equal(verdict.registry.sha256,registrySha256)
+    assert.deepEqual(registry.terminalEvidence,{path:verdict.terminal.path,sha256:verdict.terminal.sha256,status:'failed_closed'})
+    assert.equal(json(verdict.terminal).executionState,'failed_closed')
+    assert(!verdict.charge.actual.locked&&verdict.charge.actual.uncertain.length===0)
+  }else assert.equal(registry.executionState,'completed')
   if(plan.runId===pairedId&&plan.storageContract.calibration>0){
+    if(plan.recovery?.window){
+      const {window,commits}=plan.recovery
+      const bill=json(plan.recovery.balance).body
+      assert(revised&&bill.cleanup&&bill.executionId===window.executionId)
+      assert.equal(registry.runId,pairedId)
+      assert.equal(bill.runId,pairedId)
+      if(plan.recovery.interruption){
+        const failed=json(json(plan.recovery.interruption).body.policy)
+        assert.equal(failed.predecessorRegistry,bill.registry.sha256)
+        assert.deepEqual(failed.recovery.window,window)
+        assert.deepEqual(failed.recovery.commits,commits)
+        assert.notEqual(failed.executionId,plan.executionId)
+      }else{
+        assert.equal(bill.executionId,registry.packageId)
+        assert.equal(bill.registry.sha256,registrySha256)
+        if(!bill.partial&&!bill.resolution)verifyCompletedTerminal(registry.terminalEvidence,bill.terminal)
+        else assert(plan.recovery.fromFirst&&bill.partial||plan.recovery.afterReview&&bill.resolution)
+      }
+      assert.deepEqual(window.policy,bill.policy)
+      assert.notEqual(plan.executionId,registry.packageId)
+      for(const arm of ['F','J']){
+        assert.equal(bill.depth[arm],window.depth)
+        assert.deepEqual(bill.arms.find(x=>x.arm===arm)[bill.partial?'first':'last'],commits[arm].commit)
+        assert.equal(commits[arm].end,10+window.depth)
+      }
+      const receipt=json(plan.inputs.calibrationTerminal)
+      assert(receipt.runId===timingId&&receipt.cleanup&&receipt.executionState==='completed')
+      assert.deepEqual(receipt.protocol??receipt.updates,{D:6,G:6,unknown:[]})
+      return
+    }
     const predecessor=revised?timingId:calibrationId
     assert.equal(registry.runId,predecessor)
     assert.equal(plan.inputs.calibrationTerminal.path,'.runtime/ai-painter/learning-capacity-experiments/'+(plan.recovery?.timingExecution??predecessor)+'/terminal.json')

@@ -117,8 +117,16 @@ function studyStatus(item: Entry) {
     if (studyMode(item) === "observe") return "冻结观察完成"
     const timing = ["independence-164-timing-v1", "independence-164-timing-v1-j", "independence-164-timing-v1-f"].includes(item.runId)
     const paired = ["independence-164-v9", "independence-164-v9-j", "independence-164-v9-f"].includes(item.runId)
-    if (item.metrics.续段 === "未执行" && item.metrics.已达深度 === (timing ? 12 : paired ? 14 : 20)) return "首段完成 · 续段未执行"
-    if (item.metrics.续段 === "已完成" && item.metrics.已达深度 === (timing ? 13 : paired ? 15 : 30)) return "两段完成"
+    if (paired) {
+      const { 已达深度: depth, 计划深度: target, 续段: stage } = item.metrics
+      if (typeof target === "number" && typeof depth === "number" && target > 10 && target <= 107) {
+        if (stage === "未执行" && depth > 10 && depth < target) return "首段完成 · 续段未执行"
+        if (stage === "已完成" && depth === target) return "两段完成"
+      }
+      return "完成深度未核验"
+    }
+    if (item.metrics.续段 === "未执行" && item.metrics.已达深度 === (timing ? 12 : 20)) return "首段完成 · 续段未执行"
+    if (item.metrics.续段 === "已完成" && item.metrics.已达深度 === (timing ? 13 : 30)) return "两段完成"
     return "完成深度未核验"
   }
   return states[item.status]
@@ -177,6 +185,7 @@ const dimensions = ["整图目标", "整图预测", "局部目标", "局部预�
 function StudyFacts({ item }: { item: Entry }) {
   const arm = item.kind === "research_arm"
   const counters = item.kind === "research" || arm
+  const groupedArm = arm && item.metrics.实验包 === "independence-164-v9"
   const mode = studyMode(item)
   const labels = arm ? dimensions : []
   const metrics = Object.fromEntries(Object.entries(item.metrics).filter(([key]) =>
@@ -188,9 +197,9 @@ function StudyFacts({ item }: { item: Entry }) {
     {counters && <dl className={styles.facts}>
       {mode ? <>
         <div><dt>已确认新增 D / G</dt><dd>{item.metrics.新增D ?? "未知"} / {item.metrics.新增G ?? "未知"}</dd></div>
-        <div><dt>专项累计 D / G</dt><dd>{item.metrics.累计D ?? "未知"} / {item.metrics.累计G ?? "未知"}</dd></div>
+        {!groupedArm && <div><dt>专项累计 D / G</dt><dd>{item.metrics.累计D ?? "未知"} / {item.metrics.累计G ?? "未知"}</dd></div>}
         <div><dt>未知更新</dt><dd>{item.metrics.未知更新 ?? "未知"}</dd></div>
-        <div><dt>专项剩余 D / G</dt><dd>{item.metrics.剩余D ?? "未知"} / {item.metrics.剩余G ?? "未知"}</dd></div>
+        {groupedArm ? <div><dt>专项累计与余额</dt><dd>见双臂合计</dd></div> : <div><dt>专项剩余 D / G</dt><dd>{item.metrics.剩余D ?? "未知"} / {item.metrics.剩余G ?? "未知"}</dd></div>}
       </> : <div><dt>确认更新 D / G</dt><dd>{item.metrics.D ?? "未知"} / {item.metrics.G ?? "未知"}</dd></div>}
       {labels.map(label => <div key={label}><dt>{label}</dt><dd>{item.metrics[label] ?? "未知"}</dd></div>)}
     </dl>}
@@ -212,7 +221,7 @@ export function ControlledResearch({ data }: { data?: ResearchRead | null }) {
       {item.runId === "spatial-164-v1" && <p>两组使用相同的原生高清目标。每组首段 10 对，符合继续条件后最多累计 20 对。</p>}
       {["independence-164-v2", "independence-164-v3", "independence-164-v4", "independence-164-v5", "independence-164-v6"].includes(item.runId) && <p>两组的共同起点为 B 第 10 对，每组最多新增 20 对。此处只合计新增更新。训练仅使用地图 164，地图 157、166、177 仅作观察。</p>}
       {item.runId === "independence-164-timing-v1" && <p>实测有更新。F、J 各从 B10 到 B12，复核通过后至 B13。D、G 各最多 6 次。计时断点只用于本包复验，普通学习从原始 B10 恢复。</p>}
-      {item.runId === "independence-164-v9" && <p>F、J 均从 B 第 10 对恢复。每组首段新增 4 对，复核通过后各续 1 对。总计只含两组新增更新，分组记录不再累加。研究结论与绘制验收分别记录。</p>}
+      {item.runId === "independence-164-v9" && <p>F、J 分别从 B10 起步，后续各自沿已提交的检查点接续。深度含起始的 10 对，有效对数只计普通研究继承的更新。专项累计与余额按双臂合计，包含失败消耗。研究结论与绘制验收分别记录。</p>}
       {["independence-164-v7", "independence-164-v8"].includes(item.runId) && <p>本包比较 J 组学习前后的变化。深度含从 B 继承的 10 对，首段和续段各计划新增 10 对。主项与 J 组记录同一批更新，专项累计只计一次。专项剩余量包含保留额度。</p>}
       {item.runId === "independence-164-v6" && <p>Full-Base 和 Full-Detail 均为全模型更新。两组分别保留生效零步，后者开启类别头空间增强。实验状态与绘制验收分别记录。</p>}
       {item.runId === "independence-164-v5" && <p>两组均冻结地形与共享参数。F 组保留原类别头，J 组仅改变类别头的空间传递。</p>}

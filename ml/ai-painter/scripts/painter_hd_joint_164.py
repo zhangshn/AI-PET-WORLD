@@ -408,7 +408,7 @@ def authenticate():
     if ID in w.DUAL_IDS:
         import painter_independence_164 as study
         study.verify_policy(p)
-        need(tuple(p["retained"])==w.RETAINED_PAIRED and p["isolatedBytes"]==c.PAIRED_STORAGE["records"]
+        need(tuple(p["retained"])==w.RETAINED_PAIRED and p["isolatedBytes"]==p["storageContract"]["records"]
              and read(p["inputs"]["budgetAudit"])["storageContract"]==c.paired_storage_contract(p),"1617 storage")
     elif ID==w.ID_CONTINUE:
         import painter_independence_164 as study

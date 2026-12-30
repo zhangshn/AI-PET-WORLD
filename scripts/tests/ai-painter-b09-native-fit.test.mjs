@@ -106,7 +106,7 @@ test('failure capture workers have exact development bytes and cannot act as the
   // Test-only fingerprints. Neither development version is an execution credential.
   const workers=[
     ['hd_joint',41425,'42ea017390609148057cb39a969705f436240880bf31f34cde65cd4802ffa16e',
-      48215,'d2a9115ff7c910d1e643b52d2e1289646bf06265330e3c936ef18e4280174277'],
+      48219,'97d2ba877b3fac737f982cbca9ad1faf31b5ee5904b4d2aed72658ef7e9ea264'],
     ['b09_native',40295,'f87a1fad84ea4a9a497033a8a32a9df2a2619cdecac1e562519a7f20b9772f04',
       47497,'bec54f9ca260206340a27b98fddd4f1dd897c8ccbb270aa89a52923a9d6ac416']
   ]
@@ -3956,4 +3956,175 @@ test('1661-I retains earlier storage on re-entry and detects CUDA cache overrun'
   const bytes=16*1048576
   assert.equal(enforceCacheLimit(bytes),bytes)
   assert.throws(()=>enforceCacheLimit(bytes+1),/CUDA cache exceeded/)
+})
+
+test('1661-I resumes the committed ordinary depth and accounts remaining windows only',async()=>{
+  const {ordinaryRemainder}=await import('../lib/ai-painter-independence.mjs')
+  const runId='independence-164-v9',actual={locked:false,uncertain:[]}
+  const spent={cpuMs:2573155,gpuJobs:14,outerMs:6912044}
+  const limits={cpuMs:4121071,gpuJobs:24,outerMs:18000000}
+  const reserve=Object.fromEntries(Object.entries(spent).map(([k,used])=>[k,{used,held:0,reserved:0}]))
+  const remaining={ordinaryUses:0,F:80,J:80}
+  const updates={D:34,G:34,unknown:[]}
+  const account={runId,limits,depth:{F:17,J:17},next:Array(10).fill(8),cleanup:true,updates,
+    arms:['F','J'].map(arm=>({arm,depth:17})),charge:{spent,reserve,actual,remaining}}
+  const end={runId,updates,charge:actual,executionState:'completed',cleanup:true,byArm:{F:{end:27},J:{end:27}}}
+  const progress=ordinaryRemainder(account,end)
+  assert.deepEqual(progress.remaining,{F:80,J:80})
+  assert.deepEqual(Object.values(progress.resources).map(x=>x.demand),[1500000,10,9000000])
+  assert.deepEqual(Object.values(progress.resources).map(x=>x.add),[0,0,0])
+  assert.equal(ordinaryRemainder({...account,limits:{...limits,gpuJobs:23}},end).resources.gpuJobs.add,1)
+  for(const override of [{runId:'independence-164-timing-v1'},{cleanup:false},{depth:{F:17,J:16}},
+    {next:Array(12).fill(8)},{arms:[account.arms[0],account.arms[0]]},{charge:{...account.charge,actual:{locked:true,uncertain:[]}}}]){
+    assert.throws(()=>ordinaryRemainder({...account,...override},end))
+  }
+  assert.throws(()=>ordinaryRemainder(account,{...end,byArm:{F:{end:27},J:{end:12}}}))
+})
+
+test('1673-K allocates shared durable storage once and enforces the exact execution contract',async()=>{
+  const {remainingStorageDemand,storageDelta,pairedAllocation,continuousShape,pairedClockSchedule}=await import('../lib/ai-painter-independence.mjs')
+  const unit=2**20,run='independence-164-v9'
+  const current={learning:2176,records:48,shared:8088,maximum:8192,isolation:4096,calibration:640,engineeringTemporary:80,confirmation:128}
+  const depth=17,steps=Array(10).fill(8)
+  const demand=remainingStorageDemand({frame:20709376,checkpoint:32*unit,trace:8260064,records:48*unit,other:6*unit},278208840,steps,depth)
+  assert.equal(demand.perArm,500*unit)
+  assert.equal(demand.windows,5)
+  assert.equal(demand.stageCopy,58591712)
+  assert.equal(demand.withoutRecords,1860002424)
+  const need={withoutRecords:demand.withoutRecords,history:1013531310,records:36*unit,isolation:4096*unit,
+    calibration:640*unit,engineeringTemporary:80*unit,confirmation:128*unit}
+  const charge=storageDelta(current,need)
+  assert.deepEqual(charge.next,current)
+  const expanded={...need,withoutRecords:2400*unit+1,records:49*unit+1}
+  const value=storageDelta(current,expanded)
+  assert.equal(value.next.records,50)
+  assert.equal(value.next.learning,2451)
+  assert.equal(value.next.maximum,value.next.shared)
+  assert(value.next.shared>8192)
+  assert.equal(value.next.engineeringTemporary,80)
+  assert.deepEqual(storageDelta(value.next,expanded).next,value.next)
+  assert.throws(()=>storageDelta(current,{...need,history:null}))
+  const extension={scope:'WORLD-BASELINE-001/M02/1673-K',authority:'7d69ded65b47aa2dc2ae51393fdf3595dd021d6cbf5ddf9f8d241a25cb4d1c8a',current,need:expanded}
+  const meter={logical:need.isolation,physical:4209618608,calibrationBytes:need.calibration,retained:need.history,extension}
+  const rev='WORLD-BASELINE-001/M02/1644-D'
+  assert.equal(pairedAllocation(meter,run,rev).package,2451*unit)
+  assert.equal(pairedAllocation(meter,'independence-164-timing-v1',rev).package,640*unit)
+  assert.throws(()=>pairedAllocation({...meter,physical:need.isolation+1},run,rev))
+  assert.throws(()=>pairedAllocation({...meter,extension:{...extension,authority:'stale'}},run,rev))
+  assert.deepEqual(continuousShape([8,8],depth).observations,[10,28,35,43])
+  assert.deepEqual(continuousShape([8,8],81).stops,[99,107])
+  assert.throws(()=>continuousShape([8,8],82))
+  assert.equal(pairedClockSchedule('last',run,[8,8],depth)[0].pair,35)
+})
+
+test('1673-K signed reservation is atomic, idempotent and read back before using the same request',async t=>{
+  const {generateKeyPairSync}=await import('node:crypto')
+  const {commitSignedBudget,resourceDelta,storageDelta}=await import('../lib/ai-painter-independence.mjs')
+  const path=await import('node:path'),os=await import('node:os')
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'budget-'))
+  const files=['refused','version'].map(n=>path.join(root,n+'.json'))
+  t.after(()=>{for(const f of files)if(fs.existsSync(f))fs.unlinkSync(f);fs.rmdirSync(root)})
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519'),keys={publicKey,privateKey:()=>privateKey}
+  const unit=2**20,current={learning:2176,records:48,shared:8088,maximum:8192,isolation:4096,calibration:640,engineeringTemporary:80,confirmation:128}
+  const need={withoutRecords:2350*unit,records:48*unit+1,history:1013531310,isolation:4096*unit,calibration:640*unit,
+    engineeringTemporary:80*unit,confirmation:128*unit}
+  const request={id:'fixture-study',storage:storageDelta(current,need),
+    time:resourceDelta({cpuMs:3000,gpuJobs:2,outerMs:8000},{cpuMs:2800,gpuJobs:1,outerMs:7300},{cpuMs:1},{gpuJobs:1},
+      {cpuMs:350,gpuJobs:2,outerMs:900})}
+  assert.equal(request.time.cpuMs.add,151)
+  assert.equal(request.time.gpuJobs.add,2)
+  assert.throws(()=>commitSignedBudget(files[0],request,keys,()=>assert.fail('no room')))
+  assert(!fs.existsSync(files[0]))
+  let winner,conflict
+  try{
+    commitSignedBudget(files[1],{...request,id:'stale'},keys,()=>{
+      winner=commitSignedBudget(files[1],request,keys,n=>assert(n<65536))
+    })
+  }catch(error){conflict=error.current}
+  assert.deepEqual(conflict,winner)
+  assert(winner)
+  const same=commitSignedBudget(files[1],request,keys,()=>assert.fail('already committed'))
+  assert.deepEqual(same,winner)
+  const bound=JSON.parse(fs.readFileSync(same.path)).body
+  assert.equal(bound.id,request.id)
+  assert.equal(bound.storage.next.learning,2399)
+  assert.deepEqual(storageDelta(bound.storage.next,need).next,bound.storage.next)
+  assert.throws(()=>commitSignedBudget(files[1],{...bound,id:'previous'},keys,()=>{}))
+  assert.deepEqual(JSON.parse(fs.readFileSync(same.path)).body,bound)
+})
+
+test('1673-K verify registry event and file reference by their actual schemas',async t=>{
+  const {verifyCompletedTerminal,fileDigest}=await import('../lib/ai-painter-b09-native-fit.mjs')
+  const path=await import('node:path'),os=await import('node:os')
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'terminal-'))
+  const file=path.join(root,'terminal.json')
+  t.after(()=>{fs.unlinkSync(file);fs.rmdirSync(root)})
+  fs.writeFileSync(file,JSON.stringify({executionState:'completed',cleanup:true}))
+  const pin={path:file,sha256:fileDigest(file),bytes:fs.statSync(file).size}
+  const event={path:file,sha256:pin.sha256,status:'completed'}
+  assert(verifyCompletedTerminal(event,pin).cleanup)
+  for(const bad of [{status:'failed_closed'},{path:'another'},{sha256:'0'.repeat(64)}]){
+    assert.throws(()=>verifyCompletedTerminal({...event,...bad},pin))
+  }
+  assert.throws(()=>verifyCompletedTerminal(event,{...pin,bytes:pin.bytes+1}))
+  fs.writeFileSync(file,JSON.stringify({executionState:'completed',cleanup:false}))
+  const sha256=fileDigest(file)
+  assert.throws(()=>verifyCompletedTerminal({...event,sha256},{...pin,sha256,bytes:fs.statSync(file).size}))
+})
+
+test('1673-K reconcile only confirmed empty Job and zero intents on each resumed arm',async()=>{
+  const {reconcileUnstartedWindow,chargedUpdates}=await import('../lib/ai-painter-independence.mjs')
+  const updates={D:0,G:0,unknown:[]},b={budget:32,recovery:{window:{depth:17}}}
+  const closed={runId:'independence-164-v9',executionState:'failed_closed',updates,charge:chargedUpdates(updates,32,true),
+    dispatch:{first:'unknown',last:'not_dispatched','review-first':'not_dispatched','review-last':'not_dispatched'}}
+  const proof={ownerPid:1,rootPid:2,exitCode:1,killOnJobClose:true,assignedBeforeResume:true,activeProcessesAfterCleanup:0,bindingBase64:'fixture'}
+  const owner={ownerClosed:true,liveOwnerCleanupConfirmed:true,cleanupConfirmed:true,cleanupState:'confirmed_empty_job',
+    guardReleaseConfirmed:true,guard:{state:'released_after_confirmed_cleanup'},proof,updateObserved:false,
+    initialization:{...proof,jobCreated:true,childCreated:true,assigned:true}}
+  const counts={D:27,G:27},start={startDepth:27,confirmed:{D:0,G:0},depth:counts,intents:{D:0,G:0},unknown:[]}
+  const calls={entrance:{D:3,G:27,native:34}},failure={phase:'first',message:'native_stage0_formal/inconsistent parent',
+    counts,completedInMemory:counts,updates:{F:start,J:start},callsByArm:{F:calls,J:calls}}
+  assert.deepEqual(reconcileUnstartedWindow(b,closed,owner,failure),chargedUpdates(updates,32,false))
+  for(const changed of [{guardReleaseConfirmed:false},{proof:{...proof,activeProcessesAfterCleanup:1}},{updateObserved:true}]){
+    assert.throws(()=>reconcileUnstartedWindow(b,closed,{...owner,...changed},failure))
+  }
+  assert.throws(()=>reconcileUnstartedWindow(b,closed,owner,{...failure,updates:{F:start,J:{...start,intents:{D:1,G:0}}}}))
+  assert.throws(()=>reconcileUnstartedWindow(b,closed,owner,{...failure,message:'numeric'}))
+})
+
+test('1673-K only verified uncommitted steps can increase the ordinary envelope',async()=>{
+  const {repairAllowance}=await import('../lib/ai-painter-independence.mjs')
+  const depth={F:41,J:41},limit={D:324,G:324},spent={D:220,G:219},lost={D:8,G:8}
+  const value=repairAllowance(limit,spent,{},depth,lost)
+  assert.deepEqual(value,{change:{D:8,G:7},ceiling:{D:332,G:331}})
+  assert.deepEqual(repairAllowance(value.ceiling,spent,{},depth,lost).change,{D:0,G:0})
+  assert.throws(()=>repairAllowance(limit,spent,{G:1},depth,lost))
+  assert.throws(()=>repairAllowance(limit,spent,{},depth,{D:7,G:7}))
+})
+
+test('1673-K a sealed handoff is measured again including the controller copy',async t=>{
+  const {directoryBytes}=await import('../lib/ai-painter-independence.mjs')
+  const os=await import('node:os'),p=await import('node:path')
+  const root=fs.mkdtempSync(p.join(os.tmpdir(),'meter-'))
+  const src=p.join(root,'_incoming-'+'a'.repeat(36),'last','F')
+  const dst=p.join(root,'last','F')
+  fs.mkdirSync(src,{recursive:true});fs.mkdirSync(dst,{recursive:true})
+  const a=p.join(src,'research.pt.z'),b=p.join(dst,'research.pt.z')
+  fs.writeFileSync(a,'snapshot')
+  fs.writeFileSync(b,'snapshot')
+  const real=fs.lstatSync
+  t.after(()=>{fs.lstatSync=real;fs.rmSync(root,{recursive:true,force:true})})
+  let called=false
+  fs.lstatSync=(file,...args)=>{
+    if(p.resolve(file)===a&&!called){called=true;fs.unlinkSync(a)}
+    return real(file,...args)
+  }
+  assert.equal(directoryBytes(root),8)
+  assert(called)
+  fs.writeFileSync(a,'snapshot')
+  fs.lstatSync=(file,...args)=>{
+    if(p.resolve(file)===a)throw Object.assign(new Error('permanent access failure'),{code:'EPERM',path:file})
+    return real(file,...args)
+  }
+  assert.throws(()=>directoryBytes(root),/permanent access/)
 })

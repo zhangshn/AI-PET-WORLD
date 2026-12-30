@@ -140,6 +140,21 @@ def probe(run, nonce):
     lease = ROOT/cfg["grant"]["path"]
     require(hashlib.sha256(lease.read_bytes()).hexdigest()==cfg["grant"]["sha256"], "source receipt")
     grant = json.loads(lease.read_bytes())["body"]
+    endpoints=grant.get("checkpoints",[])
+    if endpoints:
+        require(run==RUNS[1] and len(endpoints)==10,"checkpoint count")
+        for item in endpoints:
+            p=ROOT/item["path"]
+            require(p.is_relative_to(STUDIES) and p.parent.name in ("F","J")
+                    and grant.get("resumePhase","last") in ("first","last")
+                    and p.parent.parent.name==grant.get("resumePhase","last") and p.parents[2].name.startswith(run+"-g"),
+                    "unbound resume input")
+            st=p.lstat()
+            require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and not st.st_file_attributes&1024
+                    and st.st_size==item["bytes"] and hashlib.sha256(p.read_bytes()).hexdigest()==item["sha256"],
+                    "resume input")
+            for right in (2,4,65536,262144,524288):
+                deny(p,right)
     if "manifest" in grant:
         src=ROOT/grant["manifest"]["path"]
         require(hashlib.sha256(src.read_bytes()).hexdigest()==grant["manifest"]["sha256"],"source inventory")
@@ -157,6 +172,8 @@ def probe(run, nonce):
         for right in (2,4,65536,262144,524288):
             deny(p,right)
         places.add(p.parent)
+    for item in endpoints:
+        places.add((ROOT/item["path"]).parent)
     protected = [TREE/"current-execution-registry"/"current.json", TREE/"owned-worker-guards"/"active.json",
                  lease, area.parent.parent/"reservation.json"]
     for scope in ("meter","policy"):
@@ -179,7 +196,7 @@ def probe(run, nonce):
     for phase in PHASES:
         round_trip(area.parent/phase)
         verify_temporary(area,phase,probing=True)
-    print(json.dumps(dict(token=ident,pid=os.getpid(),runId=run,nonce=nonce,protected=len(files),
+    print(json.dumps(dict(token=ident,pid=os.getpid(),runId=run,nonce=nonce,protected=len(files),protectedCheckpoints=len(endpoints),
                           ancestors=len(places),phases=PHASES,temporary=PHASES,roundTrip=True)))
 
 
@@ -285,10 +302,23 @@ def receive(run, phase, nonce, expected, pid, arm=None):
     job = incoming.parent
     require(phase in PHASES and re.fullmatch("[a-f0-9]{64}",expected),"invalid phase receipt")
     cfg = json.loads((job/"reservation.json").read_bytes())
+    record_bytes=24*1048576
+    package_bytes=(640 if run==RUNS[0] else 544)*1048576
+    version=cfg.get("storageVersion")
+    if version:
+        file=TREE/"controller-repair-reviews"/"world-baseline-001-module2-20261206"/"natural-20261220-191620-NATURAL-1617-PAIRED"/("storage-1673-k-"+job.name+".json")
+        raw=file.read_bytes()
+        require(ROOT/version["path"]==file and hashlib.sha256(raw).hexdigest()==version["sha256"],"storage version")
+        budget=json.loads(raw)["body"]
+        limits=budget["limits"]
+        require(budget["executionId"]==job.name and limits["adjustment"]=="WORLD-BASELINE-001/M02/1673-K"
+                and budget["authority"]["sha256"]=="7d69ded65b47aa2dc2ae51393fdf3595dd021d6cbf5ddf9f8d241a25cb4d1c8a",
+                "storage authority")
+        record_bytes,package_bytes=limits["records"],limits["package"]
     require(me["integrity"] in ("S-1-16-8192","S-1-16-12288") and not me["restricted"]
             and me["user"]==cfg["user"] and me["logon"]==cfg["logon"] and nonce==cfg["nonce"]
-            and cfg["runId"]==run and cfg["records"]==24*1048576 and cfg["staging"]==1048576
-            and cfg["package"]==(640 if run==RUNS[0] else 544)*1048576,"controller binding")
+            and cfg["runId"]==run and cfg["records"]==record_bytes and cfg["staging"]==1048576
+            and cfg["package"]==package_bytes,"controller binding")
     import msvcrt
     import shutil
     from contextlib import ExitStack
@@ -306,6 +336,8 @@ def receive(run, phase, nonce, expected, pid, arm=None):
         require(hashlib.sha256(source.read_bytes()).hexdigest()==pin["sha256"],"policy digest")
         spec=json.loads(source.read_bytes())
         require(spec.get("executionId",run)==job.name,"output execution mismatch")
+        if version:
+            require(spec["inputs"]["storageVersion"]==version and spec["storageContract"]==limits,"stale budget")
         retained=spec.get("recovery",{}).get("retainedBytes",0)
         require(type(retained) is int and 0<=retained<cfg["package"],"invalid retained bytes")
         pin=spec["inputs"]["executionRequest"]

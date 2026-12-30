@@ -219,8 +219,47 @@ CALIBRATION_1625 = "independence-164-calibration-v1"
 _paired_limits = PAIRED_STORAGE
 
 
+STORAGE_K="WORLD-BASELINE-001/M02/1673-K"
+STORAGE_K_PIN="7d69ded65b47aa2dc2ae51393fdf3595dd021d6cbf5ddf9f8d241a25cb4d1c8a"
+
+
+def amended_allocation(measurement, run_id, revision):
+    need(revision==EXTENSION_1644 and run_id in ("independence-164-v9",TIMING_ID),"storage purpose")
+    need(set(measurement)=={"logical","physical","retained","calibrationBytes","extension"},"meter fields")
+    extension=measurement["extension"]
+    need(extension["authority"]==STORAGE_K_PIN and extension["scope"]==STORAGE_K,"storage authority")
+    current,plan=extension["current"],extension["need"]
+    floor=dict(learning=2176,records=48,shared=8088,maximum=8192,isolation=4096,
+               calibration=640,engineeringTemporary=80,confirmation=128)
+    need(all(type(n) is int and 0<=n<2**53 for n in (*plan.values(),*current.values())),
+         "storage quantity")
+    need(all(type(measurement[k]) is int and 0<measurement[k]<2**53
+             for k in ("logical","physical","retained","calibrationBytes")),"meter")
+    need(set(current)==set(floor) and all(current[k]>=v for k,v in floor.items())
+         and plan["history"]==measurement["retained"]>=1005408766
+         and plan["isolation"]==max(measurement["logical"],measurement["physical"])
+         and plan["calibration"]==measurement["calibrationBytes"],"unbound storage delta")
+    result=dict(PAIRED_STORAGE,revision=revision,adjustment=STORAGE_K)
+    def charge(k,n):
+        cap=max(current[k],(n+MIB-1)//MIB)*MIB
+        need(0<cap<2**53,"storage overflow")
+        result[k]=cap
+    for key in ("records","isolation","calibration","engineeringTemporary","confirmation"):
+        charge(key,plan[key])
+    need(result["confirmation"]==128*MIB,"confirmation reserve")
+    charge("learning",plan["withoutRecords"]+result["records"])
+    charge("shared",plan["history"]+sum(result[k] for k in
+           ("confirmation","isolation","learning","calibration","engineeringTemporary")))
+    charge("maximum",result["shared"])
+    result.update(package=result["learning" if run_id=="independence-164-v9" else "calibration"],
+                  isolationMaximum=result["isolation"])
+    return result
+
+
 def paired_allocation(measurement, run_id, revision=EXTENSION_1625):
     """Recompute the full reservation, including the original 64 to 72 MiB band."""
+    if type(measurement) is dict and "extension" in measurement:
+        return amended_allocation(measurement,run_id,revision)
     need(revision in (EXTENSION_1625, EXTENSION_1634, EXTENSION_1642, EXTENSION_1644), "unknown storage revision")
     dedicated, maximum = (TIMING_ID, 2048) if revision == EXTENSION_1634 else (CALIBRATION_1625, 1024)
     if revision in CONTINUOUS_REVISIONS:
@@ -319,6 +358,15 @@ def paired_storage_contract(spec):
          encoded(meter["measurement"]) == encoded(source["measurement"]) and
          meter["measurement"]["logical"] >= max(meter["concurrentBytes"]) and
          all(type(n) is int and n > 0 for n in meter["concurrentBytes"]), "unbound isolation peak")
+    if "extension" in meter["measurement"]:
+        ack=spec["inputs"]["storageReadback"]
+        bound(ack,PAIRED_RECORDS/"owner-1673-k-readback.json")
+        need(ack["sha256"]==STORAGE_K_PIN,"unsigned storage revision")
+        cap=spec["inputs"]["storageVersion"]
+        bound(cap,PAIRED_RECORDS/("storage-1673-k-"+execution+".json"))
+        record=read(PAIRED_RECORDS/("storage-1673-k-"+execution+".json"))["body"]
+        need(record["executionId"]==execution and record["measurement"]==meter["measurement"]
+             and record["authority"]==ack and record["limits"]==claim,"unbound version")
     expected = paired_allocation(meter["measurement"], spec["runId"], claim["revision"])
     need(encoded(claim) == encoded(source["storageContract"]) == encoded(expected), "1625-A storage binding")
     return expected

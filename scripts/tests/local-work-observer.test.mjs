@@ -1335,6 +1335,34 @@ for(const depth of [49,97])test('1642-C paired projections bind the signed depth
   assert.equal(x.read().available,false)
 })
 
+test('v9 paired final window shows inherited progress and only the joint balance',async t=>{
+  const f=fixture(t)
+  f.make()
+  const x=await independenceResearchFixture(f,{paired:true,depth:5})
+  x.publish(x.all)
+  const data=x.read()
+  const {uiHarness}=await import('./helpers/local-backup-ui.mjs')
+  const mode='src/shared/ai-console/controlled-research.tsx'
+  for(const row of data.records){
+    if(!['research','research_arm'].includes(row.kind))continue
+    const total=row.kind==='research'
+    Object.assign(row.metrics,{已达深度:107,计划深度:107,累计D:total?332:324,累计G:total?332:324,
+      剩余D:total?0:8,剩余G:total?0:8,...(total?{F有效对数:97,J有效对数:97}: {累计对数:107})})
+  }
+  const ui=uiHarness(mode,'ControlledResearch',{props:{data}})
+  try{
+    const text=ui.text()
+    assert(text.includes('两组共同已达深度 / 计划深度107 / 107'))
+    assert(text.includes('两段完成')&&!text.includes('完成深度未核验'))
+    assert(text.includes('专项累计 D / G332 / 332')&&!text.includes('专项累计 D / G324 / 324'))
+    assert(text.includes('专项剩余 D / G0 / 0')&&!text.includes('专项剩余 D / G8 / 8'))
+    assert(text.includes('F有效对数97')&&text.includes('J有效对数97'))
+  }finally{ui.unmount()}
+  data.records.find(row=>row.kind==='research').metrics.已达深度=103
+  const inconsistent=uiHarness(mode,'ControlledResearch',{props:{data}})
+  try{assert(inconsistent.text().includes('完成深度未核验'))}finally{inconsistent.unmount()}
+})
+
 for(const depth of [4,5])test('v9 paired checkpoint, counters, offline catch-up and restart at '+(10+depth),async t=>{
   const f=fixture(t)
   const ctx=f.make()

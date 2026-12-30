@@ -43,6 +43,50 @@ def projection_case():
 
 
 class TestContinuousStudy(unittest.TestCase):
+    def test_matching_resume_arm(self):
+        ref=dict(parent="B10",before="F")
+        row=dict(arm="J",parent="B10",before="J",prior="J27",start=27,initial="J-state")
+        policy=dict(runId=study.PAIRED_ID,storageContract=dict(adjustment=study.c.STORAGE_K),segments=[8,8],
+                    recovery=dict(window=dict(depth=17),commits={
+            "J":dict(arm="J",checkpoint="J27",end=27,state="J-state")}))
+        study.verify_pending_entry(policy,"first","J",row,ref)
+        for wrong in (dict(parent="B11"),dict(prior="F27"),dict(initial="F-state"),
+                      dict(arm="F"),dict(start=26)):
+            with self.assertRaises(ValueError):
+                study.verify_pending_entry(policy,"first","J",{**row,**wrong},ref)
+        with self.assertRaises(ValueError):
+            study.verify_pending_entry({},"first","J",row,ref)
+        study.verify_pending_entry({},"first","J",dict(row,before="F"),ref)
+
+    def test_storage_and_resume_1673_k(self):
+        c=study.c
+        u=c.MIB
+        base=dict(learning=2176,records=48,shared=8088,maximum=8192,isolation=4096,
+                  calibration=640,engineeringTemporary=80,confirmation=128)
+        need=dict(history=1013531310,isolation=4096*u,calibration=640*u,confirmation=128*u,
+                  engineeringTemporary=80*u,records=48*u,withoutRecords=1860002424)
+        ext=dict(authority=c.STORAGE_K_PIN,scope=c.STORAGE_K,current=base,need=need)
+        meter=dict(logical=4096*u,physical=4209618608,retained=need["history"],calibrationBytes=640*u,extension=ext)
+        def allocate():
+            return c.paired_allocation(meter,study.PAIRED_ID,c.EXTENSION_1644)
+        limits=allocate()
+        self.assertEqual([limits[k]//u for k in ("package","records","shared","maximum")],[2176,48,8088,8192])
+        need.update(records=49*u+1,withoutRecords=2400*u+1)
+        raised=allocate()
+        self.assertEqual(raised["package"],2451*u)
+        self.assertEqual(raised["maximum"],raised["shared"])
+        self.assertGreater(raised["shared"],8192*u)
+        ext["authority"]="wrong"
+        with self.assertRaises(Exception):
+            allocate()
+        p=dict(recovery=dict(window=dict(depth=17)),runId=study.PAIRED_ID,storageContract=limits,segments=[8,8])
+        with patch.object(study.w,"ID",study.PAIRED_ID):
+            self.assertEqual(study.stage_bounds(p,"first"),(27,35))
+            self.assertEqual(study.stage_bounds(p,"last"),(35,43))
+            p["recovery"]["window"]["depth"]=82
+            with self.assertRaises(Exception):
+                study.stage_bounds(p,"first")
+
     def test_supervised_control_and_reservations(self):
         c=study.c
         for run in (study.PAIRED_ID,c.TIMING_ID):

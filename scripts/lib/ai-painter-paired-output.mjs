@@ -138,10 +138,18 @@ export async function preparePairedOutput({dir,b,pin,exe,ref,timeout,verifyReade
   const {user,logon}=pairedController(exe.path,body)
   const nonce=randomUUID(),incoming=dir+'/_incoming-'+nonce
   const {package:limit,records,staging}=b.storageContract
-  assert.equal(limit,(b.runId===purposeNames[0]?640:544)*1048576)
+  if(b.storageContract.adjustment){
+    const {readOrdinaryStorage}=await import('./ai-painter-independence.mjs')
+    const version=readOrdinaryStorage(b.inputs.storageVersion)
+    assert.deepEqual(version.limits,b.storageContract)
+    assert.equal(version.executionId,b.executionId)
+    assert.deepEqual(read(b.inputs.storageConfirmation.path).version,b.inputs.storageVersion)
+    assert.equal(limit,b.storageContract.learning)
+  }else assert.equal(limit,(b.runId===purposeNames[0]?640:544)*1048576)
   const record={nonce,user,logon,policy:b.inputs.executionRequest??pin,runId:b.runId,program:b.programDigest,meter:b.inputs.metering,
     grant,state:'reserved_not_accepted',package:limit,records,staging,previous:b.predecessorRegistry,
-    reserved:{packages:1,D:b.budget,G:b.budget,cpuMs:b.remainingCpuMs},at:new Date().toISOString()}
+    ...(b.storageContract.adjustment?{storageVersion:b.inputs.storageVersion}:{}),
+    reserved:{packages:b.recovery?.consumption?.packages??1,D:b.budget,G:b.budget,cpuMs:b.remainingCpuMs},at:new Date().toISOString()}
   const reservation=dir+'/reservation.json'
   assert(!fs.existsSync(reservation),'reservation already exists')
   write(reservation,record)
@@ -193,7 +201,7 @@ export function receivePairedOutput(exe,b,name,nonce,out,workerPid,deadline){
 export function stageChannel({b,ticket,dir,exe,write,ref,cancelled}){
   const stage=ticket.phase,location=dir+'/'+stage,until=ticket.control.request
   assert(['first','last'].includes(stage)&&ticket.runId===b.runId)
-  const start=10+(stage==='first'?0:b.segments[0]),end=start+b.segments[stage==='first'?0:1]
+  const start=10+(b.recovery?.window?.depth??0)+(stage==='first'?0:b.segments[0]),end=start+b.segments[stage==='first'?0:1]
   const receipt=ref(location+'/ticket.json')
   const progress={F:{D:start,G:start},J:{D:start,G:start}}
   const commits=new Map()
@@ -252,6 +260,20 @@ export function stageChannel({b,ticket,dir,exe,write,ref,cancelled}){
         assert.deepEqual(x.initial,prior.state)
         assert.deepEqual(x.before,prior.after)
         parent=prior.checkpoint
+        assert.deepEqual(x.prior,parent)
+      }else if(b.recovery?.window){
+        const c=b.recovery.commits[arm]
+        const from=b.recovery.fromFirst?'first':'last'
+        assert.equal(c.commit.path,studies+'/'+b.recovery.window.executionId+'/'+from+'/'+arm+'/committed.json')
+        assert.deepEqual(ref(c.commit.path),c.commit)
+        const prior=read(c.commit.path)
+        assert(prior.complete&&prior.runId===b.runId&&prior.phase===from&&prior.arm===arm&&prior.end===start)
+        assert.deepEqual(prior.policy,b.recovery.window.policy)
+        assert.deepEqual(prior.state,c.state)
+        assert.deepEqual(x.before,prior.after)
+        assert.deepEqual(x.initial,prior.state)
+        parent=prior.checkpoint
+        assert.deepEqual(c.checkpoint,parent)
         assert.deepEqual(x.prior,parent)
       }else assert.deepEqual(x.initial,x.parent)
       assert.deepEqual(ref(parent.path),parent)

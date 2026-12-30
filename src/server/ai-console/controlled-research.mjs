@@ -201,11 +201,18 @@ function supplementOrdinary(root,study,rows){
     b.runId===main?.runId&&b.task===taskId&&b.cleanup&&b.terminal.path===study.folder+'/terminal.json'&&
     digest(b.terminal.sha256)&&b.charge.actual.uncertain.length===0,'settlement_conflict')
   const end=JSON.parse(read(root,b.terminal.path,2**20,b.terminal.sha256).bytes)
-  check(isDeepStrictEqual(end.charge,b.charge.actual)&&isDeepStrictEqual(end.updates,b.updates)&&
+  if(b.partial){
+    check(end.executionState==='failed_closed'&&isDeepStrictEqual(end.charge,b.uncorrected)&&
+      isDeepStrictEqual(end.charge.confirmed,b.charge.actual.confirmed)&&!b.charge.actual.locked,'settlement_conflict')
+    main.metrics.工程未继承D=b.lost.D
+    main.metrics.工程未继承G=b.lost.G
+    main.metrics.已结算D=b.updates.D
+    main.metrics.已结算G=b.updates.G
+  }else check(isDeepStrictEqual(end.charge,b.charge.actual)&&isDeepStrictEqual(end.updates,b.updates)&&
     end.cleanup&&main.metrics.D===b.updates.D&&main.metrics.G===b.updates.G,'settlement_conflict')
   for(const arm of b.arms){
     check(['F','J'].includes(arm.arm)&&arm.depth===end.byArm[arm.arm].end-10,'settlement_conflict')
-    for(const proof of [arm.first,arm.last]){
+    for(const proof of b.partial?[arm.first]:[arm.first,arm.last]){
       check(proof.path.startsWith(study.folder+'/')&&digest(proof.sha256),'settlement_conflict')
       read(root,proof.path,2**20,proof.sha256)
     }
@@ -380,14 +387,29 @@ function signedSchedule(root,study){
   const budget=load(path.join(base,path.posix.basename(body.budget.path)),body.budget.sha256)
   check(isDeepStrictEqual(budget.charge.authorization,auth)&&budget.runId===body.runId,'policy_invalid')
   const {spent,ceiling}=budget.charge
-  for(const side of ['D','G'])check(ceiling[side]===grant.body.ceiling[side]&&
+  let approved=grant.body.ceiling
+  if(body.recovery?.ordinaryEnvelope){
+    const pin=body.recovery.ordinaryEnvelope
+    const bound=load(path.join(base,path.posix.basename(pin.path)),pin.sha256)
+    check(verifySignature(null,Buffer.from(JSON.stringify(bound.body)),pub,Buffer.from(bound.signature,'base64'))&&
+      bound.body.scope==='WORLD-BASELINE-001/M02/1661-I/full'&&isDeepStrictEqual(bound.body.source,body.recovery.balance)&&
+      isDeepStrictEqual(bound.body.timingAuthorization,auth),'policy_invalid')
+    approved=bound.body.ceiling
+  }
+  for(const side of ['D','G'])check(ceiling[side]===approved[side]&&
     Number.isSafeInteger(spent[side])&&spent[side]>=120&&spent[side]<=ceiling[side],'policy_invalid')
   const [a,b]=body.segments
   check(Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=2&&b>=1&&a+b<=97,'schedule_invalid')
   const prefix=body.recovery?.prefix
   if(prefix)check(body.runId==='independence-164-timing-v1'&&prefix.depth===2&&prefix.remaining===2&&a===2&&b===1&&
     grant.body.needed.D===2&&grant.body.needed.G===2&&grant.body.previousExecution===prefix.executionId,'schedule_invalid')
-  return {...study,schedule:{...study.schedule,ends:[a,a+b],spent,ceiling,inherited:prefix?.depth??0}}
+  const depth=body.recovery?.window?.depth??0
+  check(Number.isSafeInteger(depth)&&depth>=0&&depth+a+b<=97,'schedule_invalid')
+  if(depth){
+    check(!prefix&&body.runId==='independence-164-v9'&&body.recovery.commits.F.end===depth+10&&
+      body.recovery.commits.J.end===depth+10,'schedule_invalid')
+  }
+  return {...study,schedule:{...study.schedule,ends:[depth+a,depth+a+b],spent,ceiling,inherited:prefix?.depth??depth}}
 }
 
 function pairedDisplay(root,study){
