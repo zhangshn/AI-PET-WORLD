@@ -1,3 +1,4 @@
+import * as numeric from './native-stage0-numeric-v30.mjs'
 import {makeContinuity,loadPlan,storageLimit,validationCounts,stepFor,clockStep,updateCharges} from './native-stage0-formal-continuity.mjs'
 import {ownerRoute,ownerFolder,packagePath,recoveryRoot,bindRecovery,recoveryBudget,chainRoute,chainFolder,chainRoot,chainPackage} from './native-stage0-formal-recovery-v30.mjs'
 import * as q from './native-stage0-qualification.mjs'
@@ -62,10 +63,10 @@ function save(p,body){
     const runs=['stage0-native-256-formal-229',successorId,...deviceTrainingPolicies.keys()]
       .map(id=>'.runtime/ai-painter/native-stage0-formal-training/'+id)
     const run=[...runs,q.root,...runs.map(r=>r+'-qualification'),task+'/service/cpu-fixture'].find(v=>p.startsWith(v+'/'))
-    const chargedRoot=p.startsWith(chainRoot+'/')?chainRoot:p.startsWith(recoveryRoot+'/')?recoveryRoot:run
+    const chargedRoot=p.startsWith(numeric.numericRoot+'/')?numeric.numericRoot:p.startsWith(chainRoot+'/')?chainRoot:p.startsWith(recoveryRoot+'/')?recoveryRoot:run
     if(chargedRoot){
       const reserve=p.endsWith('/terminal.json')?0:65536
-      assert(usage(chargedRoot)+raw.length+reserve<=(chargedRoot===chainRoot?storageLimit():nativeStage0ServiceLimits.maxArtifactBytes),'aggregate artifact quota')
+      assert(usage(chargedRoot)+raw.length+reserve<=(chargedRoot===chainRoot||chargedRoot===numeric.numericRoot?storageLimit(chargedRoot):nativeStage0ServiceLimits.maxArtifactBytes),'aggregate artifact quota')
       const stat=fs.statfsSync(path.dirname(target))
       assert(stat.bavail*stat.bsize>=nativeStage0ServiceLimits.minimumDiskMiB*MiB+raw.length+reserve,'insufficient output volume space')
     }
@@ -356,15 +357,25 @@ export function verifySegmentTimings(timing,elapsedSeconds){
 }
 
 function formalService(candidate,recoveryRoute=null){
-  const chain=recoveryRoute===chainRoute
+  const v30r=recoveryRoute===numeric.numericRoute
+  const chain=v30r||recoveryRoute===chainRoute
   const owner=chain||recoveryRoute===ownerRoute
-  const controller=chain?makeContinuity({ref,verified,usage,save,mkdir,gpu,events}):null
+  const controller=chain?makeContinuity({ref,verified,usage,save,mkdir,gpu,events,numeric:v30r?numeric.continuity({ref,json,save,verified}):null}):null
   if(owner)assert.equal(candidate,q.candidate)
-  const recovery=chain?{folder:chainFolder,permit:chainPackage}:owner?{folder:ownerFolder,permit:packagePath}:continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
-  const inherited=chain?15:owner?1:recovery?4:0
+  const recovery=v30r?{folder:'owner-1699-r4',permit:numeric.numericEvidence+'/formal-dispatch.json'}:chain?{folder:chainFolder,permit:chainPackage}:owner?{folder:ownerFolder,permit:packagePath}:continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
+  const inherited=v30r?45:chain?15:owner?1:recovery?4:0
   const successor=Boolean(candidate)
   const name=candidate||'stage0-native-256-formal-229'
   const actual='.runtime/ai-painter/native-stage0-formal-training/'+name
+  const r2Root=actual+'/continuations/owner-1699'
+  const r2Dispatch=numeric.numericEvidence.replace(/-r3$/,'')+'/formal-dispatch.json'
+  function pinnedMigration(){
+    const old=numeric.authenticate(json(r2Dispatch))
+    const migration=numeric.authenticate(json(verified(old.migration).path))
+    assert.equal(old.numericRevision,'v30-numeric-r2')
+    assert.deepEqual(migration.previous,old.oldSeal)
+    return verified(migration.checkpoint)
+  }
   const policyFile=deviceTrainingPolicies.get(candidate)??(successor?successorPolicy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json')
   const prefix=successor?['--candidate',name,...(recovery?[recoveryRoute]:[])]:[]
 function workerArgs(){
@@ -373,9 +384,9 @@ function workerArgs(){
 function settings(cpu){
   const run=recovery?actual+'/continuations/'+recovery.folder:cpu?task+'/service/cpu-fixture':actual
   return {cpu,run,maximum:cpu?2:48,policy:cpu?task+'/service/cpu-policy.json':policyFile,grant:successor?actual+'-qualification/formal-dispatch.json':task+(cpu?'/service/cpu-dispatch.json':'/controller/dispatch.json'),
-    phase:cpu?'cpu_rehearsal':'train',segmentSeconds:cpu?180:840,totalSeconds:cpu?600:chain?64800:32400}
+    phase:cpu?'cpu_rehearsal':'train',segmentSeconds:cpu?180:840,totalSeconds:cpu?600:v30r?28800:chain?64800:32400}
 }
-const segmentRoot=(a,n)=>chain&&n>1&&n<=15?recoveryRoot:n<=inherited?actual:a.run
+const segmentRoot=(a,n)=>v30r&&n>=36&&n<=45?r2Root:v30r&&n>=16&&n<=35?chainRoot:chain&&n>1&&n<=15?recoveryRoot:n<=inherited?actual:a.run
 const segment=(a,n)=>segmentRoot(a,n)+'/segments/'+two(n)
 const seal=(a,n)=>segment(a,n)+'/seal.json'
 function verifyPrior(){
@@ -393,8 +404,18 @@ function configure(cpu,issue=false){
   if(successor){
     assert(!cpu,'successor CPU has its own qualification action')
     const contract=json(a.policy)
-    const originalQualification=verifyCompletedSuccessor(contract,p)
-    if(owner){
+    const originalQualification=v30r?null:verifyCompletedSuccessor(contract,p)
+    if(v30r){
+      assert(q.numeric1699)
+      const independent=q.control('--qualification-status',[],(phase,t)=>acceptedPhase(contract,p,phase,t))
+      const snapshot=q.snapshot(independent.id)
+      const qualified=ref(q.manifest)
+      assert.deepEqual(installedQualification(contract,p).package,qualified)
+      assert.deepEqual(snapshot.issue.pack.package,qualified)
+      assert.deepEqual(snapshot.issue.pack.base,p)
+      assert.deepEqual(json(q.manifest).limits,nativeStage0ServiceLimits)
+      a.bound=numeric.bindFormal({ref,verified,json,usage,save},independent,issue)
+    }else if(owner){
       const prior={...a,p,run:actual,s,base:json(verified(contract.sourceOperands).path)}
       assert.deepEqual(nativeProof(prior,1),json(seal(prior,1)))
       checkCommit(prior,1)
@@ -529,9 +550,9 @@ function resource(a,enter,gradient=false,stream=null){
   assert(free>=hostFloor&&disk>=diskFloor,
     'host or disk below floor: host='+free+'/'+hostFloor+' bytes, disk='+disk+'/'+diskFloor+' bytes')
   const margin=gradient?64*MiB:0
-  assert(b+margin<=(chain?storageLimit():owner?a.bound.budget.storage.totalBytes:128*MiB),'retention failure reserve exhausted')
+  assert(b+margin<=(chain?storageLimit(a.run):owner?a.bound.budget.storage.totalBytes:128*MiB),'retention failure reserve exhausted')
   if(owner){
-    const local=chain?b:usage(a.run),storage=chain?{recoveryBytes:storageLimit()}:a.bound.budget.storage
+    const local=chain?b:usage(a.run),storage=chain?{recoveryBytes:storageLimit(a.run)}:a.bound.budget.storage
     assert(local+margin<=storage.recoveryBytes,'continuation artifact ceiling')
     assert(disk>=diskFloor+storage.recoveryBytes-local,'output volume reservation')
   }
@@ -608,13 +629,13 @@ function nativeProof(a,n,withCheckpoint=true,closedHistory=false,archive=false){
     assert.equal(path.win32.join(observedRoot,globalGuard,native.guard.identity+'-started.json'),started)
   }
   // The original absolute argument is digest input only. All file reads use ROOT.
-  const workerPrefix=chain&&n>=2&&n<=15?['--candidate',name,ownerRoute+'='+ref(packagePath).sha256]:n<=inherited?['--candidate',name]:workerArgs()
+  const workerPrefix=v30r&&n>=36&&n<=45?['--candidate',name,numeric.numericRoute+'='+ref(r2Dispatch).sha256]:v30r&&n>=16&&n<=35?['--candidate',name,chainRoute+'='+ref(chainPackage).sha256]:chain&&n>=2&&n<=15?['--candidate',name,ownerRoute+'='+ref(packagePath).sha256]:n<=inherited?['--candidate',name]:workerArgs()
   const args=['-I','-B',path.join(observedRoot,paths.worker),...workerPrefix,a.cpu?'--cpu-segment':'--segment',String(n)]
   assert.equal(native.guard.commandSha256,createHash('sha256').update(JSON.stringify(args)).digest('hex'))
   assert.equal(native.guard.executableSha256,a.s.interpreter.sha256)
   const prev=n>1?ref(seal(a,n-1)):null
   assert.equal(ticket.previous?.receipt?.sha256??null,prev?.sha256??null)
-  if(prev){assert(same(ticket.previous.checkpoint,json(prev.path).checkpoint)&&same(ticket.previous.receipt,prev))}
+  if(prev){assert(same(ticket.previous.checkpoint,v30r&&n===36?pinnedMigration():v30r&&n===46?numeric.migrated({verified,json}):json(prev.path).checkpoint)&&same(ticket.previous.receipt,prev))}
   else assert.equal(ticket.previous,null)
   return {schema:'native-stage0-durable-segment-v1',mode:a.phase,runId:name,segment:n,endPair:n*24,result:outRef,checkpoint:out.checkpoint,
     ownership:ref(dir+'/ownership.json'),ticket:ref(dir+'/ticket.json'),workerPid:out.workerPid,guardIdentity:r.guard.identity,
@@ -695,7 +716,7 @@ function reclaim(a,n){
 async function review(a,n){
   if(a.cpu||![24,48].includes(n))return null
   const epoch=n/2,file=a.run+'/review/epoch-'+epoch+'.json'
-  assert(usage(a.run)+256*1024<=(chain?storageLimit():128*MiB),'missing bounded review space')
+  assert(usage(a.run)+256*1024<=(chain?storageLimit(a.run):128*MiB),'missing bounded review space')
   const {readNativeStage0FormalReview}=await import(pathToFileURL(safe(paths.reviewer)).href)
   const elapsed=performance.now(),verdict=await readNativeStage0FormalReview(epoch,{root:ROOT,runId:name,heartbeatContinuation:recovery?.folder})
   assert(performance.now()-elapsed<120000&&Date.now()<Date.parse(json(a.run+'/opening.json').runDeadlineUtc),'review deadline')
@@ -824,7 +845,7 @@ async function runOne(a,n,opening){
     const latest=json(seal(a,n-1));verified(latest.checkpoint,segment(a,n-1)+'/recovery.pt')
     // A legacy continuation explicitly pins the preceding run's seal.
     const receipt=recovery&&n===inherited+1?ref(seal(a,n-1)):checkCommit(a,n-1)
-    previous={receipt,checkpoint:latest.checkpoint}
+    previous={receipt,checkpoint:v30r&&n===36?pinnedMigration():v30r&&n===46?numeric.migrated({verified,json}):latest.checkpoint}
   }
   fs.mkdirSync(safe(dir))
   const t={runId:name,phase:a.phase,segment:n,startPair:(n-1)*24,endPair:n*24,policySha256:policyHash(a),ownerRunnerPid:process.pid,
@@ -915,7 +936,7 @@ function chainAdmission(a){
   assert(free>=a.bound.budget.storage.totalBytes+2*GiB,'formal output volume insufficient')
   assert.equal(json('.runtime/ai-painter/current-execution-registry/current.json').activeExecution,null)
   assert(!exists(recoveryRoot+'/stop.json')&&!exists(actual+'/stop.json'))
-  for(const root of [actual,recoveryRoot]){
+  for(const root of v30r?[actual,recoveryRoot,chainRoot,r2Root]:[actual,recoveryRoot]){
     const receipt=json(root+'/launches/formal-native-stage0-gpu-1/launch-receipt.json')
     assert(activePid(receipt.processId)!==receipt.processCreationDateUtc,'prior controller is still active')
   }
@@ -988,6 +1009,7 @@ function launch(a){
     }
     if(o&&exists(statusPath(a)))return status(false)
     if(!o){
+      if(v30r)assert(Date.now()+a.bound.budget.execution.usableMs+1000<=Date.parse(a.bound.budget.window.hardEnd),'numeric hard deadline')
       const resources=chain?chainAdmission(a):resource(a,true,true)
       if(!chain)assert(!exists(globalGuard+'/active.json'),'native Job is busy at admission')
       const forecast=chain?loadPlan(os.freemem(),a.bound.history):ownerForecast()
@@ -996,9 +1018,9 @@ function launch(a){
       const now=Date.now()
       mkdir(path.posix.dirname(a.run))
       fs.mkdirSync(safe(a.run))
-      const opening=save(a.run+'/opening.json',{runId:name,phase:a.phase,executionId:chain?chainFolder:ownerFolder,
+      const opening=save(a.run+'/opening.json',{runId:name,phase:a.phase,executionId:recovery.folder,
         policy:a.p,grant:a.continuation,continuation:a.continuation,resourceLedger:a.bound.budgetRef,
-        startPair:inherited*24,maximumSegments:48,automaticRetries:chain?3:0,startedAtUtc:new Date(now).toISOString(),
+        startPair:inherited*24,maximumSegments:48,automaticRetries:v30r?'one_per_confirmed_failure':chain?3:0,startedAtUtc:new Date(now).toISOString(),
         runDeadlineUtc:new Date(now+a.bound.budget.execution.usableMs).toISOString(),clock,resources,forecast})
       mkdir(a.run+'/segments');mkdir(a.run+'/activations')
       events(a,'accepted',{policy:a.p,continuation:a.continuation,startPair:inherited*24,opening})
@@ -1047,7 +1069,7 @@ function launch(a){
   return {runId:name,phase:a.phase,...(chain?{supervisorPid:ensureSupervisor(a)}:{}),status:'detached_host_started',activation:n,hostPid:receipt.processId,receipt:ref(receiptPath(opt)),runRoot:a.run}
 }
 async function serveChain(a,opening){
-  let pending=null
+  let pending=v30r?inherited:null
   try{
     for(;;){
       if(exists(statusPath(a)))return json(statusPath(a))
@@ -1262,7 +1284,7 @@ const qualificationPin='9d4545b93cdf96ae57756e8bb30dc2446b8460ecdecb2aedb1130a5b
 function installedQualification(policy,binding){
   const pack=json(q.manifest)
   assert.equal(policy.runId,q.candidate)
-  assert.equal(pack.schemaVersion,'ai-painter-native-stage0-qualification-v3')
+  assert.equal(pack.schemaVersion,q.numeric1699?q.schemaVersion:'ai-painter-native-stage0-qualification-v3')
   assert.equal(pack.node.sha256,createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex'))
   assert.equal(pack.node.version,process.version)
   assert.deepEqual(pack.request,q.request)
@@ -1272,7 +1294,7 @@ function installedQualification(policy,binding){
   // The service verifies itself separately to keep this digest acyclic.
   const frozen=structuredClone(pack)
   delete frozen.changes[0].after
-  assert.equal(createHash('sha256').update(JSON.stringify(frozen)).digest('hex'),qualificationPin,'unregistered qualification')
+  assert.equal(createHash('sha256').update(JSON.stringify(frozen)).digest('hex'),q.numeric1699?'2efc2424e0857500d24b4add3efa5e085781a88507cbd616bd0ee5d35f210f82':qualificationPin,'unregistered qualification')
   assert.deepEqual(pack.interpreter,policy.service.interpreter)
   assert.deepEqual(pack.limits,policy.service.resourceLimits)
   assert.deepEqual(pack.limits,nativeStage0ServiceLimits)
@@ -1350,6 +1372,12 @@ async function independentQualification(policy,binding,action,args,archive=false
   assert.equal(event.status,'failed_closed')
   assert.equal(json(terminal).status,event.status)
   assert.equal(prior.state,run?'issued':'not_issued','unresolved or already reserved qualification')
+  if(q.numeric1699&&(run||action==='--qualification-issue')){
+    const h={ref,verified,json,gpu}
+    const state=numeric.authority(h)
+    const end=Date.parse(state.budget.window.origin)+state.budget.window.numericalMs
+    await numeric.safeToEnter(h,state,end-3000000)
+  }
   const owner=run?q.ownerIdentity():null
   let resources
   try{
@@ -1550,6 +1578,13 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
     const dir=qualificationFolder(policy,binding,phase,attempt)
     if(attempt){
       assert.equal(verifyChain(),phases.indexOf(phase))
+      if(q.numeric1699){
+        const h={ref,verified,json,gpu},state=numeric.authority(h)
+        const hard=Date.parse(state.budget.window.origin)+state.budget.window.numericalMs
+        assert(attempt.pack.window.deadline<=hard,'numeric window')
+        const evidence=await numeric.safeToEnter(h,state,attempt.pack.window.deadline-600000)
+        save(numeric.numericEvidence+'/admission-'+attempt.id+'-'+phase+'.json',{phase,evidence})
+      }
       const {readCurrentExecutionRegistry}=await import('../../src/server/ai-painter-current-execution-registry.mjs')
       const shared=await readCurrentExecutionRegistry(ROOT)
       assert(shared.ok&&shared.registry.activeExecution===null,'shared registry unavailable or busy')
@@ -1596,6 +1631,7 @@ async function qualifyOnDevice(policy,binding,phases=qualificationPhases,attempt
       if(attempt){
         qualificationResources(true,deadline,attempt.clock)
         q.checkLoadRisk(admission.forecast,os.freemem())
+        if(q.numeric1699)env.AI_PAINTER_V30_QUALIFICATION_1699=attempt.pack.package.sha256
         args.push(attempt.id,ticket.sha256)
       }
       commandHash=createHash('sha256').update(JSON.stringify(args)).digest('hex')
@@ -2090,7 +2126,7 @@ async function verifyContrastCandidate(policy,binding,action,registered){
     policy.programs.find(row=>row.path===precisionModule).sha256)
 }
 async function numericalReviewer(){
-  assert.equal(ref(paths.reviewer).sha256,'d8505783f1b136989d478d888f0fec7274514adaba67d639c94680426e437cdd')
+  assert.equal(ref(paths.reviewer).sha256,'4b07a08a95f8ad7c68d3b3820ff67eb34386c1958576d7e13815c48e00f27066')
   return import(pathToFileURL(safe(paths.reviewer)).href)
 }
 async function verifyStemCandidate(policy,binding,action,registered){
@@ -2516,10 +2552,20 @@ async function deviceTrainingCommand(candidate,action,...args){
   return formalService(candidate)(action,...args)
 }
 export async function nativeStage0ServiceCommand(action='--status',...args){
+  if(action==='--candidate'&&args[0]===q.candidate&&args[1]===numeric.numericRoute){
+    const h={ref,verified,json,usage,save,phaseCardMonitor,gpuId,gpu}
+    if(args[2]==='--numeric-check'&&args.length===3){
+      const state=numeric.authority(h)
+      const programs=numeric.machinePrograms(h,state)
+      return {runId:q.candidate,contract:state.contract,programs:programs.length,forecast:loadPlan(os.freemem(),state.lineage),budget:state.budget,host:gpu(null,true)}
+    }
+    if(args[2]==='--numeric-job'&&args.length===4)return numeric.numericJob(h,args[3])
+    if(args[2]?.startsWith('--qualification-'))args.splice(1,1)
+  }
   if(action==='--candidate'){
-    if(args[0]===q.candidate&&[ownerRoute,chainRoute].includes(args[1])){
+    if(args[0]===q.candidate&&[ownerRoute,chainRoute,numeric.numericRoute].includes(args[1])){
       const [, ,command,...rest]=args
-      assert(['--issue','--start','--resume','--status','--stop','--serve','--preflight'].includes(command)||(command==='--watch'&&args[1]===chainRoute))
+      assert(['--issue','--start','--resume','--status','--stop','--serve','--preflight'].includes(command)||(command==='--watch'&&[chainRoute,numeric.numericRoute].includes(args[1])))
       if(command!=='--serve'&&command!=='--watch')assert.equal(rest.length,0)
       return formalService(q.candidate,args[1])(command,...rest)
     }

@@ -4,7 +4,7 @@ import os from 'node:os'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 import {currentNativeBatch,nativeReviewRuns} from '../local-backup/native-stage0-history.mjs'
 import {gradientStopEvidence} from '../local-backup/native-stage0-failure-detail.mjs'
-import {readRecoveryState,readSignedResumption,segmentResumption} from '../local-backup/native-stage0-v30-recovery-status.mjs'
+import {readRecoveryState,readSignedResumption,segmentResumption,segmentParent} from '../local-backup/native-stage0-v30-recovery-status.mjs'
 
 const batch=nativeReviewRuns.v30
 const {runId,policyHash}=batch
@@ -68,7 +68,7 @@ function appendRows(state,bytes,committed) {
     assert.deepEqual(row.counts,{discriminator:index+1,generator:index+1})
     assert.deepEqual(row.ledger,{discriminator:1,generator:1,sampleId:pos.sampleId})
     assert(Number.isFinite(row.generatorLoss)&&Number.isFinite(row.discriminatorLoss))
-    state.losses.push({pair:index+1,d:row.discriminatorLoss,g:row.generatorLoss})
+    state.losses.push({pair:index+1,d:row.discriminatorLoss,g:row.generatorLoss,numericRevision:state.permit?.numericRevision??'v30-original'})
     rows.push(row)
   }
   return rows
@@ -78,7 +78,7 @@ function hostPids(signed,ev) {
   const pids=[]
   // Replacements have separate host receipts. Never attribute a predecessor's
   // PID or training ticket to a newly launched host.
-  for(let i=1;i<=(signed.startPair===360?5:1);i++){
+  for(let i=1;i<=(signed.startPair>=840?15:signed.startPair===360?5:1);i++){
     const bytes=ev.optional(signed.runRoot+'/events/host-'+i+'.json')
     if(!bytes)break
     const host=JSON.parse(bytes)
@@ -109,9 +109,9 @@ function checkSegment(state,ev,n) {
     const ticketBytes=ev.optional(prefix+'ticket.json')
     if(!ticketBytes){assert(!event);return null}
     let id='start-'+code
-    if(signed.startPair===360){
+    if(signed.startPair>=360){
       const attempt=JSON.parse(ticketBytes).recovery.balance.attemptId
-      assert.match(attempt,/^owner-1689-[0-3]$/)
+      assert.match(attempt,signed.startPair===1080?/^owner-1699-r4-(?:0|[1-9][0-9]*)$/:signed.numericRevision?/^owner-1699-(?:0|[1-9]\d?)$/:/^owner-1689-[0-3]$/)
       id='dispatch-'+code+'-'+attempt
     }
     const started=ev.optional(dir+'/events/'+id+'.json')
@@ -127,7 +127,7 @@ function checkSegment(state,ev,n) {
   assert.equal(ticket.segment,n)
   assert.equal(ticket.startPair,start)
   assert.equal(ticket.endPair,start+24)
-  assert.deepEqual(ticket.previous,state.parent)
+  assert.deepEqual(ticket.previous,segmentParent(state.parent,n,signed?.migration))
   if(launch){
     assert.equal(launch.runId,runId)
     assert.equal(launch.segment,n)
@@ -160,6 +160,7 @@ function checkSegment(state,ev,n) {
   assert.equal(result.runId,runId)
   assert.equal(result.policySha256,policyHash)
   assert.equal(result.segment,n)
+  if(signed?.numericRevision)assert.equal(result.numericRevision,signed.numericRevision)
   assert.deepEqual(result.checkpoint,seal.checkpoint)
   assert.deepEqual(result.stateDigest,seal.stateDigest)
   assert.deepEqual(result.counts,{discriminator:start+24,generator:start+24})
@@ -180,7 +181,7 @@ function activeSnapshot(state,segment,out) {
   assert.equal(proof.runId,runId)
   assert.equal(proof.segment,n)
   assert.deepEqual(proof.receipt,state.parent.receipt)
-  assert.deepEqual(proof.checkpoint,state.parent.checkpoint)
+  assert.deepEqual(proof.checkpoint,ticket.previous.checkpoint)
   assert.deepEqual(proof.stateDigest,state.digest)
   const active=ev.optional(guards+'active.json')
   if(!active)return
@@ -259,6 +260,7 @@ function inspect(out) {
   const step=segment?.n??Math.min(48,committed/24+(terminal?0:1))
   Object.assign(out,{status:'reading',segment:step,epoch:Math.ceil(step/2),committed,
     losses:state.losses,deadline:open.runDeadlineUtc,dispatchSamples:state.cycles,
+    numericRevision:signed.numericRevision??'v30-original',checkpointNumericRevision:state.losses.at(-1).numericRevision,
     checkpoint:state.parent.checkpoint.sha256,nextCommit:committed<1152?committed+24:null})
   if(state.cycles)out.secondsPerPair=(state.dispatch-validTime(open.startedAtUtc))/state.cycles/24000
   if(terminal){

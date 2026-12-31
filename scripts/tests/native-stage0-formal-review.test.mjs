@@ -48,6 +48,12 @@ test('rehearsal files cannot be reinterpreted as a sealed formal run, and non-re
  for(const value of [0,1,36,'24'])await assert.rejects(()=>readNativeStage0FormalReview(value),/only immutable/)
 })
 
+test('numeric V30 continuation cannot request a second midterm or another candidate',async()=>{
+  const heartbeatContinuation='owner-1699-r4'
+  await assert.rejects(readNativeStage0FormalReview(12,{runId:'stage0-native-256-support-structure-v30',heartbeatContinuation}),/cannot repeat the midterm/)
+  await assert.rejects(readNativeStage0FormalReview(24,{runId:'stage0-native-256-support-structure-v29',heartbeatContinuation}),{code:'ERR_ASSERTION'})
+})
+
 test('unregistered versions cannot fall back to the V2 review policy',async()=>{
   await assert.rejects(readNativeStage0FormalReview(12,{runId:'stage0-native-256-support-structure-v9999999'}),
     /differs from registered/)

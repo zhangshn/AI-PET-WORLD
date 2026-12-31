@@ -4,24 +4,23 @@ import {createHash, randomUUID, sign, verify} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
-import {keyRoot,orderPath,verifyTaskOrder} from './native-stage0-qualification-order.mjs'
+import {keyRoot,orderPath,verifyTaskOrder,numeric1699,manifest,schemaVersion,scope,qualificationSuffix} from './native-stage0-qualification-order.mjs'
 import {publishFileAtomic} from './atomic-file-publication.mjs'
 import {ROOT,safe} from './world-initialized-evolution.mjs'
 import {ensureStage4V2MachineTicketIssuer} from './ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
 import {queryNativeHost} from './ai-painter-owned-worker-recovery-input.mjs'
 
 export const candidate='stage0-native-256-support-structure-v30'
-export const root='.runtime/ai-painter/native-stage0-formal-training/'+candidate+'-qualification-independent'
+export const root='.runtime/ai-painter/native-stage0-formal-training/'+candidate+qualificationSuffix
 export const historicalManifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v1.json'
 export const previousManifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v2.json'
-export const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
+export {manifest,schemaVersion,numeric1699}
 export const phases=['cpu','gpu-first24','gpu-last24','pair','restore']
 export {orderPath}
-// Keep the original slot, namespace and replay key across program and work-order revisions.
+// A single durable slot per explicitly authorised independent qualification.
 const anchor=keyRoot+'/independent-issue.json'
 const preflightPath=root+'-preflight.json'
 const dbName=root+'/attempt.sqlite'
-const scope='WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1'
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 const bytes=value=>Buffer.from(JSON.stringify(value))
 const file=p=>fs.existsSync(safe(p))

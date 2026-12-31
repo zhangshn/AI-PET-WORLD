@@ -182,7 +182,8 @@ def main():
     pair = checkpoint["counts"]["generator"]
     line = checkpoint["lineage"]
     need(checkpoint["schema"] == "native-stage0-device-resume-v1" and type(pair) is int
-         and 360 <= pair <= 1152 and pair == int(os.environ["V30_PAIR"]) and pair % 24 == 0 and checkpoint["counts"]["discriminator"] == pair
+         and line["numericRevision"] == os.environ["V30_NUMERIC_REVISION"] == "v30-numeric-r4"
+         and 1104 <= pair <= 1152 and pair == int(os.environ["V30_PAIR"]) and pair % 24 == 0 and checkpoint["counts"]["discriminator"] == pair
          and line["stage"] == 0 and line["seed"] == 20260929 and line["runId"] == RUN
          and line["model"] == policy["model"] and line["policySha256"] == POLICY_SHA
          and line["dataset"] == policy["sourceRelease"] and line["trainMembership"] == policy["trainMembership"]
@@ -231,7 +232,7 @@ def main():
         Image.fromarray(np.rint(rgb).astype(np.uint8)).save(stream, format="PNG")
         return base64.b64encode(stream.getvalue()).decode("ascii")
 
-    output = {"pair": pair, "sampleId": SAMPLE, "inputSha256": sha(canonical(hashes)), "operands": hashes,
+    output = {"pair": pair, "numericRevision": line["numericRevision"], "sampleId": SAMPLE, "inputSha256": sha(canonical(hashes)), "operands": hashes,
               "conditionSha256": hashes["conditions"], "modelSha256": model_sha, "checkpointSha256": digest,
               "target": png(original), "prediction": png(pred*255), "heat": png(heat), "mae": float(error.mean()),
               "generatorForwards": calls["logicalGeneratorCompleted"], "forwardMs": forward_ms,

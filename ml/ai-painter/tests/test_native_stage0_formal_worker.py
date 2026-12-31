@@ -1092,4 +1092,124 @@ class V30ContinuationTests(unittest.TestCase):
             path.write_bytes(original)
 
 
+class V30NumericTests(unittest.TestCase):
+    def test_numeric_migration_requires_an_independent_equal_reload_and_exact_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.multiple(c, ROOT=root, NUMERIC_ROOT=root):
+                def save(name, value):
+                    path = root/name
+                    path.parent.mkdir(exist_ok=True, parents=True)
+                    path.write_bytes(c.encoded(value))
+                    return c.binding(path)
+                prior = {"seal":35}
+                state = {"networks":"original", "adamw":"moments", "cudaRng":"cuda"}
+                seal = {"checkpoint":{"original":840}, "stateDigest":state}
+                checkpoint = save("migrate/recovery.pt", {"payload":"migrated"})
+                source = {"runId":c.WORKER_ENTRY_RUN, "phase":"migrate", "pid":1,
+                          "ticket":save("migrate/ticket.json", {"number":1}), "counts":{"generator":840,"discriminator":840},
+                          "original":seal["checkpoint"], "stateDigest":state, "beforeStates":state, "historySha256":"cursor",
+                          "optimizerUpdates":0, "checkpoint":checkpoint, "revision":c.NUMERIC_REVISION}
+                migration = save("migrate/result.json", source)
+                replay = dict(source, phase="reload", pid=2, migration=migration, ticket=save("reload/ticket.json", {"number":2}))
+                move = {"result":migration, "reload":save("reload/result.json", replay), "checkpoint":checkpoint,
+                        "previous":prior, "original":seal["checkpoint"], "revision":c.NUMERIC_REVISION, "stateDigest":state}
+                permit = {"migration":save("migration.json", {"envelope":1})}
+                with patch.object(c, "signed_numeric", return_value=move):
+                    self.assertEqual(c.numeric_migration(permit, prior, seal), move)
+                    for key, wrong in (("pid",1), ("stateDigest",dict(state, cudaRng="drift")), ("historySha256","reset"),
+                                       ("checkpoint",seal["checkpoint"]), ("optimizerUpdates",1)):
+                        move["reload"] = save("reload/result.json", {**replay, key:wrong})
+                        with self.assertRaises(ValueError):
+                            c.numeric_migration(permit, prior, seal)
+                    move["reload"] = save("reload/result.json", replay)
+                    save("migrate/recovery.pt", {"payload":"changed"})
+                    with self.assertRaisesRegex(ValueError, "immutable reference"):
+                        c.numeric_migration(permit, prior, seal)
+
+    def test_numeric_ticket_has_its_own_840_parent_and_312_remaining(self):
+        from datetime import datetime, timezone
+        stamp = lambda sec: datetime.fromtimestamp(sec, timezone.utc).isoformat()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run = base/"continuations"/c.NUMERIC_ID
+            run.mkdir(parents=True)
+            permit = {"executionId":c.NUMERIC_ID, "sealedSegments":35}
+            with patch.multiple(c, ROOT=base, RUN=run, CONTINUATION_BASE=base, CONTINUATION=permit, V30_STORAGE=None,
+                                RUN_ID=c.WORKER_ENTRY_RUN, NUMERIC_ROOT=base):
+                for name in ("formal-dispatch.json", "resource-ledger-v1.json"):
+                    (base/name).write_bytes(b"{}")
+                recovery = {"permit":c.binding(base/"formal-dispatch.json"), "resourceLedger":c.binding(base/"resource-ledger-v1.json"),
+                            "balance":{"storage":{"recoveryBytes":3072*c.MIB}, "attemptId":"owner-1699-0",
+                                       "execution":{"remainingD":312, "remainingG":312, "usableMs":28799000}}}
+                opening = {"continuation":recovery["permit"], "resourceLedger":recovery["resourceLedger"],
+                           "startedAtUtc":stamp(0), "runDeadlineUtc":stamp(28800)}
+                (run/"opening.json").write_bytes(c.encoded(opening))
+                ticket = {"segment":36,"startPair":840,"issuedAtUtc":stamp(1),"runDeadlineUtc":stamp(28800),"recovery":recovery}
+                self.assertEqual(c.segment_folder(run, 15), base/"continuations/owner-1683/segments/15")
+                self.assertEqual(c.segment_folder(run, 35), base/"continuations/owner-1689/segments/35")
+                self.assertEqual(c.segment_folder(run, 36), run/"segments/36")
+                c.verify_v30_allocation(ticket)
+                for key, wrong in (("segment",35), ("startPair",844), ("runDeadlineUtc",stamp(64800))):
+                    with patch.dict(ticket, {key:wrong}), self.assertRaises(ValueError):
+                        c.verify_v30_allocation(ticket)
+                with patch.dict(recovery["balance"], attemptId="owner-1689-1"), self.assertRaises(ValueError):
+                    c.verify_v30_allocation(ticket)
+
+    def test_numeric_qualification_has_a_distinct_root_only_with_the_bound_token(self):
+        import native_stage0_formal_worker as worker
+        root = Path("formal")/c.WORKER_ENTRY_RUN
+        for token, marker, suffix in (((), "x", "-qualification"),
+                                      (("id","ticket"), "", "-qualification-independent"),
+                                      (("id","ticket"), "x", "-qualification-independent-1699")):
+            with patch.dict(os.environ, AI_PAINTER_V30_QUALIFICATION_1699=marker), \
+                 patch.object(worker, "qualification_token", token):
+                self.assertEqual(worker.qualification_root(root), root.with_name(root.name+suffix))
+
+    def test_replay_accepts_only_its_exact_signed_ticket_and_frozen_parent(self):
+        from datetime import datetime, timezone
+        from copy import deepcopy
+        stamp = lambda sec: datetime.fromtimestamp(sec, timezone.utc).isoformat()
+        now = time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prior = root/"prior"
+            folder = prior/"segments/36"
+            folder.mkdir(parents=True)
+            policy = root/"base.json"
+            ledger = root/"ledger.json"
+            contract = root/"contract.json"
+            for path in (policy, ledger, root/"owner.json", folder/"pair-failure.json", folder/"failed-pre-pair.pt"):
+                path.write_bytes(b"{}")
+            with patch.multiple(c, ROOT=root, NUMERIC_ROOT=root, NUMERIC_PRIOR=prior):
+                original_binding = c.binding
+                def binding(path):
+                    item = original_binding(path)
+                    if path == policy:
+                        item["sha256"] = "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d"
+                    if path.name == "pair-failure.json":
+                        item["sha256"] = "8cbbdecf06ec03ec4911009c365eab840047b05e7ca8825f294b4f43fb5a9341"
+                    return item
+                failure = binding(folder/"failed-pre-pair.pt")
+                ledger.write_bytes(c.encoded({"window":{"origin":stamp(now-3600), "hardEnd":stamp(now+3600)}}))
+                contract.write_bytes(c.encoded({"ledger":binding(ledger), "authority":binding(root/"owner.json"),
+                                                "phases":{"replay-old":180}}))
+                (folder/"pair-failure.json").write_bytes(c.encoded({"prePairState":failure}))
+                body = dict(phase="replay-old", runId=c.WORKER_ENTRY_RUN, revision=c.NUMERIC_REVISION,
+                            domain="WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1699/isolated", contract=binding(contract),
+                            policy=binding(policy), owner=binding(root/"owner.json"), resourceLedger=binding(ledger),
+                            issuedAtUtc=stamp(now-10), deadlineUtc=stamp(now+100), previous={"seal":35},
+                            checkpoint={"state":840}, failure=failure, programs=[])
+                with patch.object(c, "signed_numeric", return_value=body) as signed, \
+                     patch.object(c, "NUMERIC_CONTRACT", contract), patch.object(c, "numeric_budget"), \
+                     patch.object(c, "binding", side_effect=binding), patch.object(c, "numeric_programs"), \
+                     patch.object(c, "numeric_anchor", return_value=(deepcopy(body["previous"]), {"checkpoint":deepcopy(body["checkpoint"])})):
+                    self.assertEqual(c.numeric_ticket("replay-old", "digest", policy), body)
+                    signed.assert_called_once_with(root/"replay-old/ticket.json", "digest")
+                    for key, bad in (("revision","wrong"), ("phase","replay-fixed"), ("previous",{}), ("checkpoint",failure),
+                                     ("deadlineUtc",stamp(now+850)), ("failure",{})):
+                        with patch.dict(body, {key:bad}), self.assertRaises(ValueError):
+                            c.numeric_ticket("replay-old", "digest", policy)
+
+
 if __name__=="__main__":unittest.main()

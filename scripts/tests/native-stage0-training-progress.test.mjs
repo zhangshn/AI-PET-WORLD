@@ -8,7 +8,7 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {readRecoveryState,segmentResumption} from '../../src/server/local-backup/native-stage0-v30-recovery-status.mjs'
+import {readRecoveryState,segmentResumption,segmentParent,verifyMigrationResults} from '../../src/server/local-backup/native-stage0-v30-recovery-status.mjs'
 import {paintingImage,readPainting} from '../../src/server/ai-console/native-painting.mjs'
 import {currentNativeBatch,nativeReviewRuns,nativeReviewBatches,nativeHistoryRoot,readNativeScanBatches,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
 
@@ -284,7 +284,34 @@ test('V30 readback assigns both fixed reviews and each segment to its accepted c
   assert.equal(segmentResumption(signed,1),null)
   for(const n of [2,9,15])assert.equal(segmentResumption(signed,n),previous)
   for(const n of [16,24,48])assert.equal(segmentResumption(signed,n),signed)
+  const current={startPair:840,runRoot:'owner-1699',previous:signed}
+  for(const n of [16,24,35])assert.equal(segmentResumption(current,n),signed)
+  for(const n of [36,37,48])assert.equal(segmentResumption(current,n),current)
+  const parent={receipt:{sha256:'seal35'},checkpoint:{sha256:'original'}}
+  const migration={previous:parent.receipt,original:parent.checkpoint,checkpoint:{sha256:'migrated'}}
+  assert.deepEqual(segmentParent(parent,36,migration),{receipt:parent.receipt,checkpoint:migration.checkpoint})
+  assert.throws(()=>segmentParent({...parent,checkpoint:migration.checkpoint},36,migration))
+  assert.throws(()=>segmentParent({...parent,receipt:{}},36,migration))
+  assert.equal(segmentParent(parent,35,migration),parent)
+  const next={receipt:{sha256:'seal36'},checkpoint:{sha256:'committed864'}}
+  assert.equal(segmentParent(next,37,migration),next)
   for(const n of [0,49,15.5,'16'])assert.throws(()=>segmentResumption(signed,n))
+})
+for(const [revision,parent] of [['v30-numeric-r2',840],['v30-numeric-r4',1080]])
+test(revision+' requires a lossless migration with independently reloaded history and zero updates',()=>{
+  const stateDigest={rng:'rng',networks:'G/D',adamw:'D+G',history:'history',modes:'modes'}
+  const counts={generator:parent,discriminator:parent},original={sha256:'original'},checkpoint={sha256:'migrated'}
+  const migration={revision,original,checkpoint,stateDigest,result:{sha256:'result'}}
+  const saved={checkpoint:original,stateDigest,counts,historySha256:'history'}
+  const migrated={...saved,original,checkpoint,phase:'migrate',pid:41,runId:nativeReviewRuns.v30.runId,
+    revision,added:{D:0,G:0},optimizerUpdates:0,beforeStates:stateDigest}
+  const reloaded={...migrated,phase:'reload',pid:42,migration:migration.result}
+  verifyMigrationResults(migration,saved,migrated,reloaded)
+  for(const patch of [{pid:migrated.pid},{original:checkpoint},{checkpoint:original},{revision:'other'},{migration:original},
+    {historySha256:'changed'},{counts:{generator:844,discriminator:845}},{stateDigest:{...stateDigest,adamw:'new'}},
+    {beforeStates:{...stateDigest,rng:'new'}},{added:{D:1,G:0}},{optimizerUpdates:1}]){
+    assert.throws(()=>verifyMigrationResults(migration,saved,migrated,{...reloaded,...patch}))
+  }
 })
 test('V30 readback preserves verified historic images and reports a failed forward without presenting it as a frame',async t=>{
   const dir=nativeHistoryRoot(nativeReviewRuns.v30.runId)+'/continuations/owner-1683'
@@ -297,11 +324,32 @@ test('V30 readback preserves verified historic images and reports a failed forwa
   assert.deepEqual(snapshot.frames.filter(f=>f.pair<360).map(x=>x.pair),[24,216,240,264])
   assert.match(snapshot.reasons[192],/前向阶段失败/)
   assert.equal(snapshot.reasons[48],'检查点已回收')
+  if(snapshot.training.committed>=840){
+    assert.equal(snapshot.frames.filter(f=>f.pair<=840).length,25)
+    for(const row of [...snapshot.frames,...snapshot.training.losses])
+      assert.equal(row.numericRevision,row.pair<=840?'v30-original':row.pair<=1080?'v30-numeric-r2':'v30-numeric-r4')
+  }
   const latest=snapshot.frames.at(-1)
   assert(snapshot.frames.every(f=>f.inputSha256===latest.inputSha256))
   const query=Object.fromEntries(new URL(latest.prediction,'http://localhost').searchParams)
   assert.equal(createHash('sha256').update(paintingImage(query)).digest('hex'),query.sha)
   assert.throws(()=>paintingImage({...query,sha:'0'.repeat(64)}))
+})
+test('V30 readback accepts only the numeric eight-hour execution deadline',t=>{
+  const root=historyFixture(t),now=Date.parse('2026-12-31T13:00:00Z')
+  const stamp=seconds=>new Date(now+1000*seconds).toISOString()
+  const signed={startPair:840,runRoot:historyRoot+'/continuations/owner-1699',
+    opening:{executionId:'owner-1699',startedAtUtc:stamp(0),runDeadlineUtc:stamp(28800)}}
+  fs.mkdirSync(path.join(root,signed.runRoot),{recursive:true})
+  const inspect=(deadline,committedPairs=840)=>{
+    fs.writeFileSync(path.join(root,signed.runRoot,'runtime-state.json'),JSON.stringify({
+      executionId:'owner-1699',startedAtUtc:stamp(0),hardDeadlineUtc:stamp(28800),atUtc:stamp(1),committedPairs,
+      runDeadlineUtc:stamp(deadline),status:'waiting_resources',nextCheckUtc:stamp(16)}))
+    return readRecoveryState(root,signed,840,now+5000)
+  }
+  assert.equal(inspect(28800).nextCheckUtc,stamp(16))
+  for(const bad of [28799,28801,43200])assert.equal(inspect(bad),null)
+  assert.equal(inspect(28800,864),null)
 })
 test('V30 readback projects the resource shortfall without granting any new D/G or extending a stale wait',t=>{
   const root=historyFixture(t),now=Date.parse('2026-12-30T13:00:00Z')
@@ -590,13 +638,25 @@ test('terminal failure detail requires the signed attempt, matching seal and con
   const batch=nativeReviewRuns.v30,here=process.cwd()
   const file='.runtime/ai-painter/native-stage0-formal-training/'+batch.runId+'/continuations/owner-1689/replacements/owner-1689-1-terminal.json'
   if(!fs.existsSync(file))return t.skip('no local replacement terminal')
-  const signed=readSignedResumption(here,batch),terminal=JSON.parse(fs.readFileSync(file))
+  const latest=readSignedResumption(here,batch),signed=segmentResumption(latest,35),terminal=JSON.parse(fs.readFileSync(file))
   const actual=gradientStop(here,terminal,signed)
   if(terminal.status==='failed_closed'&&terminal.unconfirmedSegment===36){
     assert.match(actual,/参数 108.*D 5、G 4 未提交.*840 对/)
     const {training}=await readPainting()
-    assert.equal(training.detail,actual)
-    assert.deepEqual([training.D,training.G,training.committed,training.segment,training.nextCommit],[845,844,840,36,null])
+    if(latest===signed){
+      assert.equal(training.detail,actual)
+      assert.deepEqual([training.D,training.G,training.committed,training.segment,training.nextCommit],[845,844,840,36,null])
+    }else{
+      assert(training.committed>=840)
+      assert.equal(training.numericRevision,latest.startPair===1080?'v30-numeric-r4':'v30-numeric-r2')
+      if(latest.startPair===1080){
+        const prior=segmentResumption(latest,45)
+        assert.equal(prior.startPair,840)
+        assert.match(gradientStop(here,prior.archived,prior),/参数 4.*D 13、G 12 未提交.*1080 对/)
+        assert.equal(segmentResumption(latest,46),latest)
+        assert(training.committed>=1080)
+      }
+    }
   }
   assert.equal(gradientStop(here,{...terminal,sealedPairs:0},signed),null)
   assert.equal(gradientStop(here,terminal,{...signed,clockAccepted:false}),null)

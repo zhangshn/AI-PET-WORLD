@@ -9,7 +9,7 @@ import {setTimeout as wait} from 'node:timers/promises'
 import {publishFileAtomic} from './lib/atomic-file-publication.mjs'
 import {launchProjectCommandBackground,validateProjectCommandBackgroundReceipt} from './lib/ai-painter-autonomous-background-launcher-v1.mjs'
 import {ensureStage4V2MachineTicketIssuer} from './lib/ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
-import {policy,policyFile,previousPolicy,source,chain,verifyCommit,snapshot,pad,nextFrame,verifyImage,pin,
+import {policy,policyFile,numericPolicy,previousPolicy,continuationPolicy,source,chain,verifyCommit,snapshot,pad,nextFrame,verifyImage,pin,
   checked,storePath,sha,json,historicalAudit,observerBudget,observerGate,keyRoot,observerPayload,
   verifyObserverBinding,observerRestart} from './lib/native-stage0-painting.mjs'
 
@@ -41,7 +41,7 @@ const area=()=>{const st=fs.statfsSync(out);return st.bavail*st.bsize}
 function save(path,data,exclusive=true){
   const b=Buffer.isBuffer(data)?data:Buffer.from(JSON.stringify(data))
   assert(path.startsWith(out+'/')&&b.length<=p.frameCapBytes)
-  assert(size(out)+2*b.length<=p.outputCapBytes&&area()>p.diskFloor+2*b.length)
+  assert((size(out)+size(storePath(numericPolicy())))+2*b.length<=p.outputCapBytes&&area()>p.diskFloor+2*b.length)
   publishFileAtomic(path,b,{exclusive})
   assert.equal(pin(path).sha256,sha(b))
 }
@@ -53,16 +53,16 @@ function keep(path,data){
 function binding(){
   const {body,opening,permit,activeReplacement}=source(p,true)
   const authority=body.request.owner,owner=json(authority.path)
-  assert.equal(sha(Buffer.from(owner.sourceText)),p.ownerSha256)
-  assert.deepEqual([owner.runId,owner.executionId,owner.source.sha256],[p.runId,body.executionId,p.ownerSha256])
-  const a=owner.approval
-  assert.deepEqual([a.observerJobs,a.observerCpuSeconds,a.observerMaxSeconds],
-    [p.maximumJobs,p.totalWorkerCpuSeconds,p.hostLimitMs/1000])
-  const frames=chain(p,body),anchor=frames[p.firstPair/p.pairs-1]
+  assert.equal(authority.sha256,p.ownerSha256)
+  assert.deepEqual([owner.runId,owner.executionId,owner.approval.normal.start,owner.approval.normal.end],
+    [p.runId,'owner-1699',840,p.frames*p.pairs])
+  assert.deepEqual([body.executionId,body.startPair],['owner-1699-r4',p.firstPair-p.pairs])
+  const frames=chain(p,body),anchor=frames[body.startPair/p.pairs-1]
   assert.deepEqual(anchor.checkpoint,body.checkpoint)
   verifyCommit(p,anchor,frames)
   const profile={taskId:p.taskId,kind:p.schema,dispatch:p.dispatch,permit,authority,owner:p.owner,
-    policy:pin(policyFile),resourceLedger:pin(p.ledger),formalPrograms:activeReplacement?json(activeReplacement.path).body.programsSha256:body.programsSha256,...(activeReplacement?{activeReplacement}:{}),history:historicalAudit(p,frames),
+    policy:pin(policyFile),resourceLedger:pin(p.ledger),numericRevision:body.numericRevision,migration:body.migration,
+    carry:p.carry,formalPrograms:activeReplacement?json(activeReplacement.path).body.programsSha256:body.programsSha256,...(activeReplacement?{activeReplacement}:{}),history:historicalAudit(p,frames),
     interpreter:body.interpreter,files:programs.map(pin),contract:sha(Buffer.from(JSON.stringify(p))),sample:p.sample.id,
     control:'read-only independent CPU; no formal reservation or runtime dependency',
     normalJobs:p.normalJobs,replacementJobs:p.replacementJobs,maximumJobs:p.maximumJobs,
@@ -89,19 +89,19 @@ function issue(){
     const {privateKey,issuer}=ensureStage4V2MachineTicketIssuer({projectRoot:process.cwd(),machineKeyRoot:keyRoot})
     assert.equal(issuer.protectedPrivateKey.protectionScheme,'windows_dpapi_local_machine_v1')
     assert.equal(issuer.protectedPrivateKey.plaintextPersistenceAllowed,false)
-    save(b.signature,{signature:sign(null,observerPayload(b.id),privateKey).toString('base64')})
+    save(b.signature,{signature:sign(null,observerPayload(b.id,p),privateKey).toString('base64')})
   }
   const confirmed=readback()
   return {id:confirmed.id,registration:pin(confirmed.registration),signature:pin(confirmed.signature)}
 }
-const stops=[root,previousPolicy().runRoot,root.split('/continuations/')[0]].map(dir=>dir+'/stop.json')
+const stops=[root,numericPolicy().runRoot,continuationPolicy().runRoot,previousPolicy().runRoot,root.split('/continuations/')[0]].map(dir=>dir+'/stop.json')
 const stopped=b=>stops.some(file=>fs.existsSync(file))||optional(out+'/stop-observer.json')?.id===b.id
 function activeGate(b){
   assert(b.opening,'formal continuation has not been accepted')
-  const terminal=optional(root+(b.profile.activeReplacement&&fs.existsSync(root+'/events/accepted-owner-1689-1.json')?'/replacements/owner-1689-1-terminal.json':'/terminal.json'))
+  const terminal=optional(root+'/terminal.json')
   const state=optional(root+'/runtime-state.json')
   const gate=observerGate(p,{opening:b.opening,terminal,now:Date.now(),free:os.freemem(),
-    availableDisk:area(),used:size(out),loadDrop:state?.forecast?.observedDropBytes,
+    availableDisk:area(),used:(size(out)+size(storePath(numericPolicy()))),loadDrop:state?.forecast?.observedDropBytes,
     loadRequired:state?.forecast?.requiredBytes,stopped:stopped(b)})
   if(!terminal&&state?.status==='waiting_resources'&&!state.consecutive&&Date.now()-Date.parse(state.atUtc)<45000&&gate.ok){
     gate.ok=false
@@ -113,7 +113,7 @@ async function execute(b,f,q,bytes,gate,dir,request){
   const env={SystemRoot:process.env.SystemRoot,PATH:process.env.SystemRoot+'\\System32',CUDA_VISIBLE_DEVICES:'',
     CUDA_DEVICE_ORDER:'PCI_BUS_ID',CUDA_CACHE_DISABLE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',
     MKL_NUM_THREADS:'1',NUMEXPR_NUM_THREADS:'1',VECLIB_MAXIMUM_THREADS:'1',BLIS_NUM_THREADS:'1',
-    V30_DIAGNOSTIC_READER:pin(worker).sha256,V30_PARENT_PID:String(process.pid),
+    V30_NUMERIC_REVISION:b.profile.numericRevision,V30_DIAGNOSTIC_READER:pin(worker).sha256,V30_PARENT_PID:String(process.pid),
     V30_LOAD_RESERVE:String(gate.drop+p.controllerReserve),V30_CHECKPOINT_BYTES:String(bytes.length),
     V30_PAIR:String(f.pair),V30_CHECKPOINT_SHA256:f.checkpoint.sha256,V30_GENERATOR_SHA256:q.generatorStateSha256}
   const child=spawn(b.body.interpreter.path,['-I','-B','-S',guard],{env,windowsHide:true,stdio:'pipe'})
@@ -165,6 +165,7 @@ function publish(f,q,id,payload,observation,admission){
   assert(job.workingSetCap===p.workingSetCap&&job.freeCommitBeforeLoad>2**31)
   assert(job.committedPeak<=p.jobBytes&&job.cpuSeconds<=p.cpuSeconds)
   assert.equal(metrics.generatorForwards,1)
+  assert.equal(metrics.numericRevision,p.numericRevision)
   assert.deepEqual([metrics.pair,metrics.checkpointSha256,metrics.modelSha256,metrics.sampleId],
     [f.pair,f.checkpoint.sha256,q.generatorStateSha256,p.sample.id])
   assert.deepEqual({...metrics.operands,image:p.sample.input.image},p.sample.input)
@@ -237,6 +238,7 @@ function loadRows(frames,recover=false){
     const intent=optional(dir+'/intent.json'),end=optional(dir+'/end.json')
     const f=frames[ad.pair/p.pairs-1]
     assert.equal(name,pad(f.n)+'-'+ad.id+'-'+pad(ad.job))
+    assert.equal(ad.numericRevision,p.numericRevision)
     assert.deepEqual(ad.checkpoint,f.checkpoint)
     assert.deepEqual(ad.seal,f.seal)
     assert.deepEqual(ad.ledger,pin(out+'/binding-'+ad.id+'.json'))
@@ -266,7 +268,7 @@ async function draw(b,f,frames,rows){
   if(!gate.ok)return
   const job=rows.length+1
   const dir=out+'/attempts/'+pad(f.n)+'-'+b.id+'-'+pad(job)
-  const ad={taskId:p.taskId,id:b.id,job,at:clock(),pair:f.pair,gate,checkpoint:f.checkpoint,
+  const ad={taskId:p.taskId,numericRevision:b.profile.numericRevision,id:b.id,job,at:clock(),pair:f.pair,gate,checkpoint:f.checkpoint,
     previous:rows.length?pin(rows.at(-1).dir+'/end.json'):null,seal:f.seal,ledger:pin(b.registration),generator:q.generatorStateSha256}
   save(dir+'/request.json',ad)
   const request=pin(dir+'/request.json')
@@ -282,8 +284,10 @@ function queue(b,frames,recover=false){
   const blocked=[]
   // Do not burn all four replacements on an identical unresolved failure.
   for(const {ad,end} of rows){
-    if(ad.id===b.id&&end?.provenBeforeForward&&!end.reason.startsWith('内存下降')&&rows.some(r=>r.ad.id===ad.id&&r.ad.pair===ad.pair&&
-      r.ad.job<ad.job&&r.end?.reason===end.reason)){
+    const bindingFault=end?.reason?.includes('diagnostic containment or binding failed')
+    if(ad.id===b.id&&end?.provenBeforeForward&&!end.reason.startsWith('内存下降')&&
+      (bindingFault||rows.some(r=>r.ad.id===ad.id&&r.ad.pair===ad.pair&&
+        r.ad.job<ad.job&&r.end?.reason===end.reason))){
       blocked.push(ad.pair)
       spent.add(ad.pair)
     }
@@ -291,13 +295,13 @@ function queue(b,frames,recover=false){
   const pending=frames.filter(f=>f.pair>=p.firstPair&&!spent.has(f.pair)).map(f=>f.pair)
   const f=nextFrame(frames,spent,p.firstPair)
   const gate=activeGate(b)
-  const details={...usage,blocked,pending,gate,committed:frames.at(-1)?.pair,
+  const details={...usage,numericRevision:p.numericRevision,carry:p.carry,blocked,pending,gate,committed:frames.at(-1)?.pair,
     lastDrawn:rows.filter(r=>r.end?.ok).at(-1)?.ad.pair}
   return {rows,f,gate,details}
 }
 async function watch(b,who){
   const set=(status,details={})=>{
-    const state={...who,status,at:clock(),...details}
+    const state={...who,status,numericRevision:p.numericRevision,at:clock(),...details}
     save(out+'/status.json',state,false)
     if(status==='ended'||status==='failed')save(out+'/runs/'+who.run+'-end.json',state)
   }
@@ -359,7 +363,7 @@ async function monitor(b,who){
     save(out+'/runs/'+who.run+'-'+pad(i)+'.json',{...next,monitor:who.launch,at:clock()})
     while(alive(next.processId)){
       await wait(5000)
-      if(Date.now()>Date.parse(b.opening.runDeadlineUtc)+p.terminalDrainMs)return
+      if(Date.now()>Math.min(Date.parse(p.totalDeadlineUtc),Date.parse(b.opening.runDeadlineUtc)+p.terminalDrainMs))return
     }
     const end=optional(out+'/runs/'+next.run+'-end.json')
     const {restart,cause}=observerRestart(p,lastCause,end,i)
@@ -411,7 +415,7 @@ if(action==='--issue'){
   const {body}=source(p),frames=chain(p,body)
   const history=historicalAudit(p,frames)
   const report={history,committed:frames.at(-1)?.pair}
-  if(body.root===root&&fs.existsSync(out)){
+  if(p.numericRevision&&body.root===root&&fs.existsSync(out)){
     const b=readback()
     Object.assign(report,{binding:b.id,...queue(b,frames).details,status:optional(out+'/status.json')})
   }

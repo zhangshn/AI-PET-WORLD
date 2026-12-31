@@ -8,12 +8,20 @@ import {BASELINE_DELIVERY,BASELINE_SELECTION,BASELINE_IDENTITY} from './natural-
 import {ensureStage4V2MachineTicketIssuer} from './ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs'
 import {publishFileAtomic} from './atomic-file-publication.mjs'
 
-export const keyRoot='.runtime/ai-painter/machine-keys/native-stage0-qualification-v1'
+import {buildQualification1699,key1699,schema1699,scope1699} from './native-stage0-qualification-1699.mjs'
+
+// Route selection alone never authorises a run. The service verifies the
+// frozen manifest pin, then taskSource replays its owner and program bindings.
+export const numeric1699=process.argv.includes('--v30-1699')
+export const keyRoot=numeric1699?key1699:'.runtime/ai-painter/machine-keys/native-stage0-qualification-v1'
+export const scope=numeric1699?scope1699:'WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1'
+export const qualificationSuffix=numeric1699?'-qualification-independent-1699-r4':'-qualification-independent'
+export const schemaVersion=numeric1699?schema1699:'ai-painter-native-stage0-qualification-v3'
 export const orderPath=keyRoot+'/work-order.json'
 const requestPath=keyRoot+'-work-request.json'
 const deployment=keyRoot+'.deploy'
 const basePath='data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json'
-const manifest='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
+export const manifest='data/ai-painter/system-governance/'+schemaVersion+'.json'
 const expectedBase='a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d'
 const guide='docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md'
 const bytes=x=>Buffer.from(JSON.stringify(x))
@@ -39,6 +47,7 @@ export function taskSource(installed){
   assert.equal(installed.base.sha256,expectedBase)
   const pack=JSON.parse(bound(installed.package,manifest))
   assert.deepEqual(pack.base,installed.base)
+  if(numeric1699)assert.deepEqual(pack,buildQualification1699().pack,'unbound 1699 qualification')
   const {source,request}=pack
   const origin=JSON.parse(bound(source.baseline,BASELINE_SELECTION))
   assert.equal(origin.schemaVersion,'natural-world-baseline-compatibility-selection-v1')
@@ -64,7 +73,7 @@ export function taskSource(installed){
   assert.equal(policy.automaticRetries,0)
   assert.equal(policy.dataRoles.optimizerSplit,'train')
   assert.deepEqual(request,{taskId:origin.deliveryId,plan:item.id,action:'independent-qualification',
-    candidate:event.runId,scope:'WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-v1'})
+    candidate:event.runId,scope})
   assert.equal(pack.candidate,event.runId)
   assert.equal(pack.orderPath,orderPath)
   return {source,request,...installed}
@@ -101,7 +110,7 @@ export function verifyTaskOrder(installed,body,key){
 }
 
 function checkVacant(source){
-  const root='.runtime/ai-painter/native-stage0-formal-training/'+source.request.candidate+'-qualification-independent'
+  const root='.runtime/ai-painter/native-stage0-formal-training/'+source.request.candidate+qualificationSuffix
   assert(!present(keyRoot+'.staging')&&!present(keyRoot+'/independent-issue.json')&&!present(root),
     'unresolved native qualification or issuer publication')
   assert(!present(orderPath)&&!present(requestPath),'native work order already requested')

@@ -38,7 +38,7 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
   };
   // The paired launcher compiles in its private UUID directory before
   // acquiring the global guard. A competing owner must win at either check.
-  const preparingFormal = args.includes("--candidate") && args.some(v=>/^--v30-1689=[a-f0-9]{64}$/.test(v))
+  const preparingFormal = args.includes("--candidate") && args.some(v=>/^--v30-16(?:89|99)=[a-f0-9]{64}$/.test(v))
   const beforeGuard = pairedReader || preparingFormal
   if (beforeGuard) {
     if (fs.lstatSync(guardPath,{throwIfNoEntry:false})) {

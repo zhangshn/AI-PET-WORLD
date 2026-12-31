@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import {canLoad,checked,entry,policy,previousPolicy,sha,verifyImage,nextFrame,source,chain,
+import {canLoad,checked,entry,continuationPolicy as policy,previousPolicy,observerPolicyV3,observerPolicyV4,numericPolicy,policy as installedPolicy,framePolicy,sha,verifyImage,nextFrame,source,chain,
   observerBudget,observerDeadline,observerGate,observerRestart,verifyCommit,historicalAudit}
   from '../lib/native-stage0-painting.mjs'
 import {imageRequest} from '../../src/server/ai-console/native-painting.mjs'
@@ -143,3 +143,55 @@ test('watcher exits and crashes are distinct and retries cannot loop on a repeat
   assert.equal(observerRestart(p,retry.cause,failed,1).restart,false)
   assert.equal(observerRestart(p,null,failed,p.automaticRestarts).restart,false)
 })
+test('r4 keeps the two signed numeric branches distinct and carries all ten r2 observations',
+  {skip:!fs.existsSync(policy().ledger.replace('v30-1689/resource-ledger-v1.json','v30-1699-r3/resource-ledger-v1.json'))},()=>{
+    const p=observerPolicyV4(),before=numericPolicy()
+    assert.deepEqual(p,installedPolicy())
+    assert.deepEqual([p.numericRevision,p.firstPair,p.normalJobs,p.maximumJobs,p.totalWorkerCpuSeconds],
+      ['v30-numeric-r4',1104,3,7,420])
+    assert.equal(p.maximumJobs+p.carry.jobs,before.maximumJobs)
+    assert.equal(p.carry.normal,10)
+    assert.equal(entry(p,45).root,before.runRoot)
+    assert.equal(entry(p,46).root,p.runRoot)
+    assert.equal(framePolicy(p,840).output,policy().output)
+    for(const pair of [864,1080])assert.equal(framePolicy(p,pair).output,before.output)
+    for(const pair of [1104,1152])assert.equal(framePolicy(p,pair).output,p.output)
+    const audit=historicalAudit(p,chain(p,source(p).body))
+    assert.equal(audit.filter(r=>r.status==='verified').length,35)
+    assert.throws(()=>observerBudget(p,[complete(1080,1)]))
+    assert.throws(()=>observerBudget(p,[complete(1176,1)]))
+    assert.equal(observerBudget(p,[1104,1128,1152].map((pair,i)=>complete(pair,i+1))).normal,3)
+  })
+
+
+test('V30 numeric continuation retains prior spend and verifies all 25 old predictions',
+  {skip:!fs.existsSync(policy().output+'/frames/35/frame.json')||
+    !fs.existsSync(policy().ledger.replace('v30-1689/resource-ledger-v1.json','v30-1699/owner.json'))},()=>{
+    const p=observerPolicyV3(),frames=chain(p,source(p).body),old=policy()
+    assert.deepEqual([p.numericRevision,p.firstPair,p.normalJobs,p.replacementJobs,p.maximumJobs,p.totalWorkerCpuSeconds],
+      ['v30-numeric-r2',864,13,4,17,1020])
+    assert.deepEqual(p.carry,{jobs:21,normal:21,replacements:0,chargedCpuSeconds:84.609375})
+    assert.equal(p.maximumJobs+p.carry.jobs,old.maximumJobs)
+    assert.deepEqual(p.sample,old.sample)
+    assert.equal(entry(p,15).root,previousPolicy().runRoot)
+    assert.equal(entry(p,16).root,old.runRoot)
+    assert.equal(entry(p,35).root,old.runRoot)
+    assert.equal(entry(p,36).root,p.runRoot)
+    assert.equal(framePolicy(p,264).output,previousPolicy().output)
+    for(const pair of [360,384,840])assert.equal(framePolicy(p,pair).output,old.output)
+    for(const pair of [864,1152])assert.equal(framePolicy(p,pair).numericRevision,p.numericRevision)
+    for(const pair of [0,841,1153])assert.throws(()=>framePolicy(p,pair))
+    const audit=historicalAudit(p,frames)
+    assert.deepEqual(audit.filter(row=>row.status==='verified').map(row=>row.pair),
+      [24,216,240,264,...Array.from({length:21},(_,i)=>360+i*24)])
+    assert.equal(audit.find(row=>row.pair===192).status,'failed_after_intent')
+    assert.throws(()=>historicalAudit({...p,history:p.history.slice(1)},frames))
+    for(const pair of [192,360,840,845,1153])assert.throws(()=>observerBudget(p,[complete(pair,1)]))
+    const fresh=Array.from({length:13},(_,i)=>complete(864+i*24,i+1))
+    assert.equal(observerBudget(p,fresh).normal,13)
+    const hard=Date.parse(p.totalDeadlineUtc),at=hard-9*hour
+    const session={startedAtUtc:new Date(at).toISOString(),runDeadlineUtc:new Date(at+8*hour).toISOString()}
+    assert.equal(observerDeadline(p,session,null),hard)
+    assert.equal(observerDeadline(p,session,{runId:p.runId,atUtc:new Date(at+2*hour).toISOString()}),at+4*hour)
+    assert.throws(()=>observerDeadline(p,{...session,runDeadlineUtc:p.totalDeadlineUtc},null))
+  })

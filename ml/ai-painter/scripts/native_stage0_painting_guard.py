@@ -103,6 +103,7 @@ def contain():
 def main():
     check(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
     check(len(sys.argv) == 1 and os.environ["CUDA_VISIBLE_DEVICES"] == "")
+    check(os.environ["V30_NUMERIC_REVISION"] == "v30-numeric-r4")
     # Job CPU time is distinct from elapsed time. Keep an independent elapsed
     # bound and stop an orphan even after an abrupt observer process exit.
     parent = win("OpenProcess", W.HANDLE, [W.DWORD, W.BOOL, W.DWORD],
@@ -125,7 +126,7 @@ def main():
     # Use an existing directory. PyTorch calls makedirs(exist_ok=True)
     # while importing the eager execution helpers. Never probe a writable temp.
     import tempfile
-    cache = str(Path(".runtime/ai-painter/native-stage0-diagnostics/owner-1689-map164").absolute())
+    cache = str(Path(".runtime/ai-painter/native-stage0-diagnostics/owner-1699-r4-map164").absolute())
     check(os.path.isdir(cache))
     tempfile.tempdir = cache
     os.environ["TORCHINDUCTOR_CACHE_DIR"] = cache

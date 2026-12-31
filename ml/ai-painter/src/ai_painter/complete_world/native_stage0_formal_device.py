@@ -18,6 +18,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from . import native_stage0_formal_contract as c
+from . import native_stage0_numeric_v30 as numeric
 from .native_stage0_training import deserialize_checkpoint, optimizer_check, position
 from .native_stage0_training import rng
 from .native_training_step_v6 import state_fingerprints,_cpu_state
@@ -85,6 +86,8 @@ class _ActivationAdjoint:
         self.pending = None
         self.calls = 0
         self.convolution = convolution
+        self.probe = numeric.diagnostic()
+        self.carry = None if convolution else numeric.new_carry()
 
     def rounded(self, value):
         if self.convolution:
@@ -122,7 +125,10 @@ def _stem_norm_input_gradient(p, shape=(1, 48, 192, 256), pair=None, conv_pair=N
     upstream = pair.take(dy) if pair is not None else dy.double()
     dx, _, _ = torch.ops.aten.native_group_norm_backward.default(
         upstream, *(t.double() for t in tensors[1:]), 1, channels, height * width, 8, (True, True, True))
-    dx = conv_pair.rounded(dx) if conv_pair is not None else dx.float()
+    low = numeric.observe_boundary('terrain.norm', dx, conv_pair.rounded(dx) if conv_pair is not None else dx.float(), pair)
+    if conv_pair is None and pair is not None and pair.carry is not None:
+        pair.carry.save(dx, low, stem=True)
+    dx = low
     c.need(dx.shape == x.shape and bool(torch.isfinite(dx).all()), "invalid stem normalization derivative")
     return dx
 
@@ -186,6 +192,11 @@ class _StemBiasPrecision(TorchDispatchMode):
         c.need(db is not None and db.shape == (48,) and db.dtype == torch.float32
                and db.device == dy.device and bool(torch.isfinite(db).all()), "invalid native bias")
         result = _stem_bias_sum(dy)
+        if self.pair is not None and self.pair.carry is not None:
+            full = self.pair.carry.source(dy, "stemBias", stem=True)
+            c.need(full is not None, "unpaired stem bias")
+            result = full.sum(dim=(0, 2, 3)).float()
+            c.need(bool(torch.isfinite(result).all()), "nonfinite shared bias")
         self.calls += 1
         self.guard()
         return dx, dw, result
@@ -205,19 +216,22 @@ def _terrain_conv_dx(p, shape, mask, conv_pair=None):
     dx, _, _ = torch.ops.aten.convolution_backward.default(
         upstream, x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
         p["dilation"], False, p["output_padding"], 1, (True, False, False))
-    dx = dx.float()
+    low = numeric.observe_boundary('terrain.conv', dx, dx.float(), conv_pair)
+    if conv_pair is not None and conv_pair.carry is not None:
+        conv_pair.carry.save(dx, low)
+    dx = low
     c.need(dx.shape == shape and bool(torch.isfinite(dx).all()), "nonfinite terrain input gradient")
     return dx
 
 
-def _terrain_plain_weight(p, native):
+def _terrain_plain_weight(p, native, exact=None):
     """After _terrain_conv_dx has verified operands, retain the original input and bias derivatives."""
     dy, x, w = p["grad_output"], p["input"], p["weight"]
     c.need(tuple(p["output_mask"]) == (True, True, True) and native is not None
            and native.shape == w.shape and native.dtype == w.dtype and native.device == w.device
            and bool(torch.isfinite(native).all()), "invalid native terrain weight")
     _, dw, _ = torch.ops.aten.convolution_backward.default(
-        dy.double(), x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
+        dy.double() if exact is None else exact, x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
         p["dilation"], False, p["output_padding"], 1, (False, True, False))
     dw = dw.float()
     c.need(dw.shape == w.shape and bool(torch.isfinite(dw).all()), "invalid terrain weight reduction")
@@ -230,6 +244,8 @@ class _TerrainInputPrecision(TorchDispatchMode):
         super().__init__()
         self.pair = pair
         self.conv_pair = _ActivationAdjoint(convolution=True) if c.RUN_ID in c.PAIRED_CONV_RUNS else None
+        if self.conv_pair is not None and pair is not None:
+            self.conv_pair.carry = pair.carry
         from .terrain_ecology_native_recomputed_stage_v1 import TERRAIN_BLOCKS
         c.need(c.RUN_ID in c.TERRAIN_INPUT_RUNS and model.native_stage_geometry.stage == 0,
                "unregistered terrain precision")
@@ -295,21 +311,35 @@ class _TerrainInputPrecision(TorchDispatchMode):
         dx, dw, db = func(*args, **kwargs)
         c.need(dx is not None and dx.shape == shape and bool(torch.isfinite(dx).all()),
                "invalid native terrain input gradient")
+        if (not norm and name == "core.core.terrain.base_stem.layers.3"
+                and self.conv_pair is not None and self.conv_pair.probe is not None):
+            self.conv_pair.probe.filter_input(p, self.conv_pair.pending)
+        exact = None
+        if (not norm and self.conv_pair is not None and self.conv_pair.carry is not None
+                and self.conv_pair.carry.filter_precision):
+            # _terrain_conv_dx below checks this same pending tensor by pointer,
+            # shape, stride and version before any parameter reduction can use it.
+            exact = self.conv_pair.pending[2]
         corrected = (_stem_norm_input_gradient(p, shape, self.pair, self.conv_pair) if norm
                      else _terrain_conv_dx(p, shape, mask, self.conv_pair))
         if not norm and c.RUN_ID in c.TERRAIN_BIAS_RUNS:
             c.need(db is not None and db.shape == (w.shape[0],) and db.dtype == w.dtype
                    and db.device == w.device and bool(torch.isfinite(db).all()), "invalid native terrain bias")
             db = _terrain_bias_sum(p["grad_output"])
+            if exact is not None:
+                db = exact.sum(dim=(0, 2, 3), dtype=torch.float64).float()
+                c.need(db.shape == w.shape[:1] and torch.isfinite(db).all().item(), "invalid paired bias")
+                if name in self.conv_pair.carry.keys:
+                    self.conv_pair.carry.bind_operand(name, p["grad_output"], exact)
             self.bias_calls[name] += 1
             if c.RUN_ID in c.TERRAIN_WEIGHT_RUNS and name in self.weight_calls:
-                dw = _terrain_plain_weight(p, dw)
+                dw = _terrain_plain_weight(p, dw, exact)
                 self.weight_calls[name] += 1
         self.calls[name] += 1
         return corrected, dw, db
 
 
-def _bilinear_adjoint(dy):
+def _bilinear_adjoint(dy, carry=None):
     """Transpose of 2x bilinear interpolation with clamped, unaligned corners."""
     def along(t):
         lo, hi = t[..., ::2], t[..., 1::2]
@@ -320,7 +350,9 @@ def _bilinear_adjoint(dy):
         y[..., -1:] += hi[..., -1:] * 0.25
         return y
 
-    return along(along(dy.double()).transpose(-1, -2)).transpose(-1, -2).contiguous().float()
+    upstream = carry.upstream(dy, "bilinear") if carry is not None else dy.double()
+    value = along(along(upstream).transpose(-1, -2)).transpose(-1, -2).contiguous()
+    return carry.save(value, value.float()) if carry is not None else value.float()
 
 
 @contextmanager
@@ -342,6 +374,7 @@ class _OrderedAdjoints(TorchDispatchMode):
     def __init__(self, model, pair=None):
         super().__init__()
         self.pair = pair
+        self.carry = pair.carry if pair is not None else None
         self.decoder = {}
         self.device = next(model.parameters()).device
         params = tuple(model.named_parameters())
@@ -356,6 +389,9 @@ class _OrderedAdjoints(TorchDispatchMode):
 
     def verify(self):
         c.need((self.upsamples, self.activations, self.inputs) == (15, 135, 15), "incomplete ordered gradients")
+        if numeric.use_high_precision():
+            c.need(isinstance(self.carry, numeric.AdjointCarry), "missing V30 adjoints")
+            self.carry.verify()
         c.need(self.filter_calls == (5 if c.RUN_ID in c.DECODER_WEIGHT_RUNS else 0),
                "unexpected decoder filter count")
         if c.RUN_ID in c.PAIRED_NORM_RUNS:
@@ -369,13 +405,23 @@ class _OrderedAdjoints(TorchDispatchMode):
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kw = kwargs or {}
+        if self.carry is not None:
+            bridged = self.carry.bridge(func, args, kw)
+            if bridged is not None:
+                return bridged
         if func is torch.ops.aten.silu_backward.default:
             dy, x = args
             self._check(dy, x)
             c.need(not kw and dy.shape == x.shape and self.activations < 135, "SiLU input")
             self.activations += 1
-            value = func(dy.double(), x.double())
-            return self.pair.rounded(value) if self.pair is not None else value.float()
+            if self.pair is not None and self.pair.probe is not None:
+                self.pair.probe.sample('silu.in', dy)
+            upstream = self.carry.upstream(dy, "activation") if self.carry is not None else dy.double()
+            value = func(upstream, x.double())
+            low = numeric.observe_boundary('silu', value, self.pair.rounded(value) if self.pair is not None else value.float(), self.pair)
+            if self.carry is not None and self.inputs % 3 in (1, 2):
+                self.carry.save(value, low)
+            return low
         if func not in (torch.ops.aten.upsample_bilinear2d_backward.default,
                         torch.ops.aten.convolution_backward.default):
             return func(*args, **kw)
@@ -390,7 +436,7 @@ class _OrderedAdjoints(TorchDispatchMode):
                    and not p["align_corners"] and p.get("scales_h") is None and p.get("scales_w") is None,
                    "unexpected bilinear gradient")
             self.upsamples += 1
-            return _bilinear_adjoint(dy)
+            return _bilinear_adjoint(dy, self.carry)
         w, x = p["weight"], p["input"]
         index = self.decoder.get(w.untyped_storage()._cdata)
         if index is None:
@@ -405,7 +451,10 @@ class _OrderedAdjoints(TorchDispatchMode):
                and tuple(p["output_padding"]) == (0, 0), "decoder input gradient")
         _, dw, db = func(*args, **kw)
         joint = index == 86 and c.RUN_ID in c.DECODER_WEIGHT_RUNS
-        dx, filter_grad, _ = func(dy.double(), x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
+        upstream = self.carry.upstream(dy, "decoder") if self.carry is not None else dy.double()
+        if index == 88 and self.carry is not None and self.carry.filter_precision:
+            self.carry.bind_operand("core.core.final_rgb_decoder.base.layers.2", dy, upstream)
+        dx, filter_grad, _ = func(upstream, x.double(), w.double(), p["bias_sizes"], p["stride"], p["padding"],
                                   p["dilation"], p["transposed"], p["output_padding"], p["groups"], (True, joint, False))
         if joint:
             c.need(filter_grad.shape == w.shape and filter_grad.dtype == torch.float64
@@ -413,7 +462,10 @@ class _OrderedAdjoints(TorchDispatchMode):
             dw = filter_grad.float()
             self.filter_calls += 1
         self.inputs += 1
-        return dx.float(), dw, db
+        low = numeric.observe_boundary('decoder.' + str(index), dx, dx.float(), self.pair)
+        if self.carry is not None and index != 86:
+            self.carry.save(dx, low)
+        return low, dw, db
 
 
 @contextmanager
@@ -432,7 +484,9 @@ def output_training_precision(model, guard):
     scope = _StemBiasPrecision(model, guard, pair) if c.RUN_ID in c.STEM_REDUCTION_RUNS else nullcontext()
     extra = _TerrainInputPrecision(model, pair) if c.RUN_ID in c.TERRAIN_INPUT_RUNS else nullcontext()
     ordered = _ordered_precision(model, pair) if c.RUN_ID in c.ORDERED_ADJOINT_RUNS else nullcontext()
-    with (ordered as adjoints, extra as inputs, scope as bias, stage0_weight_precision(model, guard) as terrain,
+    filters = (pair.carry.filter_vjps(model) if pair is not None and pair.carry is not None
+               and pair.carry.filter_precision else nullcontext())
+    with (filters, ordered as adjoints, extra as inputs, scope as bias, stage0_weight_precision(model, guard) as terrain,
           OutputWeightPrecision(model, guard) as output):
         yield tuple(x for x in (terrain, output, bias, inputs, adjoints) if x is not None)
     if inputs is not None:
@@ -494,6 +548,8 @@ def precision_receipt(mode):
 
 
 def bind_training_precision(trial):
+    if c.numeric_qualification or c.numeric_recovery():
+        trial.lineage["numericRevision"] = c.NUMERIC_REVISION
     if c.RUN_ID in OUTPUT_RUNS:
         trial.lineage["trainingNumericProfile"] = {
             **dict.fromkeys(c.TERRAIN_WEIGHT_RUNS, TERRAIN_WEIGHT_PROFILE),
@@ -512,10 +568,13 @@ def bind_training_precision(trial):
 @contextmanager
 def capture_failed_gradient(model, guard):
     """Keep only the named failed parameter's five original VJPs on a numerical stop."""
-    from .terrain_ecology_native_joint_priority_device_v1 import COMPONENTS_IN_ORDER, observe_generator_gradients
+    from .terrain_ecology_native_joint_priority_device_v1 import COMPONENTS_IN_ORDER, observe_generator_gradients, _OBSERVER
     import re
     groups = []
+    outer = _OBSERVER.get()
     def observe(stage, label, gradients):
+        if outer is not None:
+            outer(stage, label, gradients)
         if stage == "complete":
             c.need(label == COMPONENTS_IN_ORDER[len(groups)] and len(gradients) == 109, "wrong gradient capture order")
             groups.append(gradients)
@@ -613,7 +672,7 @@ def check_policy(policy,trial):
         for item in c.execution_programs(policy):check_ref(item)
         policy_sha=c.binding(c.POLICY)["sha256"]
         base=c.CONTINUATION_BASE if c.CONTINUATION is not None else c.RUN
-        root=base.parent/(c.RUN_ID+"-qualification")
+        root=base.parent/(c.RUN_ID+("-qualification-independent-1699-r4" if c.numeric_recovery() else "-qualification"))
         previous=None
         for phase in ("cpu","gpu-first24","gpu-last24","pair","restore"):
             folder=root/(phase+"-"+policy_sha);term=c.read(folder/"terminal.json")
@@ -622,6 +681,10 @@ def check_policy(policy,trial):
             ticket=c.read(c.bound(term["ticket"],folder/"ticket.json"))
             result=c.read(c.bound(term["result"],folder/"result.json"))
             owned=c.read(c.bound(term["ownership"],folder/"ownership.json"))
+            if c.numeric_recovery():
+                c.need(term["package"] == ticket["package"] == c.binding(c.POLICY.with_name(
+                       "ai-painter-native-stage0-qualification-v5.json")) and term["attempt"] == ticket["attempt"],
+                       "wrong numeric qualification package")
             c.need(result["pid"]==owned["proof"]["rootPid"] and result["ticket"]==term["ticket"]
                    and owned["proof"]["exitCode"]==owned["proof"]["activeProcessesAfterCleanup"]==0
                    and owned["cleanupConfirmed"] and owned["guardReleaseConfirmed"],"qualification owner")
@@ -717,6 +780,155 @@ def _formal_lineage(trial, policy_sha):
         trial.lineage.update(scope="native_stage0_formal_training_v2", pair=c.RUN_ID,
                              objectSupportStructureWeight=0.1 if c.RUN_ID in CORE_RUNS else 1.0)
         bind_training_precision(trial)
+
+
+def _isolated_failure_state(ticket, trial):
+    """Decode the verified, unpublished CPU capture only into an isolated replay."""
+    from .native_stage0_training import GPU_SCHEMA
+    path = c.NUMERIC_PRIOR/"segments/46/failed-pre-pair.pt"
+    saved = deserialize_checkpoint(c.bound(ticket["failure"], path).read_bytes())
+    c.need(ticket["phase"] in ("replay-old", "replay-fixed")
+           and saved["role"] == "native_stage0_unpublished_pre_pair_failure_evidence_v1"
+           and saved["position"] == position(trial.ids, 1092)
+           and saved["counts"] == {"generator":1092, "discriminator":1092}
+           and saved["lineage"] == trial.lineage and saved["modes"] == c.primitive_modes(trial.expected_modes),
+           "V30 isolated failed-state identity")
+    return serialize_checkpoint({"schema": GPU_SCHEMA, "lineage": saved["lineage"], "counts": saved["counts"],
+        "historySha256": saved["history"], "models": saved["networks"], "optimizers": saved["optimizers"],
+        "modes": trial.expected_modes, "rng": saved["rng"], "accelerator": saved["accelerator"]})
+
+
+def _numeric_replay(trial, checker, ticket, folder, start):
+    phase = ticket["phase"]
+    events, rows, hooks = [], [], []
+    expected = ["D", "G"]*(1093-start)
+    if phase == "replay-old":
+        expected = ["D"]  # A successful G step would contradict the old failure.
+    def record(name, kind):
+        def hook(*_):
+            i = len(events)
+            c.need(i < len(expected) and name == expected[i] and i < 48, "V30 isolated update limit or order")
+            if kind == "confirmed":
+                events.append(name)
+                checker.completed[name] += 1
+            c.publish(folder/f"update-{i+ticket.get('updateOffset',0):02d}-{kind}.json", c.encoded({"event": kind, "name": name,
+                      "pair": start+i//2+1, "completedInMemory": checker.completed, "pid":os.getpid(),
+                      "atUtc":c.now()}), folder, reserve=65*c.MIB+65536)
+            checker.check(name+"_"+kind)
+        return hook
+    for opt, name in ((trial.do,"D"), (trial.go,"G")):
+        hooks.append(opt.register_step_pre_hook(record(name, "intent")))
+        hooks.append(opt.register_step_post_hook(record(name, "confirmed")))
+    failure = None
+    try:
+        checker.charge = True
+        for index in range(start, 1093):
+            checker.check("before_pair")
+            try:
+                row = support_pair(trial, checker.check)
+            except ValueError as error:
+                if phase != "replay-old":
+                    raise
+                folder36 = c.NUMERIC_PRIOR/"segments/46"
+                original = c.read(folder36/"pair-failure.json")
+                c.need(str(error) == original["firstError"] and checker.completed == original["completedInMemory"],
+                       "V30 replay did not reproduce original failure")
+                pin = original["failedParameterGradients"]
+                archived = deserialize_checkpoint(c.bound(pin, folder36/"failed-parameter-vjps.pt").read_bytes())
+                new = deserialize_checkpoint(error.native_failed_gradient)
+                c.need(new.keys() == archived.keys() and all(new[k] == archived[k] for k in new if k != "gradients")
+                       and len(new["gradients"]) == len(archived["gradients"]) == 5
+                       and all((a is None and b is None) or
+                               (a is not None and b is not None and a.dtype == b.dtype and torch.equal(a, b))
+                               for a,b in zip(new["gradients"], archived["gradients"])), "V30 original VJPs differ")
+                failure = {"detail": str(error), "original": pin, "identical": True,
+                           "gradients": c.publish(folder/"failed-parameter-vjps.pt", error.native_failed_gradient, folder)}
+                break
+            c.need(row["position"] == position(trial.ids,index) and row["counts"] ==
+                   {"generator":index+1, "discriminator":index+1}, "V30 isolated cursor")
+            rows.append(row)
+        c.need(events == expected and (failure is not None) == (phase == "replay-old"), "V30 isolated result")
+    finally:
+        for hook in hooks:
+            hook.remove()
+    checker.charge = False
+    return {"added": {k: events.count(k) for k in ("D","G")}, "reproduced": failure is not None,
+            "failure": failure, "trainingRows": rows, "updates": events, "formalUpdates": 0}
+
+
+def numeric_job(ticket, folder, inspect, shared):
+    """Use the original strict GPU loader before changing the one authorized lineage field."""
+    import prepare_native_stage0_training as entry
+    phase = ticket["phase"]
+    start = 1092 if phase in ("replay-old", "replay-fixed") else 1080
+    t = dict(ticket, segment=46, startPair=start, segmentDeadlineUtc=ticket["deadlineUtc"], runDeadlineUtc=ticket["deadlineUtc"])
+    if phase == "replay-parent":
+        checker = shared["guard"]
+        c.need(checker.folder == folder and checker.ticket["phase"] == "replay-fixed"
+               and checker.ticket["deadlineUtc"] == t["deadlineUtc"] and not checker.charge
+               and checker.completed == {"D":1093, "G":1093}, "V30 replay handover")
+        checker.ticket = t
+        checker.completed = {"D":start, "G":start}
+        checker.check("independent_parent_load")
+    else:
+        checker = Guard(folder, folder, t, inspect)
+        checker.check("entry")
+        shared["guard"] = checker
+    torch.manual_seed(20260929)
+    np.random.seed(20260929)
+    random.seed(20260929)
+    trial, _ = entry.dataset(corrected_policy())
+    if phase != "replay-parent":
+        device = device_install()
+        shared["device"] = device
+    else:
+        installed = shared["device"]
+        c.need(phase == "replay-parent" and ticket["updateOffset"] == 2 and installed == torch.device("cuda:0")
+               and torch.cuda.current_device() == 0 and torch.cuda.get_allocator_backend() == "native",
+               "V30 combined replay device")
+        device = installed
+    torch.cuda.manual_seed(20260929)
+    _formal_lineage(trial, ticket["policy"]["sha256"])
+    trial.lineage["numericRevision"] = "v30-numeric-r2"
+    seal = c.read(c.bound(ticket["previous"], c.NUMERIC_PRIOR/"segments/45/seal.json"))
+    original = ticket["checkpoint"]
+    result = {"original": original, "added":{"D":0, "G":0}, "optimizerUpdates":0}
+    if start == 1092:
+        raw = _isolated_failure_state(ticket, trial)
+        trial.restore(raw, hashlib.sha256(raw).hexdigest(), start, device=device)
+    else:
+        if phase == "reload":
+            prior = folder.parent / "migrate"
+            migration = c.binding(prior/"result.json")
+            receipt = c.read(prior/"result.json")
+            c.need(receipt["pid"] != os.getpid() and receipt["phase"] == "migrate" and receipt["original"] == original
+                   and receipt["revision"] == ticket["revision"] and receipt["stateDigest"] == seal["stateDigest"]
+                   and receipt["optimizerUpdates"] == 0, "V30 independent migration reload")
+            trial.lineage["numericRevision"] = ticket["revision"]
+            cp = receipt["checkpoint"]
+            path = prior/"recovery.pt"
+            result.update(migration=migration, checkpoint=cp)
+        else:
+            cp = original
+            path = c.NUMERIC_PRIOR/"segments/45/recovery.pt"
+        trial.restore(c.bound(cp,path).read_bytes(), cp["sha256"], start, device=device)
+        c.need(c.state_digests(trial) == seal["stateDigest"], "V30 migration changed sealed state")
+    result["beforeStates"] = c.state_digests(trial)
+    checker.check("restored")
+    if phase in ("replay-fixed", "replay-parent", "migrate"):
+        trial.lineage["numericRevision"] = ticket["revision"]
+    if phase == "migrate":
+        cp = c.publish(folder/"recovery.pt", trial.save_bytes(), folder, reserve=65536)
+        result.update(checkpoint=cp, checkpointVerification=verify_checkpoint(folder/"recovery.pt", trial, seal["stateDigest"], 1080))
+    elif phase != "reload":
+        result.update(_numeric_replay(trial, checker, ticket, folder, start))
+        result["optimizerUpdates"] = sum(result["added"].values())
+    after = c.state_digests(trial)
+    if phase in ("migrate", "reload"):
+        c.need(after == result["beforeStates"] == seal["stateDigest"], "V30 migration not lossless")
+    checker.check("segment_complete")
+    result.update(stateDigest=after, counts=dict(trial.counts), historySha256=trial.history_hash, peaks=dict(checker.peaks))
+    return result
 
 
 def check_v30_anchor():
@@ -983,7 +1195,8 @@ def device_segment(ticket,root,folder,inspect):
         trial.install_cuda(device)
     else:
         prev=c.segment_folder(root,n-1);cp=ticket["previous"]["checkpoint"]
-        trial.restore(c.bound(cp,prev/"recovery.pt").read_bytes(),cp["sha256"],start,device=device)
+        source = c.NUMERIC_ROOT/"migrate" if c.numeric_recovery() and n == 46 else prev
+        trial.restore(c.bound(cp,source/"recovery.pt").read_bytes(),cp["sha256"],start,device=device)
         recovered=c.state_digests(trial);expected=c.read(prev/"result.json")["stateDigest"]
         c.need(recovered==expected,"actual GPU continuation fields")
         c.publish(folder/"restore-proof.json",c.encoded({"runId":c.RUN_ID,"segment":n,"workerPid":os.getpid(),

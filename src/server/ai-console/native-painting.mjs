@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import {readPaintingTraining} from './native-painting-telemetry.mjs'
-import {chain,checked,json,pad,policy,previousPolicy,sha,source,storePath,verifyCommit,verifyImage,verifyObserverBinding} from '../../../scripts/lib/native-stage0-painting.mjs'
+import {chain,checked,json,pad,policy,previousPolicy,numericPolicy,continuationPolicy,framePolicy,sha,source,storePath,verifyCommit,verifyImage,verifyObserverBinding} from '../../../scripts/lib/native-stage0-painting.mjs'
 
 const kinds=['target','prediction','heat']
 const endpoint='/api/ai-console/training/painting'
@@ -28,7 +28,7 @@ function verified(p,frames,f,verifyImages=false){
   const owner=validId(frame.execution)
   const prefix=p.output+'/attempts/'+pad(f.n)+'-'+owner
   const suffix=p.previous?frame.admission.path.slice(prefix.length,-'/request.json'.length):''
-  if(p.previous)assert(/^-(?:0[1-9]|[12]\d|3[0-8])$/.test(suffix))
+  if(p.previous)assert(/^-\d\d$/.test(suffix)&&Number(suffix.slice(1))>=1&&Number(suffix.slice(1))<=p.maximumJobs)
   const attempt=prefix+suffix
   const end=json(attempt+'/end.json')
   assert(end.ok)
@@ -58,6 +58,8 @@ function verified(p,frames,f,verifyImages=false){
   assert.deepEqual(request.seal,f.seal)
   const binding=readBinding(p,owner)
   assert.equal(binding.interpreter.sha256,json(p.dispatch.path).body.interpreter.sha256)
+  if(p.numericRevision)assert.deepEqual([request.numericRevision,frame.numericRevision,binding.numericRevision],
+    [p.numericRevision,p.numericRevision,p.numericRevision])
   const proof=verifyCommit(p,f,frames)
   assert.equal(frame.modelSha256,proof.generatorStateSha256)
   assert.deepEqual(frame.seal,f.seal)
@@ -74,7 +76,7 @@ function verified(p,frames,f,verifyImages=false){
   assert.deepEqual(frame.objects.map(x=>x.id),['002','036','038'])
   assert.deepEqual(frame.objects.map(x=>x.box),fixed.boxes)
   const projection={pair:f.pair,epoch:f.epoch,at:f.at,drawnAt:frame.drawnAt,checkpoint:f.checkpoint.sha256,
-    mae:frame.mae,objects:frame.objects,inputSha256:frame.inputSha256}
+    mae:frame.mae,objects:frame.objects,inputSha256:frame.inputSha256,numericRevision:frame.numericRevision??'v30-original'}
   for(const kind of kinds){
     const ref=frame.images[kind]
     assert.equal(ref.path,imageFile(p,f.n,kind))
@@ -85,6 +87,7 @@ function verified(p,frames,f,verifyImages=false){
 }
 function snapshot(p){
   storePath(previousPolicy())
+  if(p.numericRevision)storePath(continuationPolicy())
   if(fs.existsSync(p.output))storePath(p)
   return chain(p,source(p).body)
 }
@@ -95,10 +98,11 @@ export function imageRequest(query){
 }
 export function paintingImage(query){
   assert(imageRequest(query))
-  const current=policy(),frames=snapshot(current)
+  const current=Number(query.pair)<=840?continuationPolicy():Number(query.pair)<=1080?numericPolicy():policy()
+  const frames=snapshot(current)
   const f=frames[Number(query.pair)/24-1]
   assert(f)
-  const p=f.pair<current.firstPair?previousPolicy():current
+  const p=framePolicy(current,f.pair)
   const {frame}=verified(p,frames,f)
   const ref=frame.images[query.kind]
   assert.equal(query.sha,ref.sha256)
@@ -122,7 +126,8 @@ function status(p){
   const reason=publicReason(s.reason)
   const detail=stale?'绘制心跳已过期':[...new Set([info[s.status],reason].filter(Boolean))].join(' · ')
   const nextCheckUtc=!stale&&Date.parse(s.nextCheckUtc)>=Date.parse(s.at)?s.nextCheckUtc:null
-  return {status:stale?'stale':s.status,at:s.at,pair:s.pair,detail,nextCheckUtc}
+  if(p.numericRevision)assert.equal(s.numericRevision,p.numericRevision)
+  return {status:stale?'stale':s.status,at:s.at,pair:s.pair,detail,nextCheckUtc,numericRevision:p.numericRevision??'v30-original'}
 }
 
 function attemptFailure(p,f){
@@ -145,14 +150,24 @@ function attemptFailure(p,f){
 
 export async function readPainting(){
   const training=await readPaintingTraining().catch(()=>null)
-  const p=policy(),old=previousPolicy(),world=p.sample.id,frames=[],missing=[],reasons={}
+  const p=policy(),world=p.sample.id,frames=[],missing=[],reasons={}
   let diagnostic={status:'unavailable',detail:'绘制服务记录暂时无法核实'}
   try{
-    const commits=snapshot(p)
-    if(!fs.existsSync(p.output+'/status.json'))diagnostic.detail='等待本次绘制服务启动'
-    else try{diagnostic=status(p)}catch{/* Preserve verified frames even if the observer has stopped. */}
+    let commits,historicalOnly=false
+    try{commits=snapshot(p)}catch(error){
+      if(!p.numericRevision)throw error
+      // A partial or unverifiable new acceptance cannot authorize new frames.
+      // Retain the last independently authenticated branch.
+      commits=snapshot(p.numericRevision==='v30-numeric-r4'?numericPolicy():continuationPolicy())
+      historicalOnly=true
+    }
+    const previous=p.numericRevision==='v30-numeric-r4'?numericPolicy():continuationPolicy()
+    const active=p.numericRevision&&!fs.existsSync(p.runRoot+'/events/accepted.json')?previous:p
+    if(historicalOnly)diagnostic.detail='新接续凭据尚未核验，仅显示已核验的历史画面'
+    else if(!fs.existsSync(active.output+'/status.json'))diagnostic.detail='等待本次绘制服务启动'
+    else try{diagnostic=status(active)}catch{/* Preserve verified frames even if the observer has stopped. */}
     for(const f of commits){
-      const profile=f.pair<p.firstPair?old:p
+      const profile=framePolicy(p,f.pair)
       const file=basedir(profile,f.n)+'/frame.json'
       try{
         if(fs.existsSync(file)){
@@ -163,7 +178,7 @@ export async function readPainting(){
         if(recycled)missing.push(f.pair)
         const live=diagnostic.pair===f.pair&&['drawing','deferred'].includes(diagnostic.status)
         reasons[f.pair]=live?diagnostic.detail:attemptFailure(profile,f)??
-          (recycled?'检查点已回收':profile===old?'历史诊断未生成画面':'等待独立绘制')
+          (recycled?'检查点已回收':profile.output!==p.output?'历史诊断未生成画面':'等待独立绘制')
       }catch{reasons[f.pair]='画面或诊断凭据未通过核验'}
     }
   }catch{diagnostic.detail='无法核验正式提交链或绘制目录'}

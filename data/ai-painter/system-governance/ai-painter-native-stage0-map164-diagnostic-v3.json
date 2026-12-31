@@ -1,0 +1,210 @@
+{
+  "schema": "native-stage0-map164-diagnostic/v3",
+  "taskId": "WORLD-BASELINE-001",
+  "owner": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1699/alignment.json",
+    "bytes": 3139,
+    "sha256": "a754dbd7960ed69ed560838c43efc11195c99c139d2a5538d07dec9a26f41c8b"
+  },
+  "dispatch": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1699/formal-dispatch.json"
+  },
+  "runId": "stage0-native-256-support-structure-v30",
+  "runRoot": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/continuations/owner-1699",
+  "policy": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json",
+    "sha256": "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d",
+    "bytes": 124911
+  },
+  "sample": {
+    "id": "mvp64-slot164-objects-v5-20261020",
+    "input": {
+      "image": "695c0c6929f4198ee159eeeb3841b806f8dcd22ab8e3bb9c8b59024a4a954394",
+      "conditions": "b698bf3e02ecf3716aa2d680e6123d7c4ca6aaae91474272f125f8ae827c8e0b",
+      "appearance_regime": "ccaf6f183579497e8bfcd71045c04286fd3c2e60f3641e3eea164b761a4494b7",
+      "ecology_regime": "5d9fd5e0959822cd94105e518fc2e03b75685231d689fddc26dcedda8d8be06a",
+      "instanceTableSha256": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    "image": {
+      "path": "data/world-samples/original-image-library/natural-home-v1/complete-maps/mvp64-slot164-objects-v5-20261020/source/original.png",
+      "sha256": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b"
+    },
+    "pack": {
+      "path": ".runtime/ai-painter/earth-geospatial-v7-mvp-slot-condition-runs/earth-geospatial-v7-slot-condition-v7-capacity-slot-164-2026-07-31T15-16-35-713Z/complete-map-condition-task/compiled-conditions/condition-pack.json",
+      "sha256": "d67d989338738507a903919bae8f4580cc89373b0f29f7b45b7fffa28b86698a"
+    }
+  },
+  "output": ".runtime/ai-painter/native-stage0-diagnostics/owner-1699-map164",
+  "geometry": [
+    256,
+    192,
+    23
+  ],
+  "dtype": "float32",
+  "device": "cpu",
+  "mode": "eval",
+  "grad": false,
+  "updates": 0,
+  "formalBudget": false,
+  "frames": 48,
+  "pairs": 24,
+  "concurrent": 1,
+  "threads": 1,
+  "priority": "idle",
+  "jobBytes": 1677721600,
+  "controllerReserve": 134217728,
+  "hostEntryGiB": 13,
+  "hostRuntimeGiB": 10,
+  "diskFloor": 2147483648,
+  "wallMs": 90000,
+  "cpuSeconds": 60,
+  "maximumJobs": 17,
+  "maximumForwardsPerCommit": 1,
+  "outputCapBytes": 536870912,
+  "frameCapBytes": 1048576,
+  "hostLimitMs": 36000000,
+  "managementBytes": 16777216,
+  "readOnly": true,
+  "release": false,
+  "review": false,
+  "selection": false,
+  "calculation": {
+    "priorCPUPeak": 1102831616,
+    "checkpointCopies": 4,
+    "checkpointSize": 30107293,
+    "activationReserveMiB": 384
+  },
+  "ownerSha256": "9c6f9c45355311e3f842ed29f2018c4110e1eaf363cc2f1f014e0b8b6c1f9355",
+  "authority": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1699/owner.json",
+  "ledger": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1699/resource-ledger-v1.json",
+  "previous": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-map164-diagnostic-v2.json",
+    "bytes": 4750,
+    "sha256": "1cf340b3e9bf754cd7daa8f66d4ebdd38883a217c71e89b2dce349572e154268"
+  },
+  "history": [
+    {
+      "pair": 360,
+      "request": "708b41c79fbaf7532fc28ae91b3a47aff3d87b4f25c74bb2b2c4f5d777c83fae",
+      "end": "bac569a7c955d9f4105e3cc1a0645f44f9efe80541695f38fc7eaf89a7d6e923"
+    },
+    {
+      "pair": 384,
+      "request": "be418403e984978c5ad81f29045c721305b0dc13199aceda35af4878afa95779",
+      "end": "73eecc29e95c899e1101d15d42ce9541aded211a6cb67c8266ab0347184b296b"
+    },
+    {
+      "pair": 408,
+      "request": "71666e7dc5ebbde68c8df0efcb71a50b15d7f553e1fe32c3b9d0e9363bebb8d8",
+      "end": "041ebc25ad7fa87786c020b615956efd7e0512ec7e5125ab260ae80315fb1bd7"
+    },
+    {
+      "pair": 432,
+      "request": "66e6536d9861b9fc3504795f1334e15c7d6d44665792701963314cd3b4da34b9",
+      "end": "704c8a33887a05b9993cc5cdabff2b371316bea50d5d0da52467dbc4ec9445f0"
+    },
+    {
+      "pair": 456,
+      "request": "098dbcdfda4f5a4883d19701130fa85db24e2a2b33d7354b205dc5bd29e06dc4",
+      "end": "ecf4b15ba9b970c9bab3956b65f563404c0d0549efc095191bc382e120f15d08"
+    },
+    {
+      "pair": 480,
+      "request": "50a61bb2f2514a3aa2608e5164e83a057fb8547a80c1aa0511f468067f6e49a9",
+      "end": "edf69f554f9fe784fde65cab2604bee4acd01e22b03fa538cca7a507ab118bf1"
+    },
+    {
+      "pair": 504,
+      "request": "a97c9fc63370bfba6a98a54c7ec9dcfe2cd09c0748515c50c1e7dfe71de84353",
+      "end": "ae1f2e39808073b1a82a726389e3f2e317276b887107b8f827f2745ee2e79b0b"
+    },
+    {
+      "pair": 528,
+      "request": "3bb1426301301f5c91878db574a35614a0537d2b77f9b26d26cf4f6b9082bfa6",
+      "end": "15b9a9e45b5c5e31b7fcd0c7ab817526f27866f4a578a08774120d6f95331639"
+    },
+    {
+      "pair": 552,
+      "request": "062f2cb81fb2c3d7efa80a51635b30baa8e2aa731351d13bb625530b41d21228",
+      "end": "948fff9c106aefd3380492e967c2a9058ab9191eb1ba0392f40f731d1309e2b2"
+    },
+    {
+      "pair": 576,
+      "request": "0e4384e1aa5f9f229bfe289e599b2a7a0991ea231a43e8a49058144e0bc7f5a4",
+      "end": "ae914eb66d3602b27c5959be5a8370ba4d5acdb337b396efe107f611c974f486"
+    },
+    {
+      "pair": 600,
+      "request": "ea052529130dc0361e7be27783d58a205133f87d38bc5164d1ae2134e66de833",
+      "end": "e1b04631f38a0e34b10e77591d35aa929a394e6a966fe814beb9fa4322f7eb9a"
+    },
+    {
+      "pair": 624,
+      "request": "e05fb3d70443114e747f93c7c560e367b9870076fcb402473418a0e39334341d",
+      "end": "b5ac7bef8fb529d002bb2f549fb3874e1bb33d9c73c52412bd1d360944cffba8"
+    },
+    {
+      "pair": 648,
+      "request": "8315a3f557c9b87b116939edaf75e244479f78f926f264001e052023d329ee3f",
+      "end": "0d5cdd5083c56fa97a45a26dfee5dbc487314ff09b6416c6c85ad25e17c46248"
+    },
+    {
+      "pair": 672,
+      "request": "a8fa330bc8e4de6e0b144e409fb10ab719b11c7527bec14b28ecfb827b20448e",
+      "end": "d3e2814d851810b42cf687d77741b076332ebae035768738c7e21663370416e6"
+    },
+    {
+      "pair": 696,
+      "request": "a1d1871c7bd64d44cd8fe54ed10334e4ebb5b67e6c770aad5c8e80af4ff86a74",
+      "end": "33cae203bdb425e2bca74dbc5f6a2b47917d8af1adcfd2f46f2320a22d8bcb9e"
+    },
+    {
+      "pair": 720,
+      "request": "7d527b34f6d15b560d25066e6a4dfd14c022e8fb29315d326c32e1374559ce77",
+      "end": "a37f8e992a034ecb2fe9b657a35fad39236e4e00fb56c605bfa140ec90e510ce"
+    },
+    {
+      "pair": 744,
+      "request": "ecb1ea20ee03e807b3a65c69c549ca3d44f23fa4f5ae5992e5b042adc6846776",
+      "end": "51613b40ce8c3d0c593dcf3df83c626ebe159fce90e3478af8d556ed7dd6c36d"
+    },
+    {
+      "pair": 768,
+      "request": "554ac368b64bb67d34e25be727308d55720764a17540dde9ece16b59f47f6c1a",
+      "end": "d02b63dda1bec1dd300754a78fc9c96f7ec701e58232d23cba41c8c360ab499f"
+    },
+    {
+      "pair": 792,
+      "request": "9f052e2e30a4de5e66c2359a140c0665886c8f05c6c650649af6d0cf430d7cc2",
+      "end": "5e8955355c889a06d7b4ddeb6d690614c8d85a1a51c7e6d83593993a99ff88f6"
+    },
+    {
+      "pair": 816,
+      "request": "5f0b6746040b4155fb853e0b0059b9198a671cd27d425a66f0cea2599e83b5c8",
+      "end": "3585e181b28758b3a8c888191ee7b408e0c7f5526235fb1c906678b71f3de3c5"
+    },
+    {
+      "pair": 840,
+      "request": "02fced26034aa254754c09b8271e9238e8a8954728ba7ee3958427518a64e6a9",
+      "end": "80d5c3acf0729ccab6f0331eb6033dea51dac2e36ece57a8a96edd945a0d5d3f"
+    }
+  ],
+  "firstPair": 864,
+  "normalJobs": 13,
+  "replacementJobs": 4,
+  "totalWorkerCpuSeconds": 1020,
+  "workingSetCap": 805306368,
+  "terminalDrainMs": 7200000,
+  "pollMs": 15000,
+  "checkpointRetention": "formal-retained-read-only",
+  "automaticRestarts": 4,
+  "minimumDropBytes": 422957056,
+  "numericRevision": "v30-numeric-r2",
+  "totalDeadlineUtc": "2027-01-01T12:51:29.351Z",
+  "carry": {
+    "jobs": 21,
+    "normal": 21,
+    "replacements": 0,
+    "chargedCpuSeconds": 84.609375
+  }
+}

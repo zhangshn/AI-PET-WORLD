@@ -6,6 +6,20 @@ import time
 
 from . import native_stage0_formal_contract as c
 
+_NUMERIC_REVISION = "v30-numeric-r4"
+_NUMERIC_SCOPE = "WORLD-BASELINE-001/PLAN-02-005/native-stage0-qualification-1699/" + _NUMERIC_REVISION
+_NUMERIC_ROOT = ".runtime/ai-painter/machine-keys/native-stage0-qualification-1699-r4"
+_NUMERIC_SCHEMA = "ai-painter-native-stage0-qualification-v5"
+_GOVERNANCE = "data/ai-painter/system-governance/"
+_PY = "ml/ai-painter/src/ai_painter/complete_world/"
+_ADAPTERS = {"scripts/lib/native-stage0-formal-service.mjs", "ml/ai-painter/scripts/native_stage0_formal_worker.py"}
+_NUMERIC_ADAPTERS = _ADAPTERS | {
+    _PY + "native_training_bounded_weight_vjp_v1.py",
+    _PY + "native_stage0_formal_contract.py", _PY + "native_stage0_formal_device.py",
+    "scripts/lib/ai-painter-owned-worker-v1.mjs", "scripts/lib/ai-painter-owned-worker-native-v1.mjs",
+    "scripts/lib/native-stage0-formal-review.mjs",
+}
+
 
 def check_live(root, ticket):
     if "attempt" not in ticket:
@@ -29,6 +43,10 @@ def check_live(root, ticket):
 
 def verify_window(ticket, issue, claim):
     pack = issue["pack"]
+    if isinstance(pack["package"], dict) and pack["package"].get("path") == _GOVERNANCE + _NUMERIC_SCHEMA + ".json":
+        c.need(issue["scope"] == pack["request"]["scope"] == _NUMERIC_SCOPE
+               and issue["candidate"] == pack["request"]["candidate"] == c.WORKER_ENTRY_RUN,
+               "wrong numeric qualification ledger")
     window = pack["window"]
     issued = int(c.timestamp(ticket["issuedAtUtc"]) * 1000 + 0.5)
     deadline = int(c.timestamp(ticket["deadlineUtc"]) * 1000 + 0.5)
@@ -47,20 +65,46 @@ def verify_window(ticket, issue, claim):
            "qualification work-order or deadline mismatch")
 
 
+def _verify_numeric_route(policy, binding, root, folder, ticket, pack, digest, active):
+    # The environment selects a namespace only. The owned command pins the
+    # ticket, which binds the package bytes and the signed live ledger entry.
+    c.need(c.RUN_ID == policy["runId"] == c.WORKER_ENTRY_RUN and c.numeric_qualification
+           and active == ticket["phase"] and digest == ticket["package"]["sha256"]
+           and pack["numericRevision"] == _NUMERIC_REVISION
+           and pack["request"]["scope"] == _NUMERIC_SCOPE
+           and pack["orderPath"] == _NUMERIC_ROOT + "/work-order.json"
+           and root == c.ROOT / (policy["service"]["realRunRoot"] + "-qualification-independent-1699-r4")
+           and folder == root / (active + "-" + binding["sha256"]),
+           "numeric qualification route mismatch")
+    deps = [item["path"] for item in pack["dependencies"]]
+    c.need(len(deps) == len(set(deps)) and {
+        _PY + "native_stage0_qualification.py", _PY + "native_stage0_numeric_v30.py",
+        "scripts/lib/native-stage0-qualification.mjs", "scripts/lib/native-stage0-qualification-order.mjs",
+        "scripts/lib/native-stage0-qualification-1699.mjs", "scripts/lib/native-stage0-numeric-v30.mjs",
+    }.issubset(deps), "missing numeric qualification program")
+    for name in ("sourceOperands", "sourceRelease", "trainMembership", "validationMembership"):
+        c.need(pack[name] == policy[name], "numeric qualification data mismatch")
+
+
 def verify_package(policy, binding, root, folder, ticket, token, check_ref):
     c.need(ticket["attempt"] == token[0] and c.binding(folder / "ticket.json")["sha256"] == token[1],
            "qualification command binding")
-    manifest = c.ROOT / "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json"
+    digest = os.environ.get("AI_PAINTER_V30_QUALIFICATION_1699")
+    schema = _NUMERIC_SCHEMA if digest else "ai-painter-native-stage0-qualification-v3"
+    manifest = c.ROOT / (_GOVERNANCE + schema + ".json")
     pack = c.read(c.bound(ticket["package"], manifest))
-    c.need(pack["schemaVersion"] == "ai-painter-native-stage0-qualification-v3"
+    if digest:
+        from .native_stage0_numeric_v30 import _active
+        _verify_numeric_route(policy, binding, root, folder, ticket, pack, digest, _active.get())
+    c.need(pack["schemaVersion"] == schema
            and pack["request"]["candidate"] == c.RUN_ID and pack["request"]["plan"] == "PLAN-02-005"
            and pack["request"]["action"] == "independent-qualification", "qualification request")
     c.need(pack["base"] == binding and pack["candidate"] == c.RUN_ID and
            pack["interpreter"] == policy["service"]["interpreter"] and
            pack["interpreter"]["sha256"] == c.binding_external_python(), "qualification provenance")
     changes = {item["before"]["path"]: item for item in pack["changes"]}
-    c.need(set(changes) == {"scripts/lib/native-stage0-formal-service.mjs",
-                            "ml/ai-painter/scripts/native_stage0_formal_worker.py"}, "adapter scope")
+    c.need(len(changes) == len(pack["changes"])
+           and set(changes) == (_NUMERIC_ADAPTERS if digest else _ADAPTERS), "adapter scope")
     for item in policy["programs"]:
         change = changes.pop(item["path"], None)
         if change:

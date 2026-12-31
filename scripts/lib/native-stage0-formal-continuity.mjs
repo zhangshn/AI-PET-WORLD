@@ -12,13 +12,10 @@ import {chainRoot,chainEvidence,chainFolder,recoveryRoot,publishReplacement} fro
 const MiB=2**20,GiB=2**30
 const two=n=>String(n).padStart(2,'0')
 const iso=ms=>new Date(ms).toISOString()
-const authority=chainRoot+'/allocations'
-const latest=chainRoot+'/runtime-state.json'
 const stamp=()=>new Date().toISOString()
 const exists=f=>fs.existsSync(safe(f))
 const read=f=>JSON.parse(fs.readFileSync(safe(f)))
 const guard='.runtime/ai-painter/owned-worker-guards'
-const segment=n=>chainRoot+'/segments/'+two(n)
 export function windowPlan({started,now,prior=0,remaining,observed,reviewMs,waitingMs=0}){
   assert([started,now,remaining,prior,reviewMs,waitingMs,...observed].every(Number.isSafeInteger))
   assert(now>=started&&remaining>=0&&remaining<=33&&prior>=0&&prior<=2&&observed.length>0)
@@ -29,7 +26,7 @@ export function windowPlan({started,now,prior=0,remaining,observed,reviewMs,wait
   while(extensions<2&&now+estimate+waitingMs>=end){extensions++;end+=10800000}
   return {extensions,estimate,hard,end}
 }
-export function storagePlan({used,cap,remaining,lossJobs,free,sideUsed=0}){
+export function storagePlan({used,cap,remaining,lossJobs,free,sideUsed=0,sideMiB=1024}){
   assert([used,cap,remaining,lossJobs,free].every(x=>Number.isSafeInteger(x)&&x>=0))
   // Per segment 32 MiB state, two bounded streams after JSON escaping are
   // checked by the parent at publication. Reserve image/row and guard receipts.
@@ -37,9 +34,10 @@ export function storagePlan({used,cap,remaining,lossJobs,free,sideUsed=0}){
   const concurrent=(32+64+16+2)*MiB
   const required=used+pending+concurrent
   const bytes=Math.max(cap,Math.ceil(required/MiB)*MiB)
-  assert(bytes>=3072*MiB&&bytes<=7168*MiB,'signed storage capacity exhausted')
-  return {bytes,required,pending,concurrent,total:bytes+1024*MiB,
-    shortfall:Math.max(0,2*GiB+bytes-used+1024*MiB-sideUsed-free)}
+  assert([1024,3072].includes(sideMiB))
+  assert(bytes>=3072*MiB&&bytes<=(8192-sideMiB)*MiB,'signed storage capacity exhausted')
+  return {bytes,required,pending,concurrent,total:bytes+sideMiB*MiB,
+    shortfall:Math.max(0,2*GiB+bytes-used+sideMiB*MiB-sideUsed-free)}
 }
 export function loadPlan(free,rows){
   assert(rows.length>=15)
@@ -109,21 +107,33 @@ export function validationCounts(row,prior){
   assert.deepEqual(row.checkpoint,prior.checkpoint)
   assert.deepEqual(row.counts,{generator:prior.endPair,discriminator:prior.endPair})
 }
-export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
-  const replacements=()=>['1','2','3','review'].map(i=>chainRoot+'/replacements/'+chainFolder+'-'+i+'.json').filter(exists)
+const defaults={chainRoot,chainEvidence,chainFolder,publishReplacement}
+export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events,numeric}){
+  const {chainRoot,chainEvidence,chainFolder,publishReplacement}=numeric||defaults
+  const authority=chainRoot+'/allocations', latest=chainRoot+'/runtime-state.json'
+  const segment=n=>chainRoot+'/segments/'+two(n)
+  const first=numeric?46:16
+  const replacements=()=>{
+    const folder=chainRoot+'/replacements'
+    if(!exists(folder))return []
+    const list=numeric?fs.readdirSync(safe(folder)).filter(x=>/^owner-1699-r4-([1-9]\d*|review)\.json$/.test(x)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true})):
+      ['1','2','3','review'].map(i=>chainFolder+'-'+i+'.json')
+    return list.map(name=>folder+'/'+name).filter(exists)
+  }
   function accounting(){
     const losses={D:0,G:0},frozen={D:0,G:0},used=replacements()
     const failures=used.map(x=>read(verified(read(x).body.failure).path))
     for(const f of failures)for(const k of ['D','G']){
       if(!f.observationOnly)losses[k]+=f.counts[k]
       frozen[k]+=f.frozen[k]
-      assert(losses[k]+frozen[k]<=72)
+      assert(f.counts[k]+f.frozen[k]<=24)
+      assert(losses[k]+frozen[k]<=(numeric?24*used.length:72))
     }
     return {losses,frozen,failures,replacements:used.length,trainingReplacements:failures.filter(f=>!f.final).length}
   }
   function history(a,done){
     const rows=[...a.bound.history]
-    for(let i=16;i<=done;i++){
+    for(let i=first;i<=done;i++){
       const folder=segment(i),seal=read(folder+'/seal.json')
       const out=read(verified(seal.result).path),owner=read(verified(seal.ownership).path)
       const host=read(chainRoot+'/events/dispatch-'+two(i)+'-'+read(seal.ticket.path).recovery.balance.attemptId+'.json')
@@ -137,7 +147,7 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
     const rows=history(a,done),account=accounting(),remaining=48-done
     const reviewMs=(Number(done<=24)+Number(!exists(segment(48)+'/final-readback-seal.json'))+Number(!exists(chainRoot+'/review/receipt-24.json')))*120000
     const prior=[1,2].filter(i=>exists(authority+'/extension-'+i+'.json')).length
-    const plan=windowPlan({started,now,prior,remaining,observed:rows.map(x=>x.elapsedMs),reviewMs,waitingMs:waiting})
+    const plan=numeric?numeric.window(a,started,now,remaining,rows,reviewMs):windowPlan({started,now,prior,remaining,observed:rows.map(x=>x.elapsedMs),reviewMs,waitingMs:waiting})
     assert.equal(Date.parse(o.runDeadlineUtc),plan.hard)
     mkdir(authority)
     for(let i=prior+1;i<=plan.extensions;i++){
@@ -146,16 +156,24 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
         activeDeadline:iso(started+43200000+10800000*i),additionalMs:10800000})
       assert.deepEqual(read(f).permit,a.bound.permit)
     }
-    const stat=fs.statfsSync(safe(chainRoot)),free=stat.bavail*stat.bsize,used=usage(chainRoot)
-    const cap=storageLimit()
-    const engineering=usage(chainEvidence),diagnostics=usage('.runtime/ai-painter/native-stage0-diagnostics/owner-1689-map164')
+    const stat=fs.statfsSync(safe(chainRoot)),free=stat.bavail*stat.bsize
+    let used=usage(chainRoot)
+    const cap=storageLimit(chainRoot)
+    const carry=numeric?a.bound.budget.storage.carry:null
+    if(carry){
+      used+=carry.formal
+      assert(used<cap,'prior V30 files exhaust combined storage')
+    }
+    const engineering=usage(chainEvidence)+(carry?.engineering??0)
+    const diagnostics=usage('.runtime/ai-painter/native-stage0-diagnostics/'+chainFolder+'-map164')+(carry?.observer??0)
     assert(diagnostics<=512*MiB)
-    const storage=storagePlan({used,cap,remaining,lossJobs:3-account.trainingReplacements,free,sideUsed:engineering+diagnostics})
-    assert(engineering<=512*MiB,'engineering evidence quota')
+    const storage=storagePlan({used,cap,remaining,lossJobs:numeric?1:3-account.trainingReplacements,free,sideUsed:engineering+diagnostics,
+      sideMiB:numeric?3072:1024})
+    assert(engineering<=(numeric?1536:512)*MiB,'engineering evidence quota')
     if(storage.bytes>cap&&storage.shortfall===0){
       const f=authority+'/storage-'+storage.bytes+'.json'
       save(f,{atUtc:stamp(),ledger:a.bound.budgetRef,used,cap,storage})
-      assert.equal(storageLimit(),storage.bytes)
+      assert.equal(storageLimit(chainRoot),storage.bytes)
     }
     return {started,now,plan,account,storage,used,free,forecast:loadPlan(os.freemem(),rows)}
   }
@@ -166,7 +184,7 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
       estimateBasis:'历史最慢段 × 剩余段数，加待执行固定审核及独立重载各 120 秒，等待另计',
       nextCheckUtc:null,shortfallBytes:forecast.projectedShortfallBytes,forecast,storage,used,free,
       accounting:account,elapsedMs:now-started,coreMsUpperBound:(now-started)*2,
-      effectiveNew:{D:done*24-360,G:done*24-360},...details}
+      effectiveNew:{D:(done-first+1)*24,G:(done-first+1)*24},...details}
     publishFileAtomic(safe(latest),Buffer.from(JSON.stringify(value)))
     return value
   }
@@ -214,7 +232,9 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
       assert(!exists(f))
     }else updateCharges(fs.readFileSync(safe(f),'utf8'),n,t.recovery.balance.attemptId,true)
     const previous=read(verified(t.previous.receipt).path)
-    validationCounts(read(dir+'/restore-proof.json'),previous)
+    const proof=read(dir+'/restore-proof.json')
+    assert.deepEqual(proof.receipt,t.previous.receipt)
+    validationCounts(proof,numeric&&n===46?{...previous,checkpoint:numeric.migrated()}:previous)
   }
 
   function settle(a,n){
@@ -277,10 +297,10 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
     if(reason!=='engineering'||exists(d+'/result.json')&&!final||exists(d+'/final-readback-result.json'))return false
     if(!final&&(t.recovery.observationOnly||(!observationOnly&&(exists(d+'/recovery.pt')||n===48&&(charge.counts.G+charge.frozen.G===24)))))return false
     const account=accounting()
-    if(final?account.failures.some(x=>x.final):account.trainingReplacements>=3)return false
+    if(final?account.failures.some(x=>x.final):(!numeric&&account.trainingReplacements>=3))return false
     if(account.failures.some(x=>x.detail===message||(evidence&&x.clockStep?.record===evidence.record)))return false
     for(const k of ['D','G']){
-      if(account.losses[k]+account.frozen[k]+charge.frozen[k]+(observationOnly?0:charge.counts[k])>72)return false
+      if(account.losses[k]+account.frozen[k]+charge.frozen[k]+(observationOnly?0:charge.counts[k])>(numeric?24*(account.trainingReplacements+1):72))return false
     }
     const attemptId=chainFolder+'-'+(final?'review':account.trainingReplacements+1)
     const next={attemptId,permit:a.bound.permit,resourceLedger:a.bound.budgetRef,segment:n,previous:t.previous,reason,
@@ -324,7 +344,8 @@ export function makeContinuity({ref,verified,usage,save,mkdir,gpu,events}){
   }
   return {wait,report,ticket,settle,recover,reconcile,authorizeReview,verifyUpdates}
 }
-export function storageLimit(){
+export function storageLimit(root=chainRoot){
+  const authority=root+'/allocations'
   let cap=3072*MiB
   if(exists(authority)){
     for(const name of fs.readdirSync(safe(authority)).filter(x=>/^storage-\d+\.json$/.test(x)).sort()){
@@ -332,7 +353,7 @@ export function storageLimit(){
       assert.equal(x.cap,cap)
       assert.equal(x.storage.bytes,Number(name.slice(8,-5)))
       assert.equal(x.storage.bytes,Math.ceil(x.storage.required/MiB)*MiB)
-      assert(x.storage.bytes<=7168*MiB&&x.storage.bytes>cap)
+      assert(x.storage.bytes<=(root===chainRoot?7168:5120)*MiB&&x.storage.bytes>cap)
       cap=x.storage.bytes
     }
   }

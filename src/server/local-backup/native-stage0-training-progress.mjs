@@ -1,4 +1,4 @@
-import {gradientStop} from './native-stage0-failure-detail.mjs'
+import {gradientStop,gradientStopEvidence} from './native-stage0-failure-detail.mjs'
 import {readRecoveryState,readSignedResumption,segmentResumption} from './native-stage0-v30-recovery-status.mjs'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
@@ -153,6 +153,8 @@ function readStage1ParentEvidence(s,view,root,{runId:correctedRun,policy:correct
       worker=bound(seal.result,dir+'/result.json')
       assert.equal(worker.runId,correctedRun);assert.equal(worker.policySha256,correctedDigest)
       assert.equal(worker.segment,view.segments);assert.equal(worker.phase,'train');assert.equal(worker.endPair,view.committed)
+      const version=segmentResumption(signed,view.segments)?.numericRevision
+      if(version)assert.equal(worker.numericRevision,version)
       assert.deepEqual(worker.counts,s.counts);assert.deepEqual(worker.checkpoint,seal.checkpoint)
     }else{
       assert.equal(terminal.lastSealed,null);assert.equal(terminal.mostRecentSealedCheckpoint,null)
@@ -184,6 +186,7 @@ function readStage1ParentEvidence(s,view,root,{runId:correctedRun,policy:correct
       assert.equal(ticket.phase,'verify_final');assert.equal(ticket.segment,view.segments)
       assert.equal(ticket.startPair,view.committed);assert.equal(ticket.endPair,view.committed)
       assert.deepEqual(ticket.previous.receipt,terminal.lastSealed);assert.deepEqual(ticket.previous.checkpoint,seal.checkpoint)
+      if(signed?.numericRevision)assert.equal(result.numericRevision,signed.numericRevision)
       assert.deepEqual(result.stateDigest,worker.stateDigest)
       assert.equal(result.rows.length,8)
       for(const [i,row] of result.rows.entries()){
@@ -283,7 +286,7 @@ const emptyCache=()=>({pending:false,lastAttempt:0,last:null,problem:null})
 const legacyCache=globalThis[cacheKey]??=emptyCache()
 const observerContract='data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json'
 const observerDigest='3ecb3b2d13ea02ceb38b4e32be7c0d71e89cf8fd65d3b79b8a9a563e5c916f78'
-function verifyObserver(root,spec,resume){
+function verifyObserver(root,spec,resume,historyOnly){
   const raw=installedBytes(root,observerContract,32*1024)
   if(hash(raw)!==observerDigest)fail('资格报告程序登记已变化')
   const pack=JSON.parse(raw)
@@ -302,6 +305,24 @@ function verifyObserver(root,spec,resume){
     const next=JSON.parse(manifest)
     if(!isDeepStrictEqual(next.parentPermit,resume.permit))fail('历史接续身份不符')
     reporting=spec.programs.map(p=>next.publicationRepairs.find(row=>row.before.path===p.path)?.after??p).concat(next.additionalPrograms)
+  }
+  if(resume?.numericRevision){
+    const file=resume.profile
+    const bytes=installedBytes(root,file.path,65536)
+    assert.equal(hash(bytes),file.sha256)
+    const profile=JSON.parse(bytes)
+    assert.deepEqual([profile.numericRevision,profile.candidate],[resume.numericRevision,spec.runId])
+    for(const binding of profile.dependencies){
+      const active=reporting.find(p=>p.path===binding.path)??binding
+      if(historyOnly&&resume.archived){
+        if(active.path.startsWith('src/'))assert.equal(hash(installedBytes(root,active.path,active.bytes)),active.sha256)
+        const archive='.runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1699-r3/prior/'
+        const bytes=createEvolutionInputReader(root).read(archive+active.path,active.bytes)
+        assert.equal(bytes.length,active.bytes)
+        assert.equal(hash(bytes),active.sha256)
+      }else assert.equal(hash(installedBytes(root,active.path,active.bytes)),active.sha256)
+    }
+    return
   }
   const dependencies=pack.dependencies.map(binding=>{
     const active=reporting?.find(program=>program.path===binding.path)
@@ -338,7 +359,11 @@ function verifyObserver(root,spec,resume){
   // A signed recovery authenticates the active host and its own module graph.
   // The historical reader and every independent qualification dependency
   // still need the checks above even when the old executable is not selected.
-  const installed=resume?[...dependencies,...reporting.filter(p=>p.path.endsWith('.mjs'))]:[reader,...dependencies,...observers]
+  // For the closed 840-pair run the signed sources were checked in the archive.
+  // Only the installed read-only support files are used by that projection.
+  const installed=historyOnly&&resume?.archived?
+    dependencies.filter(d=>!d.path.endsWith('/native_stage0_qualification.py')&&!reporting.some(p=>p.path===d.path)):
+    resume?[...dependencies,...reporting.filter(p=>p.path.endsWith('.mjs'))]:[reader,...dependencies,...observers]
   for(const binding of installed){
     const b=installedBytes(root,binding.path,binding.bytes)
     if(b.length!==binding.bytes||hash(b)!==binding.sha256)fail('现行报告程序或依赖校验失败')
@@ -450,10 +475,37 @@ export async function readNativeQualificationForWork(root){
   verifyCorrectedReporter(root)
   return raw
 }
+// Never run a replaced executable as a historical reporter. Reconstruct the
+// last closed run only from the sealed state, failed attempt and fixed review.
+function archivedStatus(root,resume){
+  const {opening,runRoot,archived:terminal}=resume
+  const {read}=createEvolutionInputReader(root)
+  const json=file=>JSON.parse(read(runRoot+'/'+file,1024*1024))
+  const n=terminal.unconfirmedSegment
+  const ticket=json('segments/'+n+'/ticket.json')
+  const heartbeat=json('segments/'+n+'/heartbeat.json')
+  const failure=gradientStopEvidence(root,terminal,resume)
+  assert(failure&&failure.segment===n)
+  assert.deepEqual(heartbeat.completedInMemory,{D:failure.D,G:failure.G})
+  const prior=segmentResumption(resume,24).runRoot
+  const mid=file=>JSON.parse(read(prior+'/'+file,1024*1024))
+  const seal=mid('segments/24/seal.json'),record=mid('segments/24/result.json')
+  const receipt=mid('review/receipt-12.json')
+  const endedAtUtc=terminal.atUtc,startedAtUtc=opening.startedAtUtc
+  const pairs=terminal.sealedPairs
+  return {source:'local_native_stage0_service',phase:'train',sourceRunRoot:runRoot,runId:terminal.runId,
+    startedAtUtc,endedAtUtc,runDeadlineUtc:opening.runDeadlineUtc,snapshotAtUtc:new Date().toISOString(),
+    elapsedSeconds:(Date.parse(endedAtUtc)-Date.parse(startedAtUtc))/1000,terminal,status:terminal.status,
+    counts:{generator:pairs,discriminator:pairs},policy:opening.policy,sealedPairs:pairs,sealedSegments:terminal.sealedSegments,
+    currentSegment:n,currentEpoch:Math.ceil(n/2),latestCheckpoint:terminal.mostRecentSealedCheckpoint,
+    host:{alive:false},worker:{currentlyOwned:false,heartbeat},lastSegmentTicket:ticket,
+    validation:[{epoch:12,source:seal.result,review:receipt.report,eligibility:'observation_only',rows:record.validation.rows}]}
+}
 async function currentProjection(root,corrected){
   if(corrected){
     const resume=readSignedResumption(root,currentRun)
-    const result=await report(root,entry,['--candidate',currentRun.runId,...(resume?[resume.flag]:[])])
+    const result=resume?.archived?archivedStatus(root,resume):
+      await report(root,entry,['--candidate',currentRun.runId,...(resume?[resume.flag]:[])])
     if(resume){
       const again=readSignedResumption(root,currentRun)
       if(!isDeepStrictEqual(again,resume)||result.sourceRunRoot!==resume.runRoot||
@@ -464,11 +516,12 @@ async function currentProjection(root,corrected){
       result.qualifications=resume.qualifications
     }
     if(result.runId!==currentRun.runId)fail('返回的训练批次与当前登记不符')
-    const limits=verifyCorrectedReporter(root)
+    const limits=verifyCorrectedReporter(root,!!resume?.archived)
     const view=projectCorrectedStage0Status(result,root)
+    view.numericRevision=resume?.numericRevision??'v30-original'
     const detail=gradientStop(root,result.terminal,resume)
     if(detail)view.reason=detail
-    view.qualification=resume?{state:'completed',summary:'独立资格已完成。V30 正式恢复单独签发，起点 '+resume.startPair+' 对。',trainingGranted:false}:qualificationView(result.qualification)
+    view.qualification=resume?{state:'completed',summary:'独立资格已完成。V30 正式恢复单独签发，起点 '+resume.startPair+' 对，数值版本 '+view.numericRevision+'。',trainingGranted:false}:qualificationView(result.qualification)
     if(!result.terminal&&view.hostAlive&&!view.workerOwned&&['active','waiting_resources','recovering'].includes(view.status)){
       const runtime=readRecoveryState(root,resume,view.committed)
       if(runtime&&['waiting_resources','recovering'].includes(runtime.status)){
@@ -526,13 +579,13 @@ export function projectNativeStage0Polling(cache,now){
     cache.problem?{kind:'unavailable',message:cache.problem}:{kind:'reading',message:'正在读取本地正式训练服务，结果随看板刷新。'}
   return {shouldPoll,view}
 }
-function verifyCorrectedReporter(root){
+function verifyCorrectedReporter(root,historyOnly=false){
   const {policy:correctedPolicy,policyHash:correctedDigest,runId:correctedRun}=currentRun
   const bytes=installedBytes(root,correctedPolicy,256*1024)
   if(hash(bytes)!==correctedDigest)fail('修正数据批次的正式合同已变化')
   const spec=JSON.parse(bytes)
   if(spec.runId!==correctedRun||spec.service.runId!==correctedRun)fail('正式训练批次不符')
-  verifyObserver(root,spec,readSignedResumption(root,currentRun))
+  verifyObserver(root,spec,readSignedResumption(root,currentRun),historyOnly)
   return spec.service.resourceLimits
 }
 export function readNativeStage0TrainingProgress(projectRoot){
@@ -557,12 +610,12 @@ export function readCurrentNativeTraining(projectRoot){
     workerOwned,workerPid,workerPhase,heartbeatAt,pendingG,pendingD,segmentBound}=view
   return {kind:'verified',source:'local_native_stage0_service',runId,status,sourceTime,startedAt,endedAt,
     committed,segments,currentSegment,epoch,hostPid,hostAlive,workerOwned,workerPid,workerPhase,heartbeatAt,
-    pendingG,pendingD,segmentBound,reason:view.reason,qualification:view.qualification,nextCheckUtc:view.nextCheckUtc,shortfallBytes:view.shortfallBytes}
+    pendingG,pendingD,segmentBound,numericRevision:view.numericRevision,reason:view.reason,qualification:view.qualification,nextCheckUtc:view.nextCheckUtc,shortfallBytes:view.shortfallBytes}
 }
 function pollStage0(projectRoot,corrected,historicalStop){
   const cache=corrected?correctedCache:legacyCache
   try{
-    if(corrected)verifyCorrectedReporter(projectRoot)
+    if(corrected)verifyCorrectedReporter(projectRoot,true)
     else{
       const bytes=installedBytes(projectRoot,policy,256*1024)
       if(hash(bytes)!==approvedPolicy)fail('正式训练合同已变更')

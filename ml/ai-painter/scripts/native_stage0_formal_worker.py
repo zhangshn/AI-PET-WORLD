@@ -320,6 +320,8 @@ qualification_token = ()
 
 def qualification_root(run):
     suffix = "-qualification-independent" if qualification_token else "-qualification"
+    if qualification_token and os.environ.get("AI_PAINTER_V30_QUALIFICATION_1699"):
+        suffix += "-1699-r4"
     return run.parent / (run.name + suffix)
 
 
@@ -358,8 +360,17 @@ def _qualification_changed(before, after):
 
 
 def successor_gpu_command(phase):
-    if qualification_token:
-        started = _qualification_sample(qualification_root(c.RUN))
+    started = _qualification_sample(qualification_root(c.RUN)) if qualification_token else None
+    if qualification_token and os.environ.get("AI_PAINTER_V30_QUALIFICATION_1699"):
+        from ai_painter.complete_world.native_stage0_numeric_v30 import numeric_session
+        c.numeric_qualification = True
+        folder = qualification_root(c.RUN)/(phase+"-"+c.binding(c.POLICY)["sha256"])
+        with numeric_session(phase, folder):
+            return _qualification_phase(phase, started)
+    return _qualification_phase(phase, started)
+
+
+def _qualification_phase(phase, started):
     from ai_painter.complete_world import native_stage0_qualification as qualification
     import random
     import torch
@@ -612,7 +623,14 @@ def main():
             value=cpu_segment(t,root,folder,inspect)
         else:
             from ai_painter.complete_world.native_stage0_formal_device import device_segment,final_readback
-            value=(final_readback if final else device_segment)(t,root,folder,inspect)
+            operation = final_readback if final else device_segment
+            if c.numeric_recovery():
+                from ai_painter.complete_world.native_stage0_numeric_v30 import numeric_session
+                with numeric_session(t["phase"], folder):
+                    value = operation(t,root,folder,inspect)
+                value.update(numericRevision=c.NUMERIC_REVISION)
+            else:
+                value = operation(t,root,folder,inspect)
         if admission:
             value["entryAdmission"] = admission
         value.update(runId=c.RUN_ID,phase=t["phase"],segment=n,startPair=t["startPair"],endPair=t["endPair"],
@@ -635,10 +653,60 @@ def main():
         raise
 
 
+def numeric_command(ticket, folder):
+    """Under the same guarded GPU Job, isolate replay and migration from formal accounting."""
+    import torch
+    from ai_painter.complete_world.native_stage0_formal_device import numeric_job
+    from ai_painter.complete_world.native_stage0_numeric_v30 import numeric_session
+    torch.set_num_threads(2)
+    torch.set_num_interop_threads(2)
+    monitor = constrain_stage0_job()
+    loaded = _entry_headroom(folder, False)
+    _verify_headroom(loaded)
+    phase = ticket["phase"]
+    try:
+        def inspect():
+            return {"peakJobBytes": monitor()["peakCommittedBytes"]}
+        stage = {"replay-r4-direct": "replay-fixed"}.get(phase, phase)
+        shared = {}
+        with numeric_session(stage, folder):
+            result = numeric_job(dict(ticket, phase=stage), folder, inspect, shared)
+        if phase == "replay-r4-direct":
+            import gc
+            first = result
+            c.need(first["added"] == {"D":1, "G":1}, "incomplete failure-state validation")
+            gc.collect()
+            torch.cuda.empty_cache()
+            with numeric_session("replay-parent", folder):
+                result = numeric_job(dict(ticket, phase="replay-parent", updateOffset=2), folder,
+                                     inspect, shared)
+            result["preFailure"] = first
+            result["optimizerUpdates"] += first["optimizerUpdates"]
+            for side in ("D","G"):
+                result["added"][side] += first["added"][side]
+        c.need(time.time() < c.timestamp(ticket["deadlineUtc"]) and not (folder.parent/"stop.json").exists(),
+               "numeric job cancelled or expired")
+        result.update(runId=c.RUN_ID, phase=phase, revision=ticket["revision"], pid=os.getpid(),
+                      ticket=c.binding(folder/"ticket.json"), entry=loaded, finishedAtUtc=c.now())
+        receipt = c.publish(folder/"result.json", c.encoded(result), folder)
+        print("stage0-result " + receipt["sha256"], flush=True)
+    except BaseException as error:
+        c.publish(folder/"worker-failure.json", c.encoded({"phase": phase, "pid": os.getpid(),
+                  "atUtc": c.now(), "errorType": type(error).__name__, "detail": str(error)[:4096]}), folder)
+        raise
+
+
 def run_registered_worker():
     import subprocess
     global qualification_token
     received = list(sys.argv[1:])
+    isolated = len(sys.argv) == 5 and sys.argv[3].startswith("--numeric-v30=")
+    if isolated:
+        c.need(sys.argv[1:3] == ["--candidate", c.WORKER_ENTRY_RUN] and sys.argv[4] in c.NUMERIC_PHASES,
+               "V30 isolated command")
+        c.RUN_ID = c.WORKER_ENTRY_RUN
+        c.POLICY = DEVICE_TRAINING_POLICIES[c.RUN_ID]
+        c.RUN = c.NUMERIC_ROOT / sys.argv[4]
     if received == ["--candidate", c.WORKER_ENTRY_RUN, "--check-v30-1689"]:
         os.environ.update(CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         import psutil
@@ -650,6 +718,12 @@ def run_registered_worker():
         from ai_painter.complete_world.native_stage0_formal_device import check_v30_anchor
         print(c.encoded(check_v30_anchor()).decode("utf-8"), flush=True)
         return
+    if len(sys.argv) == 6 and sys.argv[3].startswith("--v30-1699="):
+        c.need(sys.argv[1:3] == ["--candidate", c.WORKER_ENTRY_RUN] and
+               ((sys.argv[4] == "--segment" and sys.argv[5] in {str(n) for n in range(46,49)})
+                or sys.argv[4:] == ["--verify-final","48"]), "invalid V30 1080 continuation")
+        c.bind_numeric_recovery(sys.argv[3].split("=",1)[1], DEVICE_TRAINING_POLICIES[c.WORKER_ENTRY_RUN])
+        del sys.argv[3]
     if len(sys.argv) == 6 and sys.argv[3].startswith("--v30-1689="):
         c.need(sys.argv[1:3] == ["--candidate", c.WORKER_ENTRY_RUN] and
                ((sys.argv[4] == "--segment" and sys.argv[5] in {str(n) for n in range(16, 49)})
@@ -711,7 +785,7 @@ def run_registered_worker():
     if (len(sys.argv)<3 or sys.argv[1]!="--candidate" or sys.argv[2] not in (CLOCK_TRAINING, PRECISION_TRAINING, OUTPUT_TRAINING, CORRECTED_TRAINING, OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, *GUIDE_SOURCES)
             or sys.argv[3:] == ["--qualify", "cpu"]):
         return main()
-    allowed = len(sys.argv)==5 and (sys.argv[3] in ("--segment", "--verify-final") or
+    allowed = len(sys.argv)==5 and (isolated or sys.argv[3] in ("--segment", "--verify-final") or
         sys.argv[3]=="--qualify" and sys.argv[4] in ("gpu-first24","gpu-last24","pair","restore"))
     c.need(allowed, "unexpected accelerator action")
     guard=c.read(c.ACTIVE)
@@ -727,16 +801,19 @@ def run_registered_worker():
     candidate=sys.argv[2]
     run=c.RUN if c.CONTINUATION is not None else ROOT/".runtime/ai-painter/native-stage0-formal-training"/candidate
     policy=c.binding(DEVICE_TRAINING_POLICIES[candidate])
-    if sys.argv[3]=="--qualify":
+    if isolated:
+        folder = c.RUN
+    elif sys.argv[3]=="--qualify":
         folder=qualification_root(run)/(sys.argv[4]+"-"+policy["sha256"])
     else:
         index=int(sys.argv[4])
         c.need(str(index)==sys.argv[4] and 1<=index<=48, "invalid card sampler segment")
         folder=run/"segments"/f"{index:02d}"
     final=sys.argv[3]=="--verify-final"
-    ticket=c.read(folder/("final-readback-ticket.json" if final else "ticket.json"))
+    ticket = c.numeric_ticket(sys.argv[4], sys.argv[3].split("=",1)[1], c.POLICY) if isolated else c.read(
+        folder/("final-readback-ticket.json" if final else "ticket.json"))
     c.need(ticket["runId"]==candidate and ticket["ownerRunnerPid"]==guard["runnerPid"] and
-           (ticket.get("policy")==policy if sys.argv[3]=="--qualify" else ticket.get("policySha256")==policy["sha256"]),
+           (ticket.get("policy")==policy if isolated or sys.argv[3]=="--qualify" else ticket.get("policySha256")==policy["sha256"]),
            "card sampler ticket mismatch")
     output=folder/("final-card.csv" if final else "card.csv")
     # The driver writes each measurement directly to the phase's exclusive file.
@@ -747,7 +824,7 @@ def run_registered_worker():
         try:
             if candidate in (OWNED_SAMPLING, CORE_BALANCE, SOURCE_TRAINING, CLOCK_SOURCE, *GUIDE_SOURCES):
                 c.owned_card_stream = OwnedCardStream(output, log, sampler)
-            result=main()
+            result = numeric_command(ticket, folder) if isolated else main()
             c.need(sampler.poll() is None, "card sampler stopped during GPU execution")
             return result
         finally:

@@ -136,7 +136,17 @@ class _NativeTrainingBoundedWeightVjp(torch.autograd.Function):
             grad_output, features, weight, list(bias.shape), [1, 1], [1, 1], [1, 1],
             False, [0, 0], 1, mask)
         if mask[1]:
-            grad_weight = _bounded_weight_gradient(features, grad_output)
+            # The V30-only numerical mode carries this loss's own derivative on
+            # the engine's worker thread. All other models keep the native path.
+            upstream = grad_output
+            if grad_output.is_cuda:
+                from torch.utils._python_dispatch import _get_current_dispatch_mode_stack
+                from .native_stage0_formal_device import _OrderedAdjoints
+                modes = [m for m in _get_current_dispatch_mode_stack() if type(m) is _OrderedAdjoints]
+                require(len(modes) <= 1, "overlapping terrain numerical modes")
+                if modes and modes[0].carry is not None and modes[0].carry.filter_precision:
+                    upstream = modes[0].carry.consume_operand(ctx.target, grad_output)
+            grad_weight = _bounded_weight_gradient(features, upstream)
         gradients = (grad_features, grad_weight, grad_bias)
         for needed, value, source in zip(mask, gradients, (features, weight, bias)):
             if needed:

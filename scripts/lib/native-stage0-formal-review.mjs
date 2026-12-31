@@ -517,7 +517,38 @@ export async function readNativeStage0FormalReview(epoch,{root=process.cwd(),run
   assert([12,24].includes(epoch),'only immutable development epochs 12 and 24')
   const s=sources(root),policy=await readReviewPolicy(s,runId)
   let runRoot=policy.runRoot
-  if(heartbeatContinuation==='owner-1683'||heartbeatContinuation==='owner-1689'){
+  if(heartbeatContinuation==='owner-1699-r4'){
+    const numeric=await import('./native-stage0-numeric-v30.mjs')
+    assert.equal(runId,'stage0-native-256-support-structure-v30')
+    assert.equal(epoch,24,'V30 numeric recovery cannot repeat the midterm')
+    const previous=runRoot+'/continuations/owner-1699'
+    runRoot+='/continuations/owner-1699-r4'
+    const opening=json(s.raw(runRoot+'/opening.json'))
+    const p=numeric.numericEvidence
+    const grant=numeric.authenticate(json(s.bound(opening.continuation,p+'/formal-dispatch.json')))
+    const move=numeric.authenticate(json(s.bound(grant.migration,p+'/migration.json')))
+    assert.equal(grant.domain,'WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1699')
+    assert.equal(move.domain,grant.domain+'/migration')
+    assert.equal(grant.policy.sha256,policy.policySha256)
+    assert.deepEqual([grant.runId,grant.root,grant.executionId,grant.numericRevision],[runId,runRoot,heartbeatContinuation,numeric.revision])
+    assert.deepEqual([move.revision,move.previous,move.original],[numeric.revision,grant.oldSeal,grant.checkpoint])
+    assert.deepEqual([grant.startPair,grant.endPair,grant.sealedSegments],[1080,1152,45])
+    assert.deepEqual(opening.policy,grant.policy)
+    assert.deepEqual(json(s.bound(opening.resourceLedger,p+'/resource-ledger-v1.json')),grant.budget)
+    assert.equal(Date.parse(opening.runDeadlineUtc)-Date.parse(opening.startedAtUtc),grant.budget.execution.usableMs)
+    const old=json(s.bound(grant.oldTerminal,previous+'/terminal.json'))
+    assert.equal(old.status,'failed_closed')
+    assert.deepEqual(old.lastSealed,grant.oldSeal)
+    const before=json(s.bound(grant.oldSeal,previous+'/segments/45/seal.json'))
+    assert.deepEqual(before.stateDigest,move.stateDigest)
+    assert.deepEqual(before.checkpoint,move.original)
+    const first=json(s.raw(runRoot+'/segments/46/ticket.json'))
+    assert.deepEqual(first.previous,{receipt:grant.oldSeal,checkpoint:move.checkpoint})
+    assert.deepEqual(first.recovery.permit,opening.continuation)
+    const readback=json(s.raw(runRoot+'/segments/48/final-readback-seal.json'))
+    assert.deepEqual(readback.checkpoint,json(s.raw(runRoot+'/segments/48/seal.json')).checkpoint)
+    assert.equal(readback.segment,48)
+  }else if(heartbeatContinuation==='owner-1683'||heartbeatContinuation==='owner-1689'){
     const mod=await import('./native-stage0-formal-recovery-v30.mjs')
     const chain=heartbeatContinuation==='owner-1689'
     const {verifySignature}=mod,packagePath=chain?mod.chainPackage:mod.packagePath,recoveryRoot=chain?mod.chainRoot:mod.recoveryRoot
