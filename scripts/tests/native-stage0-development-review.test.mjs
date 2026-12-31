@@ -5,6 +5,7 @@ import test from 'node:test'
 import {nativeReviewBatchInfo,nativeReviewBatches,nativeReviewRuns} from '../../src/server/local-backup/native-stage0-history.mjs'
 import {nativeHistoryRunIds} from '../../src/server/ai-console/training-history-evidence-index.mjs'
 import {parseDevelopmentQuery as query,readDevelopmentReview as read} from '../../src/server/local-backup/native-stage0-development-review.mjs'
+import {readSignedResumption,segmentResumption} from '../../src/server/local-backup/native-stage0-v30-recovery-status.mjs'
 
 test('review endpoint accepts only a registered epoch or a receipt-bound index in the eight fixed images',()=>{
   const token='a'.repeat(64),url='http://localhost:3000/api/local-backup/native-stage0-review?'
@@ -38,7 +39,9 @@ for(const batch of nativeReviewBatches.filter(key=>key!=='v9'))test(batch+' obse
     assert.deepEqual(input,{epoch,batch})
     assert.throws(()=>query(url+'&batch=v9'),e=>e.status===400)
     const id=nativeReviewRuns[batch].runId
-    if(!fs.existsSync('.runtime/ai-painter/native-stage0-formal-training/'+id+'/review/receipt-'+epoch+'.json'))
+    const run=segmentResumption(readSignedResumption(process.cwd(),nativeReviewRuns[batch]),epoch*2)?.runRoot??
+      '.runtime/ai-painter/native-stage0-formal-training/'+id
+    if(!fs.existsSync(run+'/review/receipt-'+epoch+'.json'))
       assert.throws(()=>read(input),e=>e.status===404)
     else assert.equal(read(input).runId,id)
   }

@@ -1,4 +1,4 @@
-import {readSignedResumption} from './native-stage0-v30-recovery-status.mjs'
+import {readSignedResumption,segmentResumption} from './native-stage0-v30-recovery-status.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
@@ -116,7 +116,8 @@ export function readDevelopmentReview(query,{root=process.cwd(),includeImageBind
   if(!batch)throw error('invalid_review_batch',400)
   const {runId,policy,policyHash}=batch
   const originalRun='.runtime/ai-painter/native-stage0-formal-training/'+runId
-  const run=readSignedResumption(root,batch)?.runRoot??originalRun
+  const resumed=segmentResumption(readSignedResumption(root,batch),epoch*2)
+  const run=resumed?.runRoot??originalRun
   const dir=run+'/segments/'+epoch*2,review=run+'/review/epoch-'+epoch+'.json',receiptPath=run+'/review/receipt-'+epoch+'.json'
   let receiptBytes
   try{receiptBytes=reader.read(receiptPath,16384)}catch(e){if(e.code==='ENOENT')throw error('fixed_review_not_sealed',404);throw e}
@@ -137,6 +138,13 @@ export function readDevelopmentReview(query,{root=process.cwd(),includeImageBind
   if(query.token&&query.token!==token)throw error('review_identity_changed',409)
   const doc=parse(bound(receipt.report,review)),seal=parse(bound(receipt.seal,dir+'/seal.json'))
   assert.equal(seal.schema,'native-stage0-durable-segment-v1');assert.equal(seal.runId,runId);assert.equal(seal.segment,2*epoch);assert.equal(seal.endPair,48*epoch)
+  if(resumed){
+    const commit=parse(reader.read(run+'/events/committed-'+epoch*2+'.json',16384))
+    assert.deepEqual(commit.receipt,receipt.seal)
+    const ticket=parse(bound(seal.ticket,dir+'/ticket.json'))
+    assert.deepEqual(ticket.recovery.permit,resumed.permit)
+    assert.deepEqual(ticket.recovery.resourceLedger,resumed.opening.resourceLedger)
+  }
   assert.deepEqual(receipt.checkpoint,seal.checkpoint)
   assert.equal(receipt.checkpoint.path,dir+'/recovery.pt')
   for(const [actual,expected] of [[doc.source,spec.sourceRelease],[doc.validationSplit,spec.validationMembership],

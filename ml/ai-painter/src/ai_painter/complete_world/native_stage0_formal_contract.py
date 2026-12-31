@@ -53,12 +53,42 @@ MIB = 2**20
 WRITE_LOCK = threading.RLock()
 CONTINUATION = None
 CONTINUATION_BASE = None
+V30_RECOVERY_ID = "owner-1689"
+V30_ATTEMPTS = tuple(f"{V30_RECOVERY_ID}-{n}" for n in (0, 1, 2, 3, "review"))
+V30_STORAGE = None
+V30_EVIDENCE = ROOT / ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689"
+V30_CONTRACT = POLICY.with_name("ai-painter-native-stage0-formal-recovery-v30-1689.json")
+
+
+def v30_recovery():
+    return CONTINUATION is not None and CONTINUATION.get("executionId") == V30_RECOVERY_ID
 
 
 def segment_folder(root, number):
     if CONTINUATION is not None and root == RUN and number <= CONTINUATION["sealedSegments"]:
         root = CONTINUATION_BASE
+        if v30_recovery() and number > 1:
+            root = root / "continuations/owner-1683"
     return root / "segments" / f"{number:02d}"
+
+
+def clock_replacement():
+    # The same immutable opening and cumulative budget cover a separately
+    # signed replacement. The controller verifies the signature before launch.
+    accepted = read(RUN / "events/accepted-owner-1689-1.json")
+    pin = accepted["replacement"]
+    body = read(bound(pin, RUN / "replacements/owner-1689-1.json"))["body"]
+    failed = read(bound(body["failedTerminal"], RUN / "terminal.json"))
+    need(body["failedTerminal"]["sha256"] == "c41707faa497677ff244a28f2a08b64bbc14a52511b6e4d1383fbbe228e08e1e"
+         and failed["status"] == "failed_closed" and failed["sealedPairs"] == accepted["startPair"] == 768
+         and accepted["eventId"] == "accepted-owner-1689-1" and accepted["runId"] == WORKER_ENTRY_RUN
+         and body["attemptId"] == "owner-1689-1" and body["segment"] == 33
+         and body["permit"] == binding(V30_EVIDENCE / "formal-dispatch.json")
+         and body["resourceLedger"] == binding(V30_EVIDENCE / "resource-ledger-v1.json")
+         and body["previous"] == accepted["previous"] == {"receipt": failed["lastSealed"], "checkpoint": failed["mostRecentSealedCheckpoint"]}
+         and body["rootCause"]["record"] == 4431 and not (RUN / "replacements/owner-1689-1-terminal.json").exists(),
+         "unbound clock replacement")
+    return body
 
 
 def execution_programs(policy):
@@ -72,8 +102,15 @@ def execution_programs(policy):
             need(original == change["before"] and change["after"]["path"] == original["path"], "continuation source identity")
         programs.append(change["after"] if change else original)
     need(not changes, "unknown continuation source")
-    if CONTINUATION.get("executionId") == "owner-1683":
+    if CONTINUATION.get("executionId") in ("owner-1683", V30_RECOVERY_ID):
         programs.extend(CONTINUATION["additionalPrograms"])
+    if v30_recovery() and (RUN / "terminal.json").exists():
+        active = clock_replacement()["programs"]
+        allowed = {"scripts/lib/native-stage0-formal-service.mjs", "scripts/lib/native-stage0-formal-recovery-v30.mjs",
+                   "scripts/lib/native-stage0-formal-continuity.mjs", "ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_contract.py"}
+        need(len(active) == len(programs) and all(a["path"] == b["path"] and (a == b or a["path"] in allowed)
+                                                  for a, b in zip(active, programs)), "replacement changed frozen program")
+        return active
     return programs
 
 
@@ -143,6 +180,70 @@ def binding(path):
 def bound(ref, expected):
     need(type(ref) is dict and ref == binding(expected), "immutable reference changed: " + expected.name)
     return staged_path(expected)
+
+
+def v30_anchor(base):
+    """Authenticate the closed prior execution, without reopening a reaped checkpoint."""
+    prior = base / "continuations/owner-1683"
+    terminal = binding(prior / "terminal.json")
+    need(terminal["sha256"] == "d6b03c12a2aecc9cac0d4e6a69550e2b4b40ebf6aedd672aa0254f52797579e4",
+         "V30 prior execution identity")
+    closed = read(prior / "terminal.json")
+    folder = prior / "segments/15"
+    seal = read(bound(closed["lastSealed"], folder / "seal.json"))
+    result = read(bound(seal["result"], folder / "result.json"))
+    owned = read(bound(seal["ownership"], folder / "ownership.json"))
+    receipt = owned["receipt"]
+    proof = receipt["proof"]
+    cleanup = read(bound(seal["nativeCleanup"], ACTIVE.parent / (seal["guardIdentity"]+"-native") / "cleanup-observation.json"))
+    need(closed["runId"] == seal["runId"] == result["runId"] == WORKER_ENTRY_RUN
+         and closed["status"] == "failed_closed" and closed["unconfirmedSegment"] is None
+         and closed["reservedSegments"] == closed["sealedSegments"] == seal["segment"] == result["segment"] == 15
+         and closed["sealedPairs"] == seal["endPair"] == result["endPair"] == 360
+         and result["counts"] == {"generator": 360, "discriminator": 360}
+         and closed["mostRecentSealedCheckpoint"] == seal["checkpoint"] == result["checkpoint"]
+         and seal["stateDigest"] == result["stateDigest"], "V30 prior commit")
+    need(owned["ok"] and receipt["cleanupConfirmed"] and receipt["ownerClosed"] and receipt["guardReleaseConfirmed"]
+         and receipt["liveOwnerCleanupConfirmed"] and proof["assignedBeforeResume"] and proof["killOnJobClose"]
+         and receipt["guard"]["identity"] == seal["guardIdentity"]
+         and proof["rootPid"] == cleanup["rootPid"] == seal["workerPid"] == result["workerPid"]
+         and proof["bindingBase64"] == cleanup["bindingBase64"]
+         and proof["exitCode"] == proof["activeProcessesAfterCleanup"] == cleanup["activeProcessesAfterCleanup"] == 0,
+         "V30 prior cleanup")
+    bound(seal["checkpoint"], folder / "recovery.pt")
+    return {"oldTerminal": terminal, "oldSeal": closed["lastSealed"], "checkpoint": seal["checkpoint"]}, result
+
+
+def bind_v30_recovery(package_digest, policy):
+    """The host verifies the signature, the native Job binds its exact digest in the command."""
+    global CONTINUATION_BASE, RUN, CONTINUATION
+    base = ROOT / ".runtime/ai-painter/native-stage0-formal-training" / WORKER_ENTRY_RUN
+    run = base / "continuations" / V30_RECOVERY_ID
+    opening = read(run / "opening.json")
+    package = V30_EVIDENCE / "formal-dispatch.json"
+    need(CONTINUATION is None and opening["continuation"]["sha256"] == package_digest, "V30 package command binding")
+    permit = read(bound(opening["continuation"], package))["body"]
+    need(permit["domain"] == "WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1689"
+         and permit["executionId"] == V30_RECOVERY_ID and permit["runId"] == WORKER_ENTRY_RUN
+         and permit["root"] == run.relative_to(ROOT).as_posix() and permit["policy"] == binding(policy)
+         and permit["interpreter"]["sha256"] == binding_external_python()
+         and (permit["startPair"], permit["endPair"], permit["sealedSegments"], permit["automaticRetries"]) == (360, 1152, 15, 3),
+         "V30 signed 360 continuation identity")
+    bound(permit["contract"], V30_CONTRACT)
+    anchor, _ = v30_anchor(base)
+    need(all(permit[k] == v for k, v in anchor.items()), "V30 recovery anchor")
+    budget = read(bound(opening["resourceLedger"], V30_EVIDENCE / "resource-ledger-v1.json"))
+    limit = budget["execution"]
+    need(budget == permit["budget"] and limit["remainingD"] == limit["remainingG"] == 792
+         and limit["baseMs"] == 43200000 and limit["usableMs"] == 64800000
+         and (limit["segments"], limit["trainingJobs"], limit["replacementJobs"], limit["workerJobs"]) == (33,33,3,38)
+         and (limit["finalReadbackJobs"], limit["segmentMs"], limit["finalReadbackMs"]) == (2,840000,120000)
+         and limit["lossD"] == limit["lossG"] == 72 and limit["maxActualD"] == limit["maxActualG"] == 864
+         and (limit["coreLimit"], limit["maxCoreSeconds"], limit["jobMemory"]) == (2,129600,8192*MIB)
+         and budget["storage"]["recoveryBytes"] == 3072*MIB and budget["storage"]["maxBytes"] == 8192*MIB
+         and round(1000*(timestamp(opening["runDeadlineUtc"])-timestamp(opening["startedAtUtc"]))) == limit["usableMs"],
+         "V30 signed continuation allocation")
+    CONTINUATION_BASE, RUN, CONTINUATION = base, run, permit
 
 
 def usage(root):
@@ -425,6 +526,14 @@ def bind_natural_paired(root, policy, ticket, allocation):
 
 
 def room(root, additional=0, reserve=0):
+    if root == RUN and v30_recovery():
+        # The controller meters the separate observer, preparation and historical volumes.
+        # Only the signed continuation's own allocated share is available to this worker.
+        used = usage(root)
+        need(type(V30_STORAGE) is int and 3072*MIB <= V30_STORAGE <= 7168*MIB
+             and all(type(n) is int and n >= 0 for n in (additional, reserve))
+             and used + additional + reserve <= V30_STORAGE, "V30 continuation storage")
+        return used
     used = usage(CONTINUATION_BASE if CONTINUATION is not None and root == RUN else root)
     if CONTINUATION is not None and root == RUN and CONTINUATION.get("executionId") == "owner-1683":
         storage = CONTINUATION["budget"]["storage"]
@@ -563,6 +672,140 @@ class TrainingHeartbeat:
                 self.update(raw, reserve, final=True)
 
 
+def update_event(start, index):
+    """Expected durable record immediately before or after one optimizer call."""
+    need(type(start) is int and start in range(360, 1152, 24)
+         and type(index) is int and 0 <= index < 96, "V30 update cap")
+    pair, phase = divmod(index, 4)
+    pair += start+1
+    return {"event": "intent" if phase % 2 == 0 else "confirmed",
+            "name": "D" if phase < 2 else "G", "pair": pair,
+            "completedInMemory": {"D": pair - (phase == 0), "G": pair - (phase < 3)}}
+
+
+class UpdateJournal:
+    """A missing confirmation freezes only that optimizer, independently of the heartbeat."""
+
+    def __init__(self, root, folder, ticket):
+        self.root = root
+        self.path = folder / "updates.jsonl"
+        self.ticket = ticket
+        self.index = 0
+        need(v30_recovery() and root == RUN and folder == segment_folder(root, ticket["segment"])
+             and not ticket["recovery"].get("observationOnly")
+             and not any((folder / name).exists() for name in
+                         ("updates.jsonl", "pairs.jsonl", "recovery.pt", "training-prepared.json", "training-complete.json", "result.json")),
+             "V30 update transaction already opened")
+
+    def record(self, event, name, completed):
+        expected = update_event(self.ticket["startPair"], self.index)
+        need(expected["name"] == name and expected["event"] == event
+             and expected["completedInMemory"] == completed and expected["pair"] <= self.ticket["endPair"],
+             "V30 optimizer order or quota")
+        raw = encoded(dict(expected, workerPid=os.getpid(), segment=self.ticket["segment"],
+                           attemptId=self.ticket["recovery"]["balance"]["attemptId"], atUtc=now())) + b"\n"
+        room(self.root, len(raw), 65*MIB+65536)
+        need(shutil.disk_usage(self.root).free >= 2048*MIB+65*MIB+65536+len(raw), "V30 update journal headroom")
+        with self.path.open("xb" if self.index == 0 else "ab") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        self.index += 1
+
+
+def completed_training(root, folder, ticket):
+    """Validate the archived writer and every optimizer transition before read-only recovery."""
+    ref = ticket["recovery"]["observationOnly"]
+    completed = ROOT / ref["path"]
+    n, start, end = ticket["segment"], ticket["startPair"], ticket["endPair"]
+    attempt = completed.parent.parent.parent.name
+    archive = root / "failures" / attempt / "segments" / f"{n:02d}"
+    prepared = completed == archive / "training-prepared.json"
+    need(v30_recovery() and root == RUN and folder == segment_folder(root, n)
+         and attempt in V30_ATTEMPTS[:-1] and attempt != ticket["recovery"]["balance"]["attemptId"]
+         and (prepared or completed == archive / "training-complete.json"), "V30 observation recovery archive")
+    sample = read(bound(ref, completed))
+
+    def archived(item, name):
+        # A prior receipt always names the original segment path. Only its directory moved.
+        need(item["path"] == (folder/name).relative_to(ROOT).as_posix(), "V30 archive path")
+        return bound(dict(item, path=(archive/name).relative_to(ROOT).as_posix()), archive/name)
+
+    old = read(archived(sample["ticket"], "ticket.json"))
+    owner = read(archive / "ownership.json")["receipt"]
+    proof = owner["proof"]
+    need(owner["cleanupConfirmed"] and owner["guardReleaseConfirmed"] and owner["ownerClosed"]
+         and owner["liveOwnerCleanupConfirmed"] and proof["activeProcessesAfterCleanup"] == 0
+         and proof["rootPid"] == sample["workerPid"] and proof["killOnJobClose"] and proof["assignedBeforeResume"],
+         "V30 archived writer cleanup")
+    need(sample["schema"] == ("native-stage0-training-prepared-v1" if prepared else "native-stage0-training-complete-v1")
+         and all(old[k] == ticket[k] for k in ("runId", "segment", "phase", "startPair", "endPair", "policySha256", "previous"))
+         and all(old["recovery"][k] == ticket["recovery"][k] for k in ("permit", "resourceLedger"))
+         and old["recovery"]["balance"]["attemptId"] == sample["attemptId"] == attempt
+         and sample["counts"] == {"generator": end, "discriminator": end}
+         and sample["forwardCounts"] == {"G": 48, "D": 72}, "V30 archived training")
+    if not prepared:
+        need(sample["checkpointVerification"]["stateDigest"] == sample["stateDigest"]
+             and sample["checkpointVerification"]["checkpoint"] == sample["checkpoint"], "V30 archived verification")
+    restore = archived(sample["restoreProof"], "restore-proof.json").read_bytes()
+    restored = json.loads(restore)
+    previous = read(bound(ticket["previous"]["receipt"], segment_folder(root, n-1)/"seal.json"))
+    need(restored["receipt"] == ticket["previous"]["receipt"] and restored["checkpoint"] == ticket["previous"]["checkpoint"]
+         and restored["workerPid"] == sample["workerPid"] and restored["stateDigest"] == previous["stateDigest"]
+         and restored["counts"] == {"generator": start, "discriminator": start}, "V30 original restore proof")
+    updates = archived(sample["updateLedger"], "updates.jsonl").read_bytes().splitlines()
+    need(len(updates) == 96, "V30 incomplete optimizer journal")
+    for i, line in enumerate(updates):
+        row = json.loads(line)
+        need(all(row[k] == v for k, v in update_event(start, i).items())
+             and row["segment"] == n and row["attemptId"] == attempt and row["workerPid"] == proof["rootPid"],
+             "V30 optimizer journal mismatch")
+    pairs = archived(sample["pairLedger"], "pairs.jsonl").read_bytes()
+    need(len(sample["trainingRows"]) == 24 and pairs == b"".join(encoded(r)+b"\n" for r in sample["trainingRows"]),
+         "V30 pair journal mismatch")
+    return sample, pairs, archived(sample["checkpoint"], "recovery.pt").read_bytes(), restore
+
+
+def verify_v30_allocation(ticket, *, final=False):
+    global V30_STORAGE
+    opening = read(RUN / "opening.json")
+    receipt = ticket["recovery"]
+    balance = receipt["balance"]
+    limit, storage, attempt = balance["execution"], balance["storage"]["recoveryBytes"], balance["attemptId"]
+    remaining = 1152 - ticket["startPair"]
+    issued, stop = timestamp(ticket["issuedAtUtc"]), timestamp(ticket["runDeadlineUtc"])
+    n = ticket["segment"]
+    need(RUN_ID == WORKER_ENTRY_RUN and 16 <= n <= 48
+         and receipt["permit"] == opening["continuation"] == binding(V30_EVIDENCE / "formal-dispatch.json")
+         and receipt["resourceLedger"] == opening["resourceLedger"] == binding(V30_EVIDENCE / "resource-ledger-v1.json")
+         and opening["runDeadlineUtc"] == ticket["runDeadlineUtc"]
+         and timestamp(opening["startedAtUtc"]) <= issued < stop
+         and limit["remainingD"] == limit["remainingG"] == remaining
+         and limit["usableMs"] == round(1000*(stop-issued)) <= 64800000
+         and type(storage) is int and 3072*MIB <= storage <= 7168*MIB
+         and attempt in V30_ATTEMPTS and (final or attempt != V30_ATTEMPTS[-1]), "V30 recovery ticket allocation")
+    if (RUN / "terminal.json").exists():
+        need(attempt != V30_ATTEMPTS[0] and n >= clock_replacement()["segment"], "closed V30 attempt")
+    if attempt == V30_ATTEMPTS[0]:
+        need(not receipt.get("replacement") and not receipt.get("observationOnly"), "V30 original package")
+    else:
+        package = read(bound(receipt["replacement"], RUN / "replacements" / (attempt+".json")))["body"]
+        first = package["segment"]
+        need(package["domain"] == "WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1689/replacement"
+             and package["attemptId"] == attempt and package["permit"] == receipt["permit"]
+             and package["resourceLedger"] == receipt["resourceLedger"] and 16 <= first <= n,
+             "V30 replacement package")
+        prior = segment_folder(RUN, first if attempt == V30_ATTEMPTS[-1] else first-1)
+        parent = read(prior / "seal.json")
+        need(package["previous"] == {"receipt": binding(prior / "seal.json"), "checkpoint": parent["checkpoint"]},
+             "V30 replacement parent")
+        expected = package.get("observationOnly") if not final and first == n else None
+        need(receipt.get("observationOnly") == expected, "V30 read-only segment allocation")
+    if not final:
+        need(not (RUN / "segments" / f"{n:02d}" / "seal.json").exists(), "segment already committed")
+    V30_STORAGE = storage
+
+
 def verify_ticket(root, segment, *, cpu, policy_sha, current_time):
     need(root == (CPU_RUN if cpu else RUN) and type(segment) is int and 1 <= segment <= (2 if cpu else 48), "ticket root/segment")
     directory=root/"segments"/f"{segment:02d}"; ticket_file=directory/"ticket.json"; t=read(ticket_file)
@@ -579,8 +822,12 @@ def verify_ticket(root, segment, *, cpu, policy_sha, current_time):
     phase="cpu_rehearsal" if cpu else "train"
     need(all(type(t[k]) is int for k in ("segment","startPair","endPair","ownerRunnerPid")) and t["runId"]==RUN_ID and t["phase"]==phase and t["segment"]==segment and
          t["startPair"]==(segment-1)*24 and t["endPair"]==segment*24 and t["policySha256"]==policy_sha,"ticket counted business identity")
+    if v30_recovery():
+        need(not cpu, "V30 device ticket required")
+        verify_v30_allocation(t)
     start,deadline,overall=[timestamp(t[k]) for k in ("issuedAtUtc","segmentDeadlineUtc","runDeadlineUtc")]
-    need(start<=current_time<deadline<=overall and deadline-start<=840.001 and overall-start<=32400.001,"segment or overall window")
+    maximum = 64800 if v30_recovery() else 32400
+    need(start<=current_time<deadline<=overall and deadline-start<=840.001 and overall-start<=maximum+.001,"segment or overall window")
     owned=read(ACTIVE)
     need(type(t["ownerRunnerPid"]) is int and t["ownerRunnerPid"]==owned["runnerPid"] and owned["executableSha256"]==binding_external_python(),"live resource owner")
     previous=t["previous"]
@@ -612,6 +859,9 @@ def final_ticket(segment,policy_sha,current_time):
     folder=RUN/"segments/48"; t=read(folder/"final-readback-ticket.json")
     need(t["runId"]==RUN_ID and t["phase"]=="verify_final" and t["segment"]==48 and t["startPair"]==t["endPair"]==1152 and
          t["policySha256"]==policy_sha,"final readback identity")
+    if v30_recovery():
+        verify_v30_allocation(t, final=True)
+        need(not (folder / "final-readback-seal.json").exists(), "readback already committed")
     begin,stop,overall=(timestamp(t[k]) for k in ("issuedAtUtc","segmentDeadlineUtc","runDeadlineUtc"))
     need(begin<=current_time<stop<=overall and stop-begin<=120.001,"readback quota")
     guard=read(ACTIVE);need(t["ownerRunnerPid"]==guard["runnerPid"] and guard["executableSha256"]==binding_external_python(),"readback owner")

@@ -2,7 +2,7 @@ import Link from 'next/link'
 import type {NativeStage0Progress,NativeStage0HistoricalStop,NativeStage1Parent} from './progress-types'
 import styles from './current-delivery.module.css'
 
-const labels:Record<string,string>={not_started:'尚未启动',initialization_incomplete:'初始化未完成',active:'运行中',stopping:'正在停止',
+const labels:Record<string,string>={not_started:'尚未启动',initialization_incomplete:'初始化未完成',active:'运行中',stopping:'正在停止',recovering:'工程恢复中',
  stopped:'已停止',host_not_running:'服务进程已退出',failed_closed:'已因错误停止',dispatch_reserved:'接续已登记',waiting_resources:'接续等待资源',host_exit_unconfirmed:'接续进程退出状态待确认',
  training_completed_fixed_review_passed:'训练已完成，固定审核通过',training_completed_fixed_review_failed:'训练已完成，固定审核未通过'}
 const phases:Record<string,string>={training_guard:'训练计算与资源检查',before_pair:'开始一对模型更新',after_pair:'完成一对模型更新',
@@ -71,6 +71,7 @@ export function CurrentNativeTraining({data}:{data:NativeStage0Progress|null|und
   </div>
   {data.heartbeatAt&&<p><strong>最近一次未封存读数</strong>　判别器 D {data.pendingD} 次，生成器 G {data.pendingG} 次。采样于北京时间 {dateText(data.heartbeatAt)}。</p>}
   {data.reason&&<p><strong>运行结果</strong>　{data.reason}</p>}
+  {data.nextCheckUtc&&<p>下次资源检测为北京时间 {dateText(data.nextCheckUtc)}。{data.shortfallBytes!=null&&'内存缺口 '+Math.ceil(data.shortfallBytes/2**20)+' MiB。'}</p>}
   {data.previousStop&&<p>首次执行在北京时间 {dateText(data.previousStop.endedAt)} 保护停机，封存 {data.previousStop.committed} 对更新。本次接续沿用原断点和截止时间。</p>}
   {data.waitingResource&&<p>{data.admission&&<strong>当前资源低于启动要求。 </strong>}北京时间 {dateText(data.waitingResource.at)}，可用内存 {(data.waitingResource.ram/2**30).toFixed(2)} GiB，下限 {data.waitingResource.minRam/2**30} GiB。可用磁盘 {(data.waitingResource.disk/2**30).toFixed(2)} GiB，下限 {data.waitingResource.minDisk/2**30} GiB。</p>}
   {data.reviews.map(v=><p key={v.epoch}>第 {v.epoch} 轮{v.epoch===12?'固定观察':'固定审核'}已保存 {v.rows} 张图，{v.reviewAvailable&&(batch||historical)?<Link href={'/local-backup/work/native-stage0-review?epoch='+v.epoch+(batch?'&batch='+encodeURIComponent(batch.key):'')}>查看验证原图、预测和逐图指标</Link>:'目前无法读取审核记录'}。</p>)}

@@ -91,7 +91,7 @@ def fixed_inputs(policy, np, torch, Image):
         ("conditions", channels), ("appearance_regime", season), ("ecology_regime", biome))}
     hashes["instanceTableSha256"] = sha(json.dumps(table, sort_keys=True).encode())
     need({**hashes, "image": row["input"]["image"]} == row["input"], "formal operands")
-    return order, channels, table, season, biome, layers[order.index("object_instance")], hashes, row
+    return order, channels, table, season, biome, layers, hashes, row
 
 
 def observe(np, labels, target, pred, value):
@@ -139,6 +139,25 @@ def observe(np, labels, target, pred, value):
             "detail": corr(dt, dp) if valid else None}
 
 
+def context_metrics(np, order, layers, labels, table, error, objects):
+    # Same native masks and RGB MAE as the object observations. Neighbours are
+    # instances intersecting each displayed 32x32 window. No new review gate.
+    def region(mask):
+        count = int(mask.sum())
+        return {"sites": count, "mae": float(error[mask].mean()) if count >= 16 else None}
+
+    terrain = {name: region(layer > 0) for name, layer in zip(order, layers)
+               if name.startswith("terrain_")}
+    adjacent = {}
+    for obj in objects:
+        x, y, w, h = obj["box"]
+        adjacent[obj["id"]] = [f"{int(k):03d}" for k in np.unique(labels[y:y+h, x:x+w])
+                               if k and k != int(obj["id"])]
+    retained = {f'{item["value"]:03d}': region(labels == item["value"]) for item in table
+                if item["value"] not in (2, 36, 38)}
+    return {"terrain": terrain, "adjacent": adjacent, "retained": retained, "minimumSites": 16}
+
+
 def main():
     started = time.monotonic_ns()
     need(os.environ.get("CUDA_VISIBLE_DEVICES") in ("", "-1"), "expected CPU isolation")
@@ -153,22 +172,25 @@ def main():
     from ai_painter.complete_world.terrain_ecology_native_recomputed_stage_v1 import build_fresh_terrain_ecology_native_recomputed_stage
 
     policy = metadata(POLICY, POLICY_SHA)
-    raw = sys.stdin.buffer.read(64*1024**2+1)
-    need(0 < len(raw) <= 64*1024**2, "checkpoint size")
+    size = int(os.environ["V30_CHECKPOINT_BYTES"])
+    need(0 < size <= 36*1024**2, "checkpoint size")
+    raw = sys.stdin.buffer.read(size)
     digest = sha(raw)
+    need(len(raw) == size and digest == os.environ["V30_CHECKPOINT_SHA256"], "checkpoint identity")
     checkpoint = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     del raw
     pair = checkpoint["counts"]["generator"]
     line = checkpoint["lineage"]
     need(checkpoint["schema"] == "native-stage0-device-resume-v1" and type(pair) is int
-         and 24 <= pair <= 1152 and pair % 24 == 0 and checkpoint["counts"]["discriminator"] == pair
+         and 360 <= pair <= 1152 and pair == int(os.environ["V30_PAIR"]) and pair % 24 == 0 and checkpoint["counts"]["discriminator"] == pair
          and line["stage"] == 0 and line["seed"] == 20260929 and line["runId"] == RUN
          and line["model"] == policy["model"] and line["policySha256"] == POLICY_SHA
          and line["dataset"] == policy["sourceRelease"] and line["trainMembership"] == policy["trainMembership"]
          and len(checkpoint["models"]) == 2, "checkpoint origin")
     state = checkpoint["models"][0]
     del checkpoint
-    order, channels, table, season, biome, labels, hashes, row = fixed_inputs(policy, np, torch, Image)
+    order, channels, table, season, biome, layers, hashes, row = fixed_inputs(policy, np, torch, Image)
+    labels = layers[order.index("object_instance")]
     with torch.device("cpu"):
         torch.random.default_generator.manual_seed(20260929)
         model = build_fresh_terrain_ecology_native_recomputed_stage(
@@ -178,7 +200,11 @@ def main():
     model.eval()
     model_sha = generator_digest(model)
     need(not torch.cuda.is_initialized() and not any(m.training for m in model.modules()), "CPU eval required")
+    need(model_sha == os.environ["V30_GENERATOR_SHA256"], "generator identity")
     with torch.no_grad():
+        # No diagnostic forward without a durable one-use intent at the host.
+        print("V30_READY_FORWARD", file=sys.stderr, flush=True)
+        need(sys.stdin.buffer.read(1) == b"1", "forward not admitted")
         print("V30_BEGIN_FORWARD", file=sys.stderr, flush=True)
         begin = time.monotonic_ns()
         result, ev = model(channels[None], table, appearance_regime=season, ecology_regime=biome, return_evidence=True)
@@ -210,6 +236,7 @@ def main():
               "target": png(original), "prediction": png(pred*255), "heat": png(heat), "mae": float(error.mean()),
               "generatorForwards": calls["logicalGeneratorCompleted"], "forwardMs": forward_ms,
               "objects": [observe(np, labels, target, pred, k) for k in (2, 36, 38)]}
+    output["context"] = context_metrics(np, order, layers, labels, table, error, output["objects"])
     output["elapsedMs"] = (time.monotonic_ns()-started)/1e6
     print(json.dumps(output, allow_nan=False, separators=(",", ":")))
 

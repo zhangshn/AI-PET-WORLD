@@ -3,12 +3,12 @@ import {createHash} from 'node:crypto'
 import os from 'node:os'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 import {currentNativeBatch,nativeReviewRuns} from '../local-backup/native-stage0-history.mjs'
-import {readSignedResumption} from '../local-backup/native-stage0-v30-recovery-status.mjs'
+import {gradientStopEvidence} from '../local-backup/native-stage0-failure-detail.mjs'
+import {readRecoveryState,readSignedResumption,segmentResumption} from '../local-backup/native-stage0-v30-recovery-status.mjs'
 
 const batch=nativeReviewRuns.v30
 const {runId,policyHash}=batch
 const base='.runtime/ai-painter/native-stage0-formal-training/'+runId
-const resumed=base+'/continuations/owner-1683'
 const guards='.runtime/ai-painter/owned-worker-guards/'
 const segmentCode=n=>String(n).padStart(2,'0')
 const hash=b=>createHash('sha256').update(b).digest('hex')
@@ -74,13 +74,52 @@ function appendRows(state,bytes,committed) {
   return rows
 }
 
+function hostPids(signed,ev) {
+  const pids=[]
+  // Replacements have separate host receipts. Never attribute a predecessor's
+  // PID or training ticket to a newly launched host.
+  for(let i=1;i<=(signed.startPair===360?5:1);i++){
+    const bytes=ev.optional(signed.runRoot+'/events/host-'+i+'.json')
+    if(!bytes)break
+    const host=JSON.parse(bytes)
+    const launcher=ev.bound(host.parent.receipt,signed.runRoot+'/launches/formal-native-stage0-gpu-'+i+'/launch-receipt.json')
+    assert.equal(host.runId,runId)
+    assert.equal(host.eventId,'host-'+i)
+    assert.equal(launcher.processId,host.parent.pid)
+    assert.deepEqual(launcher.runnerArgs,['--candidate',runId,signed.flag,'--serve',String(i)])
+    pids.push(launcher.processId)
+  }
+  return pids
+}
+
 function checkSegment(state,ev,n) {
-  const code=segmentCode(n),original=n===1,dir=original?base:resumed
+  const signed=segmentResumption(state.signed,n)
+  const code=segmentCode(n),original=n===1,dir=signed?.runRoot??base
+  if(signed&&n===signed.startPair/24+1){
+    const permit=ev.bound(signed.permit,signed.permit.path).body
+    assert.deepEqual(state.parent,{receipt:permit.oldSeal,checkpoint:permit.checkpoint})
+    const pids=hostPids(signed,ev)
+    Object.assign(state,{open:signed.opening,permit,pids,hostPid:pids.at(-1),
+      dispatch:validTime(signed.opening.startedAtUtc),cycles:0})
+  }
   const prefix=dir+'/segments/'+code+'/',start=(n-1)*24
   const event=ev.optional(dir+'/events/committed-'+code+'.json')
-  const started=original?null:ev.optional(resumed+'/events/start-'+code+'.json')
-  if(!original&&!started){assert(!event);return null}
-  const launch=started&&JSON.parse(started)
+  let launch=null
+  if(!original){
+    const ticketBytes=ev.optional(prefix+'ticket.json')
+    if(!ticketBytes){assert(!event);return null}
+    let id='start-'+code
+    if(signed.startPair===360){
+      const attempt=JSON.parse(ticketBytes).recovery.balance.attemptId
+      assert.match(attempt,/^owner-1689-[0-3]$/)
+      id='dispatch-'+code+'-'+attempt
+    }
+    const started=ev.optional(dir+'/events/'+id+'.json')
+    if(!started){assert(!event);return null}
+    launch=JSON.parse(started)
+    assert.equal(launch.eventId,id)
+    assert.equal(launch.ticket.sha256,hash(ticketBytes))
+  }
   const ticket=original?ev.load(prefix+'ticket.json'):ev.bound(launch.ticket,prefix+'ticket.json')
   assert.equal(ticket.runId,runId)
   assert.equal(ticket.phase,'train')
@@ -90,18 +129,17 @@ function checkSegment(state,ev,n) {
   assert.equal(ticket.endPair,start+24)
   assert.deepEqual(ticket.previous,state.parent)
   if(launch){
-    assert.equal(launch.eventId,'start-'+code)
     assert.equal(launch.runId,runId)
     assert.equal(launch.segment,n)
     assert.equal(launch.startPair,start)
-    assert.equal(ticket.ownerRunnerPid,state.hostPid)
+    assert(state.pids.includes(ticket.ownerRunnerPid))
     assert.equal(ticket.runDeadlineUtc,state.open.runDeadlineUtc)
     assert.deepEqual(ticket.recovery.permit,state.open.continuation)
     assert.deepEqual(ticket.recovery.resourceLedger,state.open.resourceLedger)
     const at=validTime(launch.atUtc)
     assert(at>=validTime(ticket.issuedAtUtc)&&at>state.dispatch)
     // First cycle includes activation; all cycles include normal handoff costs.
-    if(n>2){state.dispatch=at;state.cycles++}
+    if(start>signed.startPair){state.dispatch=at;state.cycles++}
   }
   if(!event)return {n,prefix,launch,ticket}
   const commit=JSON.parse(event)
@@ -109,7 +147,6 @@ function checkSegment(state,ev,n) {
   assert.equal(commit.eventId,'committed-'+code)
   assert.equal(commit.segment,n)
   assert.equal(commit.endPair,start+24)
-  if(original)assert.deepEqual(commit.receipt,state.permit.oldSeal)
   const seal=ev.bound(commit.receipt,prefix+'seal.json')
   assert.equal(seal.mode,'train')
   assert.equal(seal.runId,runId)
@@ -136,6 +173,7 @@ function checkSegment(state,ev,n) {
 
 function activeSnapshot(state,segment,out) {
   const {n,prefix,launch,ticket}=segment
+  if(ticket.ownerRunnerPid!==state.hostPid)return
   const ev=evidence(),restored=ev.optional(prefix+'restore-proof.json')
   if(!restored)return
   const proof=JSON.parse(restored)
@@ -189,11 +227,13 @@ function activeSnapshot(state,segment,out) {
       out.sampleName=out.sample.replace(/^.*?slot-?(\d+)-/,'$1 · ').replaceAll('-',' ')
     }
   }
-  if(state.cycles){
+  if(state.cycles&&out.estimateSeconds==null){
     const cycle=(state.dispatch-validTime(state.open.startedAtUtc))/state.cycles
     const eta=Math.round(state.dispatch+cycle*(49-n))
     out.secondsPerPair=cycle/24000
     out.eta=iso(eta)
+    out.estimateSeconds=Math.max(0,Math.round((eta-Date.now())/1000))
+    out.estimateBasis='按本次接续 '+state.cycles+' 个完整段的实测派发间隔估算，未计入额外审核和故障耗时。'
     out.marginSeconds=(validTime(out.deadline)-eta)/1000
   }
 }
@@ -201,34 +241,26 @@ function activeSnapshot(state,segment,out) {
 function inspect(out) {
   assert.equal(currentNativeBatch,'v30')
   const signed=readSignedResumption(process.cwd(),batch)
-  assert.equal(signed.runRoot,resumed)
   const open=signed.opening,ev=evidence()
-  assert.equal(open.executionId,'owner-1683')
-  const permit=ev.bound(signed.permit,signed.permit.path).body
   const policy=ev.bound(open.policy,batch.policy)
   const train=ev.bound(policy.trainMembership,policy.trainMembership.path)
   assert.equal(train.split,'train')
   assert.equal(train.sampleIds.length,48)
   assert.equal(new Set(train.sampleIds).size,48)
-  const host=ev.load(resumed+'/events/host-1.json')
-  const launcher=ev.bound(host.parent.receipt,resumed+'/launches/formal-native-stage0-gpu-1/launch-receipt.json')
-  assert.equal(host.runId,runId)
-  assert.equal(launcher.processId,host.parent.pid)
-  assert.deepEqual(launcher.runnerArgs,['--candidate',runId,'--v30-recovery','--serve','1'])
-  const state={open,permit,hostPid:host.parent.pid,ids:train.sampleIds,
-    history:hash('native-stage0-original-order-v1'),losses:[],parent:null,
-    dispatch:validTime(open.startedAtUtc),cycles:0}
+  const state={signed,ids:train.sampleIds,history:hash('native-stage0-original-order-v1'),losses:[],parent:null}
   let segment=null
   for(let n=1;n<=48;n++){
     const next=checkSegment(state,ev,n)
     if(next!==undefined){segment=next;break}
   }
   const committed=state.losses.length
-  assert(committed>=24)
-  const step=segment?.n??committed/24
+  assert(committed>=signed.startPair)
+  const terminal=ev.optional(signed.runRoot+(signed.clockAccepted?'/replacements/owner-1689-1-terminal.json':'/terminal.json'))
+  const step=segment?.n??Math.min(48,committed/24+(terminal?0:1))
   Object.assign(out,{status:'reading',segment:step,epoch:Math.ceil(step/2),committed,
-    losses:state.losses,deadline:open.runDeadlineUtc,dispatchSamples:state.cycles})
-  const terminal=ev.optional(resumed+'/terminal.json')
+    losses:state.losses,deadline:open.runDeadlineUtc,dispatchSamples:state.cycles,
+    checkpoint:state.parent.checkpoint.sha256,nextCommit:committed<1152?committed+24:null})
+  if(state.cycles)out.secondsPerPair=(state.dispatch-validTime(open.startedAtUtc))/state.cycles/24000
   if(terminal){
     const end=JSON.parse(terminal)
     assert.equal(end.runId,runId)
@@ -237,8 +269,25 @@ function inspect(out) {
     assert(['stopped','failed_closed','training_completed_fixed_review_failed','training_completed_fixed_review_passed'].includes(end.status))
     out.status=end.status
     out.at=iso(validTime(end.atUtc))
+    out.nextCommit=null
+    if(typeof end.reason==='string'&&end.reason.length<=240&&!/[\\/]/.test(end.reason))out.detail=end.reason
+    const stopped=gradientStopEvidence(process.cwd(),end,signed)
+    if(stopped)Object.assign(out,stopped)
     if(!end.unconfirmedSegment)out.D=out.G=committed
-  }else if(segment)activeSnapshot(state,segment,out)
+    return
+  }
+  const runtime=readRecoveryState(process.cwd(),signed,committed)
+  if(runtime){
+    Object.assign(out,runtime,{status:runtime.status==='running'?'reading':runtime.status})
+    if(runtime.estimateSeconds!=null){
+      const eta=validTime(runtime.at)+runtime.estimateSeconds*1000
+      out.eta=iso(eta)
+      out.estimateSeconds=Math.max(0,Math.round((eta-Date.now())/1000))
+      out.marginSeconds=(validTime(runtime.deadline)-eta)/1000
+    }
+  }
+  if(segment)activeSnapshot(state,segment,out)
+  else if(runtime?.status==='waiting_resources')out.D=out.G=committed
 }
 
 // Bounded read-only projection. It never starts a reporter, GPU probe, or

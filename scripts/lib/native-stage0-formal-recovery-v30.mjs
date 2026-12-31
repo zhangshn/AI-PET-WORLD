@@ -95,8 +95,15 @@ function delegation(ref){
   }finally{db.close()}
 }
 
-export function verifySignature(envelope,key){
-  assert.equal(envelope.body.domain,'WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30')
+export const chainRoute='--v30-1689'
+export const chainFolder='owner-1689'
+export const chainRoot=base+'/continuations/'+chainFolder
+export const chainEvidence='.runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689'
+export const chainContract=gov+'native-stage0-formal-recovery-v30-1689.json'
+export const chainPackage=chainEvidence+'/formal-dispatch.json'
+const domain='WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30'
+export function verifySignature(envelope,key,chain=false){
+  assert.equal(envelope.body.domain,domain+(chain?'-1689':''))
   assert(verify(null,encoded(envelope.body),key,Buffer.from(envelope.signature,'base64')),'invalid formal recovery signature')
   return envelope.body
 }
@@ -111,11 +118,12 @@ function put(file,body){
   assert(fs.readFileSync(dest).equals(bytes),'existing immutable authorization differs')
 }
 
-export function bindRecovery({ref,verified,json,usage,policy,p,originalQualification,independent,issue=false}){
+export function bindRecovery({ref,verified,json,usage,policy,p,originalQualification,independent,issue=false,chain=false,inherit,clockStep,updateCharges,readAnchor}){
+  const contractFile=chain?chainContract:recoveryContract
   assert.equal(p.sha256,'a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d')
   assert.equal(policy.runId,id)
   const request=delegation(ref)
-  const rules=json(recoveryContract)
+  const rules=json(contractFile)
   assert.equal(rules.policy.sha256,p.sha256)
   assert.deepEqual(rules.owner,request.owner)
   assert.deepEqual(rules.budget,policy.budget)
@@ -138,14 +146,18 @@ export function bindRecovery({ref,verified,json,usage,policy,p,originalQualifica
   const owner=json(second+'ownership.json'),cleanupPath='.runtime/ai-painter/owned-worker-guards/'+owner.receipt.guard.identity+'-native/cleanup-observation.json'
   const settled=verifyClosedEntry({terminal,worker:json(second+'worker-failure.json'),owner,ticket,ticketRef,
     inventory:fs.readdirSync(safe(base+'/segments/02')),cleanup:json(cleanupPath)})
+  const rebind=chain&&fs.existsSync(safe(chainRoot+'/terminal.json'))&&ref(chainRoot+'/terminal.json').sha256==='c41707faa497677ff244a28f2a08b64bbc14a52511b6e4d1383fbbe228e08e1e'
+  // Verify the parent against its original signed list. The replacement
+  // separately verifies every installed byte and every changed predecessor.
+  const priorFile=(pin,name)=>rebind?pin:verified(pin,name)
   const changes=new Map(rules.publicationRepairs.map(q=>[q.before.path,q]))
   const programs=policy.programs.map(x=>{
     const y=changes.get(x.path)
     if(y){assert.deepEqual(y.before,x);changes.delete(x.path)}
-    return verified(y?y.after:x,x.path)
+    return priorFile(y?y.after:x,x.path)
   })
   assert.equal(changes.size,0)
-  for(const file of rules.additionalPrograms)programs.push(verified(file))
+  for(const file of rules.additionalPrograms)programs.push(priorFile(file))
   assert.equal(sha(fs.readFileSync(policy.service.interpreter.path)),policy.service.interpreter.sha256)
   assert.equal(sha(fs.readFileSync(process.execPath)),rules.nodeSha256)
   for(const f of [policy.trainMembership,policy.validationMembership,policy.sourceRelease,policy.sourceOperands])verified(f)
@@ -157,6 +169,62 @@ export function bindRecovery({ref,verified,json,usage,policy,p,originalQualifica
   assert.equal(independent.trainingGranted,false)
   assert.deepEqual(independent.added,{D:1,G:1})
   for(const file of rules.qualification)verified(file)
+  if(chain){
+    const previous=verifySignature(json(verified(rules.parentPermit,packagePath).path),fs.readFileSync(safe(protectedKey)))
+    assert.deepEqual(previous.request,request)
+    assert.deepEqual(previous.policy,p)
+    assert.equal(previous.root,recoveryRoot)
+    assert.deepEqual(previous.originalQualification,originalQualification)
+    assert.deepEqual(previous.qualification,rules.qualification)
+    assert.deepEqual(previous.oldTerminal,ref(old))
+    assert.deepEqual(previous.contract,ref(recoveryContract))
+    const parent=json(recoveryRoot+'/opening.json')
+    assert.deepEqual(parent.continuation,rules.parentPermit)
+    assert.deepEqual(json(verified(parent.resourceLedger,evidence+'/resource-ledger-v1.json').path),previous.budget)
+    const next=json(verified(rules.parentTerminal,recoveryRoot+'/terminal.json').path)
+    assert.deepEqual([next.status,next.runId,next.sealedSegments,next.sealedPairs,next.reservedSegments,next.unconfirmedSegment],['failed_closed',id,15,360,15,null])
+    assert.equal(next.reason,'V30 worker load risk, projected shortfall bytes: 222810112')
+    const anchor=verified(next.lastSealed,recoveryRoot+'/segments/15/seal.json')
+    assert.deepEqual(verified(json(anchor.path).checkpoint,recoveryRoot+'/segments/15/recovery.pt'),next.mostRecentSealedCheckpoint)
+    const lineage=inherit()
+    const owner=verified(rules.delegation,chainEvidence+'/owner.json')
+    assert.equal(owner.sha256,'5a53120f2fee135d501242b8f74ca8a2188c1575d2a19bc70353191508ea72e0')
+    const ack=json(verified(rules.readback,chainEvidence+'/owner-readback.json').path)
+    assert.deepEqual(ack.owner,owner)
+    const db=new DatabaseSync(safe('.runtime/local-backup/module.sqlite'),{readOnly:true})
+    try{
+      const row=db.prepare("select sha,event_id,payload_json from work_events where rowid=1690 and task_id='WORLD-BASELINE-001'").get()
+      assert.equal(row.sha,'a5d3051f8f5ed808eb1a802ccef0503d591c57928f7d19ac759c6b870e9be47e')
+      assert.equal(row.event_id,ack.event);assert.equal(row.sha,ack.sha)
+      const detail=JSON.parse(row.payload_json)
+      assert.equal(detail.planReferenceResolution,'resolved')
+      assert(detail.evidenceReferences.some(x=>x.logicalPath===owner.path&&x.sha256===owner.sha256))
+    }finally{db.close()}
+    const authority=json(owner.path)
+    assert.deepEqual(authority.approval,ack.approval)
+    assert.deepEqual(authority.anchor,next.mostRecentSealedCheckpoint)
+    const precheck=json(verified(rules.precheck,chainEvidence+'/anchor-check.json').path)
+    assert.deepEqual(precheck.checkpoint,authority.anchor)
+    assert.deepEqual(precheck.stateDigest,json(anchor.path).stateDigest)
+    assert.equal(precheck.pairs,360)
+    const budget=chainBudget(lineage,authority.approval)
+    const body={domain:domain+'-1689',request:{owner,event:ack.event,sha:ack.sha,readback:rules.readback},
+      executionId:chainFolder,runId:id,root:chainRoot,policy:p,contract:ref(chainContract),
+      parentPermit:rules.parentPermit,oldTerminal:rules.parentTerminal,oldSeal:anchor,checkpoint:authority.anchor,
+      precheck:rules.precheck,lineage,qualification:rules.qualification,programsSha256:digest(programs),
+      publicationRepairs:rules.publicationRepairs,additionalPrograms:rules.additionalPrograms,originalQualification,
+      interpreter:policy.service.interpreter,startPair:360,endPair:1152,sealedSegments:15,automaticRetries:3,budget}
+    const file=chainEvidence+'/resource-ledger-v1.json'
+    if(issue&&!fs.existsSync(safe(chainPackage))){
+      assert(!fs.existsSync(safe(chainRoot+'/opening.json')),'already accepted')
+      put(file,budget);assert.deepEqual(json(file),budget)
+      signedPublication(chainPackage,body)
+    }
+    assert.deepEqual(json(file),budget)
+    assert.deepEqual(verifySignature(json(chainPackage),fs.readFileSync(safe(protectedKey)),true),body)
+    const install=rebind?bindClockReplacement({programs,ref,json,verified,issue,clockStep,updateCharges,readAnchor}):{programs}
+    return {...install,permit:ref(chainPackage),budget,budgetRef:ref(file),key:ref(protectedKey)}
+  }
   const oldBytes=usage(base)-usage(recoveryRoot)
   const budget=recoveryBudget({originalMs:Date.parse(terminal.atUtc)-Date.parse(opening.startedAtUtc),oldBytes,
     firstJobMs:json(seal.ownership.path).receipt.elapsedMs,checkpointBytes:seal.checkpoint.bytes,settled})
@@ -182,4 +250,106 @@ export function bindRecovery({ref,verified,json,usage,policy,p,originalQualifica
   const verifiedBody=verifySignature(json(packagePath),fs.readFileSync(safe(protectedKey)))
   assert.deepEqual(verifiedBody,body,'signed formal recovery differs from current evidence')
   return {programs,permit:ref(packagePath),budget,budgetRef:ref(budgetPath),key:ref(protectedKey)}
+}
+
+function signedPublication(file,body){
+  if(!fs.existsSync(safe(file))){
+    const {privateKey,issuer}=ensureStage4V2MachineTicketIssuer({projectRoot:ROOT,machineKeyRoot:keys})
+    assert.equal(issuer.protectedPrivateKey.protectionScheme,'windows_dpapi_local_machine_v1')
+    assert.equal(issuer.protectedPrivateKey.plaintextPersistenceAllowed,false)
+    put(file,{body,signature:sign(null,encoded(body),privateKey).toString('base64')})
+  }
+  const envelope=JSON.parse(fs.readFileSync(safe(file)))
+  assert(verify(null,encoded(envelope.body),fs.readFileSync(safe(protectedKey)),Buffer.from(envelope.signature,'base64')))
+  assert.deepEqual(envelope.body,body)
+}
+
+// Reconcile exactly the failed 33rd attempt. Neither the old dispatch nor its
+// terminal, budget, first acceptance time or update depths are rewritten.
+function bindClockReplacement({programs,ref,json,verified,issue,clockStep,updateCharges,readAnchor}){
+  const folder=chainEvidence+'/clock-1',snapshot=ref(folder+'/failure.json')
+  assert.equal(snapshot.sha256,'436d0c60752dad6606ea29c457113fa47bcae980ba8c7d82a37646e86ee93cd0')
+  const proof=json(snapshot.path),loss=verified(proof.loss,chainRoot+'/failures/owner-1689-0/loss.json')
+  const original=json(verified(proof.terminal,chainRoot+'/terminal.json').path)
+  assert.deepEqual(json(chainRoot+'/events/terminal.json').source,proof.terminal)
+  assert.deepEqual([original.status,original.sealedPairs,original.unconfirmedSegment],['failed_closed',768,33])
+  const failed=json(loss.path),prior={receipt:verified(proof.previous,chainRoot+'/segments/32/seal.json'),checkpoint:verified(proof.checkpoint)}
+  assert.deepEqual(original.lastSealed,prior.receipt)
+  assert.deepEqual(original.mostRecentSealedCheckpoint,prior.checkpoint)
+  assert.deepEqual(json(prior.receipt.path).checkpoint,prior.checkpoint)
+  assert.deepEqual(json(chainRoot+'/settlements/32.json').commit,prior.receipt)
+  const step=clockStep(failed.detail,fs.readFileSync(safe(verified(proof.event,folder+'/4431.xml').path),'utf8'))
+  assert.deepEqual([step?.record,step?.delta],[4431,3600])
+  assert.equal(failed.detail,original.reason)
+  const attemptId='owner-1689-1',file=chainRoot+'/replacements/'+attemptId+'.json'
+  const archived=chainRoot+'/failures/owner-1689-0/segments/33'
+  const dir=fs.existsSync(safe(archived+'/ticket.json'))?archived:chainRoot+'/segments/33'
+  assert.deepEqual(fs.readdirSync(safe(dir)).sort(),proof.files.map(f=>path.posix.basename(f.path)).sort())
+  for(const f of proof.files)verified({...f,path:dir+'/'+path.posix.basename(f.path)})
+  const own=json(dir+'/ownership.json'),ticket=json(dir+'/ticket.json')
+  assert.deepEqual(ticket.previous,prior)
+  assert.deepEqual(ticket.recovery.permit,ref(chainPackage))
+  assert.equal(ticket.recovery.balance.attemptId,'owner-1689-0')
+  assert.deepEqual({...ref(dir+'/ticket.json'),path:failed.ticket.path},failed.ticket)
+  assert.deepEqual({...ref(dir+'/ownership.json'),path:failed.ownership.path},failed.ownership)
+  const receipt=own.receipt,job=receipt.proof
+  assert(!own.ok&&receipt.ownerClosed&&receipt.cleanupConfirmed&&receipt.guardReleaseConfirmed&&receipt.liveOwnerCleanupConfirmed)
+  const cleanup=json(verified(proof.guard,'.runtime/ai-painter/owned-worker-guards/'+receipt.guard.identity+'-native/cleanup-observation.json').path)
+  assert.equal(cleanup.bindingBase64,job.bindingBase64)
+  assert.equal(cleanup.activeProcessesAfterCleanup,0)
+  assert.equal(job.activeProcessesAfterCleanup,0)
+  assert.equal(JSON.parse(Buffer.from(job.bindingBase64,'base64')).guard.runnerPid,ticket.ownerRunnerPid)
+  const charges=updateCharges(fs.readFileSync(safe(dir+'/updates.jsonl'),'utf8'),33,'owner-1689-0')
+  assert.deepEqual(charges,{counts:{D:5,G:4},frozen:{D:0,G:0}})
+  assert.deepEqual(charges.counts,failed.counts);assert.deepEqual(charges.frozen,failed.frozen)
+  const contract=ref(chainContract.replace('.json','-clock1.json')),change=json(contract.path)
+  assert.deepEqual(change.proof,snapshot)
+  assert.deepEqual(change.permit,ref(chainPackage))
+  assert.deepEqual(change.checkpoint,prior.checkpoint)
+  assert.equal(change.attemptId,attemptId)
+  const adapted=programs.map(before=>{
+    const old=proof.origins.slice(0,4).find(x=>x.original.path===before.path)
+    if(!old)return verified(before)
+    assert.deepEqual(old.original,before)
+    assert.equal(verified(old.snapshot).sha256,before.sha256)
+    return ref(before.path)
+  })
+  assert.deepEqual(change.programs,adapted)
+  const opening=json(verified(proof.run,chainRoot+'/opening.json').path)
+  assert.deepEqual(opening.continuation,change.permit)
+  assert.equal(change.deadline,opening.runDeadlineUtc)
+  const next={attemptId,permit:change.permit,resourceLedger:opening.resourceLedger,segment:33,previous:prior,reason:'engineering',
+    failure:loss,archived,observationOnly:null,rootCause:step,failedTerminal:proof.terminal,programs:adapted,programsSha256:digest(adapted),contract}
+  if(!fs.existsSync(safe(file))){
+    assert(issue&&Date.now()<Date.parse(opening.runDeadlineUtc)&&!fs.existsSync(safe(chainRoot+'/stop.json')))
+    readAnchor()
+    fs.mkdirSync(safe(chainRoot+'/replacements'),{recursive:true})
+  }
+  publishReplacement(file,next)
+  return {programs:adapted,replacement:ref(file)}
+}
+export function publishReplacement(file,details){
+  assert.match(details.attemptId,/^owner-1689-(1|2|3|review)$/)
+  assert.equal(file,chainRoot+'/replacements/'+details.attemptId+'.json')
+  assert.equal(details.permit.path,chainPackage)
+  assert.equal(details.resourceLedger.path,chainEvidence+'/resource-ledger-v1.json')
+  signedPublication(file,{domain:domain+'-1689/replacement',...details})
+}
+export function chainBudget(lineage,authority){
+  assert.deepEqual(authority.normal,{D:792,G:792,jobs:33})
+  assert.deepEqual(authority.engineering,{D:72,G:72,jobs:3})
+  assert.deepEqual([authority.initialSeconds,...authority.extensions,authority.maxSeconds,authority.maxGpuJobs,...authority.storageGiB],[43200,10800,10800,64800,38,4,8])
+  const samples=lineage.map(x=>x.elapsedMs)
+  assert.equal(samples.length,15)
+  assert(samples.every(x=>Number.isSafeInteger(x)&&x>0&&x<=840000))
+  return {version:'owner-1689/v1',units:'bytes and milliseconds',original:{D:360,G:360,confirmedJobs:15,jobMs:samples.reduce((x,y)=>x+y,0),failedEntryMs:59686},
+    admission:{trainingUpdates:0,qualification:'reuse_verified_v3_separate',preparationCoreSeconds:28800},
+    execution:{segments:33,remainingD:792,remainingG:792,lossD:72,lossG:72,maxActualD:864,maxActualG:864,
+      segmentMs:840000,baseMs:43200000,usableMs:64800000,extensionsMs:[10800000,10800000],
+      fullEstimateMs:Math.max(...samples)*33+360000,trainingJobs:33,replacementJobs:3,workerJobs:38,
+      finalReadbackJobs:2,finalReadbackMs:120000,reviewMs:120000,reviewAttemptsPerEpoch:2,
+      coreLimit:2,maxCoreSeconds:129600,jobMemory:8*2**30,formalPackages:1,replacementPackages:3,reviewRecoveryPackages:1},
+    storage:{oldBytes:lineage[14].retainedBytes,recoveryBytes:3072*MiB,diagnosticBytes:512*MiB,engineeringBytes:512*MiB,
+      totalBytes:4096*MiB,maxBytes:8192*MiB,checkpointBytes:32*MiB,gradientReserve:64*MiB,controlReserve:MiB,minimumFree:2048*MiB},
+    observer:{jobs:38,normal:34,replacements:4,cpuSeconds:2280,jobSeconds:90,jobCpuSeconds:60,maxJobMiB:1600}}
 }

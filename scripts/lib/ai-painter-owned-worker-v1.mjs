@@ -38,7 +38,9 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
   };
   // The paired launcher compiles in its private UUID directory before
   // acquiring the global guard. A competing owner must win at either check.
-  if (pairedReader) {
+  const preparingFormal = args.includes("--candidate") && args.some(v=>/^--v30-1689=[a-f0-9]{64}$/.test(v))
+  const beforeGuard = pairedReader || preparingFormal
+  if (beforeGuard) {
     if (fs.lstatSync(guardPath,{throwIfNoEntry:false})) {
       throw Object.assign(new Error("owned guard busy"),{code:"OWNED_GUARD_BUSY",ownedReceipt:{
         cleanupConfirmed:false,cleanupState:"unknown",guard:{path:guardPath,state:"existing_guard_refused"}}});
@@ -50,17 +52,31 @@ export function runOwnedWorker(executable, args, { cwd, env, timeout, pairedRead
   const unknownGuard = () => ({ cleanupConfirmed: false, cleanupState: "unknown", guard: { path: guardPath, identity: guardIdentity, state: "retained" } });
   try { command = createNativeOwnerCommand(executable, args, cwd, deadline, cleanupMs, guardRecord, guardBytes); }
   catch (error) {
-    error.ownedReceipt = pairedReader ? {
+    error.ownedReceipt = beforeGuard ? {
       cleanupConfirmed:false,cleanupState:"unknown",spawnAttempted:false,
       guard:{path:guardPath,identity:guardIdentity,state:"not_acquired_build_failed"}
     } : unknownGuard();
     throw error;
   }
-  if (pairedReader) takeGuard();
+  if (beforeGuard) takeGuard();
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawn(command.executable, command.args, { cwd, env, windowsHide: true, detached: true, shell: false, stdio: ["pipe", "pipe", "pipe"] }); }
-    catch (error) { error.ownedReceipt = unknownGuard(); reject(error); return; }
+    catch (error) {
+      error.ownedReceipt = unknownGuard()
+      if (preparingFormal) {
+        try {
+          assert.equal(fs.readFileSync(guardPath,"utf8"),guardBytes)
+          assert(!recovering()&&!revoked())
+          fs.writeFileSync(path.join(guardRoot,guardIdentity+"-spawn-failed.json"),
+            JSON.stringify({guardRecord,code:error.code,created:false}),{flag:"wx",flush:true})
+          fs.unlinkSync(guardPath)
+          error.ownedReceipt={spawnAttempted:true,childCreated:false,cleanupConfirmed:true,
+            guardReleaseConfirmed:true,guard:{identity:guardIdentity,state:"released_after_no_child_failure"}}
+        } catch (failure) {error.ownedReceipt.error=failure.message}
+      }
+      reject(error);return
+    }
     const ownerIdentity = { pid: child.pid ?? null, executable: command.executable,
       commandSha256: crypto.createHash("sha256").update(JSON.stringify(command.args)).digest("hex"),
       spawnedAtUtc: new Date().toISOString(), identitySource: "retained_child_handle" };

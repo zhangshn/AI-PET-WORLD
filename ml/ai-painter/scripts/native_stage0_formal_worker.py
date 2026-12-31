@@ -589,7 +589,12 @@ def main():
     try:
         entry = _entry_headroom(root, cpu)
         if c.RUN_ID in c.HOST_ADMISSION_RUNS and not (cpu or final):
-            entry = _wait_for_entry_memory(root, t, entry, admission)
+            if c.v30_recovery():
+                # All waiting is owned by the controller before a ticket and GPU Job exist.
+                # A post-load dip is a hard entry refusal with zero optimizer consumption.
+                admission.update(first=entry, last=entry, polls=0, elapsedSeconds=0.0)
+            else:
+                entry = _wait_for_entry_memory(root, t, entry, admission)
             if admission["polls"]:
                 _verify_headroom(entry)
                 checked = c.verify_ticket(root, n, cpu=False, policy_sha=policy_sha, current_time=time.time())
@@ -634,6 +639,23 @@ def run_registered_worker():
     import subprocess
     global qualification_token
     received = list(sys.argv[1:])
+    if received == ["--candidate", c.WORKER_ENTRY_RUN, "--check-v30-1689"]:
+        os.environ.update(CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+        import psutil
+        process = psutil.Process()
+        process.cpu_affinity(process.cpu_affinity()[:1])
+        c.RUN_ID = c.WORKER_ENTRY_RUN
+        c.POLICY = DEVICE_TRAINING_POLICIES[c.RUN_ID]
+        c.RUN = ROOT / ".runtime/ai-painter/native-stage0-formal-training" / c.RUN_ID
+        from ai_painter.complete_world.native_stage0_formal_device import check_v30_anchor
+        print(c.encoded(check_v30_anchor()).decode("utf-8"), flush=True)
+        return
+    if len(sys.argv) == 6 and sys.argv[3].startswith("--v30-1689="):
+        c.need(sys.argv[1:3] == ["--candidate", c.WORKER_ENTRY_RUN] and
+               ((sys.argv[4] == "--segment" and sys.argv[5] in {str(n) for n in range(16, 49)})
+                or sys.argv[4:] == ["--verify-final", "48"]), "invalid V30 360 continuation")
+        c.bind_v30_recovery(sys.argv[3].split("=", 1)[1], DEVICE_TRAINING_POLICIES[c.WORKER_ENTRY_RUN])
+        del sys.argv[3]
     if len(received) == 6 and received[:3] == ["--candidate", "stage0-native-256-support-structure-v30", "--qualify"]:
         qualification_token = tuple(received[-2:])
         del sys.argv[-2:]

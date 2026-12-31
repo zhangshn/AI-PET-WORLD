@@ -1,4 +1,5 @@
-import {ownerRoute,ownerFolder,packagePath,recoveryRoot,bindRecovery,recoveryBudget} from './native-stage0-formal-recovery-v30.mjs'
+import {makeContinuity,loadPlan,storageLimit,validationCounts,stepFor,clockStep,updateCharges} from './native-stage0-formal-continuity.mjs'
+import {ownerRoute,ownerFolder,packagePath,recoveryRoot,bindRecovery,recoveryBudget,chainRoute,chainFolder,chainRoot,chainPackage} from './native-stage0-formal-recovery-v30.mjs'
 import * as q from './native-stage0-qualification.mjs'
 import {initializeTaskIssuer,registerTaskOrder,taskSource} from './native-stage0-qualification-order.mjs'
 import assert from 'node:assert/strict'
@@ -61,10 +62,10 @@ function save(p,body){
     const runs=['stage0-native-256-formal-229',successorId,...deviceTrainingPolicies.keys()]
       .map(id=>'.runtime/ai-painter/native-stage0-formal-training/'+id)
     const run=[...runs,q.root,...runs.map(r=>r+'-qualification'),task+'/service/cpu-fixture'].find(v=>p.startsWith(v+'/'))
-    const chargedRoot=p.startsWith(recoveryRoot+'/')?recoveryRoot:run
+    const chargedRoot=p.startsWith(chainRoot+'/')?chainRoot:p.startsWith(recoveryRoot+'/')?recoveryRoot:run
     if(chargedRoot){
       const reserve=p.endsWith('/terminal.json')?0:65536
-      assert(usage(chargedRoot)+raw.length+reserve<=nativeStage0ServiceLimits.maxArtifactBytes,'aggregate artifact quota')
+      assert(usage(chargedRoot)+raw.length+reserve<=(chargedRoot===chainRoot?storageLimit():nativeStage0ServiceLimits.maxArtifactBytes),'aggregate artifact quota')
       const stat=fs.statfsSync(path.dirname(target))
       assert(stat.bavail*stat.bsize>=nativeStage0ServiceLimits.minimumDiskMiB*MiB+raw.length+reserve,'insufficient output volume space')
     }
@@ -355,24 +356,27 @@ export function verifySegmentTimings(timing,elapsedSeconds){
 }
 
 function formalService(candidate,recoveryRoute=null){
-  const owner=recoveryRoute===ownerRoute
+  const chain=recoveryRoute===chainRoute
+  const owner=chain||recoveryRoute===ownerRoute
+  const controller=chain?makeContinuity({ref,verified,usage,save,mkdir,gpu,events}):null
   if(owner)assert.equal(candidate,q.candidate)
-  const recovery=owner?{folder:ownerFolder,permit:packagePath}:continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
-  const inherited=owner?1:recovery?4:0
+  const recovery=chain?{folder:chainFolder,permit:chainPackage}:owner?{folder:ownerFolder,permit:packagePath}:continuationRoutes.get(recoveryRoute),heartbeatPermit=recovery?.permit
+  const inherited=chain?15:owner?1:recovery?4:0
   const successor=Boolean(candidate)
   const name=candidate||'stage0-native-256-formal-229'
   const actual='.runtime/ai-painter/native-stage0-formal-training/'+name
   const policyFile=deviceTrainingPolicies.get(candidate)??(successor?successorPolicy:'data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v1.json')
   const prefix=successor?['--candidate',name,...(recovery?[recoveryRoute]:[])]:[]
 function workerArgs(){
-  return owner?['--candidate',name,ownerRoute+'='+ref(packagePath).sha256]:prefix
+  return owner?['--candidate',name,recoveryRoute+'='+ref(heartbeatPermit).sha256]:prefix
 }
 function settings(cpu){
   const run=recovery?actual+'/continuations/'+recovery.folder:cpu?task+'/service/cpu-fixture':actual
   return {cpu,run,maximum:cpu?2:48,policy:cpu?task+'/service/cpu-policy.json':policyFile,grant:successor?actual+'-qualification/formal-dispatch.json':task+(cpu?'/service/cpu-dispatch.json':'/controller/dispatch.json'),
-    phase:cpu?'cpu_rehearsal':'train',segmentSeconds:cpu?180:840,totalSeconds:cpu?600:32400}
+    phase:cpu?'cpu_rehearsal':'train',segmentSeconds:cpu?180:840,totalSeconds:cpu?600:chain?64800:32400}
 }
-const segment=(a,n)=>(n<=inherited?actual:a.run)+'/segments/'+two(n)
+const segmentRoot=(a,n)=>chain&&n>1&&n<=15?recoveryRoot:n<=inherited?actual:a.run
+const segment=(a,n)=>segmentRoot(a,n)+'/segments/'+two(n)
 const seal=(a,n)=>segment(a,n)+'/seal.json'
 function verifyPrior(){
   for(const s of sources)verified(s)
@@ -395,7 +399,19 @@ function configure(cpu,issue=false){
       assert.deepEqual(nativeProof(prior,1),json(seal(prior,1)))
       checkCommit(prior,1)
       const independent=q.control('--qualification-status',[],(phase,t)=>acceptedPhase(contract,p,phase,t))
-      a.bound=bindRecovery({ref,verified,json,usage,policy:contract,p,originalQualification,independent,issue})
+      a.bound=bindRecovery({ref,verified,json,usage,policy:contract,p,originalQualification,independent,issue,chain,
+        inherit:()=>verifyLineage(prior),clockStep,updateCharges,readAnchor:()=>{
+          chainAdmission({...a,bound:{budget:json(chainPackage).body.budget}})
+          const previous=priorHost(a)
+          assert(previous?.alive===false&&previous.n===1,'previous formal execution still owns the host')
+          const priorRun={...prior,run:a.run}
+          assert.deepEqual(nativeProof(priorRun,32),json(seal(priorRun,32)))
+          checkCommit(priorRun,32)
+          assert(!exists(a.run+'/segments/33/seal.json'))
+          assert(!exists(a.run+'/segments/33/recovery.pt'))
+          assert(!exists(a.run+'/segments/33/result.json'))
+        }})
+      if(chain)a.bound.history=json(a.bound.permit.path).body.lineage
     }
     const bindings=owner?a.bound.programs:recovery?verifyHeartbeatContinuation(actual,contract,recoveryRoute).programs:contract.programs
     const components=Object.fromEntries(Object.entries(paths).map(([role,file])=>{
@@ -418,9 +434,41 @@ function configure(cpu,issue=false){
   }
   return {...a,p,s,base:verifyPrior()}
 }
+function verifyLineage(a){
+  const rows=[]
+  const previous=json(recoveryRoot+'/opening.json')
+  for(let n=1;n<=15;n++){
+    const d=segment(a,n),root=segmentRoot(a,n)
+    const s=json(seal(a,n))
+    assert.deepEqual(s,nativeProof(a,n,n===1||n===15))
+    const receipt=ref(seal(a,n))
+    verifyStage0Commit(json(root+'/events/committed-'+two(n)+'.json'),name,a.phase,n,receipt)
+    if(n>1){
+      const proof=json(d+'/restore-proof.json'),parent=json(seal(a,n-1))
+      validationCounts(proof,parent)
+      assert.deepEqual(proof.receipt,ref(seal(a,n-1)))
+      assert.deepEqual(json(s.ticket.path).recovery.permit,previous.continuation)
+      assert.deepEqual(json(s.ticket.path).recovery.resourceLedger,previous.resourceLedger)
+      if(n<15){
+        const replacement=json(seal(a,n+1)).checkpoint
+        const evidence={old:s.checkpoint,replacement,committed:ref(seal(a,n+1))}
+        assert.deepEqual(json(d+'/reap-intent.json'),evidence);assert.deepEqual(json(d+'/reaped.json'),evidence)
+        assert(!exists(d+'/recovery.pt'))
+      }
+    }
+    const initial=json(root+'/events/start-'+two(n)+'.json').initial
+    const e=json(s.result.path).entryAdmission
+    const elapsedMs=json(s.ownership.path).receipt.elapsedMs
+    rows.push({segment:n,seal:receipt,elapsedMs,dropBytes:Math.max(0,initial.hostFreeBytes-e.first.hostFreeBytes),
+      peakBytes:json(d+'/heartbeat.json').peaks.jobBytes})
+  }
+  rows[14].retainedBytes=usage(actual)-usage(chainRoot)
+  return rows
+}
 function repeat(a){
   if(owner){
     verified(a.bound.key)
+    if(a.bound.replacement)verified(a.bound.replacement)
     verified(a.bound.budgetRef)
     if(exists(a.run+'/opening.json')){
       const open=json(a.run+'/opening.json')
@@ -475,15 +523,15 @@ function workerError(error,file,ticketPath){
   }
 }
 function resource(a,enter,gradient=false,stream=null){
-  const b=usage(recovery?actual:a.run),d=fs.statfsSync(owner?safe(actual):ROOT),free=os.freemem(),disk=d.bavail*d.bsize
+  const b=usage(chain?a.run:recovery?actual:a.run),d=fs.statfsSync(owner?safe(actual):ROOT),free=os.freemem(),disk=d.bavail*d.bsize
   const hostFloor=(enter?nativeStage0ServiceLimits.minimumHostEntryGiB:nativeStage0ServiceLimits.minimumHostRunningGiB)*GiB
   const diskFloor=nativeStage0ServiceLimits.minimumDiskMiB*MiB
   assert(free>=hostFloor&&disk>=diskFloor,
     'host or disk below floor: host='+free+'/'+hostFloor+' bytes, disk='+disk+'/'+diskFloor+' bytes')
   const margin=gradient?64*MiB:0
-  assert(b+margin<=(owner?a.bound.budget.storage.totalBytes:128*MiB),'retention failure reserve exhausted')
+  assert(b+margin<=(chain?storageLimit():owner?a.bound.budget.storage.totalBytes:128*MiB),'retention failure reserve exhausted')
   if(owner){
-    const local=usage(a.run),storage=a.bound.budget.storage
+    const local=chain?b:usage(a.run),storage=chain?{recoveryBytes:storageLimit()}:a.bound.budget.storage
     assert(local+margin<=storage.recoveryBytes,'continuation artifact ceiling')
     assert(disk>=diskFloor+storage.recoveryBytes-local,'output volume reservation')
   }
@@ -495,7 +543,7 @@ const topology=['networks','adamw','rng','cudaRng','modes','counts','history']
 const finalLimits={attempts:1,device:'cuda:0',maxWorkerSeconds:120,maxGeneratorForwards:8,maxDiscriminatorForwards:0,maxOptimizerUpdates:0,automaticRetries:0}
 function validateResult(a,n,withCheckpoint){
   const dir=segment(a,n),ticketPath=dir+'/ticket.json',ticket=json(ticketPath),outPath=dir+'/result.json',out=json(outPath)
-  const opening=json((owner&&n===1?actual:a.run)+'/opening.json')
+  const opening=json((chain?segmentRoot(a,n):owner&&n===1?actual:a.run)+'/opening.json')
   assert(ticket.phase===a.phase&&ticket.runId===name&&ticket.segment===n&&ticket.policySha256===policyHash(a))
   assert.equal(ticket.runDeadlineUtc,opening.runDeadlineUtc)
   assert.equal(ticket.startPair,(n-1)*24);assert.equal(ticket.endPair,n*24)
@@ -560,7 +608,7 @@ function nativeProof(a,n,withCheckpoint=true,closedHistory=false,archive=false){
     assert.equal(path.win32.join(observedRoot,globalGuard,native.guard.identity+'-started.json'),started)
   }
   // The original absolute argument is digest input only. All file reads use ROOT.
-  const workerPrefix=n<=inherited?['--candidate',name]:workerArgs()
+  const workerPrefix=chain&&n>=2&&n<=15?['--candidate',name,ownerRoute+'='+ref(packagePath).sha256]:n<=inherited?['--candidate',name]:workerArgs()
   const args=['-I','-B',path.join(observedRoot,paths.worker),...workerPrefix,a.cpu?'--cpu-segment':'--segment',String(n)]
   assert.equal(native.guard.commandSha256,createHash('sha256').update(JSON.stringify(args)).digest('hex'))
   assert.equal(native.guard.executableSha256,a.s.interpreter.sha256)
@@ -602,13 +650,17 @@ function census(a){
   for(const [i,n] of ns.entries()){assert.equal(n,i+1,'gap in reserved segment sequence');if(i<ns.length-1)assert(exists(seal(a,n)),'segment started before preceding commit')}
   return ns
 }
+function replacementOpen(a){return chain&&exists(a.run+'/events/accepted-owner-1689-1.json')}
+function statusPath(a){
+  return a.run+(replacementOpen(a)?'/replacements/owner-1689-1-terminal.json':'/terminal.json')
+}
 function terminal(a,status,reason){
-  const file=a.run+'/terminal.json';if(exists(file))return json(file)
+  const file=statusPath(a);if(exists(file))return json(file)
   const ns=census(a),all=ns.filter(n=>exists(seal(a,n))),last=all.at(-1),end=last?json(seal(a,last)):null
   const value={runId:name,phase:a.phase,status,reason,atUtc:iso(),reservedSegments:ns.length,sealedSegments:all.length,
     sealedPairs:a.cpu?0:24*all.length,rehearsalPositions:a.cpu?24*all.length:null,unconfirmedSegment:ns.at(-1)!==last?ns.at(-1):null,lastSealed:end?ref(seal(a,last)):null,
     mostRecentSealedCheckpoint:end?.checkpoint??null,actualOutputBytesBeforeTerminal:usage(a.run),stageAdvanceAllowed:false,worldEntryAllowed:false}
-  save(file,value);events(a,'terminal',{status,source:ref(file)});return value
+  save(file,value);events(a,replacementOpen(a)?'terminal-owner-1689-1':'terminal',{status,source:ref(file)});return value
 }
 function checkCommit(a,n){
   const receipt=ref(seal(a,n))
@@ -617,6 +669,7 @@ function checkCommit(a,n){
 }
 function reclaim(a,n){
   if(n===1)return
+  if(chain){checkCommit(a,n);verified(json(seal(a,n)).checkpoint);return}
   const current=json(seal(a,n)),old=json(seal(a,n-1));verified(current.checkpoint,segment(a,n)+'/recovery.pt')
   if(owner&&n===2){
     const signed=json(verified(a.continuation,packagePath).path).body
@@ -642,7 +695,7 @@ function reclaim(a,n){
 async function review(a,n){
   if(a.cpu||![24,48].includes(n))return null
   const epoch=n/2,file=a.run+'/review/epoch-'+epoch+'.json'
-  assert(usage(a.run)+256*1024<=128*MiB,'missing bounded review space')
+  assert(usage(a.run)+256*1024<=(chain?storageLimit():128*MiB),'missing bounded review space')
   const {readNativeStage0FormalReview}=await import(pathToFileURL(safe(paths.reviewer)).href)
   const elapsed=performance.now(),verdict=await readNativeStage0FormalReview(epoch,{root:ROOT,runId:name,heartbeatContinuation:recovery?.folder})
   assert(performance.now()-elapsed<120000&&Date.now()<Date.parse(json(a.run+'/opening.json').runDeadlineUtc),'review deadline')
@@ -690,12 +743,15 @@ async function finalReadback(a){
   const cfg=json(a.policy);assert.deepEqual(cfg.finalReadback,finalLimits)
   const d=segment(a,48),ticket=d+'/final-readback-ticket.json',owner=d+'/final-readback-ownership.json'
   if(!exists(ticket)){
+    if(chain)await controller.wait(a,48,true)
     assert(!exists(globalGuard+'/active.json'),'final verifier Job unavailable')
     const s=json(seal(a,48));repeat(a);resource(a,true)
     const now=Date.now(),overall=json(a.run+'/opening.json').runDeadlineUtc,deadline=Math.min(now+120000,Date.parse(overall))
     assert(deadline-now>=1000,'insufficient existing total budget for final readback')
-    save(ticket,{runId:name,phase:'verify_final',segment:48,startPair:1152,endPair:1152,ownerRunnerPid:process.pid,policySha256:a.p.sha256,
-      issuedAtUtc:new Date(now).toISOString(),segmentDeadlineUtc:new Date(deadline).toISOString(),runDeadlineUtc:overall,previous:{receipt:ref(seal(a,48)),checkpoint:s.checkpoint}})
+    const finalTicket={runId:name,phase:'verify_final',segment:48,startPair:1152,endPair:1152,ownerRunnerPid:process.pid,policySha256:a.p.sha256,
+      issuedAtUtc:new Date(now).toISOString(),segmentDeadlineUtc:new Date(deadline).toISOString(),runDeadlineUtc:overall,previous:{receipt:ref(seal(a,48)),checkpoint:s.checkpoint}}
+    if(chain)finalTicket.recovery=controller.ticket(a,finalTicket,true)
+    save(ticket,finalTicket)
     let last=0
     try{
       const env={...process.env,CUDA_VISIBLE_DEVICES:gpuId,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',PYTHONDONTWRITEBYTECODE:'1',
@@ -721,12 +777,25 @@ async function finalReadback(a){
 }
 async function finish(a,n){
   const sf=seal(a,n)
+  if(chain)controller.verifyUpdates(n,json(segment(a,n)+'/ticket.json'),segment(a,n))
   if(exists(sf))assert.deepEqual(json(sf),nativeProof(a,n))
   else save(sf,nativeProof(a,n))
   events(a,'committed-'+two(n),{segment:n,endPair:n*24,receipt:ref(sf)})
   checkCommit(a,n)
-  if(!a.cpu&&n===48)await finalReadback(a)
-  await review(a,n)
+  if(chain)controller.settle(a,n)
+  if(!a.cpu&&n===48){
+    try{await finalReadback(a)}catch(error){
+      if(!chain||!controller.recover(a,n,error,true))throw error
+      await finalReadback(a)
+    }
+  }
+  if(!chain||!exists(a.run+'/review/receipt-'+n/2+'.json')){
+    try{await review(a,n)}catch(error){
+      if(!chain||![24,48].includes(n))throw error
+      controller.authorizeReview(a,n,error)
+      await review(a,n)
+    }
+  }else assert.deepEqual(json(a.run+'/review/receipt-'+n/2+'.json').report,ref(a.run+'/review/epoch-'+n/2+'.json'))
   reclaim(a,n)
 }
 function actualEnd(a){
@@ -736,16 +805,17 @@ function actualEnd(a){
     {review:ref(a.run+'/review/epoch-24.json'),qualityPassed:verdict.qualityPassed,checkpointEligibleForSelection:verdict.checkpointEligibleForSelection})
 }
 async function runOne(a,n,opening){
+  const checked=chain?await controller.wait(a,n-1):null
   const dir=segment(a,n),now=Date.now(),deadline=Math.min(now+a.segmentSeconds*1000,Date.parse(opening.runDeadlineUtc))
   assert(deadline-now>=1000,'run budget elapsed')
-  const admission=hostAdmissionRuns.has(name)&&!a.cpu?await waitForStage0EntryMemory({
+  const admission=!chain&&hostAdmissionRuns.has(name)&&!a.cpu?await waitForStage0EntryMemory({
     issued:now,deadline,stopped:()=>exists(a.run+'/stop.json')
   }):null
   assert(!exists(globalGuard+'/active.json'),'original Job unavailable')
   const initial=resource(a,true,true);repeat(a)
   if(admission)initial.hostAdmission=admission
   if(!a.cpu&&name===workerEntryId){
-    const forecast=owner?ownerForecast():(await numericalReviewer()).workerEntryForecast(json(policyFile).workerEntry,{json,verified},os.freemem())
+    const forecast=chain?checked:owner?ownerForecast():(await numericalReviewer()).workerEntryForecast(json(policyFile).workerEntry,{json,verified},os.freemem())
     q.checkLoadRisk(forecast,os.freemem())
     initial.workerEntryForecast=forecast
   }
@@ -759,7 +829,8 @@ async function runOne(a,n,opening){
   fs.mkdirSync(safe(dir))
   const t={runId:name,phase:a.phase,segment:n,startPair:(n-1)*24,endPair:n*24,policySha256:policyHash(a),ownerRunnerPid:process.pid,
     issuedAtUtc:new Date(now).toISOString(),segmentDeadlineUtc:new Date(deadline).toISOString(),runDeadlineUtc:opening.runDeadlineUtc,previous}
-  if(owner){
+  if(chain)t.recovery=controller.ticket(a,t)
+  else if(owner){
     const budget=a.bound.budget
     const balance=recoveryBudget({originalMs:budget.original.elapsedMs,oldBytes:budget.storage.oldBytes,
       firstJobMs:(budget.execution.fullEstimateMs-120000)/47,checkpointBytes:budget.storage.checkpointBytes,
@@ -768,7 +839,8 @@ async function runOne(a,n,opening){
     t.recovery={permit:a.continuation,resourceLedger:a.bound.budgetRef,balance}
   }
   const ticket=save(dir+'/ticket.json',t)
-  events(a,'start-'+two(n),{ticket,initial,segment:n,startPair:t.startPair})
+  if(chain)events(a,'dispatch-'+two(n)+'-'+t.recovery.balance.attemptId,{ticket,initial,segment:n,startPair:t.startPair})
+  if(!chain||!exists(a.run+'/events/start-'+two(n)+'.json'))events(a,'start-'+two(n),{ticket,initial,segment:n,startPair:t.startPair})
   const env={...process.env,PYTHONDONTWRITEBYTECODE:'1',CUDA_VISIBLE_DEVICES:a.cpu?'':gpuId,PYTORCH_ALLOC_CONF:'max_split_size_mb:128',
     OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2'};delete env.PYTORCH_CUDA_ALLOC_CONF
   const stream=hasCardFile(name)?phaseCardMonitor(dir+'/card.csv',name):null
@@ -805,7 +877,7 @@ function status(cpu,readOnly=false){
   if(!exists(root+'/opening.json'))return {runId:name,phase:a.phase,status:exists(root)?'initialization_incomplete':'not_started',
     currentEpoch:null,sealedPairs:0,startedAtUtc:null,elapsedSeconds:null,snapshotAtUtc,source:'local_native_stage0_service'}
   const open=json(root+'/opening.json'),ns=census(a),sealed=ns.filter(n=>exists(seal(a,n))),n=ns.at(-1),last=sealed.at(-1)
-  const closedHistory=!successor&&exists(root+'/terminal.json')
+  const closedHistory=!successor&&exists(statusPath(a))
   const archive=readOnly&&!cpu&&archivedStatus(name,root)
   if(sealed.length){
     a.p=verified(open.policy)
@@ -820,7 +892,7 @@ function status(cpu,readOnly=false){
   // Heartbeats may be atomically replaced while a consumer polls. Committed counts always come from seals.
   let heartbeat=null
   if(dir&&exists(dir+'/heartbeat.json')){try{heartbeat=json(dir+'/heartbeat.json')}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e}}
-  const result=dir&&exists(dir+'/result.json')?json(dir+'/result.json'):null,term=exists(root+'/terminal.json')?json(root+'/terminal.json'):null
+  const result=dir&&exists(dir+'/result.json')?json(dir+'/result.json'):null,term=exists(statusPath(a))?json(statusPath(a)):null
   const marked=dir&&exists(dir+'/worker-failure.json')?ref(dir+'/worker-failure.json'):null
   const checkpoint=last?json(seal(a,last)).checkpoint:null,validation=[]
   if(!cpu)for(const [index,epoch] of [[24,12],[48,24]])if(sealed.includes(index)){
@@ -834,30 +906,102 @@ function status(cpu,readOnly=false){
     rehearsalPositions:cpu?sealed.length*24:null,counts:{generator:cpu?0:sealed.length*24,discriminator:cpu?0:sealed.length*24},
     host,worker:{pid:heartbeat?.pid??result?.workerPid??null,nativeOwnerPid:started?.ownerIdentity?.pid??null,guardIdentity:own?.identity??null,
       currentlyOwned:own!==null,heartbeat,committed:false},lastSegmentTicket:ticket,latestCheckpoint:checkpoint?{...checkpoint,retained:exists(checkpoint.path)}:null,
-    firstFailure:marked??(term?.status==='failed_closed'?ref(root+'/terminal.json'):null),terminal:term,validation,
+    firstFailure:marked??(term?.status==='failed_closed'?ref(statusPath(a)):null),terminal:term,validation,
     stageAdvanceAllowed:false,worldEntryAllowed:false}
 }
 let ownerForecast
+function chainAdmission(a){
+  const disk=fs.statfsSync(safe(actual)),free=disk.bavail*disk.bsize
+  assert(free>=a.bound.budget.storage.totalBytes+2*GiB,'formal output volume insufficient')
+  assert.equal(json('.runtime/ai-painter/current-execution-registry/current.json').activeExecution,null)
+  assert(!exists(recoveryRoot+'/stop.json')&&!exists(actual+'/stop.json'))
+  for(const root of [actual,recoveryRoot]){
+    const receipt=json(root+'/launches/formal-native-stage0-gpu-1/launch-receipt.json')
+    assert(activePid(receipt.processId)!==receipt.processCreationDateUtc,'prior controller is still active')
+  }
+  assert(!exists(globalGuard+'/active.json'),'another native Job holds the guard')
+  return {hostFreeBytes:os.freemem(),diskFreeBytes:free,reservedBytes:a.bound.budget.storage.totalBytes}
+}
+function supervisorOptions(a,n){
+  return {root:ROOT,launchIdentity:'formal-native-chain-watch-'+n,runnerPath:paths.entry,
+    runnerArgs:[...prefix,'--watch',String(n)],receiptRoot:a.run+'/launches'}
+}
+function ensureSupervisor(a){
+  for(let i=1;i<=4;i++){
+    const opt=supervisorOptions(a,i),file=receiptPath(opt)
+    if(exists(file)){
+      const receipt=json(file)
+      validateProjectCommandBackgroundReceipt({...opt,receipt})
+      if(activePid(receipt.processId)===receipt.processCreationDateUtc)return receipt.processId
+    }else{
+      const receipt=launchProjectCommandBackground(opt)
+      validateProjectCommandBackgroundReceipt({...opt,receipt})
+      return receipt.processId
+    }
+  }
+  throw Error('supervision activation pool exhausted')
+}
+async function supervise(a,n){
+  const opt=supervisorOptions(a,n)
+  for(let i=0;i<80&&!exists(receiptPath(opt));i++)await delay(250)
+  const receipt=json(receiptPath(opt))
+  validateProjectCommandBackgroundReceipt({...opt,receipt})
+  assert.equal(receipt.processId,process.pid)
+  assert.equal(activePid(process.pid),receipt.processCreationDateUtc)
+  const end=Date.parse(json(a.run+'/opening.json').runDeadlineUtc)
+  let previous=0
+  while(Date.now()<end){
+    if(exists(statusPath(a))||exists(a.run+'/stop.json'))return
+    await delay(15000)
+    if(exists(statusPath(a))||exists(a.run+'/stop.json'))return
+    const h=priorHost(a)
+    if(h?.alive!==false)continue
+    if(exists(globalGuard+'/active.json')){
+      const g=json(globalGuard+'/active.json')
+      if(g.runnerPid===h.pid){
+        const signal=a.run+'/events/guard-uncertain-'+h.n+'.json'
+        if(!exists(signal))save(signal,{atUtc:iso(),activation:h.n,identity:g.identity,status:'cleanup_not_proven'})
+      }
+      continue
+    }
+    if(h.n>=4||h.n===previous)return
+    previous=h.n
+    repeat(a)
+    execFileSync(process.execPath,[paths.entry,...prefix,'--resume'],{windowsHide:true,cwd:ROOT,encoding:'utf8',maxBuffer:2*MiB})
+  }
+}
 function launch(a){
   const o=exists(a.run+'/opening.json')?json(a.run+'/opening.json'):null
   if(owner){
     repeat(a)
-    if(o&&exists(a.run+'/terminal.json'))return status(false)
+    if(chain&&a.bound.replacement&&o&&!replacementOpen(a)){
+      const prior=priorHost(a)
+      assert(prior?.alive===false&&prior.n===1)
+      chainAdmission(a)
+      assert(!exists(a.run+'/stop.json')&&Date.now()+840000<Date.parse(o.runDeadlineUtc))
+      const permit=json(verified(a.bound.replacement).path).body
+      verified(permit.failedTerminal,a.run+'/terminal.json')
+      verified(permit.previous.checkpoint,segment(a,32)+'/recovery.pt')
+      const next=controller.ticket(a,{startPair:768,segment:33,issuedAtUtc:iso(),segmentDeadlineUtc:new Date(Date.now()+840000).toISOString()})
+      assert.deepEqual(next.replacement,a.bound.replacement)
+      events(a,'accepted-owner-1689-1',{replacement:a.bound.replacement,startPair:768,previous:permit.previous,allocation:next.balance})
+    }
+    if(o&&exists(statusPath(a)))return status(false)
     if(!o){
-      assert(!exists(globalGuard+'/active.json'),'native Job is busy at admission')
-      const resources=resource(a,true,true)
-      const forecast=ownerForecast()
-      q.checkLoadRisk(forecast,os.freemem())
+      const resources=chain?chainAdmission(a):resource(a,true,true)
+      if(!chain)assert(!exists(globalGuard+'/active.json'),'native Job is busy at admission')
+      const forecast=chain?loadPlan(os.freemem(),a.bound.history):ownerForecast()
+      if(!chain)q.checkLoadRisk(forecast,os.freemem())
       const clock=observeCardClock()
       const now=Date.now()
       mkdir(path.posix.dirname(a.run))
       fs.mkdirSync(safe(a.run))
-      const opening=save(a.run+'/opening.json',{runId:name,phase:a.phase,executionId:ownerFolder,
+      const opening=save(a.run+'/opening.json',{runId:name,phase:a.phase,executionId:chain?chainFolder:ownerFolder,
         policy:a.p,grant:a.continuation,continuation:a.continuation,resourceLedger:a.bound.budgetRef,
-        startPair:24,maximumSegments:48,automaticRetries:0,startedAtUtc:new Date(now).toISOString(),
+        startPair:inherited*24,maximumSegments:48,automaticRetries:chain?3:0,startedAtUtc:new Date(now).toISOString(),
         runDeadlineUtc:new Date(now+a.bound.budget.execution.usableMs).toISOString(),clock,resources,forecast})
       mkdir(a.run+'/segments');mkdir(a.run+'/activations')
-      events(a,'accepted',{policy:a.p,continuation:a.continuation,startPair:24,opening})
+      events(a,'accepted',{policy:a.p,continuation:a.continuation,startPair:inherited*24,opening})
     }
   }else if(recovery){
     if(o)return status(false)
@@ -890,23 +1034,72 @@ function launch(a){
       ...(hostIdentity?{hostIdentity}:{})})
     mkdir(a.run+'/segments');mkdir(a.run+'/activations')
     events(a,'accepted',{policy:a.p,...(hostIdentity?{opening:ref(a.run+'/opening.json')}:{})})
-  }else{assert(same(o.policy,a.p));if(exists(a.run+'/terminal.json'))return status(a.cpu)}
+  }else{assert(same(o.policy,a.p));if(exists(statusPath(a)))return status(a.cpu)}
   const current=priorHost(a);if(current?.alive||current?.alive===null)return status(a.cpu)
   if(exists(a.run+'/stop.json'))return terminal(a,'stopped','persistent stop request')
   if(Date.now()>=Date.parse(json(a.run+'/opening.json').runDeadlineUtc))return terminal(a,'failed_closed','absolute run deadline reached')
   const n=(current?.n??0)+1,opt=activation(a,n)
+  if(chain)assert(n<=4,'bounded controller activation quota')
   const dir=a.run+'/activations/claim-'+n
   fs.mkdirSync(safe(dir))
   save(hostFile(a,n),{activation:n,launcherPid:process.pid,launcherCreationUtc:activePid(process.pid),atUtc:iso(),policy:a.p,previous:current??null})
   const receipt=launchProjectCommandBackground(opt);validateProjectCommandBackgroundReceipt({...opt,receipt})
-  return {runId:name,phase:a.phase,status:'detached_host_started',activation:n,hostPid:receipt.processId,receipt:ref(receiptPath(opt)),runRoot:a.run}
+  return {runId:name,phase:a.phase,...(chain?{supervisorPid:ensureSupervisor(a)}:{}),status:'detached_host_started',activation:n,hostPid:receipt.processId,receipt:ref(receiptPath(opt)),runRoot:a.run}
+}
+async function serveChain(a,opening){
+  let pending=null
+  try{
+    for(;;){
+      if(exists(statusPath(a)))return json(statusPath(a))
+      if(exists(a.run+'/stop.json'))return terminal(a,'stopped','persistent stop request')
+      const last=census(a).at(-1)
+      assert(last>=15&&last<=48)
+      if(stepFor(last,pending===last)==='settle'){
+        const d=segment(a,last)
+        if(!exists(d+'/ticket.json')){
+          // An empty reservation is pre-dispatch only. Keep its original directory in evidence.
+          assert.equal(fs.readdirSync(safe(d)).length,0)
+          const stale=a.run+'/unused-reservations/'+last+'-'+randomUUID()
+          mkdir(path.posix.dirname(stale));fs.renameSync(safe(d),safe(stale));continue
+        }
+        if(!exists(d+'/ownership.json'))throw Error('cannot prove previous Job cleanup for '+d)
+        if(!json(d+'/ownership.json').ok){
+          if(controller.recover(a,last,Error('host exit after cleanup')))continue
+          throw Error('failed worker cannot safely restart')
+        }
+        await finish(a,last)
+      }
+      if(last===48)return actualEnd(a)
+      const next=last+1
+      pending=last
+      try{
+        await runOne(a,next,opening)
+        pending=next
+      }catch(error){
+        const d=segment(a,next)
+        if(!exists(d+'/ticket.json')&&/GPU guard |Job unavailable|host or disk below floor|load risk|output volume reservation/.test(error.message)){
+          if(exists(d))throw error
+          continue
+        }
+        if(!controller.recover(a,next,error))throw error
+      }
+    }
+  }catch(error){
+    if(!exists(statusPath(a)))terminal(a,exists(a.run+'/stop.json')?'stopped':'failed_closed',String(error.message).slice(0,4096))
+    throw error
+  }
 }
 async function serve(a,n){
   const parent=await verifyOwnHost(a,n),opening=json(a.run+'/opening.json')
   assert(same(opening.policy,a.p));events(a,'host-'+n,{parent})
+  if(chain){
+    if(a.bound.replacement)assert.deepEqual(json(a.run+'/events/accepted-owner-1689-1.json').replacement,a.bound.replacement)
+    controller.reconcile()
+    return serveChain(a,opening)
+  }
   try{
     for(;;){
-      if(exists(a.run+'/terminal.json'))return json(a.run+'/terminal.json')
+      if(exists(statusPath(a)))return json(statusPath(a))
       if(exists(a.run+'/stop.json'))return terminal(a,'stopped','persistent stop request')
       assert(Date.now()<Date.parse(opening.runDeadlineUtc),'absolute nine-hour run deadline reached')
       const ns=census(a),last=ns.at(-1)
@@ -928,11 +1121,11 @@ async function serve(a,n){
   return async function dispatch(action,...args){
   const commands=new Set(['--status','--start','--resume','--stop','--serve','--preflight',
     '--cpu-status','--cpu-start','--cpu-resume','--cpu-stop','--cpu-serve','--cpu-preflight'])
-  assert(commands.has(action)||(owner&&action==='--issue'),'fixed native Stage0 command required');const cpu=action.startsWith('--cpu-'),route=action.replace('--cpu-','--')
+  assert(commands.has(action)||(chain&&action==='--watch')||(owner&&action==='--issue'),'fixed native Stage0 command required');const cpu=action.startsWith('--cpu-'),route=action.replace('--cpu-','--')
   if(route==='--status'){assert.equal(args.length,0);return status(cpu,true)}
   if(route==='--stop'){
     assert.equal(args.length,0);const a=settings(cpu)
-    if(!exists(a.run+'/opening.json')||exists(a.run+'/terminal.json'))return status(cpu)
+    if(!exists(a.run+'/opening.json')||exists(statusPath(a)))return status(cpu)
     const dest=a.run+'/stop.json';if(!exists(dest))save(dest,{runId:name,phase:a.phase,requestedAtUtc:iso(),requestedBy:'local_service_operator'})
     const active=priorHost(a);if(!active?.alive)return terminal(a,'stopped','persistent stop request, original host no longer live')
     return status(cpu)
@@ -944,13 +1137,14 @@ async function serve(a,n){
     ownerForecast=()=>mod.workerEntryForecast(json(policyFile).workerEntry,{json,verified},os.freemem())
     if(route==='--issue'){
       repeat(a)
-      return {runId:name,status:'verified_dispatch',signed:a.bound.permit,budget:a.bound.budgetRef}
+      return {runId:name,status:'verified_dispatch',signed:a.bound.permit,budget:a.bound.budgetRef,...(a.bound.replacement?{replacement:a.bound.replacement}:{})}
     }
   }
+  if(chain&&route==='--watch'){assert(args.length===1&&/^[1-4]$/.test(args[0]));return supervise(a,Number(args[0]))}
   if(route==='--serve'){assert(args.length===1&&/^[1-9][0-9]*$/.test(args[0]));return serve(a,Number(args[0]))}
   assert.equal(args.length,0)
   const clock=!cpu&&clockCheckRuns.has(name)?observeCardClock():null
-  if(route==='--preflight')return {runId:name,mode:a.phase,policy:a.p,sourceCases:a.base.historicalTrainOrder.length,optimizerUpdates:0,plannedSegments:a.maximum,limits:a.s.resourceLimits,...(clock?{clock}:{})}
+  if(route==='--preflight')return {runId:name,mode:a.phase,policy:a.p,sourceCases:a.base.historicalTrainOrder.length,optimizerUpdates:0,plannedSegments:a.maximum,limits:a.s.resourceLimits,...(chain?{effective:a.bound.budget,activePackage:a.bound.replacement??a.bound.permit}:{}),...(clock?{clock}:{})}
   if(route==='--resume')assert(exists(a.run+'/opening.json'),'missing original run to resume')
   return launch(a)
 }
@@ -1896,7 +2090,7 @@ async function verifyContrastCandidate(policy,binding,action,registered){
     policy.programs.find(row=>row.path===precisionModule).sha256)
 }
 async function numericalReviewer(){
-  assert.equal(ref(paths.reviewer).sha256,'044a6880cfcd82ddfdee4ed18bc30a440c8fdc05875fce773406dd06020f17d1')
+  assert.equal(ref(paths.reviewer).sha256,'d8505783f1b136989d478d888f0fec7274514adaba67d639c94680426e437cdd')
   return import(pathToFileURL(safe(paths.reviewer)).href)
 }
 async function verifyStemCandidate(policy,binding,action,registered){
@@ -2323,11 +2517,11 @@ async function deviceTrainingCommand(candidate,action,...args){
 }
 export async function nativeStage0ServiceCommand(action='--status',...args){
   if(action==='--candidate'){
-    if(args[0]===q.candidate&&args[1]===ownerRoute){
+    if(args[0]===q.candidate&&[ownerRoute,chainRoute].includes(args[1])){
       const [, ,command,...rest]=args
-      assert(['--issue','--start','--resume','--status','--stop','--serve','--preflight'].includes(command))
-      if(command!=='--serve')assert.equal(rest.length,0)
-      return formalService(q.candidate,ownerRoute)(command,...rest)
+      assert(['--issue','--start','--resume','--status','--stop','--serve','--preflight'].includes(command)||(command==='--watch'&&args[1]===chainRoute))
+      if(command!=='--serve'&&command!=='--watch')assert.equal(rest.length,0)
+      return formalService(q.candidate,args[1])(command,...rest)
     }
     if(args[0]===outputTrainingId&&continuationRoutes.has(args[1])){
       const [, ,command,...rest]=args

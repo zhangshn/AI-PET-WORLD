@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import sys
 import time
+import threading
 from ctypes import wintypes as W
 
 U = C.c_size_t
@@ -72,7 +73,8 @@ def contain():
     memory = (C.c_ulonglong * 8)()
     memory[0] = C.sizeof(memory)
     win("GlobalMemoryStatusEx", W.BOOL, [W.LPVOID], memory)
-    check(memory[4] > 2*1024**3 and memory[2] > 13*1024**3 + cap + 422957056)
+    reserve = int(os.environ["V30_LOAD_RESERVE"])
+    check(reserve >= 0 and memory[4] > 2*1024**3 and memory[2] >= 13*1024**3 + cap + reserve)
 
     class Counters(C.Structure):
         _fields_ = [("size", W.DWORD), ("faults", W.DWORD), ("peak", U),
@@ -101,14 +103,29 @@ def contain():
 def main():
     check(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
     check(len(sys.argv) == 1 and os.environ["CUDA_VISIBLE_DEVICES"] == "")
+    # Job CPU time is distinct from elapsed time. Keep an independent elapsed
+    # bound and stop an orphan even after an abrupt observer process exit.
+    parent = win("OpenProcess", W.HANDLE, [W.DWORD, W.BOOL, W.DWORD],
+                 0x00100000, False, int(os.environ["V30_PARENT_PID"]))
     observe = contain()
+
+    def watchdog():
+        wait = K.WaitForSingleObject
+        wait.restype = W.DWORD
+        wait.argtypes = [W.HANDLE, W.DWORD]
+        deadline = time.monotonic() + 89
+        while wait(parent, 250) == 258 and time.monotonic() < deadline and time.process_time() < 59.5:
+            pass
+        os._exit(91)
+
+    threading.Thread(target=watchdog, daemon=True).start()
     worker = Path(__file__).with_name("native_stage0_map164_diagnostic.py").resolve()
     check(hashlib.sha256(worker.read_bytes()).hexdigest() == os.environ["V30_DIAGNOSTIC_READER"])
 
     # Use an existing directory. PyTorch calls makedirs(exist_ok=True)
     # while importing the eager execution helpers. Never probe a writable temp.
     import tempfile
-    cache = str(Path(".runtime/ai-painter/native-stage0-diagnostics/owner-1683-map164").absolute())
+    cache = str(Path(".runtime/ai-painter/native-stage0-diagnostics/owner-1689-map164").absolute())
     check(os.path.isdir(cache))
     tempfile.tempdir = cache
     os.environ["TORCHINDUCTOR_CACHE_DIR"] = cache

@@ -913,4 +913,183 @@ class FormalHandoffTests(unittest.TestCase):
                 clock.mark("updates")
 
 
+class V30ContinuationTests(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.run = self.base / "continuations" / c.V30_RECOVERY_ID
+        self.root = self.run / "segments/16"
+        self.root.mkdir(parents=True)
+        self.prior = self.base / "continuations/owner-1683/segments/15"
+        self.prior.mkdir(parents=True)
+        self.proof = self.base / "evidence"
+        self.proof.mkdir()
+        self.stamp = lambda sec: datetime.fromtimestamp(sec, timezone.utc).isoformat()
+        scope = patch.multiple(c, ROOT=self.base, RUN=self.run, RUN_ID=c.WORKER_ENTRY_RUN, ACTIVE=self.base/"active.json",
+                               CONTINUATION_BASE=self.base, V30_EVIDENCE=self.proof, V30_STORAGE=None,
+                               CONTINUATION={"executionId": c.V30_RECOVERY_ID, "sealedSegments": 15})
+        scope.start()
+        self.addCleanup(scope.stop)
+        self.permit = self.put(self.proof/"formal-dispatch.json", {})
+        self.ledger = self.put(self.proof/"resource-ledger-v1.json", {})
+        self.put(self.run/"opening.json", {"continuation": self.permit, "resourceLedger": self.ledger,
+                                          "startedAtUtc": self.stamp(0), "runDeadlineUtc": self.stamp(64800)})
+        self.put(c.ACTIVE, {"runnerPid": 11, "executableSha256": c.binding_external_python()})
+        self.previous = self.seal(self.prior, 15)
+        self.ticket = self.issue(16)
+
+    def put(self, path, data):
+        path.write_bytes(c.encoded(data))
+        return c.binding(path)
+
+    def seal(self, folder, n):
+        checkpoint = self.put(folder/"recovery.pt", {"pairs": n*24})
+        counts = {"generator": n*24, "discriminator": n*24}
+        result = self.put(folder/"result.json", {"counts": counts, "checkpoint": checkpoint, "workerPid": 15})
+        owned = self.put(folder/"ownership.json", {"ok": True, "receipt": {"ownerClosed": True,
+                         "cleanupConfirmed": True, "guardReleaseConfirmed": True, "liveOwnerCleanupConfirmed": True,
+                         "guard": {"identity": "sealed"}, "proof": {"rootPid": 15, "assignedBeforeResume": True,
+                         "killOnJobClose": True, "exitCode": 0, "activeProcessesAfterCleanup": 0}}})
+        receipt = self.put(folder/"seal.json", {"segment": n, "mode": "train", "runId": c.WORKER_ENTRY_RUN,
+                           "endPair": n*24, "checkpoint": checkpoint, "result": result, "ownership": owned,
+                           "guardIdentity": "sealed", "workerPid": 15, "stateDigest": {"networks": "parent"}})
+        return {"receipt": receipt, "checkpoint": checkpoint}
+
+    def issue(self, n, final=False):
+        start = n*24 if final else (n-1)*24
+        return {"runId": c.WORKER_ENTRY_RUN, "segment": n, "startPair": start, "endPair": 24*n,
+                "policySha256": "source", "ownerRunnerPid": 11, "phase": "verify_final" if final else "train",
+                "previous": self.previous, "issuedAtUtc": self.stamp(1), "segmentDeadlineUtc": self.stamp(121 if final else 841),
+                "runDeadlineUtc": self.stamp(64800), "recovery": {"permit": self.permit, "resourceLedger": self.ledger,
+                "balance": {"attemptId": c.V30_ATTEMPTS[0], "storage": {"recoveryBytes": 3072*c.MIB},
+                "execution": {"remainingD": 1152-start, "remainingG": 1152-start, "usableMs": 64799000}}}}
+
+    def test_segment_16_authenticates_15_and_ignores_legacy_deadline(self):
+        self.assertEqual(c.segment_folder(self.run, 1), self.base/"segments/01")
+        self.assertEqual(c.segment_folder(self.run, 2), self.prior.parent/"02")
+        self.assertEqual(c.segment_folder(self.run, 15), self.prior)
+        self.assertEqual(c.segment_folder(self.run, 16), self.root)
+        def check():
+            self.put(self.root/"ticket.json", self.ticket)
+            return c.verify_ticket(self.run, 16, cpu=False, policy_sha="source", current_time=2)
+        self.assertEqual(check(), self.ticket)
+        for key, value in (("startPair", 24), ("endPair", 1153), ("runDeadlineUtc", self.stamp(64801)),
+                           ("segmentDeadlineUtc", self.stamp(842))):
+            with patch.dict(self.ticket, {key: value}), self.assertRaises(ValueError):
+                check()
+        with patch.dict(self.ticket["recovery"]["balance"]["execution"], remainingG=793), self.assertRaises(ValueError):
+            check()
+        self.put(self.prior/"recovery.pt", {})
+        with self.assertRaisesRegex(ValueError, "immutable reference"):
+            check()
+
+    def test_new_storage_only_for_the_verified_continuation(self):
+        with self.assertRaises(ValueError):
+            c.room(self.run, 1)
+        c.verify_v30_allocation(self.ticket)
+        c.room(self.run, 129*c.MIB, 64*c.MIB)
+        with self.assertRaises(ValueError):
+            c.room(self.run, 3072*c.MIB)
+        with self.assertRaises(ValueError):
+            c.room(self.prior, 129*c.MIB)
+        budget = self.ticket["recovery"]["balance"]["storage"]
+        budget["recoveryBytes"] = 7168*c.MIB
+        c.verify_v30_allocation(self.ticket)
+        c.room(self.run, 3072*c.MIB)
+        budget["recoveryBytes"] += 1
+        with self.assertRaises(ValueError):
+            c.verify_v30_allocation(self.ticket)
+
+    def test_partial_update_survives_interruption_without_claiming_a_full_pair(self):
+        c.verify_v30_allocation(self.ticket)
+        journal = c.UpdateJournal(self.run, self.root, self.ticket)
+        journal.record("intent", "D", {"D": 360, "G": 360})
+        journal.record("confirmed", "D", {"D": 361, "G": 360})
+        journal.record("intent", "G", {"D": 361, "G": 360})
+        with self.assertRaises(ValueError):
+            journal.record("confirmed", "D", {"D": 362, "G": 360})
+        with self.assertRaises(ValueError):
+            c.UpdateJournal(self.run, self.root, self.ticket)
+        rows = [json.loads(line) for line in journal.path.read_bytes().splitlines()]
+        self.assertEqual([r["pair"] for r in rows], [361]*3)
+        self.assertEqual(rows[-1]["completedInMemory"], {"D": 361, "G": 360})
+        self.assertEqual([r["event"] for r in rows], ["intent", "confirmed", "intent"])
+        self.assertEqual(c.update_event(1128, 95)["completedInMemory"], {"D": 1152, "G": 1152})
+        for start, index in ((1128, 96), (1152, 0), (336, 0)):
+            with self.assertRaises(ValueError):
+                c.update_event(start, index)
+
+    def test_final_only_after_verified_1152_and_never_extra_updates(self):
+        folder = self.run / "segments/48"
+        folder.mkdir()
+        self.previous = self.seal(folder, 48)
+        ticket = self.issue(48, final=True)
+        self.put(folder/"final-readback-ticket.json", ticket)
+        self.assertEqual(c.final_ticket(48, "source", 2), ticket)
+        for key, value in (("startPair", 1153), ("segmentDeadlineUtc", self.stamp(122))):
+            with patch.dict(ticket, {key: value}), self.assertRaises(ValueError):
+                self.put(folder/"final-readback-ticket.json", ticket)
+                c.final_ticket(48, "source", 2)
+        with self.assertRaises(ValueError):
+            c.verify_v30_allocation(self.issue(48))
+
+    def test_observation_recovery_requires_the_closed_writer_and_both_original_ledgers(self):
+        c.verify_v30_allocation(self.ticket)
+        initial, replacement = c.V30_ATTEMPTS[:2]
+        folder = self.root
+        updates = [dict(c.update_event(360, i), attemptId=initial, workerPid=15, segment=16) for i in range(96)]
+        rows = [{"pair": i} for i in range(361, 385)]
+        for name, lines in (("updates.jsonl", updates), ("pairs.jsonl", rows)):
+            (folder/name).write_bytes(b"".join(c.encoded(row)+b"\n" for row in lines))
+        checkpoint = self.put(folder/"recovery.pt", {"pairs": 384})
+        restore = self.put(folder/"restore-proof.json", dict(self.previous, workerPid=15, stateDigest={"networks": "parent"},
+                                                            counts={"generator": 360, "discriminator": 360}))
+        self.put(folder/"ownership.json", {"ok": False, "receipt": {"ownerClosed": True, "guardReleaseConfirmed": True,
+                 "liveOwnerCleanupConfirmed": True, "cleanupConfirmed": True, "proof": {"activeProcessesAfterCleanup": 0,
+                 "rootPid": 15, "assignedBeforeResume": True, "killOnJobClose": True, "exitCode": 1}}})
+        sample = {"schema": "native-stage0-training-complete-v1", "attemptId": initial, "workerPid": 15,
+                  "ticket": self.put(folder/"ticket.json", self.ticket), "counts": {"generator": 384, "discriminator": 384},
+                  "forwardCounts": {"G": 48, "D": 72}, "stateDigest": {"networks": "example"},
+                  "checkpointVerification": {"stateDigest": {"networks": "example"}, "checkpoint": checkpoint},
+                  "checkpoint": checkpoint, "trainingRows": rows, "restoreProof": restore,
+                  "pairLedger": c.binding(folder/"pairs.jsonl"), "updateLedger": c.binding(folder/"updates.jsonl")}
+        self.put(folder/"training-complete.json", sample)
+        prepared = dict(sample, schema="native-stage0-training-prepared-v1")
+        del prepared["checkpointVerification"]
+        self.put(folder/"training-prepared.json", prepared)
+        archive = self.run / "failures" / initial / "segments/16"
+        archive.parent.mkdir(parents=True)
+        folder.rename(archive)
+        folder.mkdir()
+        (self.run/"replacements").mkdir()
+        receipt = self.ticket["recovery"]
+        receipt["balance"]["attemptId"] = replacement
+        for name, value in (("training-complete.json", sample), ("training-prepared.json", prepared)):
+            receipt["observationOnly"] = c.binding(archive/name)
+            receipt["replacement"] = self.put(self.run/"replacements"/(replacement+".json"), {"body": {
+                "domain": "WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1689/replacement",
+                "attemptId": replacement, "permit": self.permit, "resourceLedger": self.ledger, "previous": self.previous,
+                "segment": 16, "observationOnly": receipt["observationOnly"]}})
+            c.verify_v30_allocation(self.ticket)
+            self.assertEqual(c.completed_training(self.run, folder, self.ticket)[0], value)
+            with patch.dict(receipt, observationOnly=None), self.assertRaises(ValueError):
+                c.verify_v30_allocation(self.ticket)
+        with self.assertRaises(ValueError):
+            c.UpdateJournal(self.run, folder, self.ticket)
+        for file in ("ownership.json", "updates.jsonl", "pairs.jsonl", "recovery.pt", "restore-proof.json"):
+            path = archive/file
+            original = path.read_bytes()
+            if file == "ownership.json":
+                data = json.loads(original)
+                data["receipt"]["proof"]["activeProcessesAfterCleanup"] = 1
+                self.put(path, data)
+            else:
+                path.write_bytes(original + b" ")
+            with self.assertRaises(ValueError):
+                c.completed_training(self.run, folder, self.ticket)
+            path.write_bytes(original)
+
+
 if __name__=="__main__":unittest.main()

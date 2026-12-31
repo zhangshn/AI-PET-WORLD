@@ -8,6 +8,8 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
+import {readRecoveryState,segmentResumption} from '../../src/server/local-backup/native-stage0-v30-recovery-status.mjs'
+import {paintingImage,readPainting} from '../../src/server/ai-console/native-painting.mjs'
 import {currentNativeBatch,nativeReviewRuns,nativeReviewBatches,nativeHistoryRoot,readNativeScanBatches,verifyNativeStage0HistoricalStop,readNativeStage0HistoricalStop} from '../../src/server/local-backup/native-stage0-history.mjs'
 
 test('installed history manifest is checked without a private runtime or a cached fallback',t=>{
@@ -276,6 +278,65 @@ const componentDependencies={'react/jsx-runtime':require('react/jsx-runtime'),'.
   'next/link':{default:props=>React.createElement('a',props)}}
 new Function('require','exports',compiled)(name=>{assert(Object.hasOwn(componentDependencies,name),'unregistered test component dependency: '+name);return componentDependencies[name]},component)
 const render=data=>renderToStaticMarkup(React.createElement(component.CurrentNativeTraining,{data}))
+test('V30 readback assigns both fixed reviews and each segment to its accepted continuation',()=>{
+  const previous={startPair:24,runRoot:'owner-1683',previous:null}
+  const signed={startPair:360,runRoot:'owner-1689',previous}
+  assert.equal(segmentResumption(signed,1),null)
+  for(const n of [2,9,15])assert.equal(segmentResumption(signed,n),previous)
+  for(const n of [16,24,48])assert.equal(segmentResumption(signed,n),signed)
+  for(const n of [0,49,15.5,'16'])assert.throws(()=>segmentResumption(signed,n))
+})
+test('V30 readback preserves verified historic images and reports a failed forward without presenting it as a frame',async t=>{
+  const dir=nativeHistoryRoot(nativeReviewRuns.v30.runId)+'/continuations/owner-1683'
+  if(!fs.existsSync(dir+'/terminal.json')||!fs.existsSync('.runtime/ai-painter/native-stage0-diagnostics/owner-1683-map164/input.json'))
+    return t.skip('private V30 observation records unavailable')
+  const snapshot=await readPainting()
+  assert(snapshot.training.committed>=360&&snapshot.training.committed<=1152)
+  assert.equal(snapshot.training.committed%24,0)
+  assert(snapshot.training.losses.length>=snapshot.training.committed)
+  assert.deepEqual(snapshot.frames.filter(f=>f.pair<360).map(x=>x.pair),[24,216,240,264])
+  assert.match(snapshot.reasons[192],/前向阶段失败/)
+  assert.equal(snapshot.reasons[48],'检查点已回收')
+  const latest=snapshot.frames.at(-1)
+  assert(snapshot.frames.every(f=>f.inputSha256===latest.inputSha256))
+  const query=Object.fromEntries(new URL(latest.prediction,'http://localhost').searchParams)
+  assert.equal(createHash('sha256').update(paintingImage(query)).digest('hex'),query.sha)
+  assert.throws(()=>paintingImage({...query,sha:'0'.repeat(64)}))
+})
+test('V30 readback projects the resource shortfall without granting any new D/G or extending a stale wait',t=>{
+  const root=historyFixture(t),now=Date.parse('2026-12-30T13:00:00Z')
+  const stamp=seconds=>new Date(now+1000*seconds).toISOString()
+  const signed={startPair:360,runRoot:historyRoot+'/continuations/owner-1689',
+    opening:{executionId:'owner-1689',startedAtUtc:stamp(0),runDeadlineUtc:stamp(64800)}}
+  fs.mkdirSync(path.join(root,signed.runRoot),{recursive:true})
+  const runtime={executionId:'owner-1689',startedAtUtc:stamp(0),hardDeadlineUtc:stamp(64800),
+    atUtc:stamp(1),committedPairs:360,status:'waiting_resources',nextCheckUtc:stamp(16),
+    detail:'等待装载空间',shortfallBytes:222810112,estimateSeconds:20000,estimateBasis:'实测最慢段',runDeadlineUtc:stamp(43200)}
+  const inspect=(patch={},delay=5)=>{
+    fs.writeFileSync(path.join(root,signed.runRoot,'runtime-state.json'),JSON.stringify({...runtime,...patch}))
+    return readRecoveryState(root,signed,360,now+delay*1000)
+  }
+  const readout=inspect()
+  assert.equal(readout.status,'waiting_resources')
+  assert.equal(readout.nextCheckUtc,stamp(16))
+  assert.equal(readout.shortfallBytes,222810112)
+  assert.equal(readout.estimateBasis,'实测最慢段')
+  assert.equal(readout.estimateSeconds,20000)
+  assert.equal(inspect({detail:'连续确认入口资源 2/3'}).detail,'连续确认入口资源 2/3')
+  assert.equal(inspect({executionId:'owner-1683'}),null)
+  assert.equal(inspect({},47).status,'stale')
+  assert.equal(inspect({},47).nextCheckUtc,null)
+  for(const patch of [{atUtc:stamp(6)},{runDeadlineUtc:stamp(32400)},{runDeadlineUtc:stamp(65000)},{committedPairs:384},{status:'active'}])
+    assert.equal(inspect(patch),null)
+  assert.equal(inspect({status:'recovering',runDeadlineUtc:stamp(54000)}).status,'recovering')
+  assert.equal(inspect({status:'running',runDeadlineUtc:stamp(64800)}).status,'running')
+  const view=project({...state,status:'waiting_resources',sealedPairs:360,sealedSegments:15,counts:{generator:360,discriminator:360},
+    currentSegment:16,currentEpoch:8,worker:null})
+  assert.equal(view.committed,360)
+  assert.equal(view.pendingG,null)
+  assert.equal(view.workerOwned,false)
+  assert.match(render({...view,nextCheckUtc:readout.nextCheckUtc,shortfallBytes:readout.shortfallBytes}),/下次资源检测.*213 MiB/)
+})
 test('historical V10 rejection stays readable without V11 eligibility',async t=>{
   const id='stage0-native-256-support-structure-v10'
   if(!fs.existsSync('.runtime/ai-painter/native-stage0-formal-training/'+id+'/terminal.json'))return t.skip('V10 not sealed')
@@ -521,4 +582,22 @@ test('V9 requires matching terminal, ticket, worker and host evidence for each t
     fs.symlinkSync(redirected,canonical,process.platform==='win32'?'junction':'dir')
     try{fallback({})}finally{fs.unlinkSync(canonical);fs.renameSync(redirected,canonical)}
   }
+})
+
+test('terminal failure detail requires the signed attempt, matching seal and confirmed cleanup',async t=>{
+  const {readSignedResumption}=await import('../../src/server/local-backup/native-stage0-v30-recovery-status.mjs')
+  const {gradientStop}=await import('../../src/server/local-backup/native-stage0-failure-detail.mjs')
+  const batch=nativeReviewRuns.v30,here=process.cwd()
+  const file='.runtime/ai-painter/native-stage0-formal-training/'+batch.runId+'/continuations/owner-1689/replacements/owner-1689-1-terminal.json'
+  if(!fs.existsSync(file))return t.skip('no local replacement terminal')
+  const signed=readSignedResumption(here,batch),terminal=JSON.parse(fs.readFileSync(file))
+  const actual=gradientStop(here,terminal,signed)
+  if(terminal.status==='failed_closed'&&terminal.unconfirmedSegment===36){
+    assert.match(actual,/参数 108.*D 5、G 4 未提交.*840 对/)
+    const {training}=await readPainting()
+    assert.equal(training.detail,actual)
+    assert.deepEqual([training.D,training.G,training.committed,training.segment,training.nextCommit],[845,844,840,36,null])
+  }
+  assert.equal(gradientStop(here,{...terminal,sealedPairs:0},signed),null)
+  assert.equal(gradientStop(here,terminal,{...signed,clockAccepted:false}),null)
 })

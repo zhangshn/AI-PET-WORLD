@@ -112,11 +112,14 @@ export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveR
     || count(native.segments) === null || native.segments > 48 || native.committed !== native.segments * 24) return unavailable
   const labels: Record<string, string> = {
     not_started: "原生训练尚未开始", initialization_incomplete: "原生训练初始化未完成",
+    waiting_resources: "原生训练等待资源", recovering: "原生训练工程恢复中",
     stopping: "原生训练停止中", stopped: "原生训练已停止", host_not_running: "原生训练宿主未运行",
     failed_closed: "原生训练已保护停机", training_completed_fixed_review_passed: "原生训练结束 · 固定审核通过",
     training_completed_fixed_review_failed: "原生训练结束 · 固定审核未通过",
   }
   const active = native.status === "active"
+  const waiting = native.status === "waiting_resources" || native.status === "recovering"
+  if (waiting && (native.hostAlive !== true || !count(native.hostPid) || native.endedAt != null || native.workerOwned)) return unavailable
   if (active ? native.hostAlive !== true || !count(native.hostPid) || native.endedAt != null
     : !Object.hasOwn(labels, native.status)) return unavailable
   const worker = active && native.segmentBound === true && native.workerOwned === true && !!count(native.workerPid)
@@ -126,7 +129,8 @@ export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveR
     && fresh(native.heartbeatAt, now, 15_000) && fresh(native.sourceTime, now, 15_000)
   const training = worker && native.workerPhase === "training_guard"
   const status = !active ? labels[native.status] : training ? "原生训练进行中" : "原生训练服务运行中"
-  const reason = active && !training
+  const reason = waiting ? text(native.reason) ?? "保留已核验的提交进度，当前没有训练作业。"
+    : active && !training
     ? "宿主已核验，当前未确认训练计算。仅展示上次核验的封存进度。"
     : "进度来自原生训练服务，只计算已写盘的更新。公共登记及其历史终态单独展示。"
   return {

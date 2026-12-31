@@ -1,0 +1,122 @@
+{
+  "schema": "native-stage0-map164-diagnostic/v2",
+  "taskId": "WORLD-BASELINE-001",
+  "owner": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/alignment.json",
+    "sha256": "521abe3d6c6fac19d6b05c5a87b14b61195fd332e21f422714a938ee2bd98273",
+    "bytes": 4411
+  },
+  "dispatch": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/formal-dispatch.json"
+  },
+  "runId": "stage0-native-256-support-structure-v30",
+  "runRoot": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/continuations/owner-1689",
+  "policy": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json",
+    "sha256": "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d",
+    "bytes": 124911
+  },
+  "sample": {
+    "id": "mvp64-slot164-objects-v5-20261020",
+    "input": {
+      "image": "695c0c6929f4198ee159eeeb3841b806f8dcd22ab8e3bb9c8b59024a4a954394",
+      "conditions": "b698bf3e02ecf3716aa2d680e6123d7c4ca6aaae91474272f125f8ae827c8e0b",
+      "appearance_regime": "ccaf6f183579497e8bfcd71045c04286fd3c2e60f3641e3eea164b761a4494b7",
+      "ecology_regime": "5d9fd5e0959822cd94105e518fc2e03b75685231d689fddc26dcedda8d8be06a",
+      "instanceTableSha256": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    "image": {
+      "path": "data/world-samples/original-image-library/natural-home-v1/complete-maps/mvp64-slot164-objects-v5-20261020/source/original.png",
+      "sha256": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b"
+    },
+    "pack": {
+      "path": ".runtime/ai-painter/earth-geospatial-v7-mvp-slot-condition-runs/earth-geospatial-v7-slot-condition-v7-capacity-slot-164-2026-07-31T15-16-35-713Z/complete-map-condition-task/compiled-conditions/condition-pack.json",
+      "sha256": "d67d989338738507a903919bae8f4580cc89373b0f29f7b45b7fffa28b86698a"
+    }
+  },
+  "output": ".runtime/ai-painter/native-stage0-diagnostics/owner-1689-map164",
+  "geometry": [
+    256,
+    192,
+    23
+  ],
+  "dtype": "float32",
+  "device": "cpu",
+  "mode": "eval",
+  "grad": false,
+  "updates": 0,
+  "formalBudget": false,
+  "frames": 48,
+  "pairs": 24,
+  "concurrent": 1,
+  "threads": 1,
+  "priority": "idle",
+  "jobBytes": 1677721600,
+  "controllerReserve": 134217728,
+  "hostEntryGiB": 13,
+  "hostRuntimeGiB": 10,
+  "diskFloor": 2147483648,
+  "wallMs": 90000,
+  "cpuSeconds": 60,
+  "maximumJobs": 38,
+  "maximumForwardsPerCommit": 1,
+  "outputCapBytes": 536870912,
+  "frameCapBytes": 1048576,
+  "hostLimitMs": 72000000,
+  "managementBytes": 16777216,
+  "readOnly": true,
+  "release": false,
+  "review": false,
+  "selection": false,
+  "calculation": {
+    "priorCPUPeak": 1102831616,
+    "checkpointCopies": 4,
+    "checkpointSize": 30107293,
+    "activationReserveMiB": 384
+  },
+  "ownerSha256": "e7438cb83cb0ee0e24f865b0a4f68d0814d1e1abd0a4e0842387eacd9abc0186",
+  "authority": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/owner.json",
+  "ledger": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/resource-ledger-v1.json",
+  "previous": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-map164-diagnostic-v1.json",
+    "sha256": "1f13fc3cbf30a5d6b31ce60aeb45aaf4b6425e982dbbc16001cd81658165efae",
+    "bytes": 3071
+  },
+  "history": [
+    {
+      "pair": 24,
+      "request": "11369acf0ae4d67f16ea3ddbbb5e16ed6dbfdc5fd6a78d3abdf63fbd490ef997",
+      "end": "4b3add6a679e17a7e10f726e90c29b056ea929491c6ba2d54ac88c79523bf60e"
+    },
+    {
+      "pair": 192,
+      "request": "28670d9265af186bf2761a3a2a8e21a448dd3422c10a291eff52723f5d73d38f",
+      "end": "6046c6d6a4f813c75f66be8e4a13ab29a37d6dfcff99ecd7e022c5bbbd0d7969"
+    },
+    {
+      "pair": 216,
+      "request": "b270e42632b13721e5178774281f6654f130df17bc7ed7003dfc14a43999a261",
+      "end": "36428b493c050b47e2df868482eb4faab2f12b10cdf12b60d5c7ff4fd39bf181"
+    },
+    {
+      "pair": 240,
+      "request": "f9f74c3b25a4c8116e3caad3982e59ee1923a7ad33e1f152c88d493d989c8446",
+      "end": "b74321dcf03431a6125b331cd47308c3ed888a7dd9366ed16df47718d2316e8b"
+    },
+    {
+      "pair": 264,
+      "request": "04450eaa1fedcf5b9a4605cc7f0cf1aab0473c78603b246afd248f056047832d",
+      "end": "ee1517dca4e3561acb4371dc8955d6b2df96bb66b78fac5b90fc1a479d3f6825"
+    }
+  ],
+  "firstPair": 360,
+  "normalJobs": 34,
+  "replacementJobs": 4,
+  "totalWorkerCpuSeconds": 2280,
+  "workingSetCap": 805306368,
+  "terminalDrainMs": 7200000,
+  "pollMs": 15000,
+  "checkpointRetention": "formal-retained-read-only",
+  "automaticRestarts": 4,
+  "minimumDropBytes": 422957056
+}

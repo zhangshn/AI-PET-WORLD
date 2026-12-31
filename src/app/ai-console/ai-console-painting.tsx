@@ -10,16 +10,14 @@ import s from "./ai-console-painting.module.css"
 export { usePainting, type Snapshot, type Frame, type Training } from "./ai-console-painting-data"
 
 type Entry = { frame: Frame; index: number } | { from: number; to: number; reason: string }
-function entries({ frames, missing, training, diagnostic }: Snapshot) {
+function entries({ frames, missing, training, reasons }: Snapshot) {
   const result: Entry[] = []
   const latest = Math.max(frames.at(-1)?.pair ?? 0, training?.committed ?? 0, ...missing)
   for (let pair = 24; pair <= latest; pair += 24) {
     const i = frames.findIndex(f => f.pair === pair)
     if (i >= 0) result.push({ frame: frames[i], index: i })
     else {
-      const reason = missing.includes(pair) ? "检查点已回收" :
-        diagnostic.status === "drawing" && diagnostic.detail.includes("第 " + pair + " 对") ? "CPU 正在绘制" :
-        diagnostic.status === "deferred" && diagnostic.detail.includes("第 " + pair + " 对") ? "资源不足，已延后" : "暂无有效画面"
+      const reason = reasons?.[pair] ?? (missing.includes(pair) ? "检查点已回收" : "暂无有效画面")
       const prior = result.at(-1)
       if (prior && "reason" in prior && prior.reason === reason) prior.to = pair
       else result.push({ from: pair, to: pair, reason })
@@ -33,8 +31,7 @@ function Timeline({ data, index, jump, toggle, playing, speed, setSpeed, followi
 }) {
   const { frames, training: t } = data
   const last = frames.length - 1, selected = frames[index], current = useRef<HTMLButtonElement>(null)
-  const committed = t?.committed
-  const next = committed == null || committed >= 1152 || (t && !["active", "reading"].includes(t.status)) ? null : committed + 24
+  const next = t?.nextCommit
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const track = strip.current, card = current.current
@@ -68,7 +65,7 @@ function Timeline({ data, index, jump, toggle, playing, speed, setSpeed, followi
       {entries(data).map(entry => {
         if ("reason" in entry) {
           const count = 1 + (entry.to - entry.from) / 24
-          return <div key={entry.from} className={s.gap} title={data.diagnostic.detail}>
+          return <div key={entry.from} className={s.gap} title={entry.reason}>
             <Icon name="gap" /><div>{entry.from}{entry.from === entry.to ? "" : " – " + entry.to} 对 · 缺 {count} 帧
               <small>{entry.reason}</small></div>
           </div>

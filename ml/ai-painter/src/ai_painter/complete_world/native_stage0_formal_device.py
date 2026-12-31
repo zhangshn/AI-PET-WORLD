@@ -710,6 +710,68 @@ def device_install():
     return torch.device("cuda:0")
 
 
+def _formal_lineage(trial, policy_sha):
+    trial.lineage.update(scope="native_stage0_formal_training_v1", runId=c.RUN_ID,
+                         policySha256=policy_sha, executionDevice="cuda:0")
+    if c.RUN_ID in SUPPORT_RUNS:
+        trial.lineage.update(scope="native_stage0_formal_training_v2", pair=c.RUN_ID,
+                             objectSupportStructureWeight=0.1 if c.RUN_ID in CORE_RUNS else 1.0)
+        bind_training_precision(trial)
+
+
+def check_v30_anchor():
+    """Read-only CPU reconstruction of the signed predecessor. No CUDA, forwards or updates."""
+    from .native_stage0_training import restore_rng
+    import prepare_native_stage0_training as entry
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    policy = c.binding(c.POLICY)
+    c.need(c.RUN_ID == c.WORKER_ENTRY_RUN and c.CONTINUATION is None
+           and policy["sha256"] == "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d"
+           and os.environ.get("CUDA_VISIBLE_DEVICES") == "" and not torch.cuda.is_initialized(),
+           "V30 CPU reconstruction boundary")
+    anchor, result = c.v30_anchor(c.RUN)
+    path = c.ROOT / anchor["checkpoint"]["path"]
+    trial, _ = entry.dataset(corrected_policy())
+    _formal_lineage(trial, policy["sha256"])
+    proof = verify_checkpoint(path, trial, result["stateDigest"], 360)
+    c.need(proof == result["checkpointVerification"] and proof["checkpoint"] == anchor["checkpoint"],
+           "V30 checkpoint reconstruction")
+    data = deserialize_checkpoint(path.read_bytes())
+    c.need(set(data) == {"schema", "lineage", "counts", "historySha256", "models", "modes", "optimizers", "rng", "accelerator"}
+           and len(data["models"]) == len(data["optimizers"]) == 2 and data["modes"] == trial.expected_modes
+           and all(torch.isfinite(t).all().item() for net in data["models"] for t in net.values()),
+           "V30 network, mode or gradient state")
+    history = trial.history_hash
+    for index in range(360):
+        pos = position(trial.ids, index)
+        history = trial.next_hash(history, pos)
+        if index >= 336:
+            row = result["trainingRows"][index-336]
+            c.need(row["position"] == pos and row["historySha256"] == history
+                   and row["counts"] == {"generator": index+1, "discriminator": index+1}, "V30 sealed cursor")
+    c.need(history == data["historySha256"] == result["historySha256"], "V30 exposure history")
+    saved = data["accelerator"]
+    c.need(set(saved) == {"device", "uuid", "torch", "cuda", "rng"} and saved["device"] == "cuda:0"
+           and saved["uuid"].lower().removeprefix("gpu-") == "48ef1a4c-5905-0ab2-bc2d-1f8ea9b1bbcd"
+           and saved["torch"] == str(torch.__version__) and saved["cuda"] == torch.version.cuda
+           and saved["rng"].dtype == torch.uint8 and saved["rng"].ndim == 1 and saved["rng"].numel() > 0,
+           "V30 CUDA environment or RNG")
+    before = rng()
+    try:
+        restore_rng(data["rng"])
+        c.need(state_fingerprints(rng()) == state_fingerprints(data["rng"]), "V30 CPU RNG restore")
+    finally:
+        restore_rng(before)
+    trial.reader_check()
+    c.bound(anchor["checkpoint"], path)
+    c.need(not torch.cuda.is_initialized(), "unexpected CUDA initialization")
+    return {"schema": "native-stage0-v30-1689-anchor-v1", "runId": c.RUN_ID, "policy": policy, **anchor, **proof,
+            "counts": data["counts"], "pairs": 360, "historySha256": history, "nextPosition": position(trial.ids, 360),
+            "threads": torch.get_num_threads(), "cudaInitialized": False, "cudaRngBytes": saved["rng"].numel(),
+            "optimizerUpdates": 0, "modelForwards": {"G": 0, "D": 0}}
+
+
 def verify_checkpoint(path,trial,expected,count):
     import prepare_native_stage0_training as entry
     from .native_stage0_training import GPU_SCHEMA
@@ -848,6 +910,61 @@ class _SegmentTiming:
         return {"clock": "monotonic_ns", "intervals": self.intervals, "totalNs": self.last-self.start}
 
 
+def _recover_observation(ticket, root, folder, checker, trial, ids, device, timer):
+    """Finish publication from a verified complete segment without calling train_one."""
+    n, end = ticket["segment"], ticket["endPair"]
+    source = ticket["recovery"]["observationOnly"]
+    complete, pairs, raw, restored = c.completed_training(root, folder, ticket)
+    trial.restore(raw, complete["checkpoint"]["sha256"], end, device=device)
+    states = c.state_digests(trial)
+    c.need(states == complete["stateDigest"] and trial.history_hash == complete["historySha256"],
+           "V30 recovered observation state")
+    for i, row in enumerate(complete["trainingRows"], start=ticket["startPair"]):
+        c.need(row["position"] == position(trial.ids, i) and row["counts"] == {"generator": i+1, "discriminator": i+1},
+               "V30 recovered observation cursor")
+    checker.completed.update(D=end, G=end)
+    timer.mark("load")
+    checkpoint = c.publish(folder/"recovery.pt", raw, root, reserve=65536)
+    proof = verify_checkpoint(folder/"recovery.pt", trial, states, end)
+    c.need(checkpoint == complete["checkpoint"] == proof["checkpoint"] and proof["stateDigest"] == states,
+           "V30 recovered checkpoint identity")
+    if "checkpointVerification" in complete:
+        c.need(proof == complete["checkpointVerification"], "V30 recovered checkpoint proof")
+    ledger = c.publish(folder/"pairs.jsonl", pairs, root, reserve=65536)
+    c.publish(folder/"restore-proof.json", restored, root, reserve=65536)
+    c.publish(folder/"observation-restore-proof.json", c.encoded({"runId": c.RUN_ID, "segment": n, "workerPid": os.getpid(),
+              "checkpoint": checkpoint, "counts": dict(trial.counts), "stateDigest": states, "receipt": source}), root, reserve=65536)
+    timer.mark("verify")
+    limit = 8 if n in (24, 48) else 0
+    calls = {"G": 0, "D": 0}
+
+    def count(name):
+        def observe(*_):
+            calls[name] += 1
+            c.need(calls[name] <= (limit if name == "G" else 0), "V30 recovery forward limit")
+        return observe
+
+    def reject_step(*_):
+        c.need(False, "optimizer forbidden in V30 observation recovery")
+
+    hooks = [trial.g.register_forward_pre_hook(count("G")), trial.d.register_forward_pre_hook(count("D")),
+             trial.go.register_step_pre_hook(reject_step), trial.do.register_step_pre_hook(reject_step)]
+    try:
+        observation = validation(trial, ids, n//2, folder, root, checker, checkpoint) if limit else None
+    finally:
+        for hook in hooks:
+            hook.remove()
+    timer.mark("observe")
+    c.need(calls == {"G": limit, "D": 0} and c.state_digests(trial) == states, "V30 read-only observation changed state")
+    checker.check("segment_complete")
+    timer.mark("finish")
+    return {"schema": "native-stage0-formal-segment-result-v1", "recoveryTiming": timer.report(),
+            "counts": trial.counts, "checkpoint": checkpoint, "checkpointVerification": proof,
+            "stateDigest": states, "historySha256": trial.history_hash, "trainingRows": complete["trainingRows"],
+            "validation": observation, "pairLedger": ledger, "forwardCounts": calls, "peaks": dict(checker.peaks),
+            "observationOnly": source, "optimizerUpdates": 0}
+
+
 def device_segment(ticket,root,folder,inspect):
     timer = _SegmentTiming()
     import prepare_native_stage0_training as entry
@@ -857,12 +974,11 @@ def device_segment(ticket,root,folder,inspect):
     trial,ids=entry.dataset(corrected_policy())
     check_policy(c.read(c.POLICY,8*c.MIB),trial)
     device=device_install();torch.cuda.manual_seed(20260929)
-    trial.lineage.update(scope="native_stage0_formal_training_v1",runId=c.RUN_ID,policySha256=ticket["policySha256"],executionDevice="cuda:0")
-    if c.RUN_ID in SUPPORT_RUNS:
-        trial.lineage.update(scope="native_stage0_formal_training_v2",pair=c.RUN_ID,objectSupportStructureWeight=0.1 if c.RUN_ID in CORE_RUNS else 1.0)
-        bind_training_precision(trial)
+    _formal_lineage(trial, ticket["policySha256"])
     n=ticket["segment"];start=ticket["startPair"];end=ticket["endPair"]
     timer.mark("prepare")
+    if c.v30_recovery() and ticket["recovery"].get("observationOnly"):
+        return _recover_observation(ticket, root, folder, checker, trial, ids, device, timer)
     if n==1:
         trial.install_cuda(device)
     else:
@@ -874,17 +990,27 @@ def device_segment(ticket,root,folder,inspect):
             "checkpoint":cp,"counts":dict(trial.counts),"stateDigest":recovered,"receipt":ticket["previous"]["receipt"]}),root,reserve=65536)
     timer.mark("load")
     output=[];hooks=[];calls=[0,0];schedule=[]
+    journal = c.UpdateJournal(root, folder, ticket) if c.v30_recovery() else None
+    def intent(name):
+        def cb(*args):
+            journal.record("intent", name, checker.completed)
+        return cb
     def applied(name):
         def cb(*args):
             checker.completed[name]+=1
             c.need(checker.completed[name]<=end,"optimizer budget")
+            if journal:
+                journal.record("confirmed", name, checker.completed)
             schedule.append(name);checker.check(name+"_applied")
         return cb
     for net,cap,name,i in ((trial.g,48+(8 if n in (24,48) else 0),"G",0),(trial.d,72,"D",1)):
         def counted(*args,i=i,cap=cap):
             calls[i]+=1;c.need(calls[i]<=cap,"extra forward")
         hooks.append(net.register_forward_pre_hook(counted))
-    for opt,name in ((trial.go,"G"),(trial.do,"D")):hooks.append(opt.register_step_post_hook(applied(name)))
+    for opt,name in ((trial.go,"G"),(trial.do,"D")):
+        if journal:
+            hooks.append(opt.register_step_pre_hook(intent(name)))
+        hooks.append(opt.register_step_post_hook(applied(name)))
     try:
         checker.charge=True
         for index in range(start,end):
@@ -908,9 +1034,29 @@ def device_segment(ticket,root,folder,inspect):
         c.need(len(output)==24 and schedule==["D","G"]*24 and trial.counts=={"generator":end,"discriminator":end},"segment incomplete")
         timer.mark("updates")
         states=c.state_digests(trial)
-        checkpoint=c.publish(folder/"recovery.pt",trial.save_bytes(),root,reserve=65536)
+        raw = trial.save_bytes()
+        complete = {}
+        if journal:
+            c.need(journal.index == 96 and calls == [48, 72], "V30 incomplete training transaction")
+            expected = {"path": (folder/"recovery.pt").relative_to(c.ROOT).as_posix(), "bytes": len(raw),
+                        "sha256": hashlib.sha256(raw).hexdigest()}
+            record = {"schema": "native-stage0-training-prepared-v1", "ticket": c.binding(folder/"ticket.json"),
+                      "workerPid": os.getpid(), "attemptId": ticket["recovery"]["balance"]["attemptId"],
+                      "counts": trial.counts, "checkpoint": expected, "restoreProof": c.binding(folder/"restore-proof.json"),
+                      "stateDigest": states, "historySha256": trial.history_hash, "trainingRows": output,
+                      "pairLedger": c.binding(folder/"pairs.jsonl"), "updateLedger": c.binding(journal.path),
+                      "forwardCounts": {"G": calls[0], "D": calls[1]}, "peaks": dict(checker.peaks),
+                      "trainingTiming": timer.report(), "atUtc": c.now()}
+            c.publish(folder/"training-prepared.json", c.encoded(record), root, reserve=len(raw)+65536)
+        checkpoint=c.publish(folder/"recovery.pt",raw,root,reserve=65536)
+        del raw
         timer.mark("save")
         proof=verify_checkpoint(folder/"recovery.pt",trial,states,end)
+        if journal:
+            c.need(proof["checkpoint"] == checkpoint == expected, "V30 persisted checkpoint changed")
+            record.update(schema="native-stage0-training-complete-v1", checkpointVerification=proof,
+                          trainingTiming=timer.report(), atUtc=c.now())
+            complete["trainingComplete"] = c.publish(folder/"training-complete.json", c.encoded(record), root, reserve=65536)
         timer.mark("verify")
         observation=validation(trial,ids,n//2,folder,root,checker,checkpoint) if n in (24,48) else None
         timer.mark("observe")
@@ -919,7 +1065,7 @@ def device_segment(ticket,root,folder,inspect):
         timer.mark("finish")
         return {"schema":"native-stage0-formal-segment-result-v1","segmentTiming":timer.report(),"counts":trial.counts,"checkpoint":checkpoint,
             "checkpointVerification":proof,"stateDigest":states,"historySha256":trial.history_hash,"trainingRows":output,
-            "validation":observation,"pairLedger":c.binding(folder/"pairs.jsonl"),"forwardCounts":{"G":calls[0],"D":calls[1]},"peaks":dict(checker.peaks)}
+            "validation":observation,"pairLedger":c.binding(folder/"pairs.jsonl"),"forwardCounts":{"G":calls[0],"D":calls[1]},"peaks":dict(checker.peaks),**complete}
     finally:
         for hook in hooks:hook.remove()
 
@@ -929,10 +1075,7 @@ def final_readback(ticket,root,folder,inspect):
     checker=Guard(root,folder,ticket,inspect);checker.check("entry")
     trial,ids=entry.dataset(corrected_policy());policy=c.read(c.POLICY,8*c.MIB);check_policy(policy,trial)
     dev=device_install()
-    trial.lineage.update(scope="native_stage0_formal_training_v1",runId=c.RUN_ID,policySha256=ticket["policySha256"],executionDevice="cuda:0")
-    if c.RUN_ID in SUPPORT_RUNS:
-        trial.lineage.update(scope="native_stage0_formal_training_v2",pair=c.RUN_ID,objectSupportStructureWeight=0.1 if c.RUN_ID in CORE_RUNS else 1.0)
-        bind_training_precision(trial)
+    _formal_lineage(trial, ticket["policySha256"])
     original=c.read(folder/"result.json");cp=ticket["previous"]["checkpoint"]
     trial.restore(c.bound(cp,folder/"recovery.pt").read_bytes(),cp["sha256"],1152,device=dev)
     expected=original["stateDigest"];c.need(c.state_digests(trial)==expected,"fresh final G/D and optimizer state")

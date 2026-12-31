@@ -149,6 +149,8 @@
 .strip .pending, .strip .gap { display: flex; align-items: center; border-style: dashed; color: var(--muted); background: #16171d; }
 .strip .gap { flex-basis: 14.5em; justify-content: center; white-space: nowrap; }
 .strip :is(.pending,.gap) small { display: block; }
+.strip .gap div { min-width: 0; }
+.strip .gap small { overflow: hidden; text-overflow: ellipsis; }
 .strip .pending svg { background: #22232b; border-radius: 5px; padding: .8em; width: 4.28em; height: 3.21em; }
 .scrub { display: block; width: 100%; height: 8px; margin-top: 6px; accent-color: #9490f8; opacity: .65; }
 .scrub:hover, .scrub:focus-visible { opacity: 1; }

@@ -1,0 +1,305 @@
+{
+  "schema": "native-stage0-formal-recovery-v30/1689-v1",
+  "id": "stage0-native-256-support-structure-v30",
+  "domain": "WORLD-BASELINE-001/PLAN-02-005/native-formal-recovery-v30-1689",
+  "policy": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-training-v30.json",
+    "bytes": 124911,
+    "sha256": "a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d"
+  },
+  "owner": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/formal-resume-1683-v30/owner.json",
+    "bytes": 2385,
+    "sha256": "069bdf8e57031c79a7b49d3c8039992a94cfa1f03c646dea1f181d0d45373108"
+  },
+  "oldTerminal": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/terminal.json",
+    "bytes": 1042,
+    "sha256": "020def57cb456cab589f41805dd907f2e4b4c0d65fcbe997f39397b7b08d0699"
+  },
+  "guide": {
+    "path": "docs/game-world-generation/CURRENT_EXECUTION_GUIDE_20260710.md",
+    "bytes": 87074,
+    "sha256": "25fdbf31b58ebcfd606b1f6d5465af542c84716beff45de29c202ba150237ea4"
+  },
+  "budget": {
+    "epochs": 24,
+    "trainPerEpoch": 48,
+    "segments": 48,
+    "pairsPerSegment": 24,
+    "maxG": 1152,
+    "maxD": 1152,
+    "maxSegmentSeconds": 840,
+    "maxRunSeconds": 32400,
+    "maxOutputMiB": 128,
+    "maxGpuFraction": 0.7,
+    "minFreeVramMiB": 2048,
+    "maxTemperatureC": 85
+  },
+  "limits": {
+    "segmentSeconds": 840,
+    "totalSeconds": 32400,
+    "segmentPairs": 24,
+    "segments": 48,
+    "maxArtifactBytes": 134217728,
+    "failureReserveBytes": 67108864,
+    "minimumHostEntryGiB": 13,
+    "minimumHostRunningGiB": 10,
+    "minimumDiskMiB": 2048,
+    "maximumTemperatureC": 85,
+    "wholeCardFraction": 0.7,
+    "minimumFreeVramMiB": 2048,
+    "maximumJobBytes": 8589934592,
+    "cpuCores": 2,
+    "maxPerStreamBytes": 8388608,
+    "automaticRetries": 0
+  },
+  "executionRoot": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/continuations/owner-1689",
+  "originalGuard": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/segments/02/ownership.json",
+    "bytes": 8267,
+    "sha256": "557d2dedbd6c66c9634534fadf3115fbc836463f01e81bcbe632c26291a96e66"
+  },
+  "qualification": [
+    {
+      "path": "data/ai-painter/system-governance/ai-painter-native-stage0-qualification-v3.json",
+      "bytes": 11125,
+      "sha256": "3ecb3b2d13ea02ceb38b4e32be7c0d71e89cf8fd65d3b79b8a9a563e5c916f78"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent/cpu-a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d/terminal.json",
+      "bytes": 1640,
+      "sha256": "e1a7decae31da7d0d11f5182bc7aa08c88a9169e624763fea32410793a5972bd"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent/gpu-first24-a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d/terminal.json",
+      "bytes": 1987,
+      "sha256": "9edd0cf92238eb1761d7a60447da62e7981486da679fc840cfc8af825a2e17e6"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent/gpu-last24-a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d/terminal.json",
+      "bytes": 1983,
+      "sha256": "39964b55f61992025a5d2ea027619f92bc9a9e23e9fbafe74afc326e67c8a0d3"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent/pair-a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d/terminal.json",
+      "bytes": 1958,
+      "sha256": "b7d95ee403c9d35eadac66f0aa1c7e409ac30aeed4c3d0d6ea89f7337cc01603"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30-qualification-independent/restore-a90387a6e57d5c6efa97c0f396cdaa0fabdad053794707f703016a476ab6050d/terminal.json",
+      "bytes": 1970,
+      "sha256": "dbb0d628742f3428d05bb1bc17aaac8e2100bb5570fcb713bddae2e40e120418"
+    }
+  ],
+  "publicationRepairs": [
+    {
+      "before": {
+        "path": "ml/ai-painter/scripts/native_stage0_formal_worker.py",
+        "sha256": "c9f83fa1bffc7ee1a03fed1e6325d10d4f815072fb30867b4983d95c8efe3131",
+        "bytes": 37818
+      },
+      "after": {
+        "path": "ml/ai-painter/scripts/native_stage0_formal_worker.py",
+        "sha256": "877245496aa61511faa7d1a8a57fe6658fd17201fc2ddef559fb7d46dd30f278",
+        "bytes": 46223
+      }
+    },
+    {
+      "before": {
+        "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_contract.py",
+        "sha256": "4b2414b402ae91f2b91b7627bd4dc3884215469c5ce8d8cd27f47c87a002f1d5",
+        "bytes": 16027
+      },
+      "after": {
+        "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_contract.py",
+        "sha256": "2857909406b1415f23d786be0efb65c554e3fff5364b8d5d4200732980516cf2",
+        "bytes": 49997
+      }
+    },
+    {
+      "before": {
+        "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_device.py",
+        "sha256": "680616bafc81456ef7250058d301c4ada6ca02c3ba167fde76c74f8c3ea1c22d",
+        "bytes": 56501
+      },
+      "after": {
+        "path": "ml/ai-painter/src/ai_painter/complete_world/native_stage0_formal_device.py",
+        "sha256": "2d585b1d5c00edab8fd09dfda672eeb9d380891e118d7d86b360a432760d437c",
+        "bytes": 65898
+      }
+    },
+    {
+      "before": {
+        "path": "scripts/lib/native-stage0-formal-service.mjs",
+        "sha256": "d120ed2bb4017247e6da9b23083066dc7128fb4b24b1a43aa03957c032025406",
+        "bytes": 130883
+      },
+      "after": {
+        "path": "scripts/lib/native-stage0-formal-service.mjs",
+        "sha256": "f97bfd04ec240073d48025915853f2929766bc9c8d18d3f8ae99d675b09d85b9",
+        "bytes": 163791
+      }
+    },
+    {
+      "before": {
+        "path": "scripts/lib/ai-painter-owned-worker-v1.mjs",
+        "sha256": "0e15284e320123e361b49d8b28731559b31f45e3057ac8a6deac99d951672af6",
+        "bytes": 10271
+      },
+      "after": {
+        "path": "scripts/lib/ai-painter-owned-worker-v1.mjs",
+        "sha256": "29855ffd6d4c5cc4aee10469a8c68418149189be3a148a74ad72a69263fd13a1",
+        "bytes": 13855
+      }
+    },
+    {
+      "before": {
+        "path": "scripts/lib/ai-painter-owned-worker-native-v1.mjs",
+        "sha256": "bce9ab526a10e64ea34e8880230fad79458a78ac7b6b9d7bc2582a78629b1068",
+        "bytes": 5726
+      },
+      "after": {
+        "path": "scripts/lib/ai-painter-owned-worker-native-v1.mjs",
+        "sha256": "f784611e8b0a3a6d6bc6cf3fa9da1b4cd4e12055bc29ec018adfd1ca9a8cb749",
+        "bytes": 7747
+      }
+    },
+    {
+      "before": {
+        "path": "scripts/lib/native-stage0-formal-review.mjs",
+        "sha256": "044a6880cfcd82ddfdee4ed18bc30a440c8fdc05875fce773406dd06020f17d1",
+        "bytes": 40892
+      },
+      "after": {
+        "path": "scripts/lib/native-stage0-formal-review.mjs",
+        "sha256": "d8505783f1b136989d478d888f0fec7274514adaba67d639c94680426e437cdd",
+        "bytes": 42166
+      }
+    }
+  ],
+  "additionalPrograms": [
+    {
+      "path": "scripts/lib/native-stage0-formal-recovery-v30.mjs",
+      "sha256": "773a7d50697d77835d2965f2035f7825c24918d39aa5522cd3aa75e7a73334bd",
+      "bytes": 18117
+    },
+    {
+      "path": "scripts/lib/ai-painter-stage4-v2-readonly-gpu-ticket-v1.mjs",
+      "sha256": "42163477e8da9bea48416c0833231fe329efb8adae5258240c0c77934698cabf",
+      "bytes": 58146
+    },
+    {
+      "path": "scripts/lib/atomic-file-publication.mjs",
+      "sha256": "22df241c81be73a22bae3c0a9b69dcb8b8b03cdb3ca6f643c7e669723f061da7",
+      "bytes": 2494
+    },
+    {
+      "path": "scripts/lib/native-stage0-qualification.mjs",
+      "sha256": "15a6cbadd1dde756b93e97d35ab8c04fa41a80140eaf5bbd4d4786d8cd82c3d5",
+      "bytes": 27324
+    },
+    {
+      "path": "scripts/lib/native-stage0-qualification-order.mjs",
+      "sha256": "15dcb1ce9455d9f2da7c398114b64ed1d76c72384f4709545e2e6347543295f3",
+      "bytes": 7819
+    },
+    {
+      "path": "scripts/lib/ai-painter-owned-worker-recovery-input.mjs",
+      "sha256": "046673d3e394e0af0806028b6ec2e42935bf98b0bcdea01ba5d79d6237c4a417",
+      "bytes": 61949
+    },
+    {
+      "path": "scripts/lib/native-stage0-formal-continuity.mjs",
+      "sha256": "bad1541f7c22ff9ff1c56430d73f03211a96de750921ad9c17ce68022811a905",
+      "bytes": 17796
+    },
+    {
+      "path": "scripts/windows/ai-painter-owned-worker-owner.cs",
+      "sha256": "542b690b20459c445da801f17f3dc974904f35a0c81048c49bb97c04e2d2d353",
+      "bytes": 10581
+    }
+  ],
+  "nodeSha256": "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088",
+  "delegation": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/owner.json",
+    "sha256": "5a53120f2fee135d501242b8f74ca8a2188c1575d2a19bc70353191508ea72e0",
+    "bytes": 26586
+  },
+  "readback": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/owner-readback.json",
+    "sha256": "091a9badb9afab7297ca6883b269b728064d475ca4f044eb40fad48e2d49e509",
+    "bytes": 1139
+  },
+  "governance": [
+    {
+      "path": "docs/game-world-generation/AI_PAINTER_FORMAL_IMPLEMENTATION_SPEC.md",
+      "sha256": "8115863bf17d1c51b44fe6ae8637c1254fc5573af2bc397dadda5232a0fccecd",
+      "bytes": 394016
+    },
+    {
+      "path": "docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md",
+      "sha256": "459ba158c91003791c061ddeaf2890a58cdc759cbabecd971e030ab8a5951ee1",
+      "bytes": 117898
+    }
+  ],
+  "parentPermit": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/formal-resume-1683-v30/formal-dispatch.json",
+    "sha256": "c724c1b5d479a3bce2685d328135ee6d3f025ec03c77d786007fff24102854bd",
+    "bytes": 10501
+  },
+  "parentTerminal": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v30/continuations/owner-1683/terminal.json",
+    "sha256": "d6b03c12a2aecc9cac0d4e6a69550e2b4b40ebf6aedd672aa0254f52797579e4",
+    "bytes": 1032
+  },
+  "precheck": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v30-1689/anchor-check.json",
+    "sha256": "2ef0a2d251310502d3273b91517940ac8afe8a25f773f27160546c7eaa4279e8",
+    "bytes": 2776
+  },
+  "priorContract": {
+    "path": "data/ai-painter/system-governance/ai-painter-native-stage0-formal-recovery-v30.json",
+    "sha256": "d6a1d012ad0e588b0175e79e0d4dbda99586ab03ce26b1b07737653561e32939",
+    "bytes": 9335
+  },
+  "authority": {
+    "normal": {
+      "D": 792,
+      "G": 792,
+      "jobs": 33
+    },
+    "engineering": {
+      "D": 72,
+      "G": 72,
+      "jobs": 3
+    },
+    "readbackJobs": 2,
+    "maxGpuJobs": 38,
+    "executionPackages": 4,
+    "reviewRecoveryPackages": 1,
+    "initialSeconds": 43200,
+    "extensions": [
+      10800,
+      10800
+    ],
+    "maxSeconds": 64800,
+    "coreSeconds": 129600,
+    "preparationCoreSeconds": 28800,
+    "storageGiB": [
+      4,
+      8
+    ],
+    "observerJobs": 38,
+    "observerCpuSeconds": 2280,
+    "observerMaxSeconds": 72000,
+    "stageAdvance": false,
+    "worldWrites": 0,
+    "worldRelease": false
+  },
+  "purpose": "V30 Stage0 正式训练专用连续接续，冻结第 360 对为首个父态。仅适配受管执行、资源、计数、恢复、独立审核和观察。原数学及样本不变。",
+  "governanceVersion": "9.27.2-1689",
+  "startPair": 360,
+  "endPair": 1152,
+  "sourceBaseline": "af4d0c7b16597a1f41821c6e0f29ea8aa3645cd7"
+}

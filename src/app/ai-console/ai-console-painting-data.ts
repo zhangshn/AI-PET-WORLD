@@ -10,6 +10,8 @@ export type Training = {
   phase: string | null; heartbeatAt: string | null
   D: Reading; G: Reading; committed: Reading; losses: Loss[]
   secondsPerPair: Reading; deadline: string | null; eta: string | null; marginSeconds: Reading
+  checkpoint?: string; nextCommit?: Reading; nextCheckUtc?: string | null; shortfallBytes?: Reading
+  estimateSeconds?: Reading; estimateBasis?: string | null; detail?: string | null
   cpuPercent: Reading; memoryFreeGiB: Reading; memoryTotalGiB: Reading
   gpuPercent: Reading; gpuUsedMiB: Reading; gpuTotalMiB: Reading; temperatureC: Reading
 }
@@ -27,12 +29,14 @@ export type Frame = {
 }
 export type Snapshot = {
   world: string; frames: Frame[]; missing: number[]
-  diagnostic: { status: string; detail: string; at?: string }; training: Training | null
+  reasons?: Record<number, string>
+  diagnostic: { status: string; detail: string; at?: string; nextCheckUtc?: string | null }; training: Training | null
 }
 export type Mode = "prediction" | "target" | "slide" | "stages" | "heat" | "side"
 export const fixedMap = "mvp64-slot164-objects-v5-20261020"
 export const statusLabels: Record<string, string> = {
   active: "训练中", reading: "核实中", stale: "心跳过期", stopped: "已停止", unavailable: "暂不可用", failed_closed: "失败关闭",
+  waiting_resources: "等待资源", recovering: "工程恢复中",
   training_completed_fixed_review_passed: "训练结束，固定审核通过",
   training_completed_fixed_review_failed: "训练结束，固定审核未通过",
 }
@@ -64,6 +68,7 @@ async function refresh() {
     if (!response.ok) throw new Error()
     const data: Snapshot = await response.json()
     if (data.world !== fixedMap || !Array.isArray(data.frames) || !Array.isArray(data.missing)
+      || (view.snapshot?.frames.length && !data.frames.length)
       || !data.diagnostic || data.frames.some((frame, index) =>
         !Number.isInteger(frame.pair) || frame.pair % 24 !== 0 || frame.pair > 1152
         || frame.pair <= (data.frames[index - 1]?.pair ?? 0)

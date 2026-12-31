@@ -12,7 +12,11 @@ import s from "./ai-console-painting.module.css"
 
 const explainMAE = "原生画面每个像素的 RGB 三通道绝对差取平均，再对全部像素求平均。范围 0 至 1，越低越接近目标色。无法据此确认结构或审核结果。"
 const deltaText = (n: number) => (n > 0 ? "+" : "") + n.toFixed(5)
-function Progress({ t, disconnected }: { t: Training | null; disconnected: boolean }) {
+function Progress({ data, index, disconnected }: Props) {
+  const t = data.training, latest = data.frames.at(-1)?.pair
+  const stopped = t?.status === "failed_closed"
+  const actual = stopped ? t?.committed : t?.G ?? t?.committed
+  const gap = actual != null && latest != null && actual >= latest ? actual - latest : null
   const status = disconnected ? "连接中断" : t ? statusLabels[t.status] ?? t.status : "暂不可用"
   const ratio = t?.committed == null ? null : t.committed / 1152 * 100
   return <section className={s.progress}>
@@ -22,6 +26,13 @@ function Progress({ t, disconnected }: { t: Training | null; disconnected: boole
       <span><strong>{number(t?.committed)}</strong> / 1,152 对</span></div>
     <progress aria-label="正式训练已提交进度" value={ratio ?? undefined} max={100} />
     <div className={s.between}><span>第 {number(t?.epoch)} / 24 轮</span><span className={s.accent}>{number(ratio, 1, "%")}</span></div>
+    <Facts fields={[
+      [stopped ? "停机时计数" : "实际更新", "D " + number(t?.D) + " · G " + number(t?.G)],
+      ["当前画面 / 最新验证", number(data.frames[index]?.pair) + " / " + number(latest, 0, " 对")],
+      [stopped ? "最新画面落后提交" : "最新画面落后训练", number(gap, 0, " 对"), stopped ? "按最后有效提交计算，未提交更新不形成画面。" : "按已完成的 D/G 对数计算。没有段内读数时按已提交检查点计算。"],
+    ]} />
+    {t?.detail && <p>{t.detail}</p>}
+    {t?.nextCheckUtc && <p>下次资源检测 {time(t.nextCheckUtc)}（北京时间）{t.shortfallBytes != null && " · 内存缺口 " + Math.ceil(t.shortfallBytes / 2 ** 20) + " MiB"}</p>}
   </section>
 }
 function Curve({ rows, field }: { rows: Loss[]; field: "g" | "d" }) {
@@ -63,14 +74,17 @@ function Execution({ t }: { t: Training | null }) {
     <Facts fields={[
       ["训练轮次", number(t.epoch) + " / 24 · 第 " + number(t.segment) + " 段"],
       ["当前样本", t.sampleName ?? t.sample ?? "未上报", t.sample ?? undefined],
-      ["实际更新", "D " + number(t.D) + " · G " + number(t.G)],
+      [t.status === "failed_closed" ? "停机时计数" : "实际更新", "D " + number(t.D) + " · G " + number(t.G)],
       ["已提交", number(t.committed) + " / 1152 对"],
       ["未提交", "D " + outstanding(t.D) + " · G " + outstanding(t.G)],
+      ["下次提交", number(t.nextCommit, 0, " 对", "无计划")],
       ["实测平均耗时", number(t.secondsPerPair, 2, " 秒 / 对")],
+      ["预计剩余", t.estimateSeconds == null ? "暂无估计" : number(Math.ceil(t.estimateSeconds / 60), 0, " 分钟")],
       ["预计结束", time(t.eta)], ["正式截止", time(t.deadline)], ["预计安全余量", number(t.marginSeconds, 0, " 秒")],
       ["采集时间", time(t.at)],
     ]} />
-    <p>北京时间。预计结束按 {t.dispatchSamples} 个完整续段的实测派发耗时估算，未计入额外审核和故障耗时。</p>
+    <p>以上均为北京时间。{t.estimateBasis}</p>
+    {t.checkpoint && <><p>最新提交检查点 SHA-256</p><code>{t.checkpoint}</code></>}
   </>
 }
 function Resources({ t }: { t: Training | null }) {
@@ -205,13 +219,15 @@ function Analysis({ data, index, mode, change, locate, jump }: Props) {
 export function Inspector(props: Props) {
   const [tab, select] = useState("画面详情")
   const { diagnostic, training: t } = props.data
+  const latestDraw = props.data.frames.reduce<string | null>((last, frame) =>
+    !last || Date.parse(frame.drawnAt) > Date.parse(last) ? frame.drawnAt : last, null)
   return <aside className={s.inspector} aria-label="观察参数">
     <div className={s.tabs} role="group" aria-label="属性面板">
       {["画面详情", "训练曲线", "系统资源"].map(label =>
         <button key={label} type="button" aria-pressed={tab === label} onClick={() => select(label)}>{label}</button>)}
     </div>
     <div className={s.scroll} key={tab}>
-      <Progress t={t} disconnected={props.disconnected} />
+      <Progress {...props} />
       {tab === "画面详情" ? <Analysis {...props} /> : tab === "训练曲线"
         ? <section className={s.section}>
           <Curve rows={t?.losses ?? []} field="g" />
@@ -219,8 +235,14 @@ export function Inspector(props: Props) {
           <p>横轴为真实更新对数，两图纵轴独立。缺失区间不连线。悬停查看单点数值。</p>
         </section> : <Resources t={t} />}
       <details className={s.diagnostic} data-status={props.disconnected ? "stale" : diagnostic.status}>
-        <summary title={diagnostic.detail}><span>CPU 独立绘制</span><span>{diagnostic.status === "watching" ? "仅供画质诊断" : diagnostic.detail}</span></summary>
-        <p>{diagnostic.detail}　{time(diagnostic.at ?? null)}</p>
+        <summary title={diagnostic.detail}><span>CPU 独立绘制</span><span>{props.disconnected ? "连接中断" : diagnostic.detail}</span></summary>
+        <Facts fields={[
+          ["绘制心跳", time(diagnostic.at ?? null)],
+          ["最近绘制", time(latestDraw)],
+          ["下次资源检测", diagnostic.nextCheckUtc ? time(diagnostic.nextCheckUtc) : "未安排"],
+        ]} />
+        <p>以上均为北京时间。固定训练地图仅供画质诊断。</p>
+        {Object.entries(props.data.reasons ?? {}).map(([pair, reason]) => <p key={pair}>{pair} 对 · {reason}</p>)}
       </details>
       <details className={s.checkpoint} open={tab === "训练曲线"}>
         <summary><Icon name="clock" />训练执行记录<Icon name="next" size={14} /></summary>

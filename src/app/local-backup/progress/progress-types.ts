@@ -40,6 +40,7 @@ export type NativeStage1Parent =
  | {status:'blocked'|'parent_evidence_complete';sourceRelease:{sha256:string};
     finalReload:'missing'|'recorded';fixedReview:'missing'|'stage0_quality_passed'|'stage0_quality_rejected'}
 export type NativeStage0Progress = ({kind:'reading'|'unavailable';message:string}|{
+ nextCheckUtc?:string|null;shortfallBytes?:number|null;
  kind:'verified';runId:string;status:string;sourceTime:string;startedAt:string|null;endedAt:string|null;elapsedSeconds:number|null;previousStop?:{endedAt:string;committed:number};waitingResource?:{at:string;ram:number;minRam:number;disk:number;minDisk:number}|null;
  stage1Parent?:NativeStage1Parent;qualification?:{summary:string;state:string;trainingGranted:false};
  reviewBatch?:{key:string;runId:string;label:string};

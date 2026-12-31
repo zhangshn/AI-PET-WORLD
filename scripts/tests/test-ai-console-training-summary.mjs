@@ -96,6 +96,21 @@ test('native observation fails closed on stale service, missing ownership, inval
   assert.equal(map(f).native, null)
   assert.equal(map(f).training, false)
 })
+test('V30 readback keeps resource waits and recovery separate from active updates', () => {
+  for (const status of ['waiting_resources', 'recovering']) {
+    const f = nativeFixture(), native = f.current.snapshot.nativeTraining
+    Object.assign(native, { runId: 'stage0-native-256-support-structure-v30', status, workerOwned: false,
+      segmentBound: false, currentSegment: 16, segments: 15, committed: 360, reason: '等待装载余量' })
+    const s = map(f)
+    assert.equal(s.training, false)
+    assert.equal(s.optimizerStep, 360)
+    assert.equal(s.native.pendingG, null)
+    assert.equal(s.processId, null)
+    assert.equal(s.reason, native.reason)
+    native.hostAlive = false
+    assert.equal(map(f).native, null)
+  }
+})
 test('native terminal never reuses worker heartbeat, active registry continues to control registry metrics', () => {
   const f = nativeFixture()
   f.current.snapshot.nativeTraining.status = 'training_completed_fixed_review_failed'

@@ -88,8 +88,10 @@ export function TrainingProgress({ showAll }: { showAll: boolean }) {
           <div><dt>每对用时</dt><dd>{number(train?.secondsPerPair,1," 秒")}</dd></div>
           <div><dt>{!disconnected && train?.status === "active" ? "当前样本" : "最近样本"}</dt><dd title={train?.sample ?? undefined}>{train?.sampleName ?? train?.sample ?? "未上报"}</dd></div>
           <div><dt>最近记录（北京）</dt><dd>{time(train?.at ?? null)}</dd></div>
-          <div><dt>预计完成（北京）</dt><dd>{!disconnected && train?.status === "active" ? time(train.eta) : "—"}</dd></div>
+          <div><dt>预计完成（北京）</dt><dd title={train?.estimateBasis ?? undefined}>{!disconnected && train?.eta ? time(train.eta) : "—"}</dd></div>
         </dl>
+        {train?.detail && <p>{train.detail}</p>}
+        {train?.nextCheckUtc && <p>下次资源检测（北京）　{time(train.nextCheckUtc)}</p>}
       </div>
       {frame && failedImage === frame.prediction ? <div><p role="alert">预测图读取失败</p><button type="button" onClick={() => setFailedImage(undefined)}>重试</button></div> : frame ? <Link href={`/ai-console/training/painting?pair=${frame.pair}`} className={styles.thumbnail} prefetch={false}>
         <Image unoptimized onError={() => setFailedImage(frame.prediction)} src={frame.prediction} width={256} height={192} alt={`第 ${frame.pair} 对的地图 164 预测`} />
