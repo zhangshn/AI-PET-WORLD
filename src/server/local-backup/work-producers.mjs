@@ -27,6 +27,7 @@ const SPEC='docs/LOCAL_BACKUP_AND_WORK_LEDGER_SPEC.md'
 const REG='.runtime/ai-painter/current-execution-registry'
 const SOURCES=['ai-painter-registry-v1','git-operations-v1','backup-runs-v1','codex-records-v1','training-history-index-v1',MVP_SOURCE]
 export const CODEX_REPORTERS=Object.freeze([
+  Object.freeze({id:'codex-v32-resume',name:'模块2｜V32继承训练接续',threadId:'01a2cfec-9c88-7c03-9b66-3f96e1cb41dd'}),
   Object.freeze({id:'codex-controller',name:'总控|工程修复、文档与集成验收',threadId:'01a23cf4-a21d-78d1-a69a-c2c7b94c6fa8'}),
   Object.freeze({id:'codex-controller-2',name:'总控|文档、调度与验收2',threadId:'01a16ccd-a67b-7ae0-b614-a0415398ae0b'}),
   Object.freeze({id:'codex-controller-149',name:'总控|原生资格工程验收',threadId:'01a27c8f-4f28-7dd1-9cb6-88065b1c773a'}),

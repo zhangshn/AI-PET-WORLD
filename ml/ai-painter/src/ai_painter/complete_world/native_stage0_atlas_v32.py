@@ -223,3 +223,101 @@ def rock_review(cfg,folder,args):
         board.save(folder/f'raw{start}.png')
     return dict(count=len(frames),proof={f.name:sha(f.read_bytes()) for f in folder.glob('*.png')})
 
+
+def pixel_check(cfg,folder,args):
+    """Native source next to the approved geometry. No resampling before inspection."""
+    from .native_stage0_supervision_v32 import Catalog,inner
+    from .native_stage0_labels_v32 import crop
+    cat=Catalog(cfg['source'])
+    sheets={}
+    index={}
+    def add(name,tag,rgb,mask,own,scale,cols,rows):
+        items=index.setdefault(name,[])
+        w=128*scale
+        page,idx=divmod(len(items),cols*rows)
+        path=f'{name}{page}'
+        if path not in sheets:sheets[path]=Image.new('RGB',((w*2+4)*cols,(w+18)*rows))
+        sheet=sheets[path]
+        u,v=idx%cols*(w*2+4),idx//cols*(w+18)
+        reduced=rgb.copy()
+        reduced[~mask]//=6
+        reduced[own&~inner(own)&~mask]=[160,60,60]
+        for i,a in enumerate((rgb,reduced)):
+            sheet.paste(Image.fromarray(a).resize((w,w),Image.Resampling.NEAREST),(u+i*w,v))
+        ImageDraw.Draw(sheet).text((u,v+w),tag,fill='white')
+        items.append(tag)
+    for m in cat.maps.values():
+        slot=m['slot']
+        rgb=np.asarray(Image.open(io.BytesIO(read(m['source']))))
+        assert rgb.shape==(768,1024,3)
+        raw=(folder.parent/'inventory'/m['file']).read_bytes()
+        assert sha(raw)==m['geometry']
+        with np.load(io.BytesIO(raw),allow_pickle=False) as a:flags=a['flags']
+        for j,v in enumerate(m['instances']):
+            key=v['id']
+            tag=f"{slot}/{key} {v['kind']} {v['x']},{v['y']}"
+            f=flags[j]
+            safe=(f&4)!=0
+            own=(f&8)!=0
+            tile=crop(rgb,v)
+            if slot in args and v['kind']=='rock':
+                add('detail',tag,tile,safe,own,3,2,3)
+            labels=cat.label(m,v)
+            if labels:
+                body=labels['body']&safe
+                add('labels',tag,tile,body,np.zeros_like(own),1,5,8)
+    for k,im in sheets.items():im.save(folder/(k+'.png'))
+    (folder/'index.json').write_text(json.dumps(index))
+    return dict(proof={f.name:sha(f.read_bytes()) for f in folder.iterdir() if f.name!='ticket.json'})
+
+def intersections(cfg,folder,args):
+    """Exclusion evidence only. Even the whole generous visual box may be too small.
+    Never export boxes as labels. A nonempty upper bound cannot certify a subject.
+    """
+    from .native_stage0_supervision_v32 import Catalog,inner,analyze
+    cat=Catalog(cfg['source'])
+    board=json.loads(read(args[0]))['detail']
+    proof=json.loads(read(args[1]))['body']
+    assert proof['result']['summary']['proof']['index.json']==args[0]['sha256'] and proof['cleanup']
+    # Half-open coordinates in each original 128x128 crop, as reviewed on the native sheets.
+    boxes={(160,19):(6,73,44,109),(160,31):(85,5,115,68),(160,36):(45,87,71,112),
+           (162,4):(36,12,77,43),(169,28):(0,12,39,120),(169,34):(70,4,115,89),
+           (169,40):(0,54,38,127),(169,48):(32,0,76,37),
+           (171,5):(82,54,105,77),(171,29):(61,68,88,90)}
+    rows=[];invalid=[]
+    def bounds(a):
+        y,x=np.nonzero(a)
+        return list(map(int,[x.min(),y.min(),x.max()+1,y.max()+1])) if len(y) else None
+    for m in cat.maps.values():
+        raw=(folder.parent/'inventory'/m['file']).read_bytes()
+        assert sha(raw)==m['geometry']
+        with np.load(io.BytesIO(raw),allow_pickle=False) as data:flags=data['flags']
+        image=np.asarray(Image.open(io.BytesIO(read(m['source']))))
+        for j,v in enumerate(m['instances']):
+            slot,key=m['slot'],v['id']
+            label=cat.sel.get((slot,key))
+            if label:
+                a=analyze(m,v,label,flags[j],image,cat.legacy)
+                if not a['full']:invalid.append(a)
+            if str(slot) not in cat.exclusions or v['kind']!='rock':continue
+            f=flags[j];valid=f&4!=0
+            assert int(valid.sum())==v['visibleLimit']
+            tag=f"{slot}/{key} rock {v['x']},{v['y']}"
+            n=board.index(tag)
+            item=dict(slot=slot,key=key,image=m['source'],geometry=m['geometry'],table=m['table'],instance=v,
+                board=f'detail{n//6}.png',position=n%6,safeBounds=bounds(valid),footprintBounds=bounds(f&8!=0),
+                review=cat.exclusions[str(slot)],labeled=label is not None)
+            if (slot,key) in boxes:
+                x,y,right,bottom=boxes[slot,key]
+                roi=np.zeros_like(valid)
+                roi[y:bottom,x:right]=True
+                core=inner(roi&valid)
+                pairs=(core[1:]&core[:-1]).sum()+(core[:,1:]&core[:,:-1]).sum()
+                item.update(reviewBox=boxes[slot,key],rawIntersection=int((roi&valid).sum()),
+                            coreUpper=int(core.sum()),pairsUpper=int(pairs))
+            rows.append(item)
+    assert len(rows)==len(board)==54
+    path=folder/'intersections.json'
+    path.write_text(json.dumps(dict(rows=rows,invalid=invalid),allow_nan=False))
+    return dict(digest=sha(path.read_bytes()),invalid=[[r['slot'],r['key'],r['core'],r['pairs']] for r in invalid],
+        boxes=[[r['slot'],r['key'],r['rawIntersection'],r['coreUpper'],r['pairsUpper']] for r in rows if 'reviewBox' in r])

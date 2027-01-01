@@ -32,7 +32,11 @@ export type Frame = {
   target: string; prediction: string; heat: string; mae: number; objects: Region[]; inputSha256: string
 }
 export type Snapshot = {
-  candidate?: "v31"
+  candidate?: "v31" | "v32"
+  inheritance?: { parent:string; step:number; summary:null | {
+    detail:string; ready:boolean; counts:Record<string,number[]>; resources:string; calibration:string[]
+    maps:Record<string,string>; missing:number[]; migration:Record<string,number[]>
+  } }
   joint?: Record<string, number>
   world: string; frames: Frame[]; missing: number[]
   reasons?: Record<number, string>
@@ -70,15 +74,16 @@ async function refresh() {
   if (busy || !listeners.size || document.hidden) return
   busy = true
   try {
-    const joint = location.pathname === "/ai-console/training/painting" && new URLSearchParams(location.search).get("candidate") === "v31"
-    const response = await fetch(joint ? endpoint + "?candidate=v31" : endpoint, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) })
+    const id = location.pathname === "/ai-console/training/painting" && new URLSearchParams(location.search).get("candidate")
+    const joint = id === "v31" || id === "v32" ? id : undefined
+    const response = await fetch(joint ? endpoint + "?candidate=" + joint : endpoint, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) })
     if (!response.ok) throw new Error()
     const data: Snapshot = await response.json()
-    if ((data.candidate === "v31") !== joint || data.world !== fixedMap || !Array.isArray(data.frames) || !Array.isArray(data.missing)
+    if (data.candidate !== joint || data.world !== fixedMap || !Array.isArray(data.frames) || !Array.isArray(data.missing)
       || (view.snapshot?.frames.length && !data.frames.length)
       || !data.diagnostic || data.frames.some((frame, index) =>
         !Number.isInteger(frame.pair) || frame.pair % 24 !== 0 || frame.pair > 1152
-        || frame.pair <= (data.frames[index - 1]?.pair ?? 0)
+        || frame.pair <= (data.frames[index - 1]?.pair ?? (joint === "v32" ? -1 : 0))
         || !Number.isFinite(frame.mae) || frame.inputSha256 !== data.frames[0].inputSha256
         || !Array.isArray(frame.objects))) throw new Error()
     view = { snapshot: data, disconnected: false }

@@ -5,6 +5,7 @@ from .native_stage0_joint_update_v31 import (need, luma, scalar, paired, mean, a
     discriminator_train_objective, NativeStageGeometry, PROJECTION_ROUNDOFF_MULTIPLIER,
     train_object_support_structure_candidate_objective)
 from .native_stage0_supervision_v32 import boundary_pairs
+from .native_stage0_joint_data_v32 import window_digest
 from torch.nn import functional as F
 
 def paths(core,d,axis):
@@ -199,47 +200,106 @@ def merge(net,rows,local,fault):
     return proposed, dict(norms=norms,projection=projection)
 
 
-def pair(nets,opts,batch,step,weights,log,fault,point,*,dry=False):
-    g,d = nets
-    sample,scene,local = batch
+def verify_windows(sample,windows):
+    manifest=sample['windowManifest']
+    need(len(windows)==len(manifest)>0,'missing or extra window')
+    seen=set()
+    for index,h in enumerate(windows):
+        meta=h['meta']
+        key=meta['instance']
+        identity=(meta['sampleId'],key)
+        need(identity not in seen and meta['ordinal']==index and meta['token']==manifest[index] and
+             meta['windowCount']==len(windows) and meta['fullId']==sample['sampleId'],'window order or identity')
+        need(len(h['inputs']['instances'])==1 and h['inputs']['instances'][0]['key']==key and
+             h['inputs']['instances'][0]['role']==meta['role'] and list(h['masks'])==[key],'window binding')
+        need(meta['windowWeight']==1 and meta['schedule']==sample['schedule'] and
+             meta['step']==sample['position'] and window_digest(h)==sample['windowBytes'][index],'window content')
+        seen.add(identity)
+
+
+def pair(nets,opts,batch,step,weights,log,fault,point,*,dry=False,compare=False):
+    """One critic update and one generator update, irrespective of window count."""
+    g,d=nets
+    sample,scene,windows=batch
+    verify_windows(sample,windows)
+    need(step==sample['position'],'cursor mismatch')
     with torch.no_grad():
-        pred,_ = g(scene)
-    loss,_ = discriminator_train_objective(d,pred,sample,geometry=NativeStageGeometry(0))
-    disc = scalar(loss)
-    grads = torch.autograd.grad(loss,list(d.parameters()))
+        pred,_=g(scene)
+    loss,_=discriminator_train_objective(d,pred,sample,geometry=NativeStageGeometry(0))
+    disc=scalar(loss)
+    grads=torch.autograd.grad(loss,list(d.parameters()))
     need(all(torch.isfinite(x).all() for x in grads),'critic derivative')
-    if not dry:
-        apply(d,opts[1],grads,step,'D',log)
+    if not dry:apply(d,opts[1],grads,step,'D',log)
     del loss,pred,grads,_
     point('discriminator')
     d.requires_grad_(False)
+    audits=[]
+    traces=[]
+    mass=sum(h['meta']['windowWeight'] for h in windows)
+    versions=tuple(p._version for p in g.parameters())
+    checks=[]
     try:
-        full,a,cold = differentiation(g,d,sample,scene,weights)
+        full,a,cold=differentiation(g,d,sample,scene,weights)
         point('full')
-        high,b,native = differentiation(g,d,local,local['inputs'],weights,hd=True)
-        point('native')
+        sums=[[torch.zeros_like(z,dtype=torch.float64) for z in full[0]] for _ in range(2)]
+        for ordinal,h in enumerate(windows):
+            high,b,parts=differentiation(g,d,h,h['inputs'],weights,hd=True)
+            need(tuple(p._version for p in g.parameters())==versions,'G changed before reduction')
+            m=h['meta']
+            detail=b['instances'][str(m['instance'])]
+            need(detail['interior']==m['core'] and detail['scales']['1']['boundary']==m['boundary'],'executed mask drift')
+            w=m['windowWeight']
+            for row,grad in zip(sums,high,strict=True):
+                for accum,value in zip(row,grad,strict=True):accum.add_(value,alpha=w)
+            if compare:checks.append(high)
+            traces.append({k:[z.double()*(w/mass) for z in t] for k,t in parts.items()})
+            audits.append(dict(meta=m,weight=w/mass,loss=b))
+            del high,parts
+            point('native/'+str(ordinal))
     finally:
         d.requires_grad_(True)
+    high=[[(z/mass).float() for z in row] for row in sums]
+    del sums
     whole=list(full[0])
-    result,stats = merge(g,full,high,fault)
-    if not dry:
-        before = [p.detach().cpu().clone() for p in g.parameters()]
-        apply(g,opts[0],result,step,'G',log)
-        stats['motion']={}
-        for i,(key,p) in enumerate(g.named_parameters()):
-            delta=(p.detach().cpu()-before[i]).double().flatten()
-            stats['motion'][key]=[scalar(delta.norm()), scalar(result[i].double().norm()),
-                                 scalar(delta@full[4][i].flatten().double()),scalar(delta@high[1][i].flatten().double())]
-        point('optimizer')
+    comparison={}
+    if compare:
+        # Independently stack per-window vectors, normalize once and project.
+        refs=[]
+        for j in (0,1):
+            flat=torch.stack([torch.cat([z.flatten() for z in v[j]]).double() for v in checks])
+            mean=flat.mean(0).float()
+            independent=[t.reshape_as(x) for t,x in zip(mean.split([z.numel() for z in whole]),whole,strict=True)]
+            need(all(torch.equal(a,b) for a,b in zip(independent,high[j],strict=True)),'window reduction')
+            refs.append(independent)
+        baseline,_=merge(g,list(full),checks[0],fault)
+        reference,_=merge(g,list(full),refs,fault)
+    result,stats=merge(g,full,high,fault)
+    if compare:
+        need(all(torch.equal(x,y) for x,y in zip(result,reference,strict=True)),'optimizer input')
+        comparison=dict(maxReductionError=0.,maxInputError=0.,primaryChange=math.sqrt(sum(
+            scalar((x.double()-y.double()).square().sum()) for x,y in zip(result,baseline,strict=True))))
     delta=None
     if not dry:
+        before=[p.detach().cpu().clone() for p in g.parameters()]
+        apply(g,opts[0],result,step,'G',log)
         delta=[p.detach().cpu().double()-v.double() for p,v in zip(g.parameters(),before,strict=True)]
-        with torch.no_grad():
-            pred,ev=g(local['inputs'])
-            _,_,after=additions(pred,ev,local,g.order,hd=True)
-            stats['afterHd']=after
-    stats['independent']=probe_stats(g,dict(cold,**native),full[0],result,whole,local['meta']['role'],delta)
-    independent=stats['independent']['structure']
-    stats['gradient']=independent['norm']>0 and any(independent['arrivals'][k]>0 for k in ('typed','detail','encoder'))
-    stats['retained']=independent['after']['total']>0
-    return dict(d=disc,g=a['losses'][0]+b['losses'][0],full=a,hd=b,window=local['meta'],**stats)
+        stats['motion']={}
+        for i,key in enumerate(dict(g.named_parameters())):
+            z=delta[i].flatten()
+            stats['motion'][key]=[scalar(z.norm()),scalar(result[i].double().norm()),
+                                  scalar(z@full[4][i].flatten().double()),scalar(z@high[1][i].flatten().double())]
+        point('optimizer')
+    for h,audit,parts in zip(windows,audits,traces,strict=True):
+        if not dry:
+            with torch.no_grad():
+                pred,ev=g(h['inputs'])
+                _,_,audit['afterHd']=additions(pred,ev,h,g.order,hd=True)
+                del pred,ev
+        trace=probe_stats(g,dict(cold,**parts),full[0],result,whole,h['meta']['role'],delta)
+        structure=trace['structure']
+        reached=structure['norm']>0 and any(structure['arrivals'][k]>0 for k in ('typed','detail','encoder'))
+        audit.update(independent=trace,gradient=reached,retained=reached and structure['after']['total']>0,
+                     descent=not dry and reached and structure['motion']['total']<0,
+                     zeroTerms=[k for k,z in trace.items() if z['norm']==0])
+    return dict(d=disc,g=a['losses'][0]+sum(t['loss']['losses'][0]*t['weight'] for t in audits),
+                full=a,windows=audits,comparison=comparison,**stats)

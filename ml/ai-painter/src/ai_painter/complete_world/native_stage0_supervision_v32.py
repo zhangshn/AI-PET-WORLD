@@ -11,10 +11,24 @@ from .native_stage0_atlas_v32 import K
 
 RELEASE='data/ai-painter/system-governance/native-stage0-v32-reviewed-pixels.json'
 FOLDER=Path('.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation')
-FORMULA='native-structure-v32.2'
+FORMULA='native-structure-v32.3'
 def masksha(a):
     return sha(np.ascontiguousarray(a,dtype=np.uint8).tobytes())
 def raster(record,legacy,v):
+    if record['origin']=='native-scanlines':
+        masks={k:a.copy() for k,a in raster(record['previous'],legacy,v).items()} if 'previous' in record else {
+            k:np.zeros((128,128),bool) for k in ('body','background','shadow','other','uncertain')}
+        for k in ('body','background','uncertain'):
+            for y,left,right in record.get(k,[]):
+                need(HALO<=y<128-HALO and HALO<=left<=right<128-HALO,'scanline range')
+                masks[k][y,left:right+1]=True
+        need(not (np.stack(list(masks.values())).sum(0)>1).any(),'ambiguous review')
+        if record.get('normals'):
+            for name in ('rim','outer'):masks[name]=np.zeros((128,128),bool)
+            for x,y,u,w in record['normals']:
+                need(x==u and 1<=y-w<=4 and masks['body'][y,x] and masks['background'][w,u],'review normal')
+                masks['rim'][y,x]=masks['outer'][w,u]=True
+        return masks
     full=record['origin']=='pixel-review-164'
     if full:
         name=str(record['key']).zfill(3)
@@ -85,6 +99,20 @@ class Catalog:
         self.legacy=np.load(io.BytesIO(read(src['labels'])),allow_pickle=False)
         self.sel={(r['slot'],r['key']):r for r in self.record['selected']}
         need(len(self.sel)==len(self.record['selected']),'duplicate labels')
+        audit=Path(RELEASE.replace('reviewed-pixels','pixel-audit')).read_bytes()
+        changes=json.loads(audit)
+        need(read(changes['base'])==extra,'pixel parent')
+        proof=json.loads(read(changes['proof']))['body']
+        need(proof['cleanup'] and proof['ownership']['cleanupConfirmed'],'review job')
+        for sheet in changes['sheets']:
+            need(sha(read(sheet))==proof['result']['summary']['proof'][Path(sheet['path']).name],'review sheet')
+        self.exclusions=changes['excluded']
+        for item in changes['pixels']:
+            pos=item['slot'],item['key']
+            need((pos in self.sel)==bool(item.get('augment')),'review duplicate')
+            if pos in self.sel:item['previous']=self.sel[pos]
+            self.sel[pos]=item
+        self.sha=sha(self.ref+extra+audit)
         self.maps={m['id']:m for m in json.loads(read(self.record['basis'][-1]))}
     def label(self,m,v):
         r=self.sel.get((m['slot'],v['id']))
@@ -120,6 +148,9 @@ def boundary_pairs(masks,valid):
     back_core=inner(g)
     rim=b&~inner(masks['body'])
     outer=g&~inner(masks['background'])
+    if 'rim' in masks:
+        rim &= masks['rim']
+        outer &= masks['outer']
     idx=np.arange(b.size).reshape(shape)
     for axis in range(2):
         for sign in (-1,1):
@@ -130,9 +161,10 @@ def boundary_pairs(masks,valid):
                 return r
             def append(name,sel,u,v):
                 pairs[name].update(zip(shifted(idx,u)[sel].tolist(),shifted(idx,v)[sel].tolist()))
+            if 'rim' in masks and (axis!=0 or sign!=-1):continue
             append('inside',rim&shifted(body_core,-1),-1,0)
             append('outside',outer&shifted(back_core,1),0,1)
-            append('direct',b&shifted(g,1),0,1)
+            append('direct',rim&shifted(outer,1),0,1)
             corridor=rim&shifted(body_core,-1)
             for d in (2,3,4):
                 corridor &= shifted(uncertain,d-1)

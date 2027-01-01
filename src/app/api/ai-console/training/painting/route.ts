@@ -1,7 +1,7 @@
 import { guardHistoryRequest, historyHeaders } from "@/server/ai-console/training-history-http"
 import { imageRequest, paintingImage, readPainting } from "@/server/ai-console/native-painting.mjs"
 
-import { jointSnapshot, jointImage } from "@/server/ai-console/native-joint-painting.mjs"
+import { jointSnapshot, jointImage, inheritedPainting } from "@/server/ai-console/native-joint-painting.mjs"
 
 export const dynamic = "force-dynamic"
 
@@ -15,6 +15,19 @@ export async function GET(request: Request) {
   }
   const params = url.searchParams
   if (params.has("candidate")) {
+    if (params.get("candidate") === "v32") {
+      try {
+        if (params.size === 1) return Response.json(inheritedPainting(), { headers: historyHeaders })
+        const query = Object.fromEntries(params)
+        if (params.size !== 4 || query.pair !== "0" || !/^(parent|prediction|target|hd2|hd36|hd38)$/.test(query.kind)
+          || !/^[a-f0-9]{64}$/.test(query.sha)) return new Response(null, { status: 400, headers: historyHeaders })
+        return new Response(new Uint8Array(inheritedPainting(query) as Uint8Array), {
+          headers: { ...historyHeaders, "Content-Type": "image/png", "Cross-Origin-Resource-Policy": "same-origin" },
+        })
+      } catch {
+        return new Response(null, { status: params.size === 1 ? 503 : 404, headers: historyHeaders })
+      }
+    }
     if (params.get("candidate") !== "v31") return new Response(null, { status: 400, headers: historyHeaders })
     try {
       if (params.size === 1) return Response.json(jointSnapshot(), { headers: historyHeaders })

@@ -228,3 +228,70 @@ export function jointSnapshot(){
       nextCommit:count<1152?(Math.floor(count/24)+1)*24:null,cpuPercent:null,memoryFreeGiB:os.freemem()/2**30,
       memoryTotalGiB:os.totalmem()/2**30,gpuPercent:null,gpuUsedMiB:null,gpuTotalMiB:null,temperatureC:null,...card}}
 }
+
+// The inherited run has its own pinned issuer and a zero-step image, independent of V31.
+const inheritedRun='stage0-native-256-supervision-v32'
+const inheritedRoot='.runtime/ai-painter/native-stage0-formal-training/'+inheritedRun
+function inheritedReader(){
+  const key=raw('.runtime/ai-painter/machine-keys/native-stage0-supervision-v32/public-key.pem')
+  assert.equal(sha(key),'771c99656b1ef7505b6c44b0e7333d11cc9575350cb461bec185f42e9a15746e')
+  return file=>{
+    const {body,signature}=JSON.parse(raw(inheritedRoot+'/'+file))
+    assert(verify(null,Buffer.from(JSON.stringify(body)),key,Buffer.from(signature,'base64')))
+    return body
+  }
+}
+
+/** @param {Record<string,string> | null} [query] */
+export function inheritedPainting(query=null){
+  const signed=inheritedReader()
+  const anchor=signed('inheritance.json').request
+  assert(anchor.run===inheritedRun&&anchor.extra.sha256==='03bfec33a741cb31c4464a8aa2f2017114db87b28cc9c00fc1110dca9d3c160e')
+  const dir=inheritedRoot+'/preparation/zero-reload'
+  const terminal=signed('preparation/zero-reload/terminal.json')
+  assert(terminal.cleanup&&terminal.id==='zero-reload')
+  const zero=terminal.result.summary
+  const bytes=raw(dir+'/migration.json')
+  assert(sha(bytes)===zero.report)
+  const report=JSON.parse(bytes)
+  const frames=report.audit.filter(x=>x.sid===world)
+  const full=frames.find(x=>x.size==='full')
+  assert(full&&frames.length===4&&frames.every(x=>x.maxDiff===0))
+  const urls={}
+  function imageLink(entry,kind,version){
+    const file='164-'+entry.key+'-'+entry.size+'-'+version+'.png'
+    const digest=entry.files[file]
+    assert(/^[a-f0-9]{64}$/.test(digest))
+    urls[kind]={file,digest}
+    return '/api/ai-console/training/painting?candidate=v32&pair=0&kind='+kind+'&sha='+digest
+  }
+  const stamp=iso(terminal.issued+terminal.clock)
+  const frame={pair:0,epoch:0,checkpoint:zero.weights,at:stamp,drawnAt:stamp,
+    target:imageLink(full,'target','target'),prediction:imageLink(full,'prediction','zero'),heat:'',
+    mae:full.mae,objects:[],inputSha256:full.files['164-2-full-target.png'],
+    local:frames.filter(x=>x.size==='local').map(x=>({id:String(x.key).padStart(3,'0'),src:imageLink(x,'hd'+x.key,'zero'),error:x.mae}))}
+  const parent=imageLink(full,'parent','parent')
+  if(query){
+    const item=urls[query.kind]
+    assert(query.pair==='0'&&Object.hasOwn(urls,query.kind)&&item.digest===query.sha)
+    const png=raw(dir+'/'+item.file)
+    assert(sha(png)===query.sha&&png.subarray(0,8).toString('hex')==='89504e470d0a1a0a')
+    return png
+  }
+  const handover=signed('handover.json')
+  const reports=fs.readdirSync(inheritedRoot).filter(f=>/^status-[0-9]{13}\.json$/.test(f)).sort()
+  const status=reports.length?signed(reports.at(-1)):null
+  if(status){
+    assert(status.run===inheritedRun&&status.zero===zero.weights&&status.initFrom===report.source.step)
+    assert(status.amendment===handover.amendment.sha256&&status.handover===sha(raw(inheritedRoot+'/handover.json')))
+  }
+  assert(!exists(inheritedRoot+'/jobs'),'preparation snapshot superseded')
+  return {candidate:'v32',world,frames:[frame],missing:[],inheritance:{parent,step:report.source.step,summary:status?.summary??null},
+    diagnostic:{status:'V32',at:stamp,detail:'已核验继承初态 · 后续 48 个位置待正式提交'},
+    training:{status:!status?'监督覆盖待核实':status.summary.ready?'待训练资格核验':'覆盖未通过',at:status?iso(status.at):stamp,epoch:0,segment:0,
+      dispatchSamples:0,phase:'准备',heartbeatAt:null,sample:null,sampleName:null,D:0,G:0,committed:0,losses:[],
+      checkpoint:zero.weights,secondsPerPair:null,deadline:status?iso(status.until):null,eta:null,marginSeconds:null,
+      cpuPercent:null,memoryFreeGiB:os.freemem()/2**30,memoryTotalGiB:os.totalmem()/2**30,
+      gpuPercent:null,gpuUsedMiB:null,gpuTotalMiB:null,temperatureC:null,
+      detail:status?.summary.detail??'继承来源与零步已核实，正式训练未开始。'}}
+}

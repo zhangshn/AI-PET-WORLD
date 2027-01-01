@@ -103,5 +103,28 @@ export function inheritance(deploy=false){
   const registered=o.read(anchor)
   assert.deepEqual(registered.request,request)
   assert(registered.issued<=now())
-  return {...o,extra,spec,takeover,amendment:ref(anchor)}
+  const limits={...spec.limits,safety:o.cfg.limits.safety}
+  assert.equal(Object.values(limits.jobs).reduce((s,v)=>s+v,0),limits.totalJobs)
+  assert.equal(Object.values(limits.updatesPerNet).reduce((s,v)=>s+v,0),limits.totalPerNet)
+  const math={...o.cfg.math}
+  delete math.supervision
+  const cfg={...o.cfg,limits,math:{...math,coverage:spec.coverage}}
+  return {...o,cfg,extra,spec,takeover,amendment:ref(anchor)}
+}
+
+export async function exclusive(action){
+  const o=inheritance(true),root=o.cfg.root
+  const handover=ref(root+'/handover.json'),owner=o.read(handover.path)
+  assert.deepEqual(owner.amendment,o.amendment)
+  const history=JSON.parse(bound(owner.report))
+  bound(history.owner)
+  assert.equal(history.thread,owner.thread)
+  assert.equal(process.env.CODEX_THREAD_ID,owner.thread,'stale V32 controller')
+  const lock=new DatabaseSync(safe(root+'/controller.sqlite'))
+  try {
+    lock.exec('BEGIN EXCLUSIVE')
+    assert.deepEqual(ref(handover.path),handover)
+    assert(!fs.existsSync(safe('.runtime/ai-painter/owned-worker-guards/active.json')),'worker guard active')
+    return await action({...o,handover,history})
+  } finally {lock.close()}
 }

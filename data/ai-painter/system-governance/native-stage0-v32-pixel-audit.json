@@ -1,0 +1,383 @@
+{
+  "schema": "v32-reviewed-runs-1",
+  "base": {
+    "path": "data/ai-painter/system-governance/native-stage0-v32-supplement.json",
+    "bytes": 46316,
+    "sha256": "d241fec81524032cb952b452535fa6096d54c3bc62d58edc7dff121425335eb3"
+  },
+  "coordinates": "native window, zero based [y,x0,x1 inclusive]",
+  "proof": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/terminal.json",
+    "bytes": 7976,
+    "sha256": "49458e0290d499f7568e5a24dbc2d3c401f914a5ffd2dd245f7b4440de462974"
+  },
+  "sheets": [
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail0.png",
+      "bytes": 576126,
+      "sha256": "c5f613a8b71f5d0676e319247a937335a5d993449ce4be4f77135f1b984afa77"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail1.png",
+      "bytes": 584643,
+      "sha256": "e7a58bc92dd836f4878b29ba657bb4e35b86ecc8efa5490ec235942594dd8d19"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail2.png",
+      "bytes": 572057,
+      "sha256": "1fb3ffbf186904b49b0ad92cc1dc87c04ba3bb7e6aae4b44ac57cd2cbe19541c"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail3.png",
+      "bytes": 529540,
+      "sha256": "02121b352300ea238ae17e429598a6b58bb11573d0795c084890d6cbcb23daaa"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail4.png",
+      "bytes": 557840,
+      "sha256": "3842380e9aec592fb4eb87846f5b3c002b0b4cf2e03721c78db3db8c9e705243"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail5.png",
+      "bytes": 572449,
+      "sha256": "39b0be16362495b064d04dd1878ac97d09a6fd7a5fb7d680c9800fc150c535a1"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail6.png",
+      "bytes": 568042,
+      "sha256": "ae2a6648f1a5751976163f83841657797d3bcde355559e9b0b5e7a5a0e418234"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail7.png",
+      "bytes": 549158,
+      "sha256": "f5e2561da8b7344dbf3f42a92c63bb21d8b57b075ada5cfdefa30462d2160a1d"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/detail8.png",
+      "bytes": 571927,
+      "sha256": "949243f3451b2b6f427b6421315a1205f6f1d91fd6e258b553d083b092440132"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/index.json",
+      "bytes": 5405,
+      "sha256": "a580f931fa0d2eca59c13441696f2500dd464e5f0111b903b49cc5c99839ef58"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/labels0.png",
+      "bytes": 2493078,
+      "sha256": "067a42cffa1d1f2309c6c56958e792a3af6ea563fe952420e71e509d4aa0a16e"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/labels1.png",
+      "bytes": 2667631,
+      "sha256": "f26a7be9545ff50e2e96b7ee2717f25c9a9e316726bb5db64adc16b2191bc1a8"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/labels2.png",
+      "bytes": 2760364,
+      "sha256": "5492e63fddbb160f54c82ff0a2284efddc8ddc1cd079137cc4d2a72305ee6160"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/labels3.png",
+      "bytes": 2650072,
+      "sha256": "72a1a98adaf761acb036def3582f55607dc9a21c5c3599792f33de4399ba0227"
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/pixel-check/labels4.png",
+      "bytes": 843648,
+      "sha256": "9dd739688912ecb896bc0ba87759bf7280a12cfba5c047601dd7ba20738ddcf4"
+    }
+  ],
+  "pixels": [
+    {
+      "slot": 155,
+      "key": 8,
+      "kind": "rock",
+      "origin": "native-scanlines",
+      "xy": [
+        62,
+        248
+      ],
+      "footprint": {
+        "x": 122,
+        "y": 302,
+        "width": 10,
+        "height": 21
+      },
+      "image": "f73598d4cf46cc5e8f3ee406558f32108d85248addaaa24faf614222c03d0563",
+      "table": "101d7ee514fccc8592e5a246d289ed30fa4a323b4881c3afad5750ee330dfe87",
+      "basis": "右侧石面灰色纹理与上方亮面连续，去掉左下草尖与底部暗带",
+      "body": [
+        [
+          38,
+          78,
+          85
+        ],
+        [
+          39,
+          78,
+          85
+        ],
+        [
+          40,
+          78,
+          85
+        ],
+        [
+          41,
+          78,
+          85
+        ],
+        [
+          42,
+          78,
+          85
+        ],
+        [
+          43,
+          79,
+          85
+        ],
+        [
+          44,
+          80,
+          85
+        ]
+      ]
+    },
+    {
+      "slot": 191,
+      "key": 26,
+      "kind": "rock",
+      "origin": "native-scanlines",
+      "xy": [
+        300,
+        377
+      ],
+      "footprint": {
+        "x": 353,
+        "y": 432,
+        "width": 24,
+        "height": 20
+      },
+      "image": "a8e27cc946a4fb4c828a987eec124b87c6d1de1cb7428c78632153cd48ff40e7",
+      "table": "73c63f1ba46ba17939e30c0987ab7944efcf90710af0d6778edbae02e4f38310",
+      "basis": "中央灰紫色块的上层折面，避开左侧相邻石头与右侧绿叶",
+      "body": [
+        [
+          40,
+          49,
+          56
+        ],
+        [
+          41,
+          49,
+          57
+        ],
+        [
+          42,
+          49,
+          57
+        ],
+        [
+          43,
+          49,
+          57
+        ],
+        [
+          44,
+          49,
+          57
+        ],
+        [
+          45,
+          51,
+          57
+        ]
+      ]
+    },
+    {
+      "slot": 194,
+      "key": 50,
+      "kind": "rock",
+      "origin": "native-scanlines",
+      "xy": [
+        707,
+        69
+      ],
+      "footprint": {
+        "x": 761,
+        "y": 126,
+        "width": 21,
+        "height": 15
+      },
+      "image": "13caf53dce064afdd0bc1318f4c5b5bb9b3c63631679d84ccd3ed3ab992688be",
+      "table": "1cba8d82fe0c6d525019406df338456f02e4d5501dff22ac937f353eb439cad7",
+      "basis": "岸上单石上部灰褐折面，排除下方水线和右侧绿地",
+      "body": [
+        [
+          61,
+          84,
+          87
+        ],
+        [
+          62,
+          83,
+          88
+        ],
+        [
+          63,
+          83,
+          88
+        ],
+        [
+          64,
+          83,
+          88
+        ],
+        [
+          65,
+          83,
+          88
+        ],
+        [
+          66,
+          83,
+          88
+        ],
+        [
+          67,
+          83,
+          88
+        ],
+        [
+          68,
+          83,
+          88
+        ],
+        [
+          69,
+          83,
+          88
+        ]
+      ]
+    },
+    {
+      "slot": 146,
+      "key": 19,
+      "kind": "rock",
+      "origin": "native-scanlines",
+      "xy": [
+        691,
+        155
+      ],
+      "footprint": {
+        "x": 749,
+        "y": 210,
+        "width": 13,
+        "height": 19
+      },
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679",
+      "basis": "上缘沿垂直法向，54行可辨浅灰石面，51行草地。52和53行变暗、混色，保留为不确定带。",
+      "body": [
+        [
+          54,
+          61,
+          67
+        ],
+        [
+          55,
+          61,
+          67
+        ],
+        [
+          56,
+          61,
+          67
+        ],
+        [
+          57,
+          61,
+          67
+        ]
+      ],
+      "augment": true,
+      "background": [
+        [
+          48,
+          61,
+          67
+        ],
+        [
+          49,
+          61,
+          67
+        ],
+        [
+          50,
+          61,
+          67
+        ],
+        [
+          51,
+          61,
+          67
+        ]
+      ],
+      "uncertain": [
+        [
+          52,
+          61,
+          67
+        ],
+        [
+          53,
+          61,
+          67
+        ]
+      ],
+      "normals": [
+        [
+          62,
+          54,
+          62,
+          51
+        ],
+        [
+          63,
+          54,
+          63,
+          51
+        ],
+        [
+          64,
+          54,
+          64,
+          51
+        ],
+        [
+          65,
+          54,
+          65,
+          51
+        ],
+        [
+          66,
+          54,
+          66,
+          51
+        ]
+      ]
+    }
+  ],
+  "excluded": {
+    "155": "003、029草地，027石体在下方，032仅底缘",
+    "160": "019石面在左下支撑外，031、036、041偏离，023、024、026、027、032、038、048为草木、遮挡或地面",
+    "162": "004石体在合法区上方，028和030是草地与路面，033为叶丛",
+    "169": "028、034、040、048岩壁偏离，039碎石与叶片交错，021、030、032无可信石面",
+    "171": "005岩石在支撑右侧，011为路面，027为植被，029石体未进入非重叠区",
+    "191": "017、022、038、043、051裁切或只见边缘，042草地，049小石可见带窄",
+    "194": "005、028、029、032、034、040、041、046无可辨独立石面，009、035、036、038、048与水线碎石混合"
+  }
+}

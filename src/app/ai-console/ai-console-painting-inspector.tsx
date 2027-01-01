@@ -22,7 +22,7 @@ function Progress({ data, index, disconnected }: Props) {
   const status = disconnected ? "连接中断" : t ? statusLabels[t.status] ?? t.status : "暂不可用"
   const ratio = t?.committed == null ? null : t.committed / 1152 * 100
   return <section className={s.progress}>
-    <div className={s.between}><h2>AI Painter <small>{data.joint ? "V31" : "V30"}</small></h2>
+    <div className={s.between}><h2>AI Painter <small>{data.candidate?.toUpperCase() ?? "V30"}</small></h2>
       <span className={s.status} data-state={disconnected ? "offline" : t?.status}>{status}</span></div>
     <div className={s.between}><span>Stage 0 · {disconnected ? "上次提交" : "已提交"}</span>
       <span><strong>{number(t?.committed)}</strong> / 1,152 对</span></div>
@@ -161,7 +161,7 @@ function Analysis({ data, index, mode, change, locate, jump }: Props) {
     <section className={s.section}>
       <div className={s.between}><h3>画面分析</h3><small className={s.pair}>第 {current.pair} 对</small></div>
       <div className={s.grid}>
-        {pictures.map(([key, label]) => <button key={key} type="button" onClick={() => change(key)}
+        {pictures.filter(([key]) => !!current[key]).map(([key, label]) => <button key={key} type="button" onClick={() => change(key)}
           aria-pressed={key === mode || (key !== "heat" && ["slide", "side"].includes(mode)) || (key === "prediction" && mode === "stages")}>
           <Photo src={current[key]} label={label} />{label}
         </button>)}
@@ -234,6 +234,8 @@ export function Inspector(props: Props) {
         <a href={props.data.joint ? "/ai-console/training/painting" : "/ai-console/training/painting?candidate=v31"}>
           {props.data.joint ? "查看 V30 历史画面" : "查看 V31 联合训练"} ↗
         </a>
+        {!props.data.inheritance && <p><Link prefetch={false} href="/ai-console/training/painting?candidate=v32">V32 继承初态与监督覆盖 ↗</Link></p>}
+        <Inherited data={props.data} />
         <Joint data={props.data} index={props.index} />
       </section>
       {tab === "画面详情" ? <Analysis {...props} /> : tab === "训练曲线"
@@ -297,5 +299,31 @@ function Joint({data,index}:{data:Snapshot;index:number}) {
         ["行相位残差 · 2 / 4 / 8", [2,4,8].map(k=>number(f.spatial?.["phase0/"+k],5)).join(" / ")],
       ]} />
     </details>}
+  </>
+}
+
+function Inherited({data}:{data:Snapshot}) {
+  const item=data.inheritance
+  if (!item) return null
+  const summary=item.summary
+  return <>
+    <h3>V32 · 第 0 对</h3>
+    <a href={item.parent} target="_blank" rel="noreferrer">V31 第 {item.step} 对父态 ↗</a>
+    <p>迁移前后 10 组输出完全相同。正式观察 1 / 49。</p>
+    {data.frames[0]?.local?.map(x=><p key={x.id}><a href={x.src} target="_blank" rel="noreferrer">{names[x.id]} {x.id} · 原生窗口 ↗</a>　MAE {number(x.error,5)}</p>)}
+    {summary && <>
+      <p>G 继承 {summary.migration.G.join(" / ")}，D 继承 {summary.migration.D.join(" / ")} 个参数。</p>
+      <h3>正式监督</h3>
+      <p>依次为计划、合格、已算损失、产生结构梯度、有梯度且已提交的窗口数。</p>
+      <Facts fields={Object.entries(summary.counts).map(([k,v])=>[k,v.join(" / ")])} />
+      {!!summary.missing.length && <p>缺少可信岩石内域的地图为 {summary.missing.join("、")}。</p>}
+      <details><summary>48 图逐类覆盖</summary>
+        <p>各类显示有效标注数和计划窗口数。</p>
+        {Object.entries(summary.maps).map(([k,v])=><p key={k}>{k}　{v}</p>)}
+      </details>
+      <h3>工程校准</h3>
+      {summary.calibration.map(line=><p key={line}>{line}</p>)}
+      <p>{summary.resources}</p>
+    </>}
   </>
 }

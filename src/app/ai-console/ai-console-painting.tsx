@@ -13,7 +13,7 @@ type Entry = { frame: Frame; index: number } | { from: number; to: number; reaso
 function entries({ frames, missing, training, reasons }: Snapshot) {
   const result: Entry[] = []
   const latest = Math.max(frames.at(-1)?.pair ?? 0, training?.committed ?? 0, ...missing)
-  for (let pair = 24; pair <= latest; pair += 24) {
+  for (let pair = frames[0]?.pair === 0 ? 0 : 24; pair <= latest; pair += 24) {
     const i = frames.findIndex(f => f.pair === pair)
     if (i >= 0) result.push({ frame: frames[i], index: i })
     else {
@@ -109,7 +109,7 @@ function Studio({ data, disconnected, full, fullscreen }: {
   const [speed, rate] = useState(1)
   const [selectedMode, change] = useState<Mode>(() => requestedMode(data))
   const camera = useCamera()
-  const mode = selectedMode === "stages" && !last ? "prediction" : selectedMode
+  const mode = (selectedMode === "stages" && !last) || (selectedMode === "heat" && !frames[last].heat) ? "prediction" : selectedMode
   const selected = frames.findIndex(f => f.pair === chosen)
   const following = !playing && chosen === null
   const index = selected < 0 ? last : selected
@@ -158,7 +158,7 @@ function Studio({ data, disconnected, full, fullscreen }: {
   })
   return <>
     <div className={s.workspace}>
-      <Tools {...camera} mode={mode} change={change} stages={last > 0} full={full} fullscreen={fullscreen} />
+      <Tools {...camera} mode={mode} change={change} heat={!!frames[index].heat} stages={last > 0} full={full} fullscreen={fullscreen} />
       <Canvas {...camera} frames={frames} mode={mode} index={index} jump={jump} following={following} />
       <Timeline data={data} index={index} jump={jump} toggle={toggle} playing={playing} speed={speed} setSpeed={rate}
         following={following} follow={follow} newFrame={!playing && !following && newest > manualSince} />

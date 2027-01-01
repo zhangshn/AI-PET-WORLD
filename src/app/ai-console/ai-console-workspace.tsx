@@ -120,6 +120,7 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
       <header className={styles.heading}>
         <h1 id="business-title">{pageTitle}</h1><code title={framework.title}>{consoleModule.id}</code>
         <div className={styles.shortcuts}>
+          {isTraining && <Link className={styles.accent} prefetch={false} href="/ai-console/training/painting?candidate=v32">V32 继承与监督 ↗</Link>}
           {isTraining && <Link className={styles.accent} prefetch={false} href="/ai-console/training/painting?candidate=v31">观察 V31 绘画过程 ↗</Link>}
           {moduleSlug === "runtime" && <Link prefetch={false} href="/local-backup/work/natural-map?view=state">查看世界事实 ↗</Link>}
           {moduleSlug === "reviews" && <Link prefetch={false} href="/local-backup/work/native-stage0-review?batch=v30&epoch=24">查看 V30 第 24 轮原生审核 ↗</Link>}

@@ -25,6 +25,7 @@ def schedule(cfg,folder,args):
                          valid=len(pool),usableByKind=dict(Counter(a['kind'] for a in pool)),excluded=sum(reasons.values()),reasons=reasons,
                          ground=int(bg.sum()),source=m['source']['sha256'],table=m['table']))
     assert set(cat.maps)==set(store.ids)
+    need('coverage' not in cfg['math'],'legacy allocation retired')
     priority=cfg['math']['supervision']['priority']
     caps=dict(zip(K,[16,16,8,8],strict=True))
     for k in K:need(sum(v['kind']==k for v in eligible)>=caps[k],'insufficient diverse pool')
@@ -124,7 +125,9 @@ def extend(cfg,folder,args):
     for i,r in enumerate(old['rows']):
         item=catalog[r['slot'],r['key']]
         need(r['step']==i+1 and r['epoch']==i//48+1 and r['fullId']==src.at(i)['sampleId'],'position')
-        for k in ('hd','label','body','core','scales','usable','x','y','pack','image','table'):need(item[k]==r[k],k)
+        for k in ('hd','x','y','pack','image','table','role','kind'):need(item[k]==r[k],k)
+        if not cat.sel[r['slot'],r['key']].get('augment'):
+            for k in ('label','body','core','scales','usable'):need(item[k]==r[k],k)
         rows.append(dict(add(r,item),extra=[]))
     need(len(rows)==1152,'length')
     for role in roles:
@@ -141,7 +144,8 @@ def extend(cfg,folder,args):
     allrows=[]
     for r in rows:
         ids=set()
-        for v in [r,*r['extra']]:
+        for ordinal,v in enumerate([r,*r['extra']]):
+            v.update(ordinal=ordinal,windowWeight=1,windowCount=1+len(r['extra']))
             k=v['slot'],v['key']
             need(k not in ids,'duplicate instance')
             ids.add(k);counts[k]+=1
@@ -167,10 +171,123 @@ def extend(cfg,folder,args):
     def stats(seq):
         return dict(internal=len(seq),color=len(seq),background=sum(v['background']>0 for v in seq),
             contour=sum(v['contour']>0 for v in seq),**{k:sum(v['boundary'][k]>0 for v in seq) for k in ('inside','outside','direct','bridge')})
-    out=dict(schema='native-coverage-2',prior=args[0],annotations=cat.sha,formula=FORMULA,coverageReady=ready,
-        rows=rows,A=maps,B=tab,C=[dict(slot=s,key=k,count=n) for (s,k),n in sorted(counts.items())],D=priority,E=unseen,
+    for role,rec in tab.items():
+        for s,ex in rec['perMap'].items():
+            records=[v for v in allrows if v['role']==role and v['slot']==s]
+            ex['byEpoch']=[dict(primary=sum(v['epoch']==e and not v['ordinal'] for v in records),
+                                extra=sum(v['epoch']==e and bool(v['ordinal']) for v in records)) for e in range(1,25)]
+    for a in maps:
+        a['labels']=[v for (s,k),v in catalog.items() if a['slot']==s]
+        a['excluded']=[v for v in unseen if a['slot']==v['slot']]
+        a['review']=cat.exclusions.get(str(a['slot']))
+    detail=[]
+    for m in cat.maps.values():
+        for v in m['instances']:
+            s,k=m['slot'],v['id']
+            steps=[r['step'] for r in allrows if (r['slot'],r['key'])==(s,k)]
+            detail.append(dict(slot=s,key=k,role=v['role'],kind=v['kind'],count=len(steps),repeats=max(0,len(steps)-1),steps=steps))
+    for k,t in priority.items():
+        t['byEpoch']=[[v['step'] for v in allrows if v['slot']==164 and v['key']==k and v['epoch']==e] for e in range(1,25)]
+    exclusions=dict(excluded=unseen,replacements=old['E']['replaced'],uncovered=[x for x in detail if not x['count']],
+        missing={role:t['missing'] for role,t in tab.items()},review=cat.exclusions)
+    out=dict(schema='native-coverage-3',prior=args[0],annotations=cat.sha,formula=FORMULA,coverageReady=ready,
+        rows=rows,A=maps,B=tab,C=detail,D=priority,E=exclusions,
+        byKind={k:stats([v for v in allrows if v['kind']==k]) for k in K},
         windows=stats(allrows),original=stats(rows),blocks=[stats([v for v in allrows if j<v['step']<=j+24]) for j in range(0,1152,24)])
     path=folder/'schedule.json'
     path.write_text(json.dumps(out,allow_nan=False,separators=(',',':')))
     return dict(digest=sha(path.read_bytes()),ready=ready,windows=out['windows'],missing={k:v['missing'] for k,v in tab.items()})
 
+
+def verify_plan(cfg,folder,args):
+    """Read every source plane and rebuild coverage independently of the allocator."""
+    import torch
+    from .native_stage0_joint_data_v32 import Release as Scheduled,read
+    from .native_stage0_joint_update_v32 import internal
+    pin,terminal=args
+    proof=json.loads(read(terminal))['body']
+    need(proof['cleanup'] and proof['result']['summary']['digest']==pin['sha256'],'plan origin')
+    loader=Scheduled(cfg['source'],plan=pin,engineering=True)
+    plan=loader.plan
+    rows=[]
+    for i in range(1152):
+        rows.extend(loader.entries(i,loader.at(i)['sampleId'],i//48+1))
+    seen=Counter()
+    for v in rows:
+        pos=v['slot'],v['key']
+        seen[pos]+=1
+        need(v['occurrence']==seen[pos] and v['repeated']==(seen[pos]>1),'chronology')
+    results=[];instances=[];per_role={};candidates=[]
+    for sid in loader.ids:
+        m=loader.catalog.maps[sid]
+        slot=m['slot']
+        source=loader.native_source(sid)
+        _,_,_,_,views,_,counts=source
+        need(len(views)==len(m['instances']),'source instance count')
+        for v in views:
+            key=v.instance_value
+            records=[r for r in rows if (r['hd'],r['key'])==(sid,key)]
+            instances.append(dict(slot=slot,key=key,role=v.role,kind=v.kind,count=len(records),
+                repeats=max(len(records)-1,0),steps=[a['step'] for a in records]))
+            per_role.setdefault(v.role,{}).setdefault(slot,Counter())
+            if not records:
+                need((slot,key) not in loader.catalog.sel or
+                     any(e['slot']==slot and e['key']==key for e in plan['E']['excluded']),'unused label')
+                continue
+            # Only identical, byte-bound native inputs may reuse the same loss measurement.
+            h=loader.native(sid,key,records[0],source=source)
+            masks=h['masks'][key]
+            target=h['image']
+            terms,stats=internal(target,target,masks,h['geometry'])
+            d=stats['scales']['1']
+            need(stats['interior']>=16 and d['horizontal']+d['vertical']>=16 and d['targetVariance']>0 and
+                 d['targetRms']>0 and all(torch.isfinite(t) for t in terms.values()),'invalid interior')
+            variable={'extra','ordinal','windowCount','step','epoch','occurrence','repeated','fullId','same'}
+            def invariant(r):return {k:x for k,x in r.items() if k not in variable}
+            for r in records:
+                need(invariant(r)==invariant(records[0]) and r['core']==stats['interior'] and r['body']==stats['body']
+                     and r['boundary']==d['boundary'] and set(r['losses'])==set(terms)|{'hdImage'},'loaded supervision')
+                results.append(dict(step=r['step'],ordinal=r['ordinal'],token=loader.token(r),slot=slot,key=key,
+                    role=v.role,kind=v.kind,raw=h['meta']['raw'],mask=h['meta']['usable'],core=stats['interior'],
+                    horizontal=d['horizontal'],vertical=d['vertical'],boundary=d['boundary'],variance=d['targetVariance']))
+                per_role[v.role][slot][r['epoch'],int(r['ordinal']>0)]+=1
+            candidates.append(dict(slot=slot,key=key,meta=h['meta'],stats=stats,terms=list(terms)))
+        del source,views,counts
+        (folder/'progress.txt').write_text(str(slot))
+    need(len(results)==len(rows),'lost window')
+    need(sorted(instances,key=lambda v:(v['slot'],v['key']))==sorted(plan['C'],key=lambda v:(v['slot'],v['key'])),'C')
+    def longest(seq):
+        return max(map(len,''.join('1' if x else '0' for x in seq).split('1')))
+    totals={}
+    for role,slots in per_role.items():
+        B=plan['B'][role]
+        need(len(slots)==B['reservedNc']==B['raw'],'denominator')
+        hist={};missing=[]
+        for slot,hits in slots.items():
+            epochs=[dict(primary=hits[e,0],extra=hits[e,1]) for e in range(1,25)]
+            n=[sum(x.values()) for x in epochs]
+            gap=longest(n)
+            if not sum(n):missing.append(slot)
+            stored=B['perMap'][str(slot)]
+            need(stored['byEpoch']==epochs and stored['count']==sum(n) and stored['maxAbsent']==gap,'B')
+            hist[slot]=dict(epochs=epochs,total=sum(n),gap=gap,covered=sum(bool(x) for x in n))
+        sizes=[sum(bool(x[e,0]+x[e,1]) for x in slots.values()) for e in range(1,25)]
+        ok=min(sizes)>=min(16,len(slots)) and all(v['gap']<=2 and v['covered']>=8 for v in hist.values())
+        need(B['passes']==ok and sizes==B['perEpoch'] and sorted(missing)==B['missing'],'B audit')
+        group=[v for v in results if v['role']==role]
+        totals[role]=dict(raw=len(slots),qualifiedMaps=len(slots)-len(missing),missing=sorted(missing),slots=hist,
+            primary=sum(not x['ordinal'] for x in group),extra=sum(bool(x['ordinal']) for x in group),windows=len(group),
+            perEpoch=sizes,min=min(t['total'] for t in hist.values()),max=max(t['total'] for t in hist.values()),
+            maxAbsent=max(t['gap'] for t in hist.values()),passes=ok,
+            boundary={k:sum(x['boundary'][k]>0 for x in group) for k in ('inside','outside','direct','bridge')})
+    for key in (2,36,38):
+        epochs=[[v['step'] for v in results if v['slot']==164 and v['key']==key and (v['step']-1)//48==i] for i in range(24)]
+        need(epochs==plan['D'][str(key)]['byEpoch'] and longest(epochs)<=2 and sum(map(bool,epochs))>=8,'D')
+    ready=all(t['passes'] for t in totals.values())
+    need(ready==plan['coverageReady'],'qualification status')
+    results.sort(key=lambda r:(r['step'],r['ordinal']))
+    evidence=dict(plan=pin,ready=ready,roles=totals,measurements=candidates,windows=results,positions=1152,instances=instances,
+        priority=plan['D'],kinds=dict(Counter(x['kind'] for x in results)),maxWindows=max(Counter(x['step'] for x in results).values()))
+    f=folder/'audit.json'
+    f.write_text(json.dumps(evidence,allow_nan=False,separators=(',',':')))
+    return dict(digest=sha(f.read_bytes()),plan=pin,ready=ready,windows=len(results),measured=len(candidates))

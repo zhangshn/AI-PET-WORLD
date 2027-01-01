@@ -43,13 +43,13 @@ const choices = [
 ] as const
 const extras = [["target", "原始目标"], ["side", "并排对比"]] as const
 type Modes = { mode: Mode; change: (mode: Mode) => void }
-export function Tools({ view, move, mode, change, stages, full, fullscreen }: Camera & Modes & {
-  stages: boolean; full: boolean; fullscreen: () => void
+export function Tools({ view, move, mode, change, stages, heat, full, fullscreen }: Camera & Modes & {
+  stages: boolean; heat: boolean; full: boolean; fullscreen: () => void
 }) {
   return <div className={styles.tools}>
     <div className={styles.modes} role="group" aria-label="观察模式">
       {choices.map(([name, label]) => <button key={name} type="button" aria-pressed={mode === name}
-        onClick={() => change(name)} disabled={name === "stages" && !stages}
+        onClick={() => change(name)} disabled={(name === "stages" && !stages) || (name === "heat" && !heat)}
         title={name === "slide" ? "原图滑动对比" : name === "stages" ? "任意两阶段对比" : label}>
         <Icon name={name} />{label}
       </button>)}
