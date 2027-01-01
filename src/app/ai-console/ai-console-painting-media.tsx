@@ -64,8 +64,8 @@ function load(src: string) {
   void pending.catch(() => { if (cache.get(src) === pending) cache.delete(src) })
   return pending
 }
-export function Photo({ src, label, box = [0, 0, 256, 192], lazy = false }: {
-  src: string; label: string; box?: Box; lazy?: boolean
+export function Photo({ src, label, box = [0, 0, 256, 192], lazy = false, native = [256,192] }: {
+  src: string; label: string; box?: Box; lazy?: boolean; native?: [number,number]
 }) {
   const [image, setImage] = useState<{ url: string; source: string }>()
   const root = useRef<HTMLSpanElement>(null)
@@ -86,9 +86,9 @@ export function Photo({ src, label, box = [0, 0, 256, 192], lazy = false }: {
   }, [src, lazy])
   return <span ref={root} className={styles.photo} style={{ aspectRatio: w + "/" + h }}>
     {image?.source === src ? image.url
-      ? <Image unoptimized src={image.url} alt={label} width={256} height={192} loading="eager"
+      ? <Image unoptimized src={image.url} alt={label} width={native[0]} height={native[1]} loading="eager"
         onError={() => setImage({ source: src, url: "" })} draggable={false}
-        style={{ width: (25600 / w) + "%", height: (19200 / h) + "%", left: (-100 * x / w) + "%", top: (-100 * y / h) + "%" }} />
+        style={{ width: (100 * native[0] / w) + "%", height: (100 * native[1] / h) + "%", left: (-100 * x / w) + "%", top: (-100 * y / h) + "%" }} />
       : <small role="alert">图像读取失败</small> : <small>读取中</small>}
   </span>
 }

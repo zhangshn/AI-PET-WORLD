@@ -15,12 +15,14 @@ const deltaText = (n: number) => (n > 0 ? "+" : "") + n.toFixed(5)
 function Progress({ data, index, disconnected }: Props) {
   const t = data.training, latest = data.frames.at(-1)?.pair
   const stopped = t?.status === "failed_closed"
-  const actual = stopped ? t?.committed : t?.G ?? t?.committed
+  const actual = data.joint && t?.committed != null
+    ? t.committed + data.joint.live
+    : stopped ? t?.committed : t?.G ?? t?.committed
   const gap = actual != null && latest != null && actual >= latest ? actual - latest : null
   const status = disconnected ? "连接中断" : t ? statusLabels[t.status] ?? t.status : "暂不可用"
   const ratio = t?.committed == null ? null : t.committed / 1152 * 100
   return <section className={s.progress}>
-    <div className={s.between}><h2>AI Painter <small>V30</small></h2>
+    <div className={s.between}><h2>AI Painter <small>{data.joint ? "V31" : "V30"}</small></h2>
       <span className={s.status} data-state={disconnected ? "offline" : t?.status}>{status}</span></div>
     <div className={s.between}><span>Stage 0 · {disconnected ? "上次提交" : "已提交"}</span>
       <span><strong>{number(t?.committed)}</strong> / 1,152 对</span></div>
@@ -28,8 +30,8 @@ function Progress({ data, index, disconnected }: Props) {
     <div className={s.between}><span>第 {number(t?.epoch)} / 24 轮</span><span className={s.accent}>{number(ratio, 1, "%")}</span></div>
     <Facts fields={[
       [stopped ? "停机时计数" : "实际更新", "D " + number(t?.D) + " · G " + number(t?.G)],
-      ["当前画面 / 最新验证", number(data.frames[index]?.pair) + " / " + number(latest, 0, " 对")],
-      [stopped ? "最新画面落后提交" : "最新画面落后训练", number(gap, 0, " 对"), stopped ? "按最后有效提交计算，未提交更新不形成画面。" : "按已完成的 D/G 对数计算。没有段内读数时按已提交检查点计算。"],
+      ["当前画面 / 最新绘制", number(data.frames[index]?.pair) + " / " + number(latest, 0, " 对")],
+      [stopped ? "最新画面落后提交" : "最新画面落后训练", number(gap, 0, " 对"), stopped ? "按最后有效提交计算，未提交更新不形成画面。" : "有效提交加当前段已完成的对数，已结算损耗不计入画面进度。"],
     ]} />
     {t?.detail && <p>{t.detail}</p>}
     {t?.nextCheckUtc && <p>下次资源检测 {time(t.nextCheckUtc)}（北京时间）{t.shortfallBytes != null && " · 内存缺口 " + Math.ceil(t.shortfallBytes / 2 ** 20) + " MiB"}</p>}
@@ -67,7 +69,7 @@ function Facts({ fields }: { fields: [string, string, string?][] }) {
   return <dl className={s.facts}>{fields.map(([k, v, hint]) =>
     <div className={s.between} key={k} title={hint}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
 }
-function Execution({ t }: { t: Training | null }) {
+function Execution({ t, joint }: { t: Training | null; joint: Snapshot["joint"] }) {
   if (!t || t.status === "unavailable") return <p>训练遥测暂不可用</p>
   const outstanding = (n: Reading) => n !== null && t.committed !== null && n >= t.committed ? n - t.committed : "未知"
   return <>
@@ -76,7 +78,7 @@ function Execution({ t }: { t: Training | null }) {
       ["当前样本", t.sampleName ?? t.sample ?? "未上报", t.sample ?? undefined],
       [t.status === "failed_closed" ? "停机时计数" : "实际更新", "D " + number(t.D) + " · G " + number(t.G)],
       ["已提交", number(t.committed) + " / 1152 对"],
-      ["未提交", "D " + outstanding(t.D) + " · G " + outstanding(t.G)],
+      ["未提交", joint ? "D " + number(joint.liveD) + " · G " + number(joint.live) : "D " + outstanding(t.D) + " · G " + outstanding(t.G)],
       ["下次提交", number(t.nextCommit, 0, " 对", "无计划")],
       ["实测平均耗时", number(t.secondsPerPair, 2, " 秒 / 对")],
       ["预计剩余", t.estimateSeconds == null ? "暂无估计" : number(Math.ceil(t.estimateSeconds / 60), 0, " 分钟")],
@@ -228,6 +230,12 @@ export function Inspector(props: Props) {
     </div>
     <div className={s.scroll} key={tab}>
       <Progress {...props} />
+      <section className={s.section}>
+        <a href={props.data.joint ? "/ai-console/training/painting" : "/ai-console/training/painting?candidate=v31"}>
+          {props.data.joint ? "查看 V30 历史画面" : "查看 V31 联合训练"} ↗
+        </a>
+        <Joint data={props.data} index={props.index} />
+      </section>
       {tab === "画面详情" ? <Analysis {...props} /> : tab === "训练曲线"
         ? <section className={s.section}>
           <Curve rows={t?.losses ?? []} field="g" />
@@ -246,9 +254,48 @@ export function Inspector(props: Props) {
       </details>
       <details className={s.checkpoint} open={tab === "训练曲线"}>
         <summary><Icon name="clock" />训练执行记录<Icon name="next" size={14} /></summary>
-        <Execution t={t} />
+        <Execution t={t} joint={props.data.joint} />
         <Link href="/ai-console/training/runs" prefetch={false}>查看训练记录 ↗</Link>
       </details>
     </div>
   </aside>
+}
+
+function Joint({data,index}:{data:Snapshot;index:number}) {
+  const j=data.joint
+  if (!j) return null
+  const f=data.frames[index]
+  return <>
+    <Facts fields={[
+      ["零更新样本", j.zero+" / 48"],
+      ["工程 D / G", j.engineeringD+" / "+j.engineeringG],
+      ["资格 D / G", j.qualD+" / "+j.qualG],
+      ["正式未提交损耗 D / G", j.lossD+" / "+j.lossG],
+      ["未知冻结 D / G", j.frozenD+" / "+j.frozenG],
+      ["段内已更新对数", number(j.live)],
+      ["GPU 剩余作业", number(j.remainingJobs)],
+      ["保守可用 CPU", number(j.remainingCPU,0," 核秒")],
+      ["已绑定共享容量", number(j.capacity / 2**20,0," MiB")],
+    ]} />
+    {f?.local && <details open>
+      <summary>原生窗口 · 128 × 128</summary>
+      <div className={s.grid}>{f.local.map(x=><a href={x.src} key={x.id} target="_blank" rel="noreferrer">
+        <Photo src={x.src} label={names[x.id]+"原生窗口"} native={[128,128]} box={[0,0,128,128]} />
+        {names[x.id]} {x.id}
+      </a>)}</div>
+      {f.local.map(x=><details key={x.id}><summary>{names[x.id]} {x.id} · 内部结构</summary>
+        <Facts fields={[
+          ["预测 / 目标幅度",number(x.structure?.rms,5)+" / "+number(x.structure?.targetRms,5)],
+          ["差分相关性",number(x.structure?.correlation,5)],
+          ["有符号差分误差",number(x.structure?.signedMae,5)],
+          ["边界误差",number(x.structure?.edgeMae,5)],
+        ]} />
+      </details>)}
+      <Facts fields={[
+        ["可信背景 MAE", number(f.terrain?.rgb,5)],
+        ["未归属区 MAE", number(f.regions?.unassigned?.mae,5)],
+        ["行相位残差 · 2 / 4 / 8", [2,4,8].map(k=>number(f.spatial?.["phase0/"+k],5)).join(" / ")],
+      ]} />
+    </details>}
+  </>
 }

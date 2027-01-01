@@ -24,10 +24,16 @@ export type Region = {
   amplitude: Reading; direction: Reading; detail: Reading
 }
 export type Frame = {
+  local?: {id:string; src:string; error:number; structure?:{rms?:number; targetRms?:number; signedMae?:number; correlation?:number; edgeMae?:number}}[]
+  spatial?: Record<string, number>
+  terrain?: {rgb?:number}
+  regions?: Record<string, {mae:Reading}>
   pair: number; epoch: number; checkpoint: string; at: string; drawnAt: string
   target: string; prediction: string; heat: string; mae: number; objects: Region[]; inputSha256: string
 }
 export type Snapshot = {
+  candidate?: "v31"
+  joint?: Record<string, number>
   world: string; frames: Frame[]; missing: number[]
   reasons?: Record<number, string>
   diagnostic: { status: string; detail: string; at?: string; nextCheckUtc?: string | null }; training: Training | null
@@ -64,10 +70,11 @@ async function refresh() {
   if (busy || !listeners.size || document.hidden) return
   busy = true
   try {
-    const response = await fetch(endpoint, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) })
+    const joint = location.pathname === "/ai-console/training/painting" && new URLSearchParams(location.search).get("candidate") === "v31"
+    const response = await fetch(joint ? endpoint + "?candidate=v31" : endpoint, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) })
     if (!response.ok) throw new Error()
     const data: Snapshot = await response.json()
-    if (data.world !== fixedMap || !Array.isArray(data.frames) || !Array.isArray(data.missing)
+    if ((data.candidate === "v31") !== joint || data.world !== fixedMap || !Array.isArray(data.frames) || !Array.isArray(data.missing)
       || (view.snapshot?.frames.length && !data.frames.length)
       || !data.diagnostic || data.frames.some((frame, index) =>
         !Number.isInteger(frame.pair) || frame.pair % 24 !== 0 || frame.pair > 1152

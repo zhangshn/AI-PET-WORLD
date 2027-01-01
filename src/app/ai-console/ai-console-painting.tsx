@@ -192,7 +192,7 @@ export function AiPainting() {
     {!snapshot ? <div className={s.empty} role="status">{disconnected ? "连接中断，正在重新读取" : "正在读取训练记录及已提交画面…"}</div>
       : snapshot.frames.length ? <Studio data={snapshot} disconnected={disconnected} full={full} fullscreen={fullscreen} />
       : <>
-        <div className={s.empty} role="status">暂无可核验的画面。已回收缺帧 {snapshot.missing.length} 个。{snapshot.diagnostic.detail}</div>
+        <div className={s.empty} role="status">暂无可核验的画面。未取得画面 {snapshot.missing.length} 个。{snapshot.diagnostic.detail}</div>
         <Inspector data={snapshot} index={-1} mode="prediction" change={() => {}} jump={() => {}} locate={() => {}} disconnected={disconnected} />
       </>}
   </section>

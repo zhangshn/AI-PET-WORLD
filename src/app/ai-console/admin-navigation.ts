@@ -23,7 +23,7 @@ const pages = groups.flatMap(group=>group.items)
 export const workPages = backupPages.slice(1).map(p=>entry(p.href,p.index==='05'?'Git 版本管理':p.index==='06'?'项目文档':p.label,
   (p.index==='08'?'runtime':p.href.split('/').at(-1)) as IconKey,p.description))
 export const sections = new Map<string,Entry[]>([
-  ['/local-backup',[...workPages,entry('/local-backup/work/native-stage0-review','原生训练审核','reviews')]],
+  ['/local-backup',[...workPages,entry('/local-backup/work/native-stage0-review?batch=v30&epoch=24','V30 终态审核','reviews')]],
   [world,[entry(world.split('?')[0],'自然地图证据','runtime'),entry(home+'/runtime/facts','世界事实','data')]],
   ...aiConsoleModules.map(m=>[m.route,[
     ...(m.slug==='training'?[studio]:[]),

@@ -649,3 +649,42 @@ async function measureDevelopmentImages(s,root,epoch,folder,v,runId){
   return {source:manifest,validationSplit:split,metrics,baseline:{source:originalComparison,checkpoint:src.historic.checkpoint,metrics:src.reference},retention,absolute,issues,rows:entries,
     closedSplitsRead:0,independentFinalModelAndRuntimeRelease:'separate_later_qualification',reviewedAtUtc:new Date().toISOString()}
 }
+
+// The new candidate has its own sealed parent, eligibility and release identity.
+// The old eight-image and 189 calculations are deliberately shared unchanged.
+export async function evaluateV31Review(id){
+  assert(/^[a-f0-9-]{36}$/.test(id))
+  const {order,bound,ref}=await import('./native-stage0-order-v31.mjs')
+  const o=order(),runId=o.cfg.runId,folder=o.cfg.root+'/jobs/'+id
+  const t=o.read(folder+'/ticket.json'),terminal=o.read(folder+'/terminal.json')
+  assert.equal(t.phase,'review')
+  assert.equal(t.order.sha256,o.anchor.sha256)
+  assert.equal(t.runId,runId)
+  assert.equal(terminal.ticket.sha256,ref(folder+'/ticket.json').sha256)
+  assert(terminal.ok&&terminal.cleanup&&terminal.gpu&&!terminal.D&&!terminal.G)
+  assert.equal(terminal.result.path,folder+'/result.json')
+  const r=JSON.parse(bound(terminal.result)),epoch=t.start/48
+  assert([12,24].includes(epoch))
+  assert.equal(r.end,r.start)
+  assert.equal(r.end,t.start)
+  assert.deepEqual(t.parent,r.parent)
+  bound(t.parent)
+  const cp=o.read(t.parent.path)
+  assert(cp.kind==='formal'&&cp.cleanup&&cp.step===r.end)
+  assert.deepEqual(cp.program,t.program)
+  assert.deepEqual(t.program,r.program)
+  assert.equal(ref(cp.state.path).sha256,cp.state.sha256)
+  const ids=JSON.parse(bound(o.cfg.source.validationMembership)).sampleIds
+  const rows=r.evidence
+  assert.deepEqual(rows.map(x=>x.sampleId),ids)
+  const v={epoch,rows,metrics:rankNativeDevelopment(epoch,ids,rows),responsibility:r.responsibility,auditProjection:r.auditProjection}
+  if(epoch===24)assert.equal(v.responsibility.subject.modelStateSha256,r.generator)
+  const root=process.cwd(),s=sources(root)
+  const measured=await measureDevelopmentImages(s,root,epoch,folder,v,runId)
+  assert.equal(ref(terminal.result.path).sha256,terminal.result.sha256)
+  const qualityPassed=epoch===24&&measured.retention.passed&&measured.absolute.decision.status==='dry_single_world_numeric_passed_visual_approval_pending'
+  return {...measured,source:o.cfg.source.sourceRelease,validationSplit:o.cfg.source.validationMembership,
+    schema:'native-stage0-fixed-development-review-v1',runId,epoch,status:epoch===12?'observation_only':qualityPassed?'stage0_quality_passed':'stage0_quality_rejected',
+    trainingMayContinue:epoch===12,checkpointEligibleForSelection:epoch===24,qualityPassed,stageAdvanceAllowed:false,worldEntryAllowed:false,
+    trainingOutcome:'separately_decided_from_native_training_receipts',checkpoint:cp.state,segmentSeal:t.parent,workerResult:terminal.result}
+}

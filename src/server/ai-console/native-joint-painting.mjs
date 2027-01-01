@@ -1,0 +1,230 @@
+// Read only signed local V31 projections. No arbitrary file or candidate selection.
+import fs from 'node:fs'
+import {createHash,verify} from 'node:crypto'
+import assert from 'node:assert/strict'
+import os from 'node:os'
+const runId='stage0-native-256-joint-structure-v31'
+const root='.runtime/ai-painter/native-stage0-formal-training/'+runId
+const order='efcd73d8f52fdd5f43c521bf27039ad1e1d24c50c1281ff96fd6f47a1cf3f4dc'
+const keyPath='.runtime/ai-painter/machine-keys/native-stage0-joint-v31/public-key.pem'
+const world='mvp64-slot164-objects-v5-20261020'
+const iso=n=>new Date(n).toISOString()
+const sha=x=>createHash('sha256').update(x).digest('hex')
+const exists=fs.existsSync
+const folder=id=>{
+  assert(/^[a-f0-9-]{36}$/.test(id))
+  return root+'/jobs/'+id
+}
+function raw(file){
+  const st=fs.lstatSync(file)
+  assert(st.isFile()&&st.size<=2**21)
+  return fs.readFileSync(file)
+}
+function read(ref,dir){
+  assert(ref.path.startsWith(dir+'/')&&/^[a-zA-Z0-9_.-]+$/.test(ref.path.slice(dir.length+1)))
+  const out=raw(ref.path)
+  assert(out.length===ref.bytes&&sha(out)===ref.sha256)
+  return out
+}
+function reader(){
+  const key=raw(keyPath)
+  assert.equal(sha(key),'130602f1c249cdc3c3fce08ad14e574b05dcf6e8d1818037b8c3124df4dfc0cb')
+  return file=>{
+    const {body,signature}=JSON.parse(raw(file))
+    assert(verify(null,Buffer.from(JSON.stringify(body)),key,Buffer.from(signature,'base64')))
+    return body
+  }
+}
+const url=(n,k,r)=>'/api/ai-console/training/painting?candidate=v31&pair='+n+'&kind='+k+'&sha='+r.sha256
+function ledger(){
+  const signed=reader(), jobs=[]
+  for(const source of ['jobs','observation']){
+   if(!exists(root+'/'+source))continue
+   for(const id of fs.readdirSync(root+'/'+source)){
+    const dir=folder(id).replace('/jobs/','/'+source+'/')
+    if(!exists(dir+'/ticket.json'))continue
+    const t=signed(dir+'/ticket.json')
+    assert(t.order.sha256===order&&t.id===id&&t.runId===runId&&dir===t.dir)
+    const e=exists(dir+'/terminal.json')?signed(dir+'/terminal.json'):null
+    if(e)assert(e.id===id&&e.ticket.sha256===sha(raw(dir+'/ticket.json')))
+    jobs.push({dir,t,e})
+   }
+  }
+  return jobs.sort((a,b)=>a.t.issued-b.t.issued)
+}
+function committed(jobs){
+  const sealed=new Map()
+  let parent=null
+  for(const {e,t,dir} of jobs){
+    if(!e?.ok||!e.cleanup||!e.commit||!['initial','formal'].includes(t.phase))continue
+    const commit=JSON.parse(read(e.commit,dir)).body
+    assert(commit.kind==='formal'&&commit.job===t.id&&commit.step===e.end&&commit.cleanup)
+    assert.equal(commit.parent?.sha256??null,parent)
+    assert(!sealed.has(commit.step))
+    parent=e.commit.sha256
+    sealed.set(commit.step,{t,e,commit,dir})
+  }
+  return sealed
+}
+function framesFor(jobs,seals,image){
+  const seen=new Set(),frames=[]
+  for(const {dir,t,e} of jobs){
+    if(t.phase!=='observe'||!e?.ok||!e.cleanup)continue
+    const n=t.start,s=seals.get(n)
+    assert(s&&n>0&&n%24===0&&s.e.commit.sha256===t.parent.sha256&&!seen.has(n))
+    seen.add(n)
+    const result=JSON.parse(read(e.result,dir))
+    assert(result.parent.sha256===t.parent.sha256&&result.evidence.every(v=>v.window.sampleId===world))
+    const f=result.evidence[0].detail.full
+    const images={prediction:f.prediction,target:f.target,heat:f.error}
+    const local=result.evidence.map(v=>{
+      const key=String(v.window.instance)
+      images['hd'+key]=v.detail.local.prediction
+      return {id:key.padStart(3,'0'),src:url(n,'hd'+key,images['hd'+key]),error:v.detail.local.mae,
+        structure:v.detail.local.instances[key]?.scales?.['1']??null}
+    })
+    if(image&&n===Number(image.pair)){
+      assert(Object.hasOwn(images,image.kind))
+      const r=images[image.kind]
+      assert(r.sha256===image.sha)
+      const bytes=read(r,dir)
+      assert(bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a')
+      return bytes
+    }
+    frames.push({pair:n,epoch:Math.ceil(n/48),checkpoint:s.commit.state.sha256,at:iso(s.e.issued+s.e.elapsedMs),
+      drawnAt:iso(e.issued+e.elapsedMs),objects:f.objects,inputSha256:f.input,mae:f.mae,local,terrain:f.terrain,
+      spatial:f.spatial,regions:f.regions,prediction:url(n,'prediction',images.prediction),target:url(n,'target',images.target),
+      heat:url(n,'heat',images.heat)})
+  }
+  assert(!image,'not published')
+  return frames.sort((a,b)=>a.pair-b.pair)
+}
+export function jointImage(query){
+  const jobs=ledger()
+  return framesFor(jobs,committed(jobs),query)
+}
+export function jointSnapshot(){
+  const jobs=ledger(),seals=committed(jobs),frames=framesFor(jobs,seals)
+  const current=jobs.filter(x=>x.t.phase!=='observe').at(-1)
+  assert(current)
+  const {dir,t,e}=current
+  const budget=reader()(t.budget.path)
+  assert(budget.id===t.id&&budget.order===order)
+  const count=Math.max(0,...seals.keys())
+  const missing=[],reasons={}
+  for(let n=24;n<=count;n+=24)if(!frames.some(x=>x.pair===n)){
+    missing.push(n)
+    reasons[n]=jobs.some(x=>x.t.phase==='observe'&&x.t.start===n&&x.e&&!x.e.ok)?'观察失败，未发布':'尚无已验收的画面'
+  }
+  const totals={D:0,G:0,lossD:0,lossG:0,frozenD:0,frozenG:0,engineeringD:0,engineeringG:0,qualD:0,qualG:0,zero:0,cpuUpper:0,gpu:0}
+  const losses=[]
+  for(const {e,t,dir} of jobs){
+    if(!e)continue
+    totals.cpuUpper+=e.cpu
+    totals.gpu+=Number(e.gpu)
+    for(const k of ['D','G']){
+      if(t.phase==='formal')totals[k]+=e[k+'confirmed']
+      if(t.phase==='formal'&&!e.ok)totals['loss'+k]+=e[k+'confirmed']
+      if(e.bucket==='engineering')totals['engineering'+k]+=e[k+'confirmed']
+      if(e.bucket==='qualification')totals['qual'+k]+=e[k+'confirmed']
+      totals['frozen'+k]+=e[k+'frozen']
+    }
+    if(!e.ok)continue
+    if(t.phase==='zero'&&t.program.sha256===current.t.program.sha256)totals.zero+=t.sequence.length
+    if(t.phase==='formal'){
+      const r=JSON.parse(read(e.result,dir))
+      for(const [i,item] of r.evidence.entries()){
+        const v=JSON.parse(read(item,dir))
+        losses.push({pair:e.start+i+1,d:v.d,g:v.g})
+      }
+    }
+  }
+  let live=0,liveD=0,last=null,unsettled=0,card=null
+  if(!e){
+    const progress=fs.readdirSync(dir).filter(f=>/^\d{3}-progress\.json$/.test(f)).sort().at(-1)
+    if(progress){
+      const row=JSON.parse(raw(dir+'/'+progress))
+      assert(row.id===t.id&&row.completed<=t.sequence.length)
+      unsettled=row.completed
+      last={at:row.at,sample:t.sequence[unsettled-1]}
+    }
+    if(t.gpu&&exists(dir+'/card.csv')){
+      const lines=raw(dir+'/card.csv').toString().split('\n')
+      const row=lines.at(-2)?.trim().split(',').map(x=>x.trim())
+      if(row?.length===6&&row[1]===t.checks.at(-1).sample.gpuId&&Date.now()-fs.statSync(dir+'/card.csv').mtimeMs<4000){
+        card={gpuTotalMiB:Number(row[2]),gpuUsedMiB:Number(row[3]),temperatureC:Number(row[5])}
+      }
+    }
+    for(const f of fs.readdirSync(dir).filter(x=>/^\d{4}-[DG]-applied\.json$/.test(x)).sort()){
+      const a=JSON.parse(raw(dir+'/'+f))
+      assert(a.id===t.id&&a.status==='applied')
+      if(!last||a.at>=last.at)last=a
+      if(t.phase==='formal'){
+        totals[a.network]++
+        if(a.network==='G')live++
+        if(a.network==='D')liveD++
+      }
+    }
+  }
+  const elapsed=jobs.filter(x=>x.t.phase==='formal'&&x.e?.ok).reduce((v,x)=>v+x.e.elapsedMs/1000,0)
+  const speed=count?elapsed/count:null
+  const d=Date.now(),eta=speed&&count<1152?d+speed*Math.max(0,1152-count-live)*1000:null
+  const labels={cpu:'CPU 资格',check:'设备验证',zero:'零更新梯度核验',calibrate:'独立工程校准',pair:'真实更新资格',
+    restore:'资格重载',initial:'零步封存',formal:'正式训练',observe:'CPU 观察',review:'固定审核',reload:'终态重载'}
+  const text=labels[t.phase]??t.phase
+  const w=root+'/waiting.jsonl'
+  let wait
+  if(e&&exists(w)&&Date.now()-fs.statSync(w).mtimeMs<33000){
+    const fd=fs.openSync(w,'r')
+    try{
+      const size=fs.fstatSync(fd).size,len=Math.min(4096,size),data=Buffer.alloc(len)
+      fs.readSync(fd,data,0,len,size-len)
+      const tail=data.toString().split('\n').at(-2)
+      const row=tail?JSON.parse(tail):null
+      if(row&&row.at>t.issued+e.elapsedMs&&row.at<=d&&row.at>d-33000)wait=row
+    }finally{fs.closeSync(fd)}
+  }
+  const bill=budget.operatorChecks||[]
+  for(const x of bill){
+    assert(x.path.endsWith('-check.json')&&sha(raw(x.path))===x.sha256)
+    totals.cpuUpper+=reader()(x.path).cpu
+  }
+  // These signed CPU-only comparisons ran after the last job's budget snapshot.
+  if(count===1152&&exists(root+'/post-review-cpu.json')){
+    const statement=reader()(root+'/post-review-cpu.json')
+    const terminal=reader()(root+'/final.json')
+    assert(terminal.order===order&&terminal.trainingComplete&&terminal.step===count)
+    assert(statement.order===order&&statement.run===runId&&statement.phase==='post_review_regions')
+    assert(statement.terminal.sha256===sha(raw(root+'/final.json'))&&statement.prior===totals.cpuUpper)
+    assert(statement.gpu===false&&statement.D===0&&statement.G===0)
+    const ids=new Set()
+    let additional=0
+    for(const row of statement.charges){
+      assert(!ids.has(row.ticket.sha256))
+      ids.add(row.ticket.sha256)
+      assert(Number.isFinite(row.cpuHeld)&&row.cpuHeld>=0&&row.cpuHeld<=120)
+      assert(row.cpuHeld===(row.actual??120)&&row.cpuFrozen===(row.actual==null?120:0))
+      additional+=row.cpuHeld
+    }
+    assert(additional===statement.additional&&statement.total===totals.cpuUpper+additional&&statement.total<=691200)
+    totals.cpuUpper=statement.total
+  }
+  const review=count===1152&&exists(root+'/review-1152.json')?reader()(root+'/review-1152.json').review:null
+  const status=review?(review.qualityPassed?'训练结束，数值通过，待独立审核':'training_completed_fixed_review_failed'):wait?'waiting_resources':!e?(d>=t.deadline?'stale':t.phase==='formal'?'active':'核验中'):!e.ok?'failed_closed':count===1152?'已提交全部更新':'本作业已清场'
+  const stamp=wait?iso(wait.at):e?iso(e.issued+e.elapsedMs):iso((last?.at??t.issued/1000)*1000)
+  const detail=wait?(labels[wait.phase]+' · '+(wait.sufficient?'正在连续复测资源':'资源或运行锁尚未就绪')):text+(t.phase==='zero'?' · 已清场 '+totals.zero+'/48 张'+(e?'':' · 本次已计算 '+unsettled+'/'+t.sequence.length+' 张'):'')+' · '+(e?e.ok?'已结束':e.cleanup?'失败，已清场':'清场未确认':'已受理')+' · '+t.id.slice(0,8)
+  const drawing=jobs.filter(x=>x.t.phase==='observe').at(-1)
+  const drawDetail=drawing&&!drawing.e?(d>=drawing.t.deadline?'绘制超时，等待清场':'绘制中 · '+drawing.t.start+' 对'):
+    missing.length?'待绘制或待恢复 '+missing.length+' 帧':frames.length?'已发布 '+frames.length+' 帧':'等待第 24 对逻辑提交'
+  const observing=jobs.filter(x=>x.t.phase==='observe'&&!x.e).reduce((s,x)=>s+x.t.reserve.cpu,0)
+  const sample=last?.sample??(t.phase==='formal'&&!e?t.sequence[0]:null)
+  return {candidate:'v31',world,frames,missing,reasons,diagnostic:{status:'V31',at:stamp,detail:drawDetail},
+    joint:{...totals,capacity:budget.capacity,allocated:budget.used,remainingJobs:1600-totals.gpu-Number(!e&&t.gpu),
+      remainingCPU:691200-totals.cpuUpper-observing-(!e?t.reserve.cpu:0),live,liveD},
+    training:{status,detail,at:stamp,epoch:count?Math.ceil(count/48):null,segment:count?Math.ceil(count/24):null,
+      sample,sampleName:null,dispatchSamples:live,phase:text,heartbeatAt:last?stamp:null,
+      D:totals.D,G:totals.G,committed:count,losses,checkpoint:seals.get(count)?.commit.state.sha256,
+      secondsPerPair:speed,deadline:iso(budget.until),eta:eta?iso(eta):null,marginSeconds:eta?(budget.until-eta)/1000:null,
+      nextCommit:count<1152?(Math.floor(count/24)+1)*24:null,cpuPercent:null,memoryFreeGiB:os.freemem()/2**30,
+      memoryTotalGiB:os.totalmem()/2**30,gpuPercent:null,gpuUsedMiB:null,gpuTotalMiB:null,temperatureC:null,...card}}
+}
