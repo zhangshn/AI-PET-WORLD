@@ -1,0 +1,2398 @@
+{
+  "schema": "visible-interiors-v32.1",
+  "basis": [
+    {
+      "path": "data/ai-painter/system-governance/native-stage0-v32-train-annotations.json",
+      "sha256": "fac439d6a3d4865a831d8551a4e0399dc09e8db5d72f1bdfac68a30177db2e6e",
+      "bytes": 27834
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inspection/audit.json",
+      "sha256": "2681bc6d7e1d2216caaa01986849533358bf66f4c9050140197c1fcb4fda463d",
+      "bytes": 39299
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inspection/cores.png",
+      "sha256": "a7a448565601b5e4760a5d0dd677466cfeb0c5ff89a313d2fd1dcf49c1b71fe3",
+      "bytes": 800792
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inspection/land.png",
+      "sha256": "ac11260c2837a5acbdf2aa91307d7b558d56c3e0c0161ba93cc3610679a5047d",
+      "bytes": 410019
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/alternates/choices.png",
+      "sha256": "705ef885beeff96fcf26b5e25c4af944a852c46e0bcbdb177ab47df8964bb5ae",
+      "bytes": 656529
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/alternates/alt.json",
+      "sha256": "4a99cd1c60a02da825ff08c50ab9e31b29e38d340f4b6ee0415af1e6fbe0e9cf",
+      "bytes": 2405
+    },
+    {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inventory/maps.json",
+      "sha256": "51caf9db0c7f41db5c62018041d1bc5fb3388c1bcdd203bd6dcc129dcc35977b",
+      "bytes": 708059
+    }
+  ],
+  "review": "受管训练图原生坐标两次目视复核和独立条件掩码交叉。置信范围仅限标记的内域，周边一律未知，绝不把多边形边缘用作对象外轮廓。细草、灌木按真实资料表分类，不由叶色推定。历史 011、037 空掩码不使用。交叉检验 036 有 1 像素不一致，036、038 用原可信标注。草地使用经目视复核的 16×16 内部和 24×24 地形净空。",
+  "selected": [
+    {
+      "slot": 146,
+      "key": 19,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 0,
+      "polygon": [
+        40,
+        46,
+        47,
+        39,
+        51,
+        39,
+        56,
+        45,
+        52,
+        51,
+        45,
+        50
+      ],
+      "tile": 0,
+      "xy": [
+        691,
+        155
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 20,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 1,
+      "polygon": [
+        37,
+        46,
+        44,
+        39,
+        49,
+        39,
+        54,
+        46,
+        51,
+        51,
+        42,
+        50
+      ],
+      "tile": 1,
+      "xy": [
+        695,
+        256
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 26,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 2,
+      "polygon": [
+        34,
+        45,
+        43,
+        34,
+        52,
+        33,
+        60,
+        44,
+        53,
+        52,
+        41,
+        52
+      ],
+      "tile": 0,
+      "xy": [
+        619,
+        123
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 28,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 3,
+      "polygon": [
+        35,
+        45,
+        42,
+        34,
+        51,
+        33,
+        61,
+        42,
+        56,
+        52,
+        42,
+        52
+      ],
+      "tile": 0,
+      "xy": [
+        759,
+        157
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 31,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 4,
+      "polygon": [
+        21,
+        45,
+        33,
+        28,
+        49,
+        25,
+        60,
+        35,
+        66,
+        48,
+        57,
+        56,
+        33,
+        56
+      ],
+      "tile": 1,
+      "xy": [
+        330,
+        550
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 44,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 5,
+      "polygon": [
+        28,
+        43,
+        35,
+        32,
+        45,
+        27,
+        56,
+        30,
+        65,
+        44,
+        54,
+        51,
+        38,
+        51
+      ],
+      "tile": 0,
+      "xy": [
+        519,
+        378
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 146,
+      "key": 47,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 6,
+      "polygon": [
+        37,
+        45,
+        45,
+        37,
+        54,
+        37,
+        57,
+        48,
+        44,
+        52
+      ],
+      "tile": 1,
+      "xy": [
+        617,
+        456
+      ],
+      "image": "564ebbca20262ccf7cc79e619fa4dcac94c90aae5eab2fd017092cc4522ef7c0",
+      "table": "4a91c40e3ed1e9ff9ab78cf5d00ef593a4720f4294dee632ef6b2bcba952c679"
+    },
+    {
+      "slot": 147,
+      "key": 1,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 7,
+      "polygon": [
+        38,
+        46,
+        45,
+        40,
+        55,
+        39,
+        64,
+        48,
+        55,
+        51,
+        46,
+        48
+      ],
+      "tile": 2,
+      "xy": [
+        257,
+        110
+      ],
+      "image": "2001320bc7bc765e3c753681eab7133e6b25db612a9e31a4d0298086bc85ce3c",
+      "table": "75e20074fba2b14901ce1c25a1e17ba087ba88ff7255a00293001bf5672b6a4d"
+    },
+    {
+      "slot": 147,
+      "key": 5,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 8,
+      "polygon": [
+        35,
+        47,
+        45,
+        43,
+        56,
+        44,
+        63,
+        52,
+        54,
+        53,
+        45,
+        51
+      ],
+      "tile": 3,
+      "xy": [
+        260,
+        246
+      ],
+      "image": "2001320bc7bc765e3c753681eab7133e6b25db612a9e31a4d0298086bc85ce3c",
+      "table": "75e20074fba2b14901ce1c25a1e17ba087ba88ff7255a00293001bf5672b6a4d"
+    },
+    {
+      "slot": 147,
+      "key": 6,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 9,
+      "polygon": [
+        40,
+        39,
+        47,
+        31,
+        54,
+        31,
+        59,
+        39,
+        49,
+        44
+      ],
+      "tile": 2,
+      "xy": [
+        61,
+        246
+      ],
+      "image": "2001320bc7bc765e3c753681eab7133e6b25db612a9e31a4d0298086bc85ce3c",
+      "table": "75e20074fba2b14901ce1c25a1e17ba087ba88ff7255a00293001bf5672b6a4d"
+    },
+    {
+      "slot": 147,
+      "key": 26,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 10,
+      "polygon": [
+        38,
+        36,
+        46,
+        29,
+        53,
+        28,
+        61,
+        39,
+        50,
+        44
+      ],
+      "tile": 3,
+      "xy": [
+        68,
+        584
+      ],
+      "image": "2001320bc7bc765e3c753681eab7133e6b25db612a9e31a4d0298086bc85ce3c",
+      "table": "75e20074fba2b14901ce1c25a1e17ba087ba88ff7255a00293001bf5672b6a4d"
+    },
+    {
+      "slot": 147,
+      "key": 27,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 11,
+      "polygon": [
+        18,
+        33,
+        32,
+        18,
+        48,
+        13,
+        64,
+        24,
+        66,
+        40,
+        48,
+        52,
+        30,
+        45
+      ],
+      "tile": 2,
+      "xy": [
+        25,
+        641
+      ],
+      "image": "2001320bc7bc765e3c753681eab7133e6b25db612a9e31a4d0298086bc85ce3c",
+      "table": "75e20074fba2b14901ce1c25a1e17ba087ba88ff7255a00293001bf5672b6a4d"
+    },
+    {
+      "slot": 148,
+      "key": 1,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 12,
+      "polygon": [
+        34,
+        49,
+        37,
+        39,
+        53,
+        32,
+        62,
+        44,
+        49,
+        50
+      ],
+      "tile": 4,
+      "xy": [
+        576,
+        249
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 5,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 13,
+      "polygon": [
+        43,
+        43,
+        49,
+        37,
+        55,
+        42,
+        52,
+        48,
+        46,
+        49
+      ],
+      "tile": 5,
+      "xy": [
+        828,
+        162
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 7,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 14,
+      "polygon": [
+        37,
+        45,
+        44,
+        33,
+        52,
+        38,
+        52,
+        48,
+        44,
+        53
+      ],
+      "tile": 4,
+      "xy": [
+        534,
+        189
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 20,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 15,
+      "polygon": [
+        27,
+        42,
+        34,
+        23,
+        51,
+        12,
+        67,
+        24,
+        77,
+        43,
+        63,
+        52,
+        43,
+        49
+      ],
+      "tile": 5,
+      "xy": [
+        672,
+        565
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 22,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 16,
+      "polygon": [
+        25,
+        42,
+        33,
+        23,
+        54,
+        13,
+        72,
+        34,
+        76,
+        51,
+        57,
+        47,
+        49,
+        50,
+        34,
+        51
+      ],
+      "tile": 4,
+      "xy": [
+        736,
+        506
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 23,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 17,
+      "polygon": [
+        41,
+        47,
+        42,
+        41,
+        61,
+        34,
+        67,
+        45,
+        50,
+        54
+      ],
+      "tile": 5,
+      "xy": [
+        560,
+        458
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 148,
+      "key": 36,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 18,
+      "polygon": [
+        41,
+        45,
+        46,
+        34,
+        53,
+        40,
+        53,
+        49,
+        45,
+        53
+      ],
+      "tile": 5,
+      "xy": [
+        217,
+        154
+      ],
+      "image": "ffcb2084b0ab24b23b06c5a9e864bbcd0ac9110cd9bface8b7cd1c8a14a21739",
+      "table": "a7c5d385deb43ce5dde2f5cd6dcc8a2e357c4282f80854c386e5fa2afa0ac67a"
+    },
+    {
+      "slot": 149,
+      "key": 26,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 19,
+      "polygon": [
+        32,
+        49,
+        43,
+        41,
+        51,
+        41,
+        57,
+        51,
+        46,
+        54,
+        37,
+        53
+      ],
+      "tile": 7,
+      "xy": [
+        689,
+        236
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 149,
+      "key": 32,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 20,
+      "polygon": [
+        43,
+        45,
+        48,
+        40,
+        55,
+        44,
+        52,
+        49,
+        46,
+        50
+      ],
+      "tile": 7,
+      "xy": [
+        655,
+        160
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 149,
+      "key": 38,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 21,
+      "polygon": [
+        41,
+        43,
+        48,
+        31,
+        56,
+        42,
+        52,
+        50,
+        46,
+        51
+      ],
+      "tile": 6,
+      "xy": [
+        242,
+        523
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 149,
+      "key": 39,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 22,
+      "polygon": [
+        35,
+        49,
+        44,
+        38,
+        54,
+        37,
+        61,
+        49,
+        48,
+        56,
+        37,
+        54
+      ],
+      "tile": 6,
+      "xy": [
+        148,
+        565
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 149,
+      "key": 49,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 23,
+      "polygon": [
+        41,
+        43,
+        46,
+        38,
+        53,
+        42,
+        50,
+        49,
+        43,
+        49
+      ],
+      "tile": 6,
+      "xy": [
+        147,
+        635
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 154,
+      "key": 6,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 25,
+      "polygon": [
+        43,
+        39,
+        55,
+        25,
+        75,
+        36,
+        74,
+        51,
+        49,
+        49
+      ],
+      "tile": 17,
+      "xy": [
+        820,
+        212
+      ],
+      "image": "d8aba4d7f9d9c2df0c89bd0a94f7a05ea7cf6218d8821140ee86966573b49ca9",
+      "table": "1c8d0b3dd9a6bed255202a02f8e2fbb8f8c04f2acaf4eb6a416494d60e51c365"
+    },
+    {
+      "slot": 157,
+      "key": 34,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 27,
+      "polygon": [
+        43,
+        50,
+        54,
+        38,
+        63,
+        37,
+        70,
+        44,
+        61,
+        51,
+        48,
+        55
+      ],
+      "tile": 22,
+      "xy": [
+        544,
+        19
+      ],
+      "image": "e54f721ca7d50310bcb13c706824572eb32b37b6c0b81cc9a233e9342f8adf6c",
+      "table": "c246158433078615364b072f9ea39ba9b521555e3598f409033930f486b37733"
+    },
+    {
+      "slot": 158,
+      "key": 13,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 28,
+      "polygon": [
+        35,
+        50,
+        39,
+        43,
+        48,
+        44,
+        52,
+        53,
+        44,
+        59
+      ],
+      "tile": 25,
+      "xy": [
+        418,
+        303
+      ],
+      "image": "a53de85677487ade567092ce84e189ce904789bc63e5ebb17c5d61af663fccc8",
+      "table": "9ba08b93c0fb2e447168070f619c0b37203bfdeeaf3abb16ac9ad73c626582b4"
+    },
+    {
+      "slot": 161,
+      "key": 12,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 29,
+      "polygon": [
+        43,
+        49,
+        47,
+        39,
+        56,
+        39,
+        62,
+        49,
+        50,
+        53
+      ],
+      "tile": 31,
+      "xy": [
+        175,
+        155
+      ],
+      "image": "7354fbd43b0e852124b61b320632c4c31324881d69f7cb3730778cdd2777353e",
+      "table": "faaf7af0733dfba630ce1a3f7b0c7db72ef0938e0e3017aa719da3d5f54d1bb3"
+    },
+    {
+      "slot": 163,
+      "key": 19,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 31,
+      "polygon": [
+        30,
+        55,
+        39,
+        43,
+        46,
+        39,
+        53,
+        48,
+        49,
+        56,
+        39,
+        61,
+        30,
+        61
+      ],
+      "tile": 35,
+      "xy": [
+        78,
+        130
+      ],
+      "image": "2afc52ca55e496d56ee1eecce2308a0310a73db55f519987e78c8f181ea84d26",
+      "table": "f4fc7a44d3b2a95a99dd91d907b4d7429e1ba925044569ae8f5e44cf7ff41d7f"
+    },
+    {
+      "slot": 163,
+      "key": 48,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 34,
+      "polygon": [
+        26,
+        48,
+        35,
+        38,
+        44,
+        34,
+        54,
+        40,
+        44,
+        50,
+        30,
+        53
+      ],
+      "tile": 34,
+      "xy": [
+        82,
+        485
+      ],
+      "image": "2afc52ca55e496d56ee1eecce2308a0310a73db55f519987e78c8f181ea84d26",
+      "table": "f4fc7a44d3b2a95a99dd91d907b4d7429e1ba925044569ae8f5e44cf7ff41d7f"
+    },
+    {
+      "slot": 164,
+      "key": 1,
+      "kind": "tree",
+      "origin": "pixel-review-164",
+      "row": 35,
+      "polygon": null,
+      "tile": null,
+      "xy": [
+        91,
+        292
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 2,
+      "kind": "tree",
+      "origin": "pixel-review-164",
+      "row": 36,
+      "polygon": null,
+      "tile": null,
+      "xy": [
+        146,
+        94
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 8,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 37,
+      "polygon": [
+        32,
+        34,
+        47,
+        21,
+        55,
+        27,
+        63,
+        40,
+        50,
+        47,
+        37,
+        43
+      ],
+      "tile": 36,
+      "xy": [
+        275,
+        163
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 9,
+      "kind": "tree",
+      "origin": "pixel-review-164",
+      "row": 38,
+      "polygon": null,
+      "tile": null,
+      "xy": [
+        69,
+        246
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 35,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 39,
+      "polygon": [
+        34,
+        33,
+        46,
+        24,
+        58,
+        32,
+        54,
+        42,
+        40,
+        45
+      ],
+      "tile": 37,
+      "xy": [
+        388,
+        287
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 36,
+      "kind": "rock",
+      "origin": "pixel-review-164",
+      "row": 40,
+      "polygon": null,
+      "tile": null,
+      "xy": [
+        184,
+        439
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 37,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 41,
+      "polygon": [
+        38,
+        42,
+        46,
+        31,
+        58,
+        39,
+        55,
+        51,
+        42,
+        48
+      ],
+      "tile": 37,
+      "xy": [
+        273,
+        490
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 38,
+      "kind": "rock",
+      "origin": "pixel-review-164",
+      "row": 42,
+      "polygon": null,
+      "tile": null,
+      "xy": [
+        363,
+        496
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 40,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 43,
+      "polygon": [
+        27,
+        26,
+        39,
+        11,
+        52,
+        5,
+        68,
+        15,
+        67,
+        37,
+        55,
+        32,
+        40,
+        31,
+        33,
+        40
+      ],
+      "tile": 36,
+      "xy": [
+        428,
+        374
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 164,
+      "key": 42,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 44,
+      "polygon": [
+        34,
+        26,
+        47,
+        7,
+        62,
+        4,
+        76,
+        15,
+        75,
+        34,
+        57,
+        31,
+        44,
+        36
+      ],
+      "tile": 37,
+      "xy": [
+        661,
+        410
+      ],
+      "image": "0a2a523794fa1a1f1d95d73663b2be729262625e3a45aa49ea3f8e5666f7736b",
+      "table": "987a390e1bee77d50e7d0f7f2b2e6bd0d45623c587528f4e99768a3e36beed87"
+    },
+    {
+      "slot": 165,
+      "key": 50,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 46,
+      "polygon": [
+        39,
+        52,
+        47,
+        44,
+        57,
+        44,
+        63,
+        49,
+        55,
+        55,
+        44,
+        57
+      ],
+      "tile": 38,
+      "xy": [
+        651,
+        345
+      ],
+      "image": "e39595f27fee1b3ccd5c1c1e7078ee7502264705e7476c70eccf047c41d29ab3",
+      "table": "c494de528efc95c298a111562323bf0b880dcf1e8cd596660dd0d56d2564edaf"
+    },
+    {
+      "slot": 166,
+      "key": 24,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 48,
+      "polygon": [
+        40,
+        42,
+        44,
+        34,
+        52,
+        33,
+        58,
+        40,
+        52,
+        44,
+        45,
+        49
+      ],
+      "tile": 40,
+      "xy": [
+        323,
+        41
+      ],
+      "image": "c1ae207037dfcf79a8267053e70b5de1e49904a5dd40a9279355087d81505d85",
+      "table": "1feec1ac3778ffc277f57990b51a0c2942c31aba166d078a5b08fcce02b640be"
+    },
+    {
+      "slot": 166,
+      "key": 34,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 49,
+      "polygon": [
+        39,
+        44,
+        47,
+        34,
+        55,
+        31,
+        60,
+        38,
+        54,
+        45,
+        44,
+        48
+      ],
+      "tile": 41,
+      "xy": [
+        435,
+        73
+      ],
+      "image": "c1ae207037dfcf79a8267053e70b5de1e49904a5dd40a9279355087d81505d85",
+      "table": "1feec1ac3778ffc277f57990b51a0c2942c31aba166d078a5b08fcce02b640be"
+    },
+    {
+      "slot": 182,
+      "key": 47,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 54,
+      "polygon": [
+        36,
+        44,
+        38,
+        36,
+        49,
+        35,
+        56,
+        41,
+        51,
+        48,
+        42,
+        50
+      ],
+      "tile": 72,
+      "xy": [
+        148,
+        223
+      ],
+      "image": "47c7b890539e996252b3730fb63bf2eb4d92799fa144088d6a0be0243584ac5a",
+      "table": "39e60e7bac9bc7d8603f870575e5888474153700dd7543ee7467a5a3cd003e43"
+    },
+    {
+      "slot": 183,
+      "key": 4,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 55,
+      "polygon": [
+        34,
+        43,
+        42,
+        34,
+        54,
+        38,
+        54,
+        50,
+        40,
+        54
+      ],
+      "tile": 75,
+      "xy": [
+        506,
+        99
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 12,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 56,
+      "polygon": [
+        35,
+        44,
+        43,
+        37,
+        54,
+        40,
+        52,
+        52,
+        42,
+        54
+      ],
+      "tile": 74,
+      "xy": [
+        366,
+        328
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 20,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 57,
+      "polygon": [
+        42,
+        44,
+        48,
+        39,
+        55,
+        44,
+        52,
+        51,
+        44,
+        51
+      ],
+      "tile": 75,
+      "xy": [
+        632,
+        161
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 27,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 58,
+      "polygon": [
+        37,
+        49,
+        43,
+        42,
+        55,
+        41,
+        61,
+        49,
+        50,
+        54,
+        43,
+        53
+      ],
+      "tile": 74,
+      "xy": [
+        107,
+        504
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 32,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 59,
+      "polygon": [
+        39,
+        43,
+        49,
+        35,
+        55,
+        41,
+        53,
+        49,
+        44,
+        51
+      ],
+      "tile": 74,
+      "xy": [
+        7,
+        598
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 33,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 60,
+      "polygon": [
+        40,
+        47,
+        43,
+        38,
+        49,
+        37,
+        56,
+        47,
+        49,
+        54,
+        42,
+        51
+      ],
+      "tile": 75,
+      "xy": [
+        14,
+        467
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 34,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 61,
+      "polygon": [
+        24,
+        40,
+        30,
+        26,
+        49,
+        15,
+        65,
+        23,
+        72,
+        41,
+        61,
+        53,
+        39,
+        50
+      ],
+      "tile": 74,
+      "xy": [
+        175,
+        604
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 183,
+      "key": 45,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 62,
+      "polygon": [
+        25,
+        40,
+        31,
+        25,
+        45,
+        14,
+        61,
+        20,
+        71,
+        39,
+        61,
+        51,
+        32,
+        49
+      ],
+      "tile": 75,
+      "xy": [
+        613,
+        430
+      ],
+      "image": "ea599b463ab04c57b362accc04cbec9da081fc14d3776c7554de87b102df2625",
+      "table": "91df1834122eee9b308a6033f7a94f22d15879569a3cb26bc56b3d0fbe1a8f11"
+    },
+    {
+      "slot": 184,
+      "key": 33,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 63,
+      "polygon": [
+        39,
+        48,
+        49,
+        37,
+        60,
+        39,
+        63,
+        45,
+        48,
+        52
+      ],
+      "tile": 77,
+      "xy": [
+        700,
+        422
+      ],
+      "image": "be9276544d93458572deb3f85cd9513259dee4c91afbdf6eaa8d53843b6786a9",
+      "table": "a6265609ed42435910fd7887a795606280d1ab4227b740ae7b899b1f1b1c3832"
+    },
+    {
+      "slot": 184,
+      "key": 39,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 65,
+      "polygon": [
+        17,
+        39,
+        27,
+        20,
+        44,
+        7,
+        65,
+        18,
+        74,
+        39,
+        52,
+        49,
+        35,
+        49
+      ],
+      "tile": 76,
+      "xy": [
+        114,
+        109
+      ],
+      "image": "be9276544d93458572deb3f85cd9513259dee4c91afbdf6eaa8d53843b6786a9",
+      "table": "a6265609ed42435910fd7887a795606280d1ab4227b740ae7b899b1f1b1c3832"
+    },
+    {
+      "slot": 184,
+      "key": 42,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 66,
+      "polygon": [
+        32,
+        47,
+        42,
+        35,
+        52,
+        34,
+        57,
+        43,
+        44,
+        50
+      ],
+      "tile": 76,
+      "xy": [
+        37,
+        125
+      ],
+      "image": "be9276544d93458572deb3f85cd9513259dee4c91afbdf6eaa8d53843b6786a9",
+      "table": "a6265609ed42435910fd7887a795606280d1ab4227b740ae7b899b1f1b1c3832"
+    },
+    {
+      "slot": 184,
+      "key": 44,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 67,
+      "polygon": [
+        21,
+        36,
+        32,
+        25,
+        44,
+        16,
+        57,
+        27,
+        67,
+        44,
+        51,
+        49,
+        31,
+        46
+      ],
+      "tile": 77,
+      "xy": [
+        281,
+        66
+      ],
+      "image": "be9276544d93458572deb3f85cd9513259dee4c91afbdf6eaa8d53843b6786a9",
+      "table": "a6265609ed42435910fd7887a795606280d1ab4227b740ae7b899b1f1b1c3832"
+    },
+    {
+      "slot": 188,
+      "key": 2,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 69,
+      "polygon": [
+        40,
+        44,
+        48,
+        37,
+        54,
+        42,
+        53,
+        47,
+        43,
+        48
+      ],
+      "tile": 84,
+      "xy": [
+        580,
+        93
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 4,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 70,
+      "polygon": [
+        32,
+        46,
+        37,
+        42,
+        44,
+        45,
+        43,
+        50,
+        36,
+        52
+      ],
+      "tile": 85,
+      "xy": [
+        620,
+        341
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 7,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 71,
+      "polygon": [
+        37,
+        46,
+        43,
+        36,
+        49,
+        34,
+        61,
+        40,
+        52,
+        49,
+        43,
+        49
+      ],
+      "tile": 84,
+      "xy": [
+        524,
+        231
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 11,
+      "kind": "rock",
+      "origin": "native-interior",
+      "row": 72,
+      "polygon": [
+        35,
+        47,
+        44,
+        38,
+        53,
+        37,
+        58,
+        46,
+        45,
+        51
+      ],
+      "tile": 85,
+      "xy": [
+        488,
+        158
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 24,
+      "kind": "shrub",
+      "origin": "native-interior",
+      "row": 73,
+      "polygon": [
+        34,
+        46,
+        41,
+        36,
+        50,
+        42,
+        48,
+        50,
+        39,
+        53
+      ],
+      "tile": 85,
+      "xy": [
+        583,
+        442
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 26,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 74,
+      "polygon": [
+        22,
+        34,
+        32,
+        17,
+        51,
+        7,
+        66,
+        17,
+        77,
+        36,
+        52,
+        45,
+        34,
+        44
+      ],
+      "tile": 84,
+      "xy": [
+        649,
+        458
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 29,
+      "kind": "grass_detail",
+      "origin": "native-interior",
+      "row": 75,
+      "polygon": [
+        35,
+        45,
+        41,
+        39,
+        50,
+        44,
+        47,
+        52,
+        40,
+        52
+      ],
+      "tile": 84,
+      "xy": [
+        568,
+        374
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 188,
+      "key": 30,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 76,
+      "polygon": [
+        15,
+        41,
+        29,
+        24,
+        50,
+        8,
+        67,
+        20,
+        83,
+        47,
+        59,
+        55,
+        32,
+        54
+      ],
+      "tile": 85,
+      "xy": [
+        755,
+        355
+      ],
+      "image": "835738bb209d81e92044b8171036a9bc6b5d03ee3555e40fdfd3f4abe2d283c1",
+      "table": "09e3ef762ceee73fb2d43e81427f800bfe6ae8d235ec77a7726571374ddbfe1c"
+    },
+    {
+      "slot": 190,
+      "key": 34,
+      "kind": "tree",
+      "origin": "native-interior",
+      "row": 78,
+      "polygon": [
+        30,
+        41,
+        37,
+        26,
+        54,
+        23,
+        61,
+        43,
+        53,
+        51,
+        36,
+        51
+      ],
+      "tile": 86,
+      "xy": [
+        696,
+        530
+      ],
+      "image": "376fd221dae23962ab84c3cca78c0bd9f0e97464fc943ba314737e28f3fc4e2c",
+      "table": "6bce4523b3bdd054bd0aba9a1118766b335d34d3482f0529737db44ce9e3c174"
+    }
+  ],
+  "discard": {
+    "24": "叶片和相邻植被混合",
+    "26": "细草身份和木本外观有歧义",
+    "30": "冠层和占地缺少连续身份核验",
+    "32": "重叠草丛无法分辨",
+    "33": "叶片与草丛不确定",
+    "45": "树冠内空隙难以隔离",
+    "47": "主体归属不清",
+    "50": "主体内部阴影不明确",
+    "51": "右下侧邻地混入风险",
+    "52": "底部有缝隙",
+    "53": "右侧邻地风险",
+    "64": "边缘小叶混入风险",
+    "68": "混合小植被",
+    "77": "左下侧邻地混入风险"
+  },
+  "land": {
+    "146": [
+      [
+        544,
+        144
+      ],
+      [
+        632,
+        200
+      ],
+      [
+        464,
+        752
+      ]
+    ],
+    "147": [
+      [
+        224,
+        656
+      ],
+      [
+        104,
+        360
+      ],
+      [
+        608,
+        168
+      ],
+      [
+        664,
+        416
+      ]
+    ],
+    "148": [
+      [
+        944,
+        288
+      ],
+      [
+        816,
+        432
+      ],
+      [
+        728,
+        152
+      ]
+    ],
+    "149": [
+      [
+        152,
+        280
+      ],
+      [
+        176,
+        528
+      ],
+      [
+        512,
+        496
+      ],
+      [
+        704,
+        160
+      ]
+    ],
+    "150": [
+      [
+        620,
+        556
+      ],
+      [
+        476,
+        172
+      ],
+      [
+        428,
+        52
+      ]
+    ],
+    "151": [
+      [
+        868,
+        292
+      ],
+      [
+        860,
+        612
+      ]
+    ],
+    "152": [
+      [
+        480,
+        456
+      ],
+      [
+        472,
+        264
+      ]
+    ],
+    "153": [
+      [
+        372,
+        508
+      ],
+      [
+        92,
+        228
+      ],
+      [
+        156,
+        244
+      ]
+    ],
+    "154": [
+      [
+        264,
+        456
+      ],
+      [
+        544,
+        448
+      ]
+    ],
+    "155": [
+      [
+        180,
+        172
+      ],
+      [
+        308,
+        500
+      ],
+      [
+        292,
+        596
+      ]
+    ],
+    "156": [
+      [
+        552,
+        328
+      ],
+      [
+        664,
+        152
+      ],
+      [
+        280,
+        496
+      ]
+    ],
+    "157": [
+      [
+        296,
+        568
+      ],
+      [
+        184,
+        584
+      ],
+      [
+        680,
+        416
+      ],
+      [
+        424,
+        464
+      ]
+    ],
+    "158": [
+      [
+        524,
+        172
+      ],
+      [
+        468,
+        628
+      ]
+    ],
+    "159": [
+      [
+        448,
+        216
+      ],
+      [
+        384,
+        752
+      ]
+    ],
+    "160": [
+      [
+        508,
+        204
+      ],
+      [
+        756,
+        412
+      ],
+      [
+        284,
+        756
+      ]
+    ],
+    "161": [
+      [
+        344,
+        80
+      ],
+      [
+        288,
+        232
+      ]
+    ],
+    "162": [
+      [
+        536,
+        304
+      ],
+      [
+        336,
+        448
+      ],
+      [
+        56,
+        520
+      ],
+      [
+        168,
+        736
+      ]
+    ],
+    "163": [
+      [
+        848,
+        400
+      ]
+    ],
+    "164": [
+      [
+        600,
+        552
+      ],
+      [
+        504,
+        344
+      ],
+      [
+        312,
+        488
+      ],
+      [
+        216,
+        312
+      ]
+    ],
+    "165": [
+      [
+        216,
+        528
+      ],
+      [
+        160,
+        600
+      ]
+    ],
+    "166": [
+      [
+        584,
+        400
+      ],
+      [
+        416,
+        552
+      ]
+    ],
+    "167": [
+      [
+        356,
+        324
+      ],
+      [
+        540,
+        132
+      ],
+      [
+        596,
+        500
+      ]
+    ],
+    "168": [
+      [
+        528,
+        456
+      ],
+      [
+        592,
+        312
+      ]
+    ],
+    "169": [
+      [
+        556,
+        196
+      ],
+      [
+        476,
+        396
+      ],
+      [
+        508,
+        316
+      ]
+    ],
+    "170": [
+      [
+        368,
+        560
+      ],
+      [
+        144,
+        464
+      ]
+    ],
+    "171": [
+      [
+        608,
+        344
+      ],
+      [
+        120,
+        416
+      ]
+    ],
+    "172": [
+      [
+        336,
+        384
+      ],
+      [
+        224,
+        424
+      ]
+    ],
+    "173": [
+      [
+        344,
+        480
+      ],
+      [
+        568,
+        504
+      ]
+    ],
+    "174": [
+      [
+        408,
+        624
+      ],
+      [
+        864,
+        192
+      ]
+    ],
+    "175": [
+      [
+        724,
+        324
+      ],
+      [
+        692,
+        444
+      ]
+    ],
+    "176": [
+      [
+        468,
+        196
+      ],
+      [
+        828,
+        396
+      ],
+      [
+        556,
+        212
+      ]
+    ],
+    "177": [
+      [
+        368,
+        328
+      ]
+    ],
+    "178": [
+      [
+        448,
+        264
+      ]
+    ],
+    "179": [
+      [
+        732,
+        308
+      ],
+      [
+        476,
+        748
+      ],
+      [
+        516,
+        564
+      ]
+    ],
+    "180": [
+      [
+        504,
+        240
+      ],
+      [
+        472,
+        448
+      ],
+      [
+        352,
+        536
+      ]
+    ],
+    "181": [
+      [
+        352,
+        392
+      ],
+      [
+        368,
+        248
+      ]
+    ],
+    "182": [
+      [
+        376,
+        664
+      ],
+      [
+        448,
+        640
+      ],
+      [
+        224,
+        592
+      ]
+    ],
+    "183": [
+      [
+        64,
+        208
+      ],
+      [
+        304,
+        528
+      ],
+      [
+        296,
+        184
+      ],
+      [
+        168,
+        136
+      ]
+    ],
+    "184": [
+      [
+        328,
+        432
+      ],
+      [
+        560,
+        632
+      ],
+      [
+        792,
+        224
+      ],
+      [
+        264,
+        296
+      ]
+    ],
+    "185": [
+      [
+        192,
+        464
+      ],
+      [
+        312,
+        440
+      ],
+      [
+        544,
+        240
+      ],
+      [
+        136,
+        640
+      ]
+    ],
+    "186": [
+      [
+        320,
+        440
+      ]
+    ],
+    "187": [
+      [
+        840,
+        568
+      ],
+      [
+        824,
+        464
+      ]
+    ],
+    "188": [
+      [
+        544,
+        136
+      ],
+      [
+        976,
+        208
+      ],
+      [
+        944,
+        520
+      ],
+      [
+        944,
+        296
+      ]
+    ],
+    "190": [
+      [
+        248,
+        408
+      ],
+      [
+        968,
+        560
+      ],
+      [
+        928,
+        440
+      ]
+    ],
+    "191": [
+      [
+        164,
+        484
+      ],
+      [
+        956,
+        156
+      ]
+    ],
+    "192": [
+      [
+        696,
+        480
+      ],
+      [
+        568,
+        520
+      ],
+      [
+        504,
+        424
+      ],
+      [
+        592,
+        296
+      ]
+    ],
+    "193": [
+      [
+        544,
+        336
+      ],
+      [
+        840,
+        448
+      ],
+      [
+        544,
+        432
+      ]
+    ],
+    "194": [
+      [
+        88,
+        432
+      ],
+      [
+        416,
+        384
+      ]
+    ]
+  }
+}

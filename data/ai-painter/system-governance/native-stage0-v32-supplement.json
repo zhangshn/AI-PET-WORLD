@@ -1,0 +1,2009 @@
+{
+  "schema": "v32-interiors-2",
+  "src": {
+    "path": ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v32-1717/inherit-1718/sites.json",
+    "bytes": 2582,
+    "sha256": "a2931d8a6141239a08deea9f3b08ddd239a29ece0481a0d6fb8866ed90560af7"
+  },
+  "old": {
+    "path": "data/ai-painter/system-governance/native-stage0-v32-reviewed-pixels.json",
+    "bytes": 42225,
+    "sha256": "c6264e726e6b93ea89dda741d68fcc9d9cb9fa2417079341d704c6a9ba0b7708"
+  },
+  "evidence": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inspect-sites/sites.png",
+    "bytes": 724684,
+    "sha256": "2bf6fba3a88b81a8f26c1ebfead933d4d3100032176c54a11e0dedaafb3dd394"
+  },
+  "proof": {
+    "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/inspect-sites/terminal.json",
+    "bytes": 6922,
+    "sha256": "4c48e949dfc4eb9cbc7c1eabc32cad7a46f639b2e8bd28c66b76804ccd58dda6"
+  },
+  "except": [
+    2,
+    8,
+    10,
+    12,
+    13,
+    14,
+    16,
+    19,
+    21,
+    22,
+    27,
+    29,
+    31,
+    38,
+    45,
+    53,
+    55,
+    56,
+    60,
+    68,
+    72,
+    86,
+    88,
+    91,
+    93,
+    96,
+    105
+  ],
+  "selected": [
+    {
+      "slot": 150,
+      "key": 17,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 0,
+      "center": [
+        79,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        557,
+        590
+      ],
+      "image": "fbaa2d74ffa78d0b5199331a9aa50ba79b3502bf4c664791ba889508b6c0dfa9",
+      "table": "e05fcf173227e8de85bc5b017781c338faf06ee2a6bb66d5094c58abeebd0b66"
+    },
+    {
+      "slot": 151,
+      "key": 21,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 1,
+      "center": [
+        72,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        681,
+        71
+      ],
+      "image": "8624941f6790f498bb299b9d0e046aaee54fdd9ea8c36e768ec3ed3e6cb2d8af",
+      "table": "b875721b48733d346ede8759761d104b3014c050ffe314b8208ea1875874a1ea"
+    },
+    {
+      "slot": 153,
+      "key": 51,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 3,
+      "center": [
+        62,
+        50
+      ],
+      "radius": 4,
+      "xy": [
+        382,
+        521
+      ],
+      "image": "a16000be29f0a31da26ee4dc926ec69e1b02cce41a3242c0b70faa5e544716a7",
+      "table": "2e2365aa94ca1e0c91de851ed0fc4ef387165a994077eead9981cc630324e48b"
+    },
+    {
+      "slot": 154,
+      "key": 27,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 4,
+      "center": [
+        72,
+        70
+      ],
+      "radius": 4,
+      "xy": [
+        694,
+        326
+      ],
+      "image": "d8aba4d7f9d9c2df0c89bd0a94f7a05ea7cf6218d8821140ee86966573b49ca9",
+      "table": "1c8d0b3dd9a6bed255202a02f8e2fbb8f8c04f2acaf4eb6a416494d60e51c365"
+    },
+    {
+      "slot": 156,
+      "key": 49,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 5,
+      "center": [
+        51,
+        56
+      ],
+      "radius": 4,
+      "xy": [
+        333,
+        576
+      ],
+      "image": "a8fca44aa8f609efc10901ae82fc6ba04071145cac05c8ec9bac2e9810c847a3",
+      "table": "02b8b8e7b50ba89f2313c6a13f53c8026afde876aa8ddd46492b98dccbea7ae3"
+    },
+    {
+      "slot": 159,
+      "key": 34,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 6,
+      "center": [
+        68,
+        60
+      ],
+      "radius": 4,
+      "xy": [
+        624,
+        481
+      ],
+      "image": "04a636c198528bfd4324ec737a6f5a31529970ecbd2916dc84ba94ac51ac6620",
+      "table": "5493dcf64e22855165114c96ff5dd5cb44f36976936997aa86113b5ec2f61006"
+    },
+    {
+      "slot": 161,
+      "key": 8,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 7,
+      "center": [
+        62,
+        53
+      ],
+      "radius": 4,
+      "xy": [
+        136,
+        122
+      ],
+      "image": "7354fbd43b0e852124b61b320632c4c31324881d69f7cb3730778cdd2777353e",
+      "table": "faaf7af0733dfba630ce1a3f7b0c7db72ef0938e0e3017aa719da3d5f54d1bb3"
+    },
+    {
+      "slot": 168,
+      "key": 5,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 9,
+      "center": [
+        65,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        129,
+        354
+      ],
+      "image": "9e6f82eceb731407afa343009a8af505066726e5e3c60c22504d128a493a1042",
+      "table": "4cf435067ea840768461e1b3530b468fa08b80729271546cfa526b930fd109ea"
+    },
+    {
+      "slot": 170,
+      "key": 48,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 11,
+      "center": [
+        53,
+        54
+      ],
+      "radius": 4,
+      "xy": [
+        656,
+        365
+      ],
+      "image": "f5402987ff8dc00ba2f674183053251953e0c6646bde81f04edae95a7ad1e744",
+      "table": "e08817b8fd425d6f6a767aaf0779a2eb851d391f49fd8b685950eba25cfa813e"
+    },
+    {
+      "slot": 175,
+      "key": 31,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 15,
+      "center": [
+        62,
+        44
+      ],
+      "radius": 4,
+      "xy": [
+        720,
+        651
+      ],
+      "image": "4f737e211951a7b375c599b9c40021167a9eae70da9eed55bb5cbd9eda4529eb",
+      "table": "216f34fad582d7aa1689e39fefcd3d2ff3b8ed29d3d9c494f878bac6d375462c"
+    },
+    {
+      "slot": 177,
+      "key": 1,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 17,
+      "center": [
+        78,
+        56
+      ],
+      "radius": 4,
+      "xy": [
+        456,
+        556
+      ],
+      "image": "be18ccaa93ce697b1d2ccefd7517a8fa172349e9fe81000624955834ab6c1d09",
+      "table": "758db603cb8ba8868d3fc6d6e453eb6bf0d23e9907d9a9b88a446856372834db"
+    },
+    {
+      "slot": 178,
+      "key": 19,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 18,
+      "center": [
+        79,
+        54
+      ],
+      "radius": 4,
+      "xy": [
+        315,
+        576
+      ],
+      "image": "2d914e0f710c1fe3ecefa1936f878f9679f357a89d71280b376bc892d1dc4ce5",
+      "table": "c9d1b3674c613bbca8578a5a4e2118089c7a8fab261a7c246c6aa677ab9250aa"
+    },
+    {
+      "slot": 180,
+      "key": 48,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 20,
+      "center": [
+        73,
+        77
+      ],
+      "radius": 4,
+      "xy": [
+        79,
+        556
+      ],
+      "image": "0568374d0505dd2c70f2c6a3e9c643cae8c5855b0904bbdef9ed06c5c54ada92",
+      "table": "4345eab291052d69f389c907d30361345925ce4aa846bd8b305ac1b8bd8d28b8"
+    },
+    {
+      "slot": 186,
+      "key": 6,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 23,
+      "center": [
+        59,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        619,
+        615
+      ],
+      "image": "ea8ef19334571188af840c4cb1508296a456da76c2ed9216d74a974a1e1bd9b4",
+      "table": "d2da53c6dc6363192ea0cbe63af389e0421bc6c06c86b63cdafbd830bc83444d"
+    },
+    {
+      "slot": 187,
+      "key": 35,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 24,
+      "center": [
+        67,
+        47
+      ],
+      "radius": 4,
+      "xy": [
+        495,
+        565
+      ],
+      "image": "5bb29dc7c04a51ca618bd7e5e439f260dfab265abb865d3c78f3c2cd3220460a",
+      "table": "ad9b7d90c39befefa642a31fff11de295e63d9b716d9934f677502da14167aa4"
+    },
+    {
+      "slot": 190,
+      "key": 41,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 25,
+      "center": [
+        65,
+        60
+      ],
+      "radius": 4,
+      "xy": [
+        327,
+        162
+      ],
+      "image": "376fd221dae23962ab84c3cca78c0bd9f0e97464fc943ba314737e28f3fc4e2c",
+      "table": "6bce4523b3bdd054bd0aba9a1118766b335d34d3482f0529737db44ce9e3c174"
+    },
+    {
+      "slot": 192,
+      "key": 37,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": 26,
+      "center": [
+        59,
+        60
+      ],
+      "radius": 4,
+      "xy": [
+        389,
+        595
+      ],
+      "image": "c88e906c8aebff64b5a598a92bc479f8126bd632d2f49dcb8cd1e890146f14c7",
+      "table": "1996416abd2d43416b47a22c29ae71d750e595d2de1a479553d318ba380fecf2"
+    },
+    {
+      "slot": 149,
+      "key": 35,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 28,
+      "center": [
+        65,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        797,
+        265
+      ],
+      "image": "739f17b3bf594f683cf21ca812b3f5e4c4ded0d6de1b943ed53bc33ed2c572e1",
+      "table": "6e85d2f193e6fc37f16122e222eb89e89bbe9dc694b82c2a443f34bde0feb371"
+    },
+    {
+      "slot": 151,
+      "key": 50,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 30,
+      "center": [
+        69,
+        62
+      ],
+      "radius": 4,
+      "xy": [
+        538,
+        412
+      ],
+      "image": "8624941f6790f498bb299b9d0e046aaee54fdd9ea8c36e768ec3ed3e6cb2d8af",
+      "table": "b875721b48733d346ede8759761d104b3014c050ffe314b8208ea1875874a1ea"
+    },
+    {
+      "slot": 153,
+      "key": 27,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 32,
+      "center": [
+        60,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        661,
+        240
+      ],
+      "image": "a16000be29f0a31da26ee4dc926ec69e1b02cce41a3242c0b70faa5e544716a7",
+      "table": "2e2365aa94ca1e0c91de851ed0fc4ef387165a994077eead9981cc630324e48b"
+    },
+    {
+      "slot": 155,
+      "key": 28,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 33,
+      "center": [
+        61,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        254,
+        372
+      ],
+      "image": "f73598d4cf46cc5e8f3ee406558f32108d85248addaaa24faf614222c03d0563",
+      "table": "101d7ee514fccc8592e5a246d289ed30fa4a323b4881c3afad5750ee330dfe87"
+    },
+    {
+      "slot": 156,
+      "key": 45,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 34,
+      "center": [
+        66,
+        41
+      ],
+      "radius": 4,
+      "xy": [
+        81,
+        473
+      ],
+      "image": "a8fca44aa8f609efc10901ae82fc6ba04071145cac05c8ec9bac2e9810c847a3",
+      "table": "02b8b8e7b50ba89f2313c6a13f53c8026afde876aa8ddd46492b98dccbea7ae3"
+    },
+    {
+      "slot": 157,
+      "key": 41,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 35,
+      "center": [
+        89,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        184,
+        439
+      ],
+      "image": "e54f721ca7d50310bcb13c706824572eb32b37b6c0b81cc9a233e9342f8adf6c",
+      "table": "c246158433078615364b072f9ea39ba9b521555e3598f409033930f486b37733"
+    },
+    {
+      "slot": 158,
+      "key": 15,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 36,
+      "center": [
+        71,
+        52
+      ],
+      "radius": 4,
+      "xy": [
+        425,
+        246
+      ],
+      "image": "a53de85677487ade567092ce84e189ce904789bc63e5ebb17c5d61af663fccc8",
+      "table": "9ba08b93c0fb2e447168070f619c0b37203bfdeeaf3abb16ac9ad73c626582b4"
+    },
+    {
+      "slot": 159,
+      "key": 32,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 37,
+      "center": [
+        46,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        539,
+        663
+      ],
+      "image": "04a636c198528bfd4324ec737a6f5a31529970ecbd2916dc84ba94ac51ac6620",
+      "table": "5493dcf64e22855165114c96ff5dd5cb44f36976936997aa86113b5ec2f61006"
+    },
+    {
+      "slot": 161,
+      "key": 15,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 39,
+      "center": [
+        85,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        445,
+        282
+      ],
+      "image": "7354fbd43b0e852124b61b320632c4c31324881d69f7cb3730778cdd2777353e",
+      "table": "faaf7af0733dfba630ce1a3f7b0c7db72ef0938e0e3017aa719da3d5f54d1bb3"
+    },
+    {
+      "slot": 162,
+      "key": 19,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 40,
+      "center": [
+        71,
+        50
+      ],
+      "radius": 4,
+      "xy": [
+        673,
+        149
+      ],
+      "image": "39ed2f86d982a3fd9b0bf82cb13eb9b0d606ef090812cedf667054f6fd7540ab",
+      "table": "643e3bd4a1e20d459637d23ebc21d95e95cf67ba1329a6006ffaca3161b748f0"
+    },
+    {
+      "slot": 163,
+      "key": 17,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 41,
+      "center": [
+        52,
+        47
+      ],
+      "radius": 4,
+      "xy": [
+        50,
+        212
+      ],
+      "image": "2afc52ca55e496d56ee1eecce2308a0310a73db55f519987e78c8f181ea84d26",
+      "table": "f4fc7a44d3b2a95a99dd91d907b4d7429e1ba925044569ae8f5e44cf7ff41d7f"
+    },
+    {
+      "slot": 165,
+      "key": 27,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 42,
+      "center": [
+        45,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        330,
+        412
+      ],
+      "image": "e39595f27fee1b3ccd5c1c1e7078ee7502264705e7476c70eccf047c41d29ab3",
+      "table": "c494de528efc95c298a111562323bf0b880dcf1e8cd596660dd0d56d2564edaf"
+    },
+    {
+      "slot": 166,
+      "key": 17,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 43,
+      "center": [
+        65,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        297,
+        122
+      ],
+      "image": "c1ae207037dfcf79a8267053e70b5de1e49904a5dd40a9279355087d81505d85",
+      "table": "1feec1ac3778ffc277f57990b51a0c2942c31aba166d078a5b08fcce02b640be"
+    },
+    {
+      "slot": 167,
+      "key": 2,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 44,
+      "center": [
+        82,
+        53
+      ],
+      "radius": 4,
+      "xy": [
+        566,
+        132
+      ],
+      "image": "adb86e2d3ae21fda392085efcf2bad7fc0a0e050c0d540c9ed9b3118288d28ce",
+      "table": "aadbc604f47579ec3cb72fd9c9524649f8e964abb1b08ecb566d9d6f611523c6"
+    },
+    {
+      "slot": 169,
+      "key": 11,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 46,
+      "center": [
+        51,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        624,
+        219
+      ],
+      "image": "272fb9f9ce42427f3ff7ae3d958afecdeadd079b6e839f896f0285da94818814",
+      "table": "5927dbc7cf6fc9290c16f41fba8d0205093039619fc6caba65ef89703941d943"
+    },
+    {
+      "slot": 170,
+      "key": 43,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 47,
+      "center": [
+        50,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        803,
+        117
+      ],
+      "image": "f5402987ff8dc00ba2f674183053251953e0c6646bde81f04edae95a7ad1e744",
+      "table": "e08817b8fd425d6f6a767aaf0779a2eb851d391f49fd8b685950eba25cfa813e"
+    },
+    {
+      "slot": 171,
+      "key": 40,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 48,
+      "center": [
+        72,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        635,
+        401
+      ],
+      "image": "94dd15eb4c3fca86fed4243da0268b2c45813f4845fe64cf2bd398c0b0f240da",
+      "table": "81a9e2eb62345fe0d739c08e52a1ec35f42c98c589cf3c3fc91567443f925c83"
+    },
+    {
+      "slot": 172,
+      "key": 46,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 49,
+      "center": [
+        81,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        774,
+        428
+      ],
+      "image": "fc1d686251a16bf9eb1e5fa0d7685ae07e2888a70b03fd93bfa8a44c1059b963",
+      "table": "4997baff1af4da9a6f4cc8fa4f2dd88832074b80934bf9fee273c38c6721b236"
+    },
+    {
+      "slot": 173,
+      "key": 46,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 50,
+      "center": [
+        59,
+        68
+      ],
+      "radius": 4,
+      "xy": [
+        195,
+        431
+      ],
+      "image": "629ea3b39415b3527155c1cb3e732c3b355c5b96caffde79246b7ce1150ad2c0",
+      "table": "9a82a5f42212ccb937563f312370afc58829c464e911836a18b321b5f4f76b0f"
+    },
+    {
+      "slot": 174,
+      "key": 33,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 51,
+      "center": [
+        70,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        650,
+        67
+      ],
+      "image": "98f17546b6188d37902f540101288b141c8ef3093f75a96c1a9e2be625664e73",
+      "table": "98c2a8eedf9d601af9ac9ad769aa2a33dc359fb148fcb56a7bfb84dc6c499632"
+    },
+    {
+      "slot": 175,
+      "key": 22,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 52,
+      "center": [
+        63,
+        45
+      ],
+      "radius": 4,
+      "xy": [
+        413,
+        595
+      ],
+      "image": "4f737e211951a7b375c599b9c40021167a9eae70da9eed55bb5cbd9eda4529eb",
+      "table": "216f34fad582d7aa1689e39fefcd3d2ff3b8ed29d3d9c494f878bac6d375462c"
+    },
+    {
+      "slot": 177,
+      "key": 7,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 54,
+      "center": [
+        56,
+        54
+      ],
+      "radius": 4,
+      "xy": [
+        647,
+        514
+      ],
+      "image": "be18ccaa93ce697b1d2ccefd7517a8fa172349e9fe81000624955834ab6c1d09",
+      "table": "758db603cb8ba8868d3fc6d6e453eb6bf0d23e9907d9a9b88a446856372834db"
+    },
+    {
+      "slot": 180,
+      "key": 10,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 57,
+      "center": [
+        77,
+        70
+      ],
+      "radius": 4,
+      "xy": [
+        763,
+        426
+      ],
+      "image": "0568374d0505dd2c70f2c6a3e9c643cae8c5855b0904bbdef9ed06c5c54ada92",
+      "table": "4345eab291052d69f389c907d30361345925ce4aa846bd8b305ac1b8bd8d28b8"
+    },
+    {
+      "slot": 181,
+      "key": 44,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 58,
+      "center": [
+        61,
+        39
+      ],
+      "radius": 4,
+      "xy": [
+        833,
+        345
+      ],
+      "image": "645db30a33f280de2fe15d7c6cf0411b7e82b73de1f974ffc6de8241598df2e2",
+      "table": "4c529e86879bfbed33a8d5c0979451e0c2d9ccf40dad9a9973266848cd2b3d2a"
+    },
+    {
+      "slot": 182,
+      "key": 36,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 59,
+      "center": [
+        51,
+        38
+      ],
+      "radius": 4,
+      "xy": [
+        460,
+        481
+      ],
+      "image": "47c7b890539e996252b3730fb63bf2eb4d92799fa144088d6a0be0243584ac5a",
+      "table": "39e60e7bac9bc7d8603f870575e5888474153700dd7543ee7467a5a3cd003e43"
+    },
+    {
+      "slot": 186,
+      "key": 17,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 61,
+      "center": [
+        68,
+        40
+      ],
+      "radius": 4,
+      "xy": [
+        189,
+        65
+      ],
+      "image": "ea8ef19334571188af840c4cb1508296a456da76c2ed9216d74a974a1e1bd9b4",
+      "table": "d2da53c6dc6363192ea0cbe63af389e0421bc6c06c86b63cdafbd830bc83444d"
+    },
+    {
+      "slot": 187,
+      "key": 37,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 62,
+      "center": [
+        73,
+        62
+      ],
+      "radius": 4,
+      "xy": [
+        671,
+        582
+      ],
+      "image": "5bb29dc7c04a51ca618bd7e5e439f260dfab265abb865d3c78f3c2cd3220460a",
+      "table": "ad9b7d90c39befefa642a31fff11de295e63d9b716d9934f677502da14167aa4"
+    },
+    {
+      "slot": 191,
+      "key": 48,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 63,
+      "center": [
+        63,
+        41
+      ],
+      "radius": 4,
+      "xy": [
+        566,
+        347
+      ],
+      "image": "a8e27cc946a4fb4c828a987eec124b87c6d1de1cb7428c78632153cd48ff40e7",
+      "table": "73c63f1ba46ba17939e30c0987ab7944efcf90710af0d6778edbae02e4f38310"
+    },
+    {
+      "slot": 192,
+      "key": 11,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 64,
+      "center": [
+        62,
+        49
+      ],
+      "radius": 4,
+      "xy": [
+        685,
+        138
+      ],
+      "image": "c88e906c8aebff64b5a598a92bc479f8126bd632d2f49dcb8cd1e890146f14c7",
+      "table": "1996416abd2d43416b47a22c29ae71d750e595d2de1a479553d318ba380fecf2"
+    },
+    {
+      "slot": 193,
+      "key": 23,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 65,
+      "center": [
+        79,
+        48
+      ],
+      "radius": 4,
+      "xy": [
+        291,
+        98
+      ],
+      "image": "4c7dc26c720d0339e528b8b4a3dbc46be472b46eaba7bc16da032521feb7b51f",
+      "table": "de31612efde8fbc2cabd9e04a612752389496fdd693001efddd074200cdd60a2"
+    },
+    {
+      "slot": 194,
+      "key": 39,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": 66,
+      "center": [
+        78,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        746,
+        146
+      ],
+      "image": "13caf53dce064afdd0bc1318f4c5b5bb9b3c63631679d84ccd3ed3ab992688be",
+      "table": "1cba8d82fe0c6d525019406df338456f02e4d5501dff22ac937f353eb439cad7"
+    },
+    {
+      "slot": 150,
+      "key": 21,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 67,
+      "center": [
+        77,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        653,
+        331
+      ],
+      "image": "fbaa2d74ffa78d0b5199331a9aa50ba79b3502bf4c664791ba889508b6c0dfa9",
+      "table": "e05fcf173227e8de85bc5b017781c338faf06ee2a6bb66d5094c58abeebd0b66"
+    },
+    {
+      "slot": 152,
+      "key": 12,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 69,
+      "center": [
+        51,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        629,
+        123
+      ],
+      "image": "7581ef8ef51c32ff9ef8fd6b32d114bde51e31970316739c54948b77ad60f124",
+      "table": "ee9058d4af1cfdcf33d80c96e1283cf43a2ed1e9bb20a73fee139f589671ee00"
+    },
+    {
+      "slot": 153,
+      "key": 42,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 70,
+      "center": [
+        63,
+        47
+      ],
+      "radius": 4,
+      "xy": [
+        446,
+        523
+      ],
+      "image": "a16000be29f0a31da26ee4dc926ec69e1b02cce41a3242c0b70faa5e544716a7",
+      "table": "2e2365aa94ca1e0c91de851ed0fc4ef387165a994077eead9981cc630324e48b"
+    },
+    {
+      "slot": 154,
+      "key": 19,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 71,
+      "center": [
+        61,
+        68
+      ],
+      "radius": 4,
+      "xy": [
+        249,
+        559
+      ],
+      "image": "d8aba4d7f9d9c2df0c89bd0a94f7a05ea7cf6218d8821140ee86966573b49ca9",
+      "table": "1c8d0b3dd9a6bed255202a02f8e2fbb8f8c04f2acaf4eb6a416494d60e51c365"
+    },
+    {
+      "slot": 156,
+      "key": 48,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 73,
+      "center": [
+        62,
+        46
+      ],
+      "radius": 4,
+      "xy": [
+        178,
+        585
+      ],
+      "image": "a8fca44aa8f609efc10901ae82fc6ba04071145cac05c8ec9bac2e9810c847a3",
+      "table": "02b8b8e7b50ba89f2313c6a13f53c8026afde876aa8ddd46492b98dccbea7ae3"
+    },
+    {
+      "slot": 157,
+      "key": 27,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 74,
+      "center": [
+        60,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        594,
+        188
+      ],
+      "image": "e54f721ca7d50310bcb13c706824572eb32b37b6c0b81cc9a233e9342f8adf6c",
+      "table": "c246158433078615364b072f9ea39ba9b521555e3598f409033930f486b37733"
+    },
+    {
+      "slot": 158,
+      "key": 22,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 75,
+      "center": [
+        60,
+        55
+      ],
+      "radius": 4,
+      "xy": [
+        37,
+        167
+      ],
+      "image": "a53de85677487ade567092ce84e189ce904789bc63e5ebb17c5d61af663fccc8",
+      "table": "9ba08b93c0fb2e447168070f619c0b37203bfdeeaf3abb16ac9ad73c626582b4"
+    },
+    {
+      "slot": 159,
+      "key": 15,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 76,
+      "center": [
+        60,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        296,
+        278
+      ],
+      "image": "04a636c198528bfd4324ec737a6f5a31529970ecbd2916dc84ba94ac51ac6620",
+      "table": "5493dcf64e22855165114c96ff5dd5cb44f36976936997aa86113b5ec2f61006"
+    },
+    {
+      "slot": 160,
+      "key": 5,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 77,
+      "center": [
+        77,
+        76
+      ],
+      "radius": 4,
+      "xy": [
+        462,
+        251
+      ],
+      "image": "e5c292f965e285669206fed6bb88d2b93334c969c20f7997ba04ab11eefa3ada",
+      "table": "7fba68a12194abf7e2f0a0da7c33f79d72aa32d289d52fa5108e92d320ad2655"
+    },
+    {
+      "slot": 162,
+      "key": 2,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 78,
+      "center": [
+        60,
+        51
+      ],
+      "radius": 4,
+      "xy": [
+        360,
+        165
+      ],
+      "image": "39ed2f86d982a3fd9b0bf82cb13eb9b0d606ef090812cedf667054f6fd7540ab",
+      "table": "643e3bd4a1e20d459637d23ebc21d95e95cf67ba1329a6006ffaca3161b748f0"
+    },
+    {
+      "slot": 163,
+      "key": 46,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 79,
+      "center": [
+        53,
+        56
+      ],
+      "radius": 4,
+      "xy": [
+        82,
+        572
+      ],
+      "image": "2afc52ca55e496d56ee1eecce2308a0310a73db55f519987e78c8f181ea84d26",
+      "table": "f4fc7a44d3b2a95a99dd91d907b4d7429e1ba925044569ae8f5e44cf7ff41d7f"
+    },
+    {
+      "slot": 165,
+      "key": 35,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 80,
+      "center": [
+        55,
+        67
+      ],
+      "radius": 4,
+      "xy": [
+        269,
+        458
+      ],
+      "image": "e39595f27fee1b3ccd5c1c1e7078ee7502264705e7476c70eccf047c41d29ab3",
+      "table": "c494de528efc95c298a111562323bf0b880dcf1e8cd596660dd0d56d2564edaf"
+    },
+    {
+      "slot": 166,
+      "key": 46,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 81,
+      "center": [
+        58,
+        57
+      ],
+      "radius": 4,
+      "xy": [
+        188,
+        338
+      ],
+      "image": "c1ae207037dfcf79a8267053e70b5de1e49904a5dd40a9279355087d81505d85",
+      "table": "1feec1ac3778ffc277f57990b51a0c2942c31aba166d078a5b08fcce02b640be"
+    },
+    {
+      "slot": 167,
+      "key": 23,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 82,
+      "center": [
+        74,
+        67
+      ],
+      "radius": 4,
+      "xy": [
+        95,
+        476
+      ],
+      "image": "adb86e2d3ae21fda392085efcf2bad7fc0a0e050c0d540c9ed9b3118288d28ce",
+      "table": "aadbc604f47579ec3cb72fd9c9524649f8e964abb1b08ecb566d9d6f611523c6"
+    },
+    {
+      "slot": 168,
+      "key": 39,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 83,
+      "center": [
+        53,
+        72
+      ],
+      "radius": 4,
+      "xy": [
+        666,
+        280
+      ],
+      "image": "9e6f82eceb731407afa343009a8af505066726e5e3c60c22504d128a493a1042",
+      "table": "4cf435067ea840768461e1b3530b468fa08b80729271546cfa526b930fd109ea"
+    },
+    {
+      "slot": 169,
+      "key": 19,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 84,
+      "center": [
+        82,
+        56
+      ],
+      "radius": 4,
+      "xy": [
+        215,
+        586
+      ],
+      "image": "272fb9f9ce42427f3ff7ae3d958afecdeadd079b6e839f896f0285da94818814",
+      "table": "5927dbc7cf6fc9290c16f41fba8d0205093039619fc6caba65ef89703941d943"
+    },
+    {
+      "slot": 170,
+      "key": 36,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 85,
+      "center": [
+        59,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        219,
+        36
+      ],
+      "image": "f5402987ff8dc00ba2f674183053251953e0c6646bde81f04edae95a7ad1e744",
+      "table": "e08817b8fd425d6f6a767aaf0779a2eb851d391f49fd8b685950eba25cfa813e"
+    },
+    {
+      "slot": 172,
+      "key": 24,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 87,
+      "center": [
+        54,
+        65
+      ],
+      "radius": 4,
+      "xy": [
+        793,
+        180
+      ],
+      "image": "fc1d686251a16bf9eb1e5fa0d7685ae07e2888a70b03fd93bfa8a44c1059b963",
+      "table": "4997baff1af4da9a6f4cc8fa4f2dd88832074b80934bf9fee273c38c6721b236"
+    },
+    {
+      "slot": 174,
+      "key": 25,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 89,
+      "center": [
+        62,
+        57
+      ],
+      "radius": 4,
+      "xy": [
+        242,
+        158
+      ],
+      "image": "98f17546b6188d37902f540101288b141c8ef3093f75a96c1a9e2be625664e73",
+      "table": "98c2a8eedf9d601af9ac9ad769aa2a33dc359fb148fcb56a7bfb84dc6c499632"
+    },
+    {
+      "slot": 175,
+      "key": 25,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 90,
+      "center": [
+        82,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        716,
+        562
+      ],
+      "image": "4f737e211951a7b375c599b9c40021167a9eae70da9eed55bb5cbd9eda4529eb",
+      "table": "216f34fad582d7aa1689e39fefcd3d2ff3b8ed29d3d9c494f878bac6d375462c"
+    },
+    {
+      "slot": 177,
+      "key": 4,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 92,
+      "center": [
+        63,
+        55
+      ],
+      "radius": 4,
+      "xy": [
+        643,
+        395
+      ],
+      "image": "be18ccaa93ce697b1d2ccefd7517a8fa172349e9fe81000624955834ab6c1d09",
+      "table": "758db603cb8ba8868d3fc6d6e453eb6bf0d23e9907d9a9b88a446856372834db"
+    },
+    {
+      "slot": 179,
+      "key": 23,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 94,
+      "center": [
+        63,
+        80
+      ],
+      "radius": 4,
+      "xy": [
+        707,
+        542
+      ],
+      "image": "b653249e3da6ba7c0bfe929da52df693bdadc0ec9696aa31445dd7bd1665ad84",
+      "table": "c48d2f5516265e91581bfef1d782bda0484f69759f50c7d8c55de6b99add0d66"
+    },
+    {
+      "slot": 180,
+      "key": 37,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 95,
+      "center": [
+        68,
+        67
+      ],
+      "radius": 4,
+      "xy": [
+        784,
+        173
+      ],
+      "image": "0568374d0505dd2c70f2c6a3e9c643cae8c5855b0904bbdef9ed06c5c54ada92",
+      "table": "4345eab291052d69f389c907d30361345925ce4aa846bd8b305ac1b8bd8d28b8"
+    },
+    {
+      "slot": 182,
+      "key": 24,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 97,
+      "center": [
+        59,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        120,
+        368
+      ],
+      "image": "47c7b890539e996252b3730fb63bf2eb4d92799fa144088d6a0be0243584ac5a",
+      "table": "39e60e7bac9bc7d8603f870575e5888474153700dd7543ee7467a5a3cd003e43"
+    },
+    {
+      "slot": 184,
+      "key": 45,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 98,
+      "center": [
+        65,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        358,
+        216
+      ],
+      "image": "be9276544d93458572deb3f85cd9513259dee4c91afbdf6eaa8d53843b6786a9",
+      "table": "a6265609ed42435910fd7887a795606280d1ab4227b740ae7b899b1f1b1c3832"
+    },
+    {
+      "slot": 185,
+      "key": 12,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 99,
+      "center": [
+        71,
+        69
+      ],
+      "radius": 4,
+      "xy": [
+        601,
+        525
+      ],
+      "image": "44227da70ff35a454a543eacfbc45a8fd89fd65799f1da66dc88d2e54eba2b46",
+      "table": "a0380e05ba77d1fdd3ab50d15202fdb53f51fcce1fbb3ffe4db0f0c0f7b8c079"
+    },
+    {
+      "slot": 186,
+      "key": 41,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 100,
+      "center": [
+        60,
+        62
+      ],
+      "radius": 4,
+      "xy": [
+        293,
+        604
+      ],
+      "image": "ea8ef19334571188af840c4cb1508296a456da76c2ed9216d74a974a1e1bd9b4",
+      "table": "d2da53c6dc6363192ea0cbe63af389e0421bc6c06c86b63cdafbd830bc83444d"
+    },
+    {
+      "slot": 187,
+      "key": 47,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 101,
+      "center": [
+        81,
+        57
+      ],
+      "radius": 4,
+      "xy": [
+        325,
+        123
+      ],
+      "image": "5bb29dc7c04a51ca618bd7e5e439f260dfab265abb865d3c78f3c2cd3220460a",
+      "table": "ad9b7d90c39befefa642a31fff11de295e63d9b716d9934f677502da14167aa4"
+    },
+    {
+      "slot": 190,
+      "key": 16,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 102,
+      "center": [
+        59,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        193,
+        413
+      ],
+      "image": "376fd221dae23962ab84c3cca78c0bd9f0e97464fc943ba314737e28f3fc4e2c",
+      "table": "6bce4523b3bdd054bd0aba9a1118766b335d34d3482f0529737db44ce9e3c174"
+    },
+    {
+      "slot": 191,
+      "key": 25,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": 103,
+      "center": [
+        67,
+        68
+      ],
+      "radius": 4,
+      "xy": [
+        768,
+        261
+      ],
+      "image": "a8e27cc946a4fb4c828a987eec124b87c6d1de1cb7428c78632153cd48ff40e7",
+      "table": "73c63f1ba46ba17939e30c0987ab7944efcf90710af0d6778edbae02e4f38310"
+    },
+    {
+      "slot": 192,
+      "key": 41,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 104,
+      "center": [
+        62,
+        48
+      ],
+      "radius": 4,
+      "xy": [
+        287,
+        119
+      ],
+      "image": "c88e906c8aebff64b5a598a92bc479f8126bd632d2f49dcb8cd1e890146f14c7",
+      "table": "1996416abd2d43416b47a22c29ae71d750e595d2de1a479553d318ba380fecf2"
+    },
+    {
+      "slot": 194,
+      "key": 14,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": 106,
+      "center": [
+        51,
+        66
+      ],
+      "radius": 4,
+      "xy": [
+        442,
+        431
+      ],
+      "image": "13caf53dce064afdd0bc1318f4c5b5bb9b3c63631679d84ccd3ed3ab992688be",
+      "table": "1cba8d82fe0c6d525019406df338456f02e4d5501dff22ac937f353eb439cad7"
+    },
+    {
+      "slot": 150,
+      "key": 20,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/8",
+      "center": [
+        57,
+        52
+      ],
+      "radius": 4,
+      "xy": [
+        653,
+        521
+      ],
+      "image": "fbaa2d74ffa78d0b5199331a9aa50ba79b3502bf4c664791ba889508b6c0dfa9",
+      "table": "e05fcf173227e8de85bc5b017781c338faf06ee2a6bb66d5094c58abeebd0b66"
+    },
+    {
+      "slot": 152,
+      "key": 10,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/13",
+      "center": [
+        65,
+        60
+      ],
+      "radius": 4,
+      "xy": [
+        683,
+        125
+      ],
+      "image": "7581ef8ef51c32ff9ef8fd6b32d114bde51e31970316739c54948b77ad60f124",
+      "table": "ee9058d4af1cfdcf33d80c96e1283cf43a2ed1e9bb20a73fee139f589671ee00"
+    },
+    {
+      "slot": 160,
+      "key": 8,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/25",
+      "center": [
+        66,
+        60
+      ],
+      "radius": 4,
+      "xy": [
+        399,
+        235
+      ],
+      "image": "e5c292f965e285669206fed6bb88d2b93334c969c20f7997ba04ab11eefa3ada",
+      "table": "7fba68a12194abf7e2f0a0da7c33f79d72aa32d289d52fa5108e92d320ad2655"
+    },
+    {
+      "slot": 168,
+      "key": 27,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/40",
+      "center": [
+        58,
+        73
+      ],
+      "radius": 4,
+      "xy": [
+        500,
+        618
+      ],
+      "image": "9e6f82eceb731407afa343009a8af505066726e5e3c60c22504d128a493a1042",
+      "table": "4cf435067ea840768461e1b3530b468fa08b80729271546cfa526b930fd109ea"
+    },
+    {
+      "slot": 176,
+      "key": 3,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/48",
+      "center": [
+        64,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        265,
+        126
+      ],
+      "image": "a292fb0aa5e6ac7cfc05b83565d16c645be850dcb8731ef485d7d3746ef4853a",
+      "table": "18860604d674905b059d1b1d0bd1bb5184294924435e227c3d368d4217ba7a51"
+    },
+    {
+      "slot": 178,
+      "key": 49,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/66",
+      "center": [
+        72,
+        51
+      ],
+      "radius": 4,
+      "xy": [
+        83,
+        203
+      ],
+      "image": "2d914e0f710c1fe3ecefa1936f878f9679f357a89d71280b376bc892d1dc4ce5",
+      "table": "c9d1b3674c613bbca8578a5a4e2118089c7a8fab261a7c246c6aa677ab9250aa"
+    },
+    {
+      "slot": 179,
+      "key": 6,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/79",
+      "center": [
+        74,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        139,
+        643
+      ],
+      "image": "b653249e3da6ba7c0bfe929da52df693bdadc0ec9696aa31445dd7bd1665ad84",
+      "table": "c48d2f5516265e91581bfef1d782bda0484f69759f50c7d8c55de6b99add0d66"
+    },
+    {
+      "slot": 182,
+      "key": 52,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/87",
+      "center": [
+        71,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        260,
+        183
+      ],
+      "image": "47c7b890539e996252b3730fb63bf2eb4d92799fa144088d6a0be0243584ac5a",
+      "table": "39e60e7bac9bc7d8603f870575e5888474153700dd7543ee7467a5a3cd003e43"
+    },
+    {
+      "slot": 185,
+      "key": 41,
+      "kind": "tree",
+      "origin": "reviewed-core",
+      "row": "object_tree/99",
+      "center": [
+        64,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        54,
+        493
+      ],
+      "image": "44227da70ff35a454a543eacfbc45a8fd89fd65799f1da66dc88d2e54eba2b46",
+      "table": "a0380e05ba77d1fdd3ab50d15202fdb53f51fcce1fbb3ffe4db0f0c0f7b8c079"
+    },
+    {
+      "slot": 152,
+      "key": 33,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/1",
+      "center": [
+        54,
+        76
+      ],
+      "radius": 4,
+      "xy": [
+        653,
+        580
+      ],
+      "image": "7581ef8ef51c32ff9ef8fd6b32d114bde51e31970316739c54948b77ad60f124",
+      "table": "ee9058d4af1cfdcf33d80c96e1283cf43a2ed1e9bb20a73fee139f589671ee00"
+    },
+    {
+      "slot": 167,
+      "key": 41,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/48",
+      "center": [
+        77,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        114,
+        196
+      ],
+      "image": "adb86e2d3ae21fda392085efcf2bad7fc0a0e050c0d540c9ed9b3118288d28ce",
+      "table": "aadbc604f47579ec3cb72fd9c9524649f8e964abb1b08ecb566d9d6f611523c6"
+    },
+    {
+      "slot": 172,
+      "key": 36,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/84",
+      "center": [
+        68,
+        50
+      ],
+      "radius": 4,
+      "xy": [
+        214,
+        619
+      ],
+      "image": "fc1d686251a16bf9eb1e5fa0d7685ae07e2888a70b03fd93bfa8a44c1059b963",
+      "table": "4997baff1af4da9a6f4cc8fa4f2dd88832074b80934bf9fee273c38c6721b236"
+    },
+    {
+      "slot": 173,
+      "key": 22,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/96",
+      "center": [
+        84,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        732,
+        90
+      ],
+      "image": "629ea3b39415b3527155c1cb3e732c3b355c5b96caffde79246b7ce1150ad2c0",
+      "table": "9a82a5f42212ccb937563f312370afc58829c464e911836a18b321b5f4f76b0f"
+    },
+    {
+      "slot": 174,
+      "key": 23,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/108",
+      "center": [
+        46,
+        70
+      ],
+      "radius": 4,
+      "xy": [
+        447,
+        107
+      ],
+      "image": "98f17546b6188d37902f540101288b141c8ef3093f75a96c1a9e2be625664e73",
+      "table": "98c2a8eedf9d601af9ac9ad769aa2a33dc359fb148fcb56a7bfb84dc6c499632"
+    },
+    {
+      "slot": 176,
+      "key": 16,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/120",
+      "center": [
+        63,
+        79
+      ],
+      "radius": 4,
+      "xy": [
+        629,
+        147
+      ],
+      "image": "a292fb0aa5e6ac7cfc05b83565d16c645be850dcb8731ef485d7d3746ef4853a",
+      "table": "18860604d674905b059d1b1d0bd1bb5184294924435e227c3d368d4217ba7a51"
+    },
+    {
+      "slot": 179,
+      "key": 18,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/132",
+      "center": [
+        78,
+        66
+      ],
+      "radius": 4,
+      "xy": [
+        623,
+        577
+      ],
+      "image": "b653249e3da6ba7c0bfe929da52df693bdadc0ec9696aa31445dd7bd1665ad84",
+      "table": "c48d2f5516265e91581bfef1d782bda0484f69759f50c7d8c55de6b99add0d66"
+    },
+    {
+      "slot": 181,
+      "key": 14,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/144",
+      "center": [
+        55,
+        52
+      ],
+      "radius": 4,
+      "xy": [
+        248,
+        50
+      ],
+      "image": "645db30a33f280de2fe15d7c6cf0411b7e82b73de1f974ffc6de8241598df2e2",
+      "table": "4c529e86879bfbed33a8d5c0979451e0c2d9ccf40dad9a9973266848cd2b3d2a"
+    },
+    {
+      "slot": 185,
+      "key": 46,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/157",
+      "center": [
+        47,
+        59
+      ],
+      "radius": 4,
+      "xy": [
+        127,
+        602
+      ],
+      "image": "44227da70ff35a454a543eacfbc45a8fd89fd65799f1da66dc88d2e54eba2b46",
+      "table": "a0380e05ba77d1fdd3ab50d15202fdb53f51fcce1fbb3ffe4db0f0c0f7b8c079"
+    },
+    {
+      "slot": 193,
+      "key": 43,
+      "kind": "rock",
+      "origin": "reviewed-core",
+      "row": "object_rock/180",
+      "center": [
+        65,
+        42
+      ],
+      "radius": 4,
+      "xy": [
+        71,
+        393
+      ],
+      "image": "4c7dc26c720d0339e528b8b4a3dbc46be472b46eaba7bc16da032521feb7b51f",
+      "table": "de31612efde8fbc2cabd9e04a612752389496fdd693001efddd074200cdd60a2"
+    },
+    {
+      "slot": 151,
+      "key": 13,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/1",
+      "center": [
+        62,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        59,
+        78
+      ],
+      "image": "8624941f6790f498bb299b9d0e046aaee54fdd9ea8c36e768ec3ed3e6cb2d8af",
+      "table": "b875721b48733d346ede8759761d104b3014c050ffe314b8208ea1875874a1ea"
+    },
+    {
+      "slot": 155,
+      "key": 11,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/16",
+      "center": [
+        64,
+        61
+      ],
+      "radius": 4,
+      "xy": [
+        180,
+        85
+      ],
+      "image": "f73598d4cf46cc5e8f3ee406558f32108d85248addaaa24faf614222c03d0563",
+      "table": "101d7ee514fccc8592e5a246d289ed30fa4a323b4881c3afad5750ee330dfe87"
+    },
+    {
+      "slot": 171,
+      "key": 3,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/28",
+      "center": [
+        66,
+        64
+      ],
+      "radius": 4,
+      "xy": [
+        7,
+        133
+      ],
+      "image": "94dd15eb4c3fca86fed4243da0268b2c45813f4845fe64cf2bd398c0b0f240da",
+      "table": "81a9e2eb62345fe0d739c08e52a1ec35f42c98c589cf3c3fc91567443f925c83"
+    },
+    {
+      "slot": 173,
+      "key": 21,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/39",
+      "center": [
+        66,
+        63
+      ],
+      "radius": 4,
+      "xy": [
+        99,
+        79
+      ],
+      "image": "629ea3b39415b3527155c1cb3e732c3b355c5b96caffde79246b7ce1150ad2c0",
+      "table": "9a82a5f42212ccb937563f312370afc58829c464e911836a18b321b5f4f76b0f"
+    },
+    {
+      "slot": 176,
+      "key": 30,
+      "kind": "grass_detail",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/53",
+      "center": [
+        58,
+        58
+      ],
+      "radius": 4,
+      "xy": [
+        37,
+        511
+      ],
+      "image": "a292fb0aa5e6ac7cfc05b83565d16c645be850dcb8731ef485d7d3746ef4853a",
+      "table": "18860604d674905b059d1b1d0bd1bb5184294924435e227c3d368d4217ba7a51"
+    },
+    {
+      "slot": 178,
+      "key": 44,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/67",
+      "center": [
+        67,
+        51
+      ],
+      "radius": 4,
+      "xy": [
+        254,
+        244
+      ],
+      "image": "2d914e0f710c1fe3ecefa1936f878f9679f357a89d71280b376bc892d1dc4ce5",
+      "table": "c9d1b3674c613bbca8578a5a4e2118089c7a8fab261a7c246c6aa677ab9250aa"
+    },
+    {
+      "slot": 181,
+      "key": 35,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/74",
+      "center": [
+        64,
+        62
+      ],
+      "radius": 4,
+      "xy": [
+        365,
+        536
+      ],
+      "image": "645db30a33f280de2fe15d7c6cf0411b7e82b73de1f974ffc6de8241598df2e2",
+      "table": "4c529e86879bfbed33a8d5c0979451e0c2d9ccf40dad9a9973266848cd2b3d2a"
+    },
+    {
+      "slot": 193,
+      "key": 13,
+      "kind": "shrub",
+      "origin": "reviewed-core",
+      "row": "object_vegetation/87",
+      "center": [
+        67,
+        68
+      ],
+      "radius": 4,
+      "xy": [
+        509,
+        582
+      ],
+      "image": "4c7dc26c720d0339e528b8b4a3dbc46be472b46eaba7bc16da032521feb7b51f",
+      "table": "de31612efde8fbc2cabd9e04a612752389496fdd693001efddd074200cdd60a2"
+    }
+  ],
+  "second": {
+    "index": {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/unresolved/index.json",
+      "bytes": 12933,
+      "sha256": "c1c3e7aa51568f2bab9a6840b226e61587b1eca6d68e3e296fa7a062d2e08583"
+    },
+    "proof": {
+      "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/unresolved/terminal.json",
+      "bytes": 7097,
+      "sha256": "9564c545b743817891a084a159d98a59a3a0eae42c2e39918642cb279c3e2683"
+    },
+    "images": [
+      {
+        "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/unresolved/object_tree.png",
+        "bytes": 695606,
+        "sha256": "2a6823159a354fcdf5e73b987f1e054a7ff6ddfabb4403abb6530879686b5e91"
+      },
+      {
+        "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/unresolved/object_rock.png",
+        "bytes": 851772,
+        "sha256": "6ebde943998aca3802da4a65b5bf008a18fa094b4ad5ce7aedfbd7223d2463b0"
+      },
+      {
+        "path": ".runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/preparation/unresolved/object_vegetation.png",
+        "bytes": 625057,
+        "sha256": "c05b535f4f4e49a8335127b59c0add96e97dc1fda92e7ee0746167b94d4fb406"
+      }
+    ]
+  }
+}

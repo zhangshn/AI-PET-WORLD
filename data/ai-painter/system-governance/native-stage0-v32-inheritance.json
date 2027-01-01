@@ -1,0 +1,22 @@
+{
+  "schema":"native-stage0-v32-inheritance-2",
+  "runId":"stage0-native-256-supervision-v32",
+  "owner":{"path":".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v32-1717/inherit-1718/owner.txt","bytes":38009,"sha256":"43b1e1dd8b66aa49130a01e5c8521e0583574d0620fe434a5bf35517588015ec"},
+  "selection":{
+    "eligible":"signed formal chain, complete compatible learned typed detail heads and critic, train only",
+    "v31Steps":[288,576,864,1008,1128,1152],
+    "control":"V30 has no learned compatible native detail heads, independent control only",
+    "samples":[[146,19],[164,2],[164,36],[164,38],[183,32],[188,2]],
+    "rule":"ascending mean over fixed train crops, ties prefer deeper steps",
+    "weights":{"rgb":1,"road":0.5,"continuity":0.3,"terrain":0.5,"objects":0.5,"near":0.25,"body":0.5,"innerEdge":0.25,"dx":0.25,"dy":0.25,"amplitude":0.25,"direction":0.015,"block":0.3,"stripe":0.3,"repeat":0.3}
+  },
+  "coverage":{"roles":["object_tree","object_rock","object_vegetation"],"minimum":8,"interval":3,"mapsPerEpoch":16,"priority":[2,36,38],"minSites":16,"minPairs":16},
+  "limits":{
+    "jobs":{"formal":1152,"loss":64,"qualification":320,"engineering":128,"replay":64,"review":64},
+    "updatesPerNet":{"formal":1152,"loss":384,"qualification":12,"engineering":96,"replay":288},
+    "totalJobs":1792,"totalPerNet":1932,"initialCoreSeconds":691200,"initialSeconds":86400,"extendSeconds":21600,
+    "initialMiB":32768,"maximumMiB":131072,"extendMiB":4096,"margin":1.3,
+    "physicalSeconds":840,"nativeSeconds":900,"observationCores":1
+  },
+  "qualityPassedByInheritance":false,"stageAdvance":false,"publish":false
+}
