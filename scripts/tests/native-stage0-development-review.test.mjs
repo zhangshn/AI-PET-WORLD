@@ -7,6 +7,21 @@ import {nativeHistoryRunIds} from '../../src/server/ai-console/training-history-
 import {parseDevelopmentQuery as query,readDevelopmentReview as read} from '../../src/server/local-backup/native-stage0-development-review.mjs'
 import {readSignedResumption,segmentResumption} from '../../src/server/local-backup/native-stage0-v30-recovery-status.mjs'
 
+test('read-only development metrics match the signed service without importing the training controller',()=>{
+  const load=file=>fs.readFileSync(new URL(file,import.meta.url),'utf8').replaceAll('\r\n','\n')
+  const service=load('../lib/native-stage0-formal-review.mjs')
+  const metrics=load('../../src/server/local-backup/native-stage0-development-metrics.mjs')
+  const projection=load('../../src/server/local-backup/native-stage0-development-review.mjs')
+  assert.doesNotMatch(projection,/native-stage0-(?:formal-review|order-v32)|corrected-parent-replay/)
+  assert.deepEqual(metrics.match(/^import .*$/gm),["import assert from 'node:assert/strict'"])
+  assert(!metrics.includes('import('))
+  for(const re of [/^const roles=.*$/m,/export function rankNativeDevelopment[^]*?\n}/,/export function compareNativeDevelopment[^]*?\n}/]){
+    const original=service.match(re)
+    assert(original)
+    assert.equal(metrics.match(re)?.[0],original[0])
+  }
+})
+
 test('review endpoint accepts only a registered epoch or a receipt-bound index in the eight fixed images',()=>{
   const token='a'.repeat(64),url='http://localhost:3000/api/local-backup/native-stage0-review?'
   assert.deepEqual(query(url+'epoch=12'),{epoch:12});assert.deepEqual(query(url+'epoch=24&role=prediction&index=7&token='+token),{epoch:24,role:'prediction',index:7,token})

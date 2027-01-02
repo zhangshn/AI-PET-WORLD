@@ -120,7 +120,7 @@ def main():
     root=Path(__file__).resolve().parents[3]
     check(Path.cwd()==root and os.environ['CUDA_VISIBLE_DEVICES']=='')
     sys.path.insert(0,str(root/'ml/ai-painter/scripts'))
-    from native_stage0_joint_worker import read, signed, sha, run, ORDER
+    from native_stage0_joint_worker import read, signed, sha, run, ORDER, V32, bind_inheritance
     path=Path(sys.argv[1])
     check(sha(path.read_bytes())==sys.argv[2])
     t=signed(path)
@@ -141,6 +141,14 @@ def main():
     for file in program['files']:
         read(file)
     check(program['order']==ORDER and os.environ['V31_LOAD_RESERVE']==str(t['loadReserve']))
+    if V32:
+        bind_inheritance(t,program,cfg)
+        check(t['cores']==t['reserve']['cores']==1 and t['loadReserve']>=4*1024**3)
+        check(t['observer'] in program['files'])
+        check(t['deadline']<=budget['until'] and budget['capacity']<=cfg['limits']['maximumMiB']*2**20)
+        read(t['admission'])
+        adm=signed(t['admission']['path'])
+        check(adm['program']==t['program'] and adm['order']==ORDER and adm['trainingGranted'] is True)
     with (folder/'claimed').open('xb') as f:
         f.write(str(os.getpid()).encode())
     measure=contain()

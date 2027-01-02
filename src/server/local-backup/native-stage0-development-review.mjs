@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {createEvolutionInputReader} from '../../../scripts/lib/natural-world-evolution-input.mjs'
 
-import {rankNativeDevelopment,compareNativeDevelopment} from '../../../scripts/lib/native-stage0-formal-review.mjs'
+import {rankNativeDevelopment,compareNativeDevelopment} from './native-stage0-development-metrics.mjs'
 import {decideMvp256DryReview} from '../../../scripts/lib/ai-painter-mvp256-dry-review-decision-v1.mjs'
 import {nativeBatchBinding,nativeReviewRuns} from './native-stage0-history.mjs'
 

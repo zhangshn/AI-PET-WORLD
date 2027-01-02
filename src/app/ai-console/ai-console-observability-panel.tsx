@@ -84,7 +84,7 @@ export function AiConsoleObservabilityPanel({ mode }: { mode: ObservabilityPanel
       {connection === "failed" ? <div className={styles.observabilityFailure}><strong>实时探针暂时不可用 · 保留上次快照</strong><code>{errorCode}</code></div> : null}
 
       {mode === "training" ? (
-        <><details><summary>公共登记与原始遥测（独立记录，不用于判定 V30 活动状态）</summary><AiConsoleTrainingSummary />
+        <><details><summary>公共登记与原始遥测（独立记录，不用于判定当前正式训练状态）</summary><AiConsoleTrainingSummary />
         <div className={styles.trainingCommandDeck}>
           <section className={styles.trainingIdentityPanel}>
             <header><span>RAW TRAINING REPORT</span><strong>{telemetry ? "原始最近上报 · 非当前指标，可能已过期" : "训练语义等待上报"}</strong></header>

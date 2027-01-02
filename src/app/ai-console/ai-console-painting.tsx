@@ -101,7 +101,9 @@ function Studio({ data, disconnected, full, fullscreen }: {
   const last = frames.length - 1
   const newest = frames[last].pair
   const [chosen, select] = useState<number | null>(() => {
-    const requested = Number(new URLSearchParams(location.search).get("pair"))
+    const value = new URLSearchParams(location.search).get("pair")
+    if (!value) return null
+    const requested = Number(value)
     return frames.find(f => f.pair === requested)?.pair ?? null
   })
   const [manualSince, mark] = useState(newest)
@@ -109,10 +111,10 @@ function Studio({ data, disconnected, full, fullscreen }: {
   const [speed, rate] = useState(1)
   const [selectedMode, change] = useState<Mode>(() => requestedMode(data))
   const camera = useCamera()
-  const mode = (selectedMode === "stages" && !last) || (selectedMode === "heat" && !frames[last].heat) ? "prediction" : selectedMode
   const selected = frames.findIndex(f => f.pair === chosen)
   const following = !playing && chosen === null
   const index = selected < 0 ? last : selected
+  const mode = (selectedMode === "stages" && !last) || (selectedMode === "heat" && !frames[index].heat) ? "prediction" : selectedMode
   const sequence = frames.map(f => f.pair).join(",")
   useEffect(() => {
     if (!playing || !sequence) return
@@ -190,7 +192,7 @@ export function AiPainting() {
   return <section className={s.panel} id="painting" ref={panel} aria-label="AI绘画学习过程">
     {unsupported && <div className={s.warning} role="alert">浏览器未允许全屏，请使用浏览器全屏功能。</div>}
     {!snapshot ? <div className={s.empty} role="status">{disconnected ? "连接中断，正在重新读取" : "正在读取训练记录及已提交画面…"}</div>
-      : snapshot.frames.length ? <Studio data={snapshot} disconnected={disconnected} full={full} fullscreen={fullscreen} />
+      : snapshot.frames.length ? <Studio key={snapshot.candidate ?? 'v30'} data={snapshot} disconnected={disconnected} full={full} fullscreen={fullscreen} />
       : <>
         <div className={s.empty} role="status">暂无可核验的画面。未取得画面 {snapshot.missing.length} 个。{snapshot.diagnostic.detail}</div>
         <Inspector data={snapshot} index={-1} mode="prediction" change={() => {}} jump={() => {}} locate={() => {}} disconnected={disconnected} />

@@ -41,14 +41,14 @@ function Training(){
   const {paintingData,disconnected}=useObservation()
   const t=disconnected?undefined:paintingData?.training
   const active=t?.status==='active',pairs=t?.committed
-  const status=disconnected?'遥测断开':t?(statusLabels[t.status]??'状态待核实'):'核对中'
+  const status=disconnected?'遥测断开':t?(statusLabels[t.status]??t.status):'核对中'
   return <section className={s.train}>
     <header><h2><Icon name="training" size={22}/>AI Painter</h2><span data-active={active} data-alert={t?.status.includes('fail')||disconnected} className={s.badge}>{active?'正式训练中':status}</span></header>
-    <div className={s.line}>V30　·　Stage 0　·　256 × 192</div>
+    <div className={s.line}>{paintingData?.candidate?.toUpperCase() ?? 'V32'}　·　Stage 0　·　256 × 192</div>
     <div className={s.progress} title="正式训练已提交的 D/G 更新对数"><strong>{pairs??'—'}</strong> / 1,152 对 <span>{pairs==null?'—':(pairs/1152*100).toFixed(1)+'%'}</span></div>
     <div className={s.meter} aria-label="每格 24 对，按已提交进度填充">{Array.from({length:48},(_,i)=><i key={i} data-filled={pairs!=null&&(i+1)*24<=pairs}/>)}</div>
     <div className={s.checkpoint}><span>第 {t?.epoch??'—'} / 24 轮</span>
-      <span>{pairs!=null&&pairs>=1152?'最终检查点':pairs!=null&&active?'下个检查点 · '+(pairs+24)+' 对':'已提交 · '+(pairs??'—')+' 对'}</span>
+      <span>{pairs!=null&&pairs>=1152?'最终检查点':pairs!=null&&active?'下个检查点 · '+(t?.nextCommit??(Math.floor(pairs/24)+1)*24)+' 对':'已提交 · '+(pairs??'—')+' 对'}</span>
     </div>
     <div className={s.eta}><span>D {t?.D??'—'}　G {t?.G??'—'}</span><span title={t?.at?time(t.at):undefined}>{active?'预计完成 '+(t.eta?time(t.eta).slice(5,16):'暂不可估计'):t?.at?'记录于 '+time(t.at).slice(5,16):'等待状态'}</span></div>
     <footer><Link href={home+'/training'} prefetch={false}>训练详情 <Icon name="next" size={13}/></Link>

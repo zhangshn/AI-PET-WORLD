@@ -205,7 +205,15 @@ function readAccepted(get,batch,{id,startPair,proof:folder,suffix,flag},previous
   // A closed run is verified against its own preserved sources. Its caller
   // can display records, never execute those historical programs.
   if(suffix)for(const program of active)if(program.path.endsWith('.mjs')){
-    const file=archived?archiveRoot+program.path:program.path
+    let file=archived?archiveRoot+program.path:program.path
+    if(later && ['scripts/run-native-stage0-formal-training.mjs','scripts/lib/native-stage0-formal-review.mjs'].includes(program.path)){
+      const terminal=get(resumed+'/terminal.json')
+      assert.equal(hex(terminal),'f382eedf6612a1142c62382f2333c31ca4a920c30ee41c034bc9fa6a02968740')
+      const closed=JSON.parse(terminal)
+      assert.deepEqual([closed.runId,closed.status,closed.sealedPairs],[runId,'training_completed_fixed_review_failed',1152])
+      assert.match(program.sha256,/^[a-f0-9]{64}$/)
+      file=proofRoot+'v32-1717/resume-1720/'+program.sha256+'.source'
+    }
     read({...program,path:file},file)
   }
   const phases=['cpu','gpu-first24','gpu-last24','pair','restore']

@@ -19,7 +19,8 @@ export async function GET(request: Request) {
       try {
         if (params.size === 1) return Response.json(inheritedPainting(), { headers: historyHeaders })
         const query = Object.fromEntries(params)
-        if (params.size !== 4 || query.pair !== "0" || !/^(parent|prediction|target|hd2|hd36|hd38)$/.test(query.kind)
+        if (params.size !== 4 || !/^(?:0|[1-9]\d{0,3})$/.test(query.pair) || +query.pair % 24 || +query.pair > 1152
+          || !(query.pair === "0" ? /^(parent|prediction|target|hd2|hd36|hd38)$/ : /^(heat|prediction|target|hd2|hd36|hd38)$/).test(query.kind)
           || !/^[a-f0-9]{64}$/.test(query.sha)) return new Response(null, { status: 400, headers: historyHeaders })
         return new Response(new Uint8Array(inheritedPainting(query) as Uint8Array), {
           headers: { ...historyHeaders, "Content-Type": "image/png", "Cross-Origin-Resource-Policy": "same-origin" },

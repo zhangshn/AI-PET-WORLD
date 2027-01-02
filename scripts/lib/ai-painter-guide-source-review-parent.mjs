@@ -10,9 +10,12 @@ import { openStorageCatalog } from "./ai-pet-world-storage-catalog.mjs"
 
 export const GUIDE_REVIEW_PROGRAM = "scripts/lib/ai-painter-guide-source-review.mjs"
 export const GUIDE_PARENT_VERIFIER = "scripts/lib/ai-painter-guide-source-review-parent.mjs"
-export const GUIDE_REVIEW_RULES = Object.freeze({ path: "docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md",
+const decemberVerifier = "3f4e310233195827536478cea2b26068c24255416b09a5a279be2df7d8bc7b99"
+const decemberRules = Object.freeze({ path: "docs/game-world-generation/REVIEW_AUTOMATION_AND_STORAGE_SPEC.md",
   sha256: "6b3d3eb0c1385d8e0bede9053aa4a8bed0819613bab477f3995562175f3fa408" })
-const program = GUIDE_REVIEW_PROGRAM, rules = GUIDE_REVIEW_RULES
+export const GUIDE_REVIEW_RULES = Object.freeze({ path: decemberRules.path,
+  sha256: "875311ab00468eac21d5de9a5178cba8a1696b1231065e084b6cf78d47461652" })
+const program = GUIDE_REVIEW_PROGRAM
 const digest = bytes => createHash("sha256").update(bytes).digest("hex")
 const firstReviewer = "a7e51c58ad35ca260d79bb23624e8baab37002decb07e4b282312b72beeaced2"
 // Exact source accepted before this extraction; it used the same ancestry,
@@ -37,6 +40,8 @@ const priorPrograms = new Map([
 ])
 
 export function retainedGuidePath(ref) {
+  if (ref.path === GUIDE_PARENT_VERIFIER && ref.sha256 === decemberVerifier)
+    return ".runtime/ai-painter/controller-repair-reviews/world-baseline-001-module2-20261206/v32-1717/resume-1720/" + decemberVerifier + ".source"
   return priorPrograms.get(ref.path) === ref.sha256 ? priorDirectory + ref.sha256 + ".source" : ref.path
 }
 
@@ -93,6 +98,10 @@ export function verifyGuideReviewParent({ reader, directory, recordId, imagePath
     assert.equal(prior.reviewerProgramPath, program)
     assert.equal(prior.recordId, recordId); assert.equal(payload.recordId, recordId)
     assert.equal(prior.reviewId, id); assert.equal(sourceReviewId(payload), id, "parent review content identity differs")
+    // The review rule edition must match the actual verifier recorded in the signed-off evidence.
+    const historicalVerifier = payload.evidencePaths.find(r => r.path === GUIDE_PARENT_VERIFIER)
+    const rules = historicalVerifier?.sha256 === digest(fs.readFileSync(fileURLToPath(import.meta.url)))
+      ? GUIDE_REVIEW_RULES : decemberRules
     assert.equal(prior.inputImageSha256, imageSha256); assert.deepEqual(prior.reviewRules, rules)
     assert.deepEqual(prior.evidencePaths, payload.evidencePaths)
     const refs = new Map(payload.evidencePaths.map(ref => [ref.path, ref]))
@@ -115,9 +124,15 @@ export function verifyGuideReviewParent({ reader, directory, recordId, imagePath
     if (producerSha === currentProgram) {
       const verifierSha = digest(fs.readFileSync(fileURLToPath(import.meta.url)))
       const verifier = refs.get(GUIDE_PARENT_VERIFIER)
-      assert(verifier && [verifierSha, priorPrograms.get(GUIDE_PARENT_VERIFIER)].includes(verifier.sha256),
+      assert(verifier && [verifierSha, decemberVerifier, priorPrograms.get(GUIDE_PARENT_VERIFIER)].includes(verifier.sha256),
         "parent verifier source binding missing or changed")
       readGuideEvidence(reader, verifier)
+      // Slot 184 was reviewed before the single-pass reader migration and
+      // published afterwards. Reproduce the intermediate verifier receipt too.
+      if (recordId === "mvp64-slot184-seasonal-forest-20261215" &&
+          verifier.sha256 === priorPrograms.get(GUIDE_PARENT_VERIFIER)) {
+        readGuideEvidence(reader, {path: GUIDE_PARENT_VERIFIER, sha256: decemberVerifier})
+      }
       reader.bytes(GUIDE_PARENT_VERIFIER, verifierSha)
     }
     for (const [field, reportField] of [["style","styleFingerprintAudit"],["condition","semanticConditionAudit"],["frame","worldFrameIntegrityAudit"]]) {

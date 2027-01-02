@@ -1,5 +1,6 @@
 "use client"
 
+import { TrainingClock } from "./ai-console-training-clock"
 import Link from "next/link"
 import { useState } from "react"
 import { useAiConsoleLiveObservability } from "./ai-console-live-observability"
@@ -27,6 +28,7 @@ function Progress({ data, index, disconnected }: Props) {
     <div className={s.between}><span>Stage 0 · {disconnected ? "上次提交" : "已提交"}</span>
       <span><strong>{number(t?.committed)}</strong> / 1,152 对</span></div>
     <progress aria-label="正式训练已提交进度" value={ratio ?? undefined} max={100} />
+    <TrainingClock data={data} offline={disconnected}/>
     <div className={s.between}><span>第 {number(t?.epoch)} / 24 轮</span><span className={s.accent}>{number(ratio, 1, "%")}</span></div>
     <Facts fields={[
       [stopped ? "停机时计数" : "实际更新", "D " + number(t?.D) + " · G " + number(t?.G)],
@@ -210,7 +212,7 @@ function Analysis({ data, index, mode, change, locate, jump }: Props) {
         ["学习阶段", current.pair + " 对 · 第 " + current.epoch + " 轮"],
         ["提交", time(current.at)], ["绘制", time(current.drawnAt)],
         ["最新画面", frames.at(-1)!.pair + " 对"],
-        ["已回收缺帧", data.missing.length ? data.missing.join("、") + " 对" : "无"],
+        [data.candidate ? "未验收画面" : "已回收缺帧", data.missing.length ? data.missing.join("、") + " 对" : "无"],
       ]} />
       <p>检查点 SHA-256</p><code>{current.checkpoint}</code>
       <p>固定输入 SHA-256</p><code>{current.inputSha256}</code>
@@ -231,9 +233,8 @@ export function Inspector(props: Props) {
     <div className={s.scroll} key={tab}>
       <Progress {...props} />
       <section className={s.section}>
-        <a href={props.data.joint ? "/ai-console/training/painting" : "/ai-console/training/painting?candidate=v31"}>
-          {props.data.joint ? "查看 V30 历史画面" : "查看 V31 联合训练"} ↗
-        </a>
+        {props.data.candidate && <Link prefetch={false} href="/ai-console/training/painting?candidate=v30">查看 V30 历史画面 ↗</Link>}
+        {props.data.candidate !== "v31" && <p><Link prefetch={false} href="/ai-console/training/painting?candidate=v31">查看 V31 联合训练 ↗</Link></p>}
         {!props.data.inheritance && <p><Link prefetch={false} href="/ai-console/training/painting?candidate=v32">V32 继承初态与监督覆盖 ↗</Link></p>}
         <Inherited data={props.data} />
         <Joint data={props.data} index={props.index} />
@@ -256,6 +257,7 @@ export function Inspector(props: Props) {
       </details>
       <details className={s.checkpoint} open={tab === "训练曲线"}>
         <summary><Icon name="clock" />训练执行记录<Icon name="next" size={14} /></summary>
+        <TrainingClock data={props.data} offline={props.disconnected}/>
         <Execution t={t} joint={props.data.joint} />
         <Link href="/ai-console/training/runs" prefetch={false}>查看训练记录 ↗</Link>
       </details>
@@ -267,6 +269,8 @@ function Joint({data,index}:{data:Snapshot;index:number}) {
   const j=data.joint
   if (!j) return null
   const f=data.frames[index]
+  const node=f?.pair || data.training?.committed || 0
+  const gradients=data.training?.losses.filter(x=>x.pair<=node && x.pair>Math.max(0,node-24) && x.gradients?.length)
   return <>
     <Facts fields={[
       ["零更新样本", j.zero+" / 48"],
@@ -279,6 +283,19 @@ function Joint({data,index}:{data:Snapshot;index:number}) {
       ["保守可用 CPU", number(j.remainingCPU,0," 核秒")],
       ["已绑定共享容量", number(j.capacity / 2**20,0," MiB")],
     ]} />
+    {data.candidate === "v32" && <>
+      <Facts fields={[
+        ["已绑定外窗", number(j.windowHours,0," 小时")],
+        ["已绑定 CPU", number(j.coreSeconds,0," 核秒")],
+      ]}/>
+      {!!gradients?.length && <details>
+        <summary>结构梯度 · 第 {gradients[0].pair} 至 {node} 对</summary>
+        <p>每行依次为梯度范数、投影后内积、实际参数位移与梯度的内积。末项为负表示下降方向。</p>
+        {gradients.map(x=><div key={x.pair}><b>第 {x.pair} 对</b>
+          {x.gradients?.map((g,i)=><p key={i}>{g.slot} / {String(g.instance).padStart(3,"0")}　{[g.norm,g.projection,g.motion].map(v=>v.toExponential(3)).join(" · ")}</p>)}
+        </div>)}
+      </details>}
+    </>}
     {f?.local && <details open>
       <summary>原生窗口 · 128 × 128</summary>
       <div className={s.grid}>{f.local.map(x=><a href={x.src} key={x.id} target="_blank" rel="noreferrer">
@@ -290,12 +307,12 @@ function Joint({data,index}:{data:Snapshot;index:number}) {
           ["预测 / 目标幅度",number(x.structure?.rms,5)+" / "+number(x.structure?.targetRms,5)],
           ["差分相关性",number(x.structure?.correlation,5)],
           ["有符号差分误差",number(x.structure?.signedMae,5)],
-          ["边界误差",number(x.structure?.edgeMae,5)],
+          data.candidate === "v32" ? ["轮廓像素对",number(x.structure?.contour)] : ["边界误差",number(x.structure?.edgeMae,5)],
         ]} />
       </details>)}
       <Facts fields={[
         ["可信背景 MAE", number(f.terrain?.rgb,5)],
-        ["未归属区 MAE", number(f.regions?.unassigned?.mae,5)],
+        data.candidate === "v32" ? ["核验地面 MAE", number(f.regions?.reviewedGround?.mae,5)] : ["未归属区 MAE", number(f.regions?.unassigned?.mae,5)],
         ["行相位残差 · 2 / 4 / 8", [2,4,8].map(k=>number(f.spatial?.["phase0/"+k],5)).join(" / ")],
       ]} />
     </details>}
@@ -309,12 +326,12 @@ function Inherited({data}:{data:Snapshot}) {
   return <>
     <h3>V32 · 第 0 对</h3>
     <a href={item.parent} target="_blank" rel="noreferrer">V31 第 {item.step} 对父态 ↗</a>
-    <p>迁移前后 10 组输出完全相同。正式观察 1 / 49。</p>
+    <p>迁移前后 10 组输出完全相同。已验收画面 {data.frames.length} / 49。</p>
     {data.frames[0]?.local?.map(x=><p key={x.id}><a href={x.src} target="_blank" rel="noreferrer">{names[x.id]} {x.id} · 原生窗口 ↗</a>　MAE {number(x.error,5)}</p>)}
     {summary && <>
       <p>G 继承 {summary.migration.G.join(" / ")}，D 继承 {summary.migration.D.join(" / ")} 个参数。</p>
       <h3>正式监督</h3>
-      <p>依次为计划、合格、已算损失、产生结构梯度、有梯度且已提交的窗口数。</p>
+      <p>{summary.counts.extra.length === 6 ? "依次为计划、合格、已提交损失、产生结构梯度、保留梯度、下降方向的窗口数。" : "依次为计划、合格、已提交损失、产生结构梯度、保留梯度的窗口数。"}</p>
       <Facts fields={Object.entries(summary.counts).map(([k,v])=>[k,v.join(" / ")])} />
       {!!summary.missing.length && <p>缺少可信岩石内域的地图为 {summary.missing.join("、")}。</p>}
       <details><summary>48 图逐类覆盖</summary>
@@ -323,7 +340,7 @@ function Inherited({data}:{data:Snapshot}) {
       </details>
       <h3>工程校准</h3>
       {summary.calibration.map(line=><p key={line}>{line}</p>)}
-      <p>{summary.resources}</p>
+      <p>工程核验时的资源记录　{summary.resources}</p>
     </>}
   </>
 }

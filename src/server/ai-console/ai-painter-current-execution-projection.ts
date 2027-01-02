@@ -108,7 +108,7 @@ export type AiPainterCurrentExecutionSnapshot = {
   machineReview: AiPainterMachineReviewSummary
   trainingPresentation: TrainingPresentation | null
   controlledResearch?: ReturnType<typeof readResearchObservations>
-  nativeTraining?: ReturnType<typeof import("../local-backup/native-stage0-training-progress.mjs").readCurrentNativeTraining>
+  nativeTraining?: ReturnType<typeof import("../local-backup/native-stage0-training-progress.mjs").readDashboardNativeTraining>
   recordedAtUtc: string | null
   recordedAtAsiaShanghai: string | null
   observedAtUtc: string
@@ -153,8 +153,8 @@ export async function readAiPainterCurrentExecutionSnapshot(
       ? await readSeparateTrainingClock(projectRoot, latestBinding) : null)
     // The reporter imports asynchronous review code. Load it here so the server
     // component's workspace projection stays synchronously importable.
-    const { readCurrentNativeTraining } = await import("../local-backup/native-stage0-training-progress.mjs")
-    const nativeTraining = readCurrentNativeTraining(projectRoot)
+    const { readDashboardNativeTraining } = await import("../local-backup/native-stage0-training-progress.mjs")
+    const nativeTraining = readDashboardNativeTraining(projectRoot)
     // A lifecycle transition during the read must not mix two current identities.
     const currentBytes = await readFile(path.resolve(projectRoot, CURRENT_EXECUTION_REGISTRY_PATH))
     if (sha256(currentBytes) !== read.registrySha256) throw new Error("current_execution_changed_during_projection")

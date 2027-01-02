@@ -114,6 +114,31 @@ class Catalog:
             self.sel[pos]=item
         self.sha=sha(self.ref+extra+audit)
         self.maps={m['id']:m for m in json.loads(read(self.record['basis'][-1]))}
+        if 'correctionLabels' in src:
+            correction=read(src['correctionLabels'])
+            fresh=json.loads(correction)
+            need(fresh['schema']=='v32-source-correction-labels-1','pixel revision')
+            for f in [fresh['review'],*fresh['sheets']]:read(f)
+            updated={160,162,169,171}
+            inputs=json.loads(read(src['sourceOperands']))['inputs']
+            by_pack={r['pack']['sha256']:r for r in inputs}
+            need(len(by_pack)==48,'correction mapping')
+            self.sel={k:r for k,r in self.sel.items() if k[0] not in updated}
+            self.exclusions={k:v for k,v in self.exclusions.items() if int(k) not in updated}
+            for record in fresh['selected']:
+                pos=record['slot'],record['key']
+                need(pos[0] in updated and pos not in self.sel,'corrected review')
+                self.sel[pos]=record
+            for m in self.maps.values():
+                row=by_pack[m['pack']['sha256']]
+                need(m['pack']==row['pack'] and m['table']==row['input']['instanceTableSha256'],'correction geometry')
+                if m['slot'] in updated:
+                    need(row['id']!=m['id'] and row['image']!=m['source'],'missing replacement')
+                    m.update(id=row['id'],source=row['image'])
+                else:
+                    need(row['id']==m['id'] and row['image']==m['source'],'unrelated replacement')
+            self.maps={m['id']:m for m in self.maps.values()}
+            self.sha=sha(self.ref+extra+audit+correction+read(src['sourceOperands']))
     def label(self,m,v):
         r=self.sel.get((m['slot'],v['id']))
         return None if r is None else raster(r,self.legacy,v)

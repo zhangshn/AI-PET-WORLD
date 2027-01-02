@@ -653,9 +653,23 @@ async function measureDevelopmentImages(s,root,epoch,folder,v,runId){
 // The new candidate has its own sealed parent, eligibility and release identity.
 // The old eight-image and 189 calculations are deliberately shared unchanged.
 export async function evaluateV31Review(id){
+  return evaluateJointReview(id,false)
+}
+
+export async function evaluateV32Review(id){
+  return evaluateJointReview(id,true)
+}
+
+async function evaluateJointReview(id,inherited){
   assert(/^[a-f0-9-]{36}$/.test(id))
-  const {order,bound,ref}=await import('./native-stage0-order-v31.mjs')
-  const o=order(),runId=o.cfg.runId,folder=o.cfg.root+'/jobs/'+id
+  const api=inherited?await import('./native-stage0-order-v32.mjs'):await import('./native-stage0-order-v31.mjs')
+  const {bound,ref}=api
+  const o=inherited?api.inheritance():api.order(),runId=o.cfg.runId,folder=o.cfg.root+'/jobs/'+id
+  if(inherited){
+    const revision=api.correction({...o,handover:ref(o.cfg.root+'/handover.json')})
+    assert(revision.receipt)
+    Object.assign(o.cfg.source,revision.source)
+  }
   const t=o.read(folder+'/ticket.json'),terminal=o.read(folder+'/terminal.json')
   assert.equal(t.phase,'review')
   assert.equal(t.order.sha256,o.anchor.sha256)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {readSealedHistory} from '../../src/server/local-backup/native-stage0-sealed-history.mjs'
 import {verifyStage1FinalVerdict,readCurrentNativeTraining,readNativeStage0TrainingProgress,projectCorrectedStage0Status as corrected,projectNativeStage0Status as project,projectStage0Continuation,projectNativeStage0Polling as polling} from '../../src/server/local-backup/native-stage0-training-progress.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -183,13 +184,17 @@ test('progress and the fixed review reader require the same sealed observation',
   assert.equal(available(),true)
 })
 
+test('sealed status cannot select an unregistered version or a live training identity',()=>{
+  for(const key of ['v11','v32','../v9','constructor'])assert.throws(()=>readSealedHistory(process.cwd(),key))
+})
+
 test('the 512 handoff reports the stopped native run without consuming its checkpoint',t=>{
   const id='stage0-native-256-support-structure-v9',run='.runtime/ai-painter/native-stage0-formal-training/'+id
   if(!fs.existsSync(run+'/events/terminal.json'))return t.skip('native terminal is not installed')
   const json=p=>JSON.parse(fs.readFileSync(p)),terminal=json(run+'/terminal.json')
   if(terminal.status!=='failed_closed'||terminal.sealedPairs!==624)return t.skip('fixture is the stopped 624-pair run')
-  const snapshot=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',id,'--status'],
-    {encoding:'utf8',timeout:12000,windowsHide:true,maxBuffer:2*1024*1024}))
+  const snapshot=readSealedHistory(process.cwd(),'v9')
+  assert.equal(snapshot.runId,id)
   const root=historyFixture(t)
   const n=terminal.sealedSegments,dir=run+'/segments/'+n,policy=json(snapshot.policy.path)
   const copy=p=>{
@@ -388,7 +393,7 @@ test('V30 readback projects the resource shortfall without granting any new D/G 
 test('historical V10 rejection stays readable without V11 eligibility',async t=>{
   const id='stage0-native-256-support-structure-v10'
   if(!fs.existsSync('.runtime/ai-painter/native-stage0-formal-training/'+id+'/terminal.json'))return t.skip('V10 not sealed')
-  const status=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',id,'--status'],{encoding:'utf8'}))
+  const status=readSealedHistory(process.cwd(),'v10')
   const view=corrected(status,process.cwd())
   assert.equal(view.runId,id)
   assert.equal(view.stage1Parent.fixedReview,'stage0_quality_rejected')
@@ -449,8 +454,7 @@ test('current delivery verifies the registered reporter and never aliases older 
 test('historical delivery renders the installed V9 handoff through its own service status',t=>{
   const root=process.cwd(),terminal='.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-support-structure-v9/terminal.json'
   if(!fs.existsSync(terminal)||JSON.parse(fs.readFileSync(terminal)).sealedPairs!==624)return t.skip('624-pair V9 stop not installed')
-  const service=JSON.parse(execFileSync(process.execPath,['scripts/run-native-stage0-formal-training.mjs','--candidate',
-    'stage0-native-256-support-structure-v9','--status'],{cwd:root,encoding:'utf8',timeout:12000}))
+  const service=readSealedHistory(root,'v9')
   const view=corrected(service,root)
   assert.equal(view.kind,'verified');assert.equal(view.stage1Parent.status,'blocked')
   const html=render(view)

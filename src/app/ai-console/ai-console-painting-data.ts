@@ -4,7 +4,10 @@ import { useSyncExternalStore } from "react"
 import { formatTrainingTime } from "./ai-console-training-time"
 
 export type Reading = number | null
-export type Loss = { pair: number; d: number; g: number }
+export type Loss = {
+  pair: number; d: number; g: number
+  gradients?: {slot:number; instance:number; norm:number; projection:number; motion:number}[]
+}
 export type Training = {
   status: string; at: string; dispatchSamples: number; epoch: Reading; segment: Reading; sample: string | null; sampleName: string | null
   phase: string | null; heartbeatAt: string | null
@@ -24,7 +27,7 @@ export type Region = {
   amplitude: Reading; direction: Reading; detail: Reading
 }
 export type Frame = {
-  local?: {id:string; src:string; error:number; structure?:{rms?:number; targetRms?:number; signedMae?:number; correlation?:number; edgeMae?:number}}[]
+  local?: {id:string; src:string; error:number; structure?:{rms?:number; targetRms?:number; signedMae?:number; correlation?:number; edgeMae?:number; contour?:number}}[]
   spatial?: Record<string, number>
   terrain?: {rgb?:number}
   regions?: Record<string, {mae:Reading}>
@@ -32,6 +35,11 @@ export type Frame = {
   target: string; prediction: string; heat: string; mae: number; objects: Region[]; inputSha256: string
 }
 export type Snapshot = {
+  timer?: null | {
+    runId:string; start:number; until:number; elapsed:number; terminal:boolean; done:boolean; ticking:boolean; waiting:boolean
+    running:Reading; wait:Reading; recovery:Reading; average:Reading; estimate:Reading; segment:Reading
+    waitSince:Reading; reason:string|null; nextCheck:Reading
+  }
   candidate?: "v31" | "v32"
   inheritance?: { parent:string; step:number; summary:null | {
     detail:string; ready:boolean; counts:Record<string,number[]>; resources:string; calibration:string[]
@@ -75,7 +83,7 @@ async function refresh() {
   busy = true
   try {
     const id = location.pathname === "/ai-console/training/painting" && new URLSearchParams(location.search).get("candidate")
-    const joint = id === "v31" || id === "v32" ? id : undefined
+    const joint = id === "v30" ? undefined : id === "v31" ? "v31" : "v32"
     const response = await fetch(joint ? endpoint + "?candidate=" + joint : endpoint, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) })
     if (!response.ok) throw new Error()
     const data: Snapshot = await response.json()

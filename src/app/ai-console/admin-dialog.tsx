@@ -35,7 +35,7 @@ function Monitor({close}:{close:()=>void}){
   const bytes=(n:number|null|undefined)=>n==null?'—':number(n/2**30,1,' GiB')
   const rows=[
     ['当前采样',r&&snapshot?time(snapshot.sampleCompletedAtUtc):'无法核实'],
-    ['原生训练 V30',t?(statusLabels[t.status]??'状态待核实')+' · 已提交 '+number(t.committed)+' 对':'无法核实'],
+    ['原生训练 '+(paintingData?.candidate?.toUpperCase()??'V32'),t?(statusLabels[t.status]??t.status)+' · 已提交 '+number(t.committed)+' 对':'无法核实'],
     ['CPU',number(r?.cpuUtilization,1,'%')],['主机内存',bytes(r?.memoryUsedBytes)+' / '+bytes(r?.memoryTotalBytes)],
     [gpu??'GPU',number(r?.gpuUtilization,1,'%')],['显存',bytes(r?.gpuMemoryUsedBytes)+' / '+bytes(r?.gpuMemoryTotalBytes)],
     ['温度 · 功耗',number(r?.gpuTemperatureCelsius,1,' °C')+' · '+number(r?.gpuPowerDrawWatts,1,' W')],

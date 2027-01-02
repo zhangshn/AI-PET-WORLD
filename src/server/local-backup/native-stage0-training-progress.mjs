@@ -1,4 +1,6 @@
 import {gradientStop,gradientStopEvidence} from './native-stage0-failure-detail.mjs'
+import {readSealedHistory} from './native-stage0-sealed-history.mjs'
+import {inheritedPainting} from '../ai-console/native-joint-painting.mjs'
 import {readRecoveryState,readSignedResumption,segmentResumption} from './native-stage0-v30-recovery-status.mjs'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
@@ -504,7 +506,8 @@ function archivedStatus(root,resume){
 async function currentProjection(root,corrected){
   if(corrected){
     const resume=readSignedResumption(root,currentRun)
-    const result=resume?.archived?archivedStatus(root,resume):
+    const result=resume?.runRoot.endsWith('/owner-1699-r4') && fs.existsSync(path.join(root,resume.runRoot,'terminal.json'))?
+      readSealedHistory(root,'v30'):resume?.archived?archivedStatus(root,resume):
       await report(root,entry,['--candidate',currentRun.runId,...(resume?[resume.flag]:[])])
     if(resume){
       const again=readSignedResumption(root,currentRun)
@@ -598,6 +601,27 @@ export function readNativeStage0TrainingProgress(projectRoot){
 
 // Only the explicitly selected native service can contribute a console observation.
 // Reuse the workbench poll, without historical discovery, links, or review artifacts.
+export function readDashboardNativeTraining(projectRoot){
+  if(path.resolve(projectRoot)!==path.resolve(process.cwd()))return null
+  const v32='.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32'
+  if(fs.existsSync(path.join(projectRoot,v32,'handover.json'))){
+    try{
+      const {training:t,service,inheritance,joint}=inheritedPainting()
+      if(!service||!t||!joint)return {kind:'reading'}
+      const live=t.status==='active'&&service.liveCard&&service.formalGranted&&service.phase==='formal'
+      return {kind:'verified',source:'local_native_stage0_v32',...service,
+        sourceTime:service.verifiedAt,status:t.status==='active'&&!live?'reading':t.status,
+        committed:t.committed,epoch:t.epoch,segments:t.segment,currentSegment:t.committed===1152?null:Math.floor(t.committed/24)+1,
+        checkpoint:t.checkpoint,reason:t.detail,heartbeatAt:t.heartbeatAt,
+        qualification:{summary:(service.formalGranted?'已获正式训练资格。':inheritance.summary.detail)+' 零更新 '+joint.zero+'/48'},pendingG:joint.live,pendingD:joint.liveD,
+        workerOwned:false,hostAlive:null,workerPid:null,hostPid:null,workerPhase:t.phase,segmentBound:false}
+    }catch{return {kind:'unavailable'}}
+  }
+  return readCurrentNativeTraining(projectRoot)
+}
+
+// The legacy workbench selects its own registered batch. Never substitute a
+// different run when reading a historical handoff.
 export function readCurrentNativeTraining(projectRoot){
   if(path.resolve(projectRoot)!==path.resolve(process.cwd()))return null
   if(!fs.existsSync(path.join(projectRoot,currentRun.policy))){

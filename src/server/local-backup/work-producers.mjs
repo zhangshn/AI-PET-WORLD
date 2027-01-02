@@ -27,6 +27,7 @@ const SPEC='docs/LOCAL_BACKUP_AND_WORK_LEDGER_SPEC.md'
 const REG='.runtime/ai-painter/current-execution-registry'
 const SOURCES=['ai-painter-registry-v1','git-operations-v1','backup-runs-v1','codex-records-v1','training-history-index-v1',MVP_SOURCE]
 export const CODEX_REPORTERS=Object.freeze([
+  Object.freeze({id:'codex-v32-transfer-2',name:'模块2｜V32继承训练接续 2',threadId:'01a2d14d-39c2-73f2-9183-29ea2bcd2e89'}),
   Object.freeze({id:'codex-v32-resume',name:'模块2｜V32继承训练接续',threadId:'01a2cfec-9c88-7c03-9b66-3f96e1cb41dd'}),
   Object.freeze({id:'codex-controller',name:'总控|工程修复、文档与集成验收',threadId:'01a23cf4-a21d-78d1-a69a-c2c7b94c6fa8'}),
   Object.freeze({id:'codex-controller-2',name:'总控|文档、调度与验收2',threadId:'01a16ccd-a67b-7ae0-b614-a0415398ae0b'}),
@@ -595,6 +596,18 @@ function buildContext(projectRoot, providedStore, testReader, privateFixture, te
     try {
       need(Object.hasOwn(codexProducers,reporterId),'work_codex_reporter_unknown')
       const producer=codexProducers[reporterId]
+      need(reporterId!=='codex-v32-resume','work_codex_reporter_retired')
+      if(reporterId==='codex-v32-transfer-2'){
+        need(process.env.CODEX_THREAD_ID===producer.reporter.threadId&&input.taskId==='WORLD-BASELINE-001'&&
+          input.runId==='stage0-native-256-supervision-v32','work_codex_reporter_context')
+        // Pin the independently verified signed envelope. Ledger reads must remain
+        // available while a worker holds the training controller transaction.
+        const head=read('.runtime/ai-painter/native-stage0-formal-training/'+input.runId+'/handover.json',
+          '72289469b67790b4edb316f6547e7acab7110c79ea204cafcde53b8b90ded49a').value.body
+        const handover=read(head.report.path,head.report.sha256).value
+        need(head.thread===producer.reporter.threadId&&handover.thread===head.thread&&
+          handover.task===input.taskId&&handover.run===input.runId,'work_codex_reporter_context')
+      }
       const required=['eventId','moduleId','taskId','runId','eventKind','executionResult','workReport','attributedClaims','evidenceReferences','originalStartedAtUtc','originalFinishedAtUtc','monotonicElapsedMs','originalEventAtUtc','planReference']
       fields(input,required);need(['ai-painter','capability-migration','local-backup','ai-console'].includes(input.moduleId),'work_module_unknown')
       validateWorkReport(input.workReport)

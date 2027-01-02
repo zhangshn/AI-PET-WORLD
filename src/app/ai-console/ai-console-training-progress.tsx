@@ -1,5 +1,6 @@
 "use client"
 
+import { TrainingClock } from "./ai-console-training-clock"
 import Image from "next/image"
 import Link from "next/link"
 import { useState } from "react"
@@ -74,14 +75,15 @@ export function TrainingProgress({ showAll }: { showAll: boolean }) {
   const train = snapshot?.training
   const [failedImage,setFailedImage] = useState<string>()
   const frame = snapshot?.frames.at(-1)
-  return <section className={styles.root} aria-label="原生 V30 训练">
+  return <section className={styles.root} aria-label="当前原生训练">
     <div className={styles.board}>
       <div>
-        <header><h2>AI Painter <small>V30 · Stage 0 · 256 × 192</small></h2>
+        <header><h2>AI Painter <small>{snapshot?.candidate === "v32" && "WORLD-BASELINE-001 · "}{snapshot?.candidate?.toUpperCase() ?? "V32"} · Stage 0 · 256 × 192</small></h2>
           <span data-active={!disconnected && train?.status === "active"}>{disconnected ? "连接中断 · 上次快照" : train ? (statusLabels[train.status] ?? train.status) : snapshot ? "状态不可用" : "读取中"}</span>
         </header>
         <p><b>{number(train?.committed)}</b> / 1,152 对已提交</p>
         <progress value={train?.committed ?? undefined} max={1152} aria-label="已提交训练进度" />
+        <TrainingClock data={snapshot} offline={disconnected}/>
         <dl>
           <div><dt>轮次</dt><dd>{number(train?.epoch)} / 24</dd></div>
           <div><dt>D / G 更新</dt><dd>{number(train?.D)} / {number(train?.G)}</dd></div>

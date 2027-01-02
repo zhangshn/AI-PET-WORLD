@@ -135,8 +135,10 @@ export async function AiConsoleWorkspacePage({ moduleSlug, workspaceSlug }: AiCo
         {childLinks}
       </nav>}
 
-      {isTraining && (isOverview || ["overview", "checkpoints"].includes(workspaceSlug ?? "")) &&
+      {((isTraining && (isOverview || ["overview", "checkpoints", "runs"].includes(workspaceSlug ?? "")))
+        || (moduleSlug === "tasks" && (isOverview || ["current", "active"].includes(workspaceSlug ?? "")))) &&
         <TrainingProgress showAll={workspaceSlug === "checkpoints"} />}
+      {moduleSlug === "tasks" && (workspaceSlug === "current" || workspaceSlug === "active") && <p>下方为独立的公共登记。已完成的登记任务不代表当前 V32 执行进度。</p>}
       {isTraining && workspaceSlug === "overview" && <AiConsoleObservabilityPanel mode="training" />}
       {(moduleSlug === "tasks" || moduleSlug === "reviews") && isOverview && <AiConsoleCurrentExecutionStatus />}
       {isSystem && (isOverview || workspaceSlug === "resources") && <AiConsoleObservabilityPanel mode="resources" />}

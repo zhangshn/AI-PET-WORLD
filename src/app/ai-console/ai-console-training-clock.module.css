@@ -1,0 +1,6 @@
+.clock{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(134px,100%),1fr));gap:9px 14px;margin:12px 0 16px;padding:12px;border:1px solid #333944;background:#15181e;border-radius:8px;min-width:0;text-align:left}
+.clock div{display:grid;gap:3px;align-content:start;min-width:0}
+.clock div span{font-size:11px;line-height:1.5;color:#a4aebb}
+.clock div strong{font:500 13px/1.4 ui-monospace,Consolas,monospace;color:#e2e6ec;font-variant-numeric:tabular-nums}
+.clock div:nth-child(-n+3) strong{font-size:16px;color:#77e1c0}
+.clock p{grid-column:1/-1;margin:0;font-size:12px;line-height:1.6;color:#e8c784}

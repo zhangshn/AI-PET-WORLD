@@ -107,6 +107,26 @@ export function mapTrainingSummary(current: CurrentSummaryReadState, live: LiveR
     metricReasonCode: reading ? "native_status_reading" : "native_status_unavailable",
     targetEpochs: null, targetOptimizerSteps: null, targetDiscriminatorOptimizerSteps: null, resolution: "未核验",
   }
+  if (native.kind === "verified" && native.source === "local_native_stage0_v32") {
+    if (native.runId !== "stage0-native-256-supervision-v32" || native.taskId !== "WORLD-BASELINE-001"
+      || !fresh(native.sourceTime, now, 45_000) || count(native.committed) === null || native.committed > 1152
+      || native.segments !== Math.floor(native.committed / 24) || (native.committed && !native.formalGranted)) return unavailable
+    const training = native.formalGranted && native.status === "active" && native.phase === "formal"
+      && native.liveCard && fresh(native.heartbeatAt, now, 15_000)
+    const status = native.status === "active" ? training ? "V32 正式训练中" : "正在复核训练心跳"
+      : ({ waiting_resources: "V32 等待资源", failed_closed: "V32 作业已停止", stale: "V32 心跳过期",
+          training_completed_fixed_review_failed: "V32 终态审核未通过", reading: "正在复核作业" } as Record<string,string>)[native.status] ?? native.status
+    return { ...base, training, status, reason: native.reason,
+      tone: training ? "active" : /fail|stale/.test(native.status) ? "warning" : "neutral",
+      native: { reason: native.reason, qualification: native.qualification?.summary, runId: native.runId,
+        status: native.status, segment: native.currentSegment, startedAt: native.startedAt, endedAt: native.endedAt,
+        pendingG: training ? native.pendingG : null, pendingD: training ? native.pendingD : null },
+      activeRunId: training ? native.runId : null, processId: null, epoch: native.epoch,
+      optimizerStep: native.committed, discriminatorOptimizerSteps: native.committed,
+      targetEpochs: 24, targetOptimizerSteps: 1152, targetDiscriminatorOptimizerSteps: 1152, resolution: "256 × 192",
+      metricSource: native.source, metricPhase: native.phase, metricReasonCode: null, errorCode: null,
+      lastMetricAt: native.sourceTime, heartbeatAtUtc: native.heartbeatAt, packagePath: null, packageSha256: null }
+  }
   if (native.kind !== "verified" || native.source !== "local_native_stage0_service"
     || !text(native.runId) || !fresh(native.sourceTime, now, 45_000)
     || count(native.segments) === null || native.segments > 48 || native.committed !== native.segments * 24) return unavailable

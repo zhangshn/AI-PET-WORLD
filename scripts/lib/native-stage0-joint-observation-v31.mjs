@@ -25,6 +25,8 @@ export function observations(o){
 }
 
 export async function observeOne(o,program,node,preparation){
+  const inherited=o.cfg.runId==='stage0-native-256-supervision-v32'
+  const reader=()=>inherited?o:order()
   const root=o.cfg.root,observer=ref(worker),issued=now()
   const previous=observations(o)
   if(previous.some(x=>!x.e||!x.e.cleanup))return
@@ -37,15 +39,16 @@ export async function observeOne(o,program,node,preparation){
   const loadReserve=preparation.load
   if(os.freemem()<13*GiB+loadReserve+896*2**20||preparation.until<issued+300000||
      preparation.committed+reserve.bytes>preparation.capacity||preparation.free<2*GiB+reserve.bytes+preparation.next||
-     preparation.cpu+120>691200)return
+     preparation.cpu+120>(inherited?preparation.coreSeconds:691200))return
   const id=randomUUID(),dir=root+'/observation/'+id
   fs.mkdirSync(safe(dir),{recursive:true})
   const budget=o.publish(dir+'/budget.json',{id,order:o.anchor.sha256,reserve,charged,...preparation})
-  assert.equal(order().read(budget.path).id,id)
-  const t={observer,id,dir,program,order:o.anchor,runId:o.cfg.runId,issued,runner:process.pid,loadReserve,deadline:issued+300000,
+  assert.equal(reader().read(budget.path).id,id)
+  const t={...(inherited?{cores:1,handover:o.handover,amendment:o.amendment,correction:node.correction,admission:node.admission}:{}),
+           observer,id,dir,program,order:o.anchor,runId:o.cfg.runId,issued,runner:process.pid,loadReserve,deadline:issued+300000,
            phase:'observe',start:node.step,pairs:0,parent:node.parent,gpu:false,budget,reserve}
   const ticket=o.publish(dir+'/ticket.json',t)
-  assert.deepEqual(order().read(ticket.path),t)
+  assert.deepEqual(reader().read(ticket.path),t)
   const env={...process.env,CUDA_VISIBLE_DEVICES:'',PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',
     OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1',V31_LOAD_RESERVE:String(loadReserve)}
   const child=spawn(o.cfg.source.interpreter.path,['-I','-B',path.join(ROOT,worker),ticket.path,ticket.sha256],
@@ -77,12 +80,21 @@ export async function observeOne(o,program,node,preparation){
       }
     }
     assert.equal(r.evidence[0].detail.full.objects.length,3)
+    if(inherited){
+      assert.deepEqual(r.parent,node.parent)
+      assert.deepEqual(r.program,program)
+      assert.deepEqual(r.budget,budget)
+      const f=r.evidence[0].detail.full
+      assert.equal(f.input,'b698bf3e02ecf3716aa2d680e6123d7c4ca6aaae91474272f125f8ae827c8e0b')
+      assert.equal(f.target.sha256,'2a514a2311143704818cc24546689159f27e02e30374cd00d4bc5d76e8c33359')
+      assert(r.evidence.every(v=>v.window.sampleId==='mvp64-slot164-objects-v5-20261020'))
+    }
     result=candidate
   }catch(e){error=e.message+' '+stderr.slice(-1900)}
   const terminal={ticket,id,phase:'observe',ok:!!result,result,issued,program,start:node.step,end:node.step,
     elapsedMs:now()-issued,cleanup:true,process:end,error,actualCpu,cpu:actualCpu??120,D:0,G:0,Dconfirmed:0,Gconfirmed:0,
     Dfrozen:0,Gfrozen:0,bucket:'observation',gpu:false}
   o.publish(dir+'/terminal.json',terminal)
-  assert.deepEqual(order().read(dir+'/terminal.json'),terminal)
+  assert.deepEqual(reader().read(dir+'/terminal.json'),terminal)
   return terminal
 }

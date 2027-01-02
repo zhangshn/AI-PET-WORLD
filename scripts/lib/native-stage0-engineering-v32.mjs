@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import {inheritance, exclusive, bound, ref, now} from './native-stage0-order-v32.mjs'
+import {correction, inheritance, exclusive, bound, ref, now} from './native-stage0-order-v32.mjs'
 import {runOwnedWorker} from './ai-painter-owned-worker-v1.mjs'
 import {measuredBlocks} from './native-stage0-joint-v31.mjs'
 const entry='ml/ai-painter/scripts/native_stage0_engineering_v32.py'
@@ -13,7 +13,7 @@ import {acquisitionWall} from './native-stage0-joint-v31.mjs'
 
 const gpuId='GPU-48ef1a4c-5905-0ab2-bc2d-1f8ea9b1bbcd'
 const MiB=2**20,GiB=2**30
-async function entryChecks(cfg,gpu){
+export async function entryChecks(cfg,gpu,phase=null){
   const checks=[],limits=cfg.limits.safety
   for(;;){
     assert(!fs.existsSync(cfg.root+'/cancel'),'controlled stop')
@@ -28,6 +28,7 @@ async function entryChecks(cfg,gpu){
       ready&&=(usedMiB+limits.entryGpuMiB)<=limits.gpuFraction*totalMiB&&
         freeMiB>=limits.minFreeMiB+limits.entryGpuMiB&&temperatureC<limits.temperatureExclusive
     }
+    if(phase)fs.appendFileSync(cfg.root+'/waiting.jsonl',JSON.stringify({...sample,phase,sufficient:ready})+'\n')
     if(ready)checks.push(sample)
     else checks.length=0
     if(checks.length===(gpu?limits.entrySamples:1))return checks
@@ -35,7 +36,7 @@ async function entryChecks(cfg,gpu){
   }
 }
 
-function monitor(dir,initial){
+export function monitor(dir,initial){
   const stream=nativeStage0CardStream(initial,acquisitionWall,confirmCardReceipt)
   let offset=0
   return final=>{
@@ -105,7 +106,9 @@ export async function engineering(id,files,args=[],wall=840000,room=256*MiB) {
     assert(usage+room<=cap&&v.bavail*v.bsize>=2*GiB+budget.required-usage)
     assert(spent+cpus<=budget.coreSeconds&&now()+wall<=budget.until)
     const issued=now(),deadline=issued+wall
-    const t={order:o.anchor,amendment:o.amendment,handover:o.handover,limits:cfg.limits,run:cfg.runId,
+    const revision=correction(o)
+    assert(revision.receipt,'missing signed correction')
+    const t={correction:revision.receipt,order:o.anchor,amendment:o.amendment,handover:o.handover,limits:cfg.limits,run:cfg.runId,
       controller:ref('scripts/lib/native-stage0-engineering-v32.mjs'),id,dir,entry:ref(entry),files:files.map(ref),args,
       runner:process.pid,cores:2,memory:8*GiB,gpu,...updates,checks,deadline,budget,
       usage,room,cap,first,issued,spent,cpus,wall}
@@ -215,7 +218,7 @@ export async function supervisionReadback(planId,verificationId,gradientId){
         calibration.push(item.count+' 窗 · 结构梯度 '+signal+' · 投影 '+projected+' 组 · 沿下降方向 '+descent+' 窗 · G 位移 '+motion.toPrecision(4)+' · 相较单窗输入差 '+item.change.toPrecision(4))
       }
     }
-    const recovery=history.findLast(x=>x.result?.summary?.discardedD&&x.cleanup)
+    const recovery=history.findLast(x=>x.result?.summary?.discardedD&&x.cleanup&&o.read(x.ticket.path).args[1].sha256===audit.plan.sha256)
     if(recovery){
       const replay=recovery.result.summary
       const data=JSON.parse(bound(replay.evidence))

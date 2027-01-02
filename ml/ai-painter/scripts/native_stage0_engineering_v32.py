@@ -27,8 +27,9 @@ def gradient_check(cfg,direct,t,pin):
     from ai_painter.complete_world.native_stage0_training import adamw_pair,optimizer_check,modes,rng,restore_rng
     resume=t['args'][0]=='resume-check'
     plan,audit,base,weights=t['args'][1:5]
+    from collections import Counter
     verification=json.loads(read(audit))
-    need(verification['plan']==plan and verification['positions']==1152 and verification['maxWindows']==2,'test origin')
+    need(verification['plan']==plan and verification['positions']==1152 and verification['maxWindows']==max(Counter(v['step'] for v in verification['windows']).values()) and verification['ready'],'test origin')
     need((t['D'],t['G'])==((2,1) if resume else (3,3)) and t['gpu'] and t['budget']['remainingFormal']==1152,'engineering allocation')
     deadline=t['deadline']/1000
     torch.backends.cuda.matmul.allow_tf32=False
@@ -68,6 +69,8 @@ def gradient_check(cfg,direct,t,pin):
                           peak=torch.cuda.max_memory_allocated(),reserved=torch.cuda.max_memory_reserved(),free=free,host=host,job=meter())
                 with (direct/'points.jsonl').open('a') as out:out.write(json.dumps(data)+'\n')
             source=Release(cfg['source'],plan=plan,engineering=True)
+            first=[v['token'] for v in verification['windows'] if v['step']==1]
+            need(1<=len(first)<=3,'calibration case for first position')
             def create(state):
                 models=(Renderer(source.order,cfg['math']),build_conditional_texture_discriminator())
                 for model,values in zip(models,state['models'],strict=True):
@@ -94,19 +97,19 @@ def gradient_check(cfg,direct,t,pin):
                 put('fault.pt',buf.getvalue())
             class Interrupted(Exception):pass
             if resume:
-                # Recover the real two-window engineering commit. The first attempt is charged
+                # Recover the actual first position of the signed schedule. The first attempt is charged
                 # for D alone. It cannot own a checkpoint or advance the committed cursor.
                 prev=t['args'][5]
                 prior=signed_v32(prev['path'])
                 read(prev)
-                need(prior['cleanup'] and prior['result']['summary']['cases'][1]['checkpoint']==base,'checkpoint receipt')
+                case=next(c for c in prior['result']['summary']['cases'] if c['count']==len(first))
+                need(prior['cleanup'] and case['checkpoint']==base,'checkpoint receipt')
                 old_ticket=json.loads(read(prior['ticket']))['body']
                 need(old_ticket['args'][4]==weights and old_ticket['args'][1]==plan,'incompatible replay')
-                case=prior['result']['summary']['cases'][1]
                 src=json.loads(read(case['evidence']))
                 last=[x['meta']['token'] for x in src['windows']]
                 expected=[v['token'] for v in verification['windows'] if v['step']==2]
-                need(len(expected)==2 and not set(last).intersection(expected),'recovery identities')
+                need(last==first and expected and not set(last).intersection(expected),'recovery identities')
                 sample=source.load(source.at(1)['sampleId'],index=1)
                 need(sample[0]['windowManifest']==expected,'recovery cursor')
                 events=[]
@@ -115,7 +118,7 @@ def gradient_check(cfg,direct,t,pin):
                     saved=torch.load(io.BytesIO(read(base)),map_location='cpu',weights_only=True)
                     need(saved['engineering'] and saved['plan']==plan and saved['cursor']==source.at(1)
                          and saved['tokens']==last and saved['step']==saved['d']==saved['g']==1
-                         and saved['windowCursor']==2 and saved['labels']==source.catalog.sha,'checkpoint compatibility')
+                         and saved['windowCursor']==len(first) and saved['labels']==source.catalog.sha,'checkpoint compatibility')
                     nets,opts=create(saved)
                     restore_rng(saved['rng'])
                     torch.cuda.set_rng_state(saved['cuda'])
@@ -140,10 +143,10 @@ def gradient_check(cfg,direct,t,pin):
                         del nets,opts,saved
                         continue
                     need(attempt==2 and [x['meta']['token'] for x in result['windows']]==expected and
-                         seen==[[1,expected[0]],[2,expected[0]],[2,expected[1]]],'skipped or duplicated window')
+                         seen==[[1,expected[0]]]+[[2,x] for x in expected],'skipped or duplicated window')
                     evidence=record('recovered.json',result)
                     state=dict(saved,parent=base,step=2,d=2,g=2,ticket=pin,program=t['files'],budget=t['budget'],
-                        cursor=source.at(2),windowCursor=4,tokens=last+expected,evidence=evidence,prior=case['evidence'],
+                        cursor=source.at(2),windowCursor=len(last+expected),tokens=last+expected,evidence=evidence,prior=case['evidence'],
                         models=[n.state_dict() for n in nets],optimizers=[opt.state_dict() for opt in opts],
                         rng=rng(),cuda=torch.cuda.get_rng_state(),modes=modes(nets))
                     buf=io.BytesIO()
@@ -152,8 +155,8 @@ def gradient_check(cfg,direct,t,pin):
                     del state,nets,opts,saved,buf
                     verified=torch.load(io.BytesIO(read(checkpoint)),map_location='cpu',weights_only=True)
                     nets,opts=create(verified)
-                    need(verified['tokens']==last+expected and len(set(verified['tokens']))==4 and
-                         verified['windowCursor']==4 and verified['cursor']==source.at(2),'resume cursor drift')
+                    need(verified['tokens']==last+expected and len(set(verified['tokens']))==len(last+expected) and
+                         verified['windowCursor']==len(last+expected) and verified['cursor']==source.at(2),'resume cursor drift')
                     point('recovered')
                     return dict(checkpoint=checkpoint,evidence=evidence,events=events,attempted=seen,
                         committedTokens=verified['tokens'],discardedD=1,engineeringPairs=1,formalPairs=0,
@@ -162,14 +165,20 @@ def gradient_check(cfg,direct,t,pin):
             point('load')
             sample,scene,windows=source.load(sid,index=0)
             need([a['meta']['token'] for a in windows]==[v['token'] for v in verification['windows'] if v['step']==1],'actual sequence')
-            extra=next(x for x in source.plan['rows'] if x['slot']==146 and x['key']==19)
-            rock=source.native(extra['hd'],extra['key'],extra)
-            need(rock['meta']['boundary']['bridge']>0,'bridge path')
+            choices=list(windows)
+            used={(z['meta']['slot'],z['meta']['instance']) for z in choices}
+            for slot,key in [(146,19),(148,22),(164,36)]:
+                if len(choices)>=3:break
+                if (slot,key) in used:continue
+                extra=next(x for row in source.plan['rows'] for x in [row,*row['extra']]
+                           if x['slot']==slot and x['key']==key)
+                choices.append(source.native(extra['hd'],extra['key'],extra))
+            need(any(h['meta']['boundary']['bridge']>0 for h in choices),'bridge path')
             def batch(n):
-                if n==2:return sample,scene,windows
+                if n==len(first):return sample,scene,windows
                 # Synthetic engineering combinations have a separate signed identity.
                 seq=[]
-                for j,z in enumerate((*windows,rock)[:n]):
+                for j,z in enumerate(choices[:n]):
                     meta=dict(z['meta'],step=1,fullId=sid,epoch=1,windowCount=n,ordinal=j,
                               token=sha(f'{pin}/{n}/{j}/{z["meta"]["token"]}'.encode()))
                     seq.append(dict(z,meta=meta))
@@ -275,6 +284,18 @@ def main():
     cfg['math']['coverage']=amended['coverage']
     assert guard['executableSha256']==cfg['source']['interpreter']['sha256']
     assert signed_v32(t['handover']['path'])['amendment']==t['amendment']
+    revision=t['correction']
+    assert revision['path']==cfg['root']+'/correction.json' and digest(revision['path'])==revision['sha256']
+    corrected=signed_v32(revision['path'])
+    assert corrected['handover']==t['handover'] and corrected['amendment']==t['amendment']
+    request=corrected['request']
+    assert digest(request['path'])==request['sha256']
+    data=json.loads(Path(request['path']).read_bytes())
+    assert data['previous']==cfg['source']['sourceRelease'] and data['run']==t['run']
+    for name in ('sourceRelease','trainMembership','validationMembership','sourceOperands','correctionLabels'):
+        f=data[name]
+        assert digest(f['path'])==f['sha256']
+        cfg['source'][name]=f
     with (direct/'claimed').open('x') as out:out.write(pin)
     action=t['args'][0]
     if action in calls:
@@ -320,8 +341,6 @@ def main():
         from ai_painter.complete_world.native_stage0_atlas_v32 import pixel_check as run
     elif action=='rock-review':
         from ai_painter.complete_world.native_stage0_atlas_v32 import rock_review as run
-    elif action=='allocation':
-        from ai_painter.complete_world.native_stage0_schedule_v32 import schedule as run
     else:
         raise ValueError(action)
     with torch.no_grad():

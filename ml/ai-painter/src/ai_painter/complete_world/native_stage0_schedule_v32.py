@@ -4,7 +4,7 @@ import json
 from .native_stage0_joint_data_v31 import Release
 from .native_stage0_supervision_v32 import Catalog,sha,need,FORMULA,K,FOLDER
 
-def schedule(cfg,folder,args):
+def _primary(cfg):
     store=Release(cfg['source'])
     cat=Catalog(cfg['source'])
     totals=Counter();eligible=[];maps=[];bad=[]
@@ -25,8 +25,8 @@ def schedule(cfg,folder,args):
                          valid=len(pool),usableByKind=dict(Counter(a['kind'] for a in pool)),excluded=sum(reasons.values()),reasons=reasons,
                          ground=int(bg.sum()),source=m['source']['sha256'],table=m['table']))
     assert set(cat.maps)==set(store.ids)
-    need('coverage' not in cfg['math'],'legacy allocation retired')
-    priority=cfg['math']['supervision']['priority']
+    from .native_stage0_joint_data_v31 import SLOT
+    priority=dict(sample=SLOT,ids=cfg['math']['coverage']['priority'])
     caps=dict(zip(K,[16,16,8,8],strict=True))
     for k in K:need(sum(v['kind']==k for v in eligible)>=caps[k],'insufficient diverse pool')
     def tag(v):return (v['slot'],v['key'])
@@ -71,12 +71,10 @@ def schedule(cfg,folder,args):
             perEpoch=[sum(r['epoch']==e for r in picks) for e in range(1,25)])
     C=[dict(slot=a[0],key=a[1],kind=next(v['kind'] for v in eligible if tag(v)==a),count=n,steps=[v['step'] for v in rows if tag(v)==a]) for a,n in sorted(count.items())]
     D={str(key):[[r['step'] for r in rows if r['hd']==priority['sample'] and key==r['key'] and r['epoch']==e] for e in range(1,25)] for key in priority['ids']}
-    need(all(sum(bool(x) for x in seq)>=8 for seq in D.values()),'priority sparse')
+    # Final exposure includes the extra windows below.
     E=dict(excluded=bad,replaced=[dict(step=r['step'],source=r['fullId'],chosen=tag(r),reason='stratified-allocation-no-remaining-same-map') for r in rows if not r['same']])
     output=dict(schema='v32-frozen-sequence-v1',annotations=cat.sha,formula=FORMULA,rows=rows,A=maps,B=tab,C=C,D=D,E=E)
-    path=folder/'schedule.json'
-    path.write_bytes(json.dumps(output,separators=(',',':'),allow_nan=False).encode())
-    return dict(digest=sha(path.read_bytes()),B=tab,items=len(rows),same=sum(v['same'] for v in rows))
+    return output
 
 def extend(cfg,folder,args):
     """Preserve previously verified positions. Pending rows are never admissible."""
@@ -85,9 +83,8 @@ def extend(cfg,folder,args):
     from .native_stage0_labels_v32 import crop
     import io,torch,numpy as np
     from PIL import Image
-    old=json.loads(read(args[0]))
-    proof=json.loads(read(args[1]))['body']
-    need(proof['cleanup'] and proof['result']['summary']['digest']==args[0]['sha256'],'prior schedule')
+    need(not args and 'correctionLabels' in cfg['source'],'current corrected release required')
+    old=_primary(cfg)
     cat=Catalog(cfg['source'])
     src=Release(cfg['source'])
     roles=cfg['math']['heads']
@@ -139,6 +136,18 @@ def extend(cfg,folder,args):
                 item=min(items,key=lambda v:(counts[slot,v['key']],v['key']))
                 row=min(chunk,key=lambda r:(len(r['extra']),r['fullId']!=item['hd'],r['role']==role,r['step']))
                 row['extra'].append(add(row,item))
+    # Protect each priority instance independently, even when two share a role.
+    for key in cfg['math']['coverage']['priority']:
+        item=catalog[164,key]
+        last=0
+        for epoch in range(1,25):
+            chunk=rows[(epoch-1)*48:epoch*48]
+            if any(v['slot']==164 and v['key']==key for r in chunk for v in [r,*r['extra']]):
+                last=epoch
+            elif epoch-last>=3:
+                row=min(chunk,key=lambda r:(len(r['extra']),r['fullId']!=item['hd'],r['step']))
+                row['extra'].append(add(row,item))
+                last=epoch
     # Compute occurrences chronologically, including extra windows.
     counts.clear()
     allrows=[]
@@ -165,7 +174,7 @@ def extend(cfg,folder,args):
         tab[role]=dict(raw=nc,measured=nc-len(missing),annotated=sum((role,s) in pools for s in raw[role]),missing=missing,
                        reservedNc=nc,plannedMaps=nc-len(missing),perMap=perMap,perEpoch=perEpoch,
                        planned=len(selected),minimum=max(8*nc,24*min(16,nc)),
-                       passes=all(v['passes'] for v in perMap.values()) and min(perEpoch)>=min(16,nc))
+                       passes=nc==48 and all(v['passes'] for v in perMap.values()) and min(perEpoch)>=16)
     priority={k:exposure([v for v in allrows if v['slot']==164 and v['key']==k]) for k in (2,36,38)}
     ready=all(v['passes'] for v in [*priority.values(),*tab.values()])
     def stats(seq):
@@ -190,7 +199,7 @@ def extend(cfg,folder,args):
         t['byEpoch']=[[v['step'] for v in allrows if v['slot']==164 and v['key']==k and v['epoch']==e] for e in range(1,25)]
     exclusions=dict(excluded=unseen,replacements=old['E']['replaced'],uncovered=[x for x in detail if not x['count']],
         missing={role:t['missing'] for role,t in tab.items()},review=cat.exclusions)
-    out=dict(schema='native-coverage-3',prior=args[0],annotations=cat.sha,formula=FORMULA,coverageReady=ready,
+    out=dict(schema='native-coverage-3',prior=cfg['source']['sourceRelease'],annotations=cat.sha,formula=FORMULA,coverageReady=ready,
         rows=rows,A=maps,B=tab,C=detail,D=priority,E=exclusions,
         byKind={k:stats([v for v in allrows if v['kind']==k]) for k in K},
         windows=stats(allrows),original=stats(rows),blocks=[stats([v for v in allrows if j<v['step']<=j+24]) for j in range(0,1152,24)])
@@ -272,7 +281,7 @@ def verify_plan(cfg,folder,args):
             need(stored['byEpoch']==epochs and stored['count']==sum(n) and stored['maxAbsent']==gap,'B')
             hist[slot]=dict(epochs=epochs,total=sum(n),gap=gap,covered=sum(bool(x) for x in n))
         sizes=[sum(bool(x[e,0]+x[e,1]) for x in slots.values()) for e in range(1,25)]
-        ok=min(sizes)>=min(16,len(slots)) and all(v['gap']<=2 and v['covered']>=8 for v in hist.values())
+        ok=len(slots)==48 and min(sizes)>=16 and all(v['gap']<=2 and v['covered']>=8 for v in hist.values())
         need(B['passes']==ok and sizes==B['perEpoch'] and sorted(missing)==B['missing'],'B audit')
         group=[v for v in results if v['role']==role]
         totals[role]=dict(raw=len(slots),qualifiedMaps=len(slots)-len(missing),missing=sorted(missing),slots=hist,

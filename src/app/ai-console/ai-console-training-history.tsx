@@ -3,6 +3,8 @@ import Link from 'next/link'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { startHistoryPolling } from './ai-console-history-poll'
 import { AiConsoleTrainingSummary } from './ai-console-training-summary'
+import { TrainingClock } from './ai-console-training-clock'
+import { usePainting, type Snapshot, endpoint } from './ai-console-painting-data'
 import { formatTrainingTime, mapWorkerTiming, type WorkerExecutionTiming } from './ai-console-training-time'
 import { LegacyExperimentTiming, ImageExecutionTiming, ControllerExecutionTiming, type ExperimentTiming } from './ai-console-experiment-time'
 import styles from './ai-console-training-history.module.css'
@@ -326,6 +328,31 @@ function historicalRunFromUrl() {
   return identity && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,191}$/.test(identity) ? identity : null
 }
 function serverHistoricalRun() { return null }
+function NativeClockHistory(){
+  const {snapshot,disconnected}=usePainting()
+  const [previous,save]=useState<Snapshot|null>(null)
+  const [failed,fail]=useState(false)
+  async function readPrevious(){
+    if(previous)return
+    try{
+      const r=await fetch(endpoint+"?candidate=v31",{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)})
+      const data:Snapshot=await r.json()
+      if(!r.ok||data.candidate!=="v31"||!data.timer?.terminal||data.timer.runId!=="stage0-native-256-joint-structure-v31")throw Error()
+      save(data)
+      fail(false)
+    }catch{fail(true)}
+  }
+  return <section aria-label="原生训练执行详情">
+    <details><summary>V32 · 执行详情与计时</summary>
+      <TrainingClock data={snapshot?.candidate==="v32"?snapshot:undefined} offline={disconnected}/>
+    </details>
+    <details onToggle={e=>{if(e.currentTarget.open)void readPrevious()}}>
+      <summary>V31 · 历史终态计时</summary>
+      {previous?<TrainingClock data={previous}/>:<p>{failed?"历史时间未知，展开可重试":"核验历史终态…"}</p>}
+    </details>
+  </section>
+}
+
 export function AiConsoleTrainingHistory() {
   const [listing, setListing] = useState<Listing | null>(null)
   const [detailSnapshot, setDetail] = useState<Detail | null>(null)
@@ -420,6 +447,7 @@ export function AiConsoleTrainingHistory() {
   return <section className={styles.history} aria-label="真实训练历史">
     <details><summary>公共登记训练摘要与研究记录</summary><AiConsoleTrainingSummary /></details>
     <header><h2>真实训练历史与制品</h2><p>历史记录 · 每 2 秒更新 · 选择不影响执行</p></header>
+    <NativeClockHistory/>
     <form className={styles.lookup} onSubmit={event => { event.preventDefault(); const identity = runQuery.trim(); if (/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,191}$/.test(identity)) selectRun(identity) }}>
       <label>查询完整Run标识<input value={runQuery} maxLength={192} onChange={event => setRunQuery(event.target.value)} placeholder="粘贴Run标识，直接查询历史图像与证据" /></label>
       <button type="submit" disabled={!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,191}$/.test(runQuery.trim())}>查看该Run图像与证据</button>

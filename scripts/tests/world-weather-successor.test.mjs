@@ -39,6 +39,14 @@ test('fixed Store keeps the road change in the CAS anchor but not the seven weat
   const {memory} = JSON.parse(raw)
   const old = json('data/ai-painter/system-governance/mvp-natural-world-weather-policy-v5.json')
   assert.throws(() => checkWeatherHistoryCapacity(old,memory,raw.length),/event budget/)
+  const required=r.successor.historyRequirement
+  assert.equal(required.events,8)
+  assert.equal(required.memoryBytes,raw.length)
+  assert.deepEqual(required.initialMemory,r.savedInput.historyInputRef)
+  assert.equal(checkWeatherHistoryCapacity({historyPolicy:{...old.historyPolicy,maxEvents:8}},memory,raw.length).events,8)
+  assert.throws(()=>checkWeatherHistoryCapacity({historyPolicy:{...required.historyPolicy,maxBytes:raw.length-1}},memory,raw.length))
+  assert.throws(()=>checkWeatherHistoryCapacity(required,{...memory,rows:[memory.rows[1],...memory.rows.slice(1)]},raw.length))
+  assert.throws(()=>checkWeatherHistoryCapacity(required,{...memory,sourceValidationRef:null},raw.length))
   const current = {status:'found',fileSha256:sha(before),record:JSON.parse(before)}
   const input = bindWeatherHistory(current,r.hypotheticalWindow.firstInput.history)
   assert.equal(input.before.stateVersion,32)

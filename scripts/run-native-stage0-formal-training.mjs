@@ -1,7 +1,10 @@
 import {nativeStage0ServiceCommand} from './lib/native-stage0-formal-service.mjs'
 
 try {
-  if(process.argv[2]==='--v31'){
+  if(process.argv[2]==='--v32'){
+    const {jointCommand}=await import('./lib/native-stage0-joint-v32.mjs')
+    console.log(JSON.stringify(await jointCommand(process.argv[3],process.argv.slice(4))))
+  }else if(process.argv[2]==='--v31'){
     const {order}=await import('./lib/native-stage0-order-v31.mjs')
     const action=process.argv[3]
     const {anchor}=order(action==='register')

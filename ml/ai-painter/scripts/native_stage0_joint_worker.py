@@ -1,4 +1,4 @@
-"""Signed V31 branch of the retained Stage0 service. No command-line research overrides."""
+"""Signed V31 and V32 branches of the retained Stage0 service. No command-line research overrides."""
 import base64
 import hashlib
 import io
@@ -16,6 +16,10 @@ ORDER='efcd73d8f52fdd5f43c521bf27039ad1e1d24c50c1281ff96fd6f47a1cf3f4dc'
 PUB='130602f1c249cdc3c3fce08ad14e574b05dcf6e8d1818037b8c3124df4dfc0cb'
 GPU='GPU-48ef1a4c-5905-0ab2-bc2d-1f8ea9b1bbcd'
 GiB=1<<30
+V32=len(sys.argv)==3 and Path(sys.argv[1]).as_posix().startswith('.runtime/ai-painter/native-stage0-formal-training/stage0-native-256-supervision-v32/')
+if V32:
+    ORDER='6d17ca2e8b3492618c4fbddc0600ab8077db5f479345ffacf99d05c3782e033e'
+    PUB='771c99656b1ef7505b6c44b0e7333d11cc9575350cb461bec185f42e9a15746e'
 
 
 def check(test, msg):
@@ -35,13 +39,37 @@ def read(r):
 
 def signed(path):
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
-    pem=Path('.runtime/ai-painter/machine-keys/native-stage0-joint-v31/public-key.pem').read_bytes()
+    key='native-stage0-supervision-v32' if V32 else 'native-stage0-joint-v31'
+    pem=Path('.runtime/ai-painter/machine-keys',key,'public-key.pem').read_bytes()
     check(sha(pem)==PUB,'untrusted issuer')
     raw=Path(path).read_bytes()
     body,signature=raw.rsplit(b',"signature":',1)
     check(body.startswith(b'{"body":') and raw.endswith(b'}'),'signed envelope')
     load_pem_public_key(pem).verify(base64.b64decode(json.loads(signature[:-1]),validate=True),body[8:])
     return json.loads(body[8:])
+
+
+def bind_inheritance(ticket,program,cfg):
+    for name in ('amendment','handover','correction'):
+        read(ticket[name])
+        check(program[name]==ticket[name],'authority drift')
+    check(ticket['handover']['path']==cfg['root']+'/handover.json','stale controller')
+    head=signed(ticket['handover']['path'])
+    check(head['amendment']==ticket['amendment'] and head['thread']==os.environ['CODEX_THREAD_ID'],'owner')
+    request=signed(ticket['amendment']['path'])['request']
+    check(request['order']==ticket['order'] and request['extra']['sha256']=='03bfec33a741cb31c4464a8aa2f2017114db87b28cc9c00fc1110dca9d3c160e','inheritance')
+    spec=json.loads(read(request['extra']))
+    cfg['math'].pop('supervision')
+    cfg['math']['coverage']=spec['coverage']
+    cfg['limits']=dict(spec['limits'],safety=cfg['limits']['safety'])
+    revision=signed(ticket['correction']['path'])
+    check(revision['handover']==ticket['handover'] and revision['amendment']==ticket['amendment'],'release owner')
+    data=json.loads(read(revision['request']))
+    check(data['previous']==cfg['source']['sourceRelease'],'lineage')
+    for k in ('trainMembership','validationMembership','sourceRelease','sourceOperands','correctionLabels'):
+        cfg['source'][k]=data[k]
+        read(data[k])
+    check(program['math']==cfg['math'] and program['limits']==cfg['limits'],'program scope')
 
 
 def authenticate():
@@ -68,10 +96,14 @@ def authenticate():
     for f in program['files']:
         read(f)
     check(program['order']==ORDER and any(Path(r['path']).resolve()==Path(__file__).resolve() for r in program['files']),'program')
+    if V32:
+        bind_inheritance(ticket,program,cfg)
+        check(ticket['phase'] in ('initial','cpu','zero','check','pair','restore','formal','review','reload'),'phase')
+        check(ticket['gpu'] or ticket['phase'] in ('cpu','observe'),'device')
     read(ticket['budget'])
     budget=signed(ticket['budget']['path'])
     check(budget['id']==ticket['id'] and budget['order']==ORDER and budget['reserve']==ticket['reserve']
-          and ticket['deadline']<=budget['until'] and budget['capacity']<=32*GiB,'budget')
+          and ticket['deadline']<=budget['until'] and budget['capacity']<=(cfg['limits']['maximumMiB']*2**20 if V32 else 32*GiB),'budget')
     phase=ticket['phase']
     allowed={'cpu':0,'zero':0,'check':0,'calibrate':1,'pair':1,'restore':0,'initial':0,'observe':0,'review':0,'reload':0}
     n=ticket['pairs']
@@ -79,6 +111,8 @@ def authenticate():
         check(n in cfg['math']['physical'] and ticket['start']+n<=1152 and ticket['start']%24+n<=24,'segment')
     else:
         check(allowed[phase]==n,'authorized count')
+        if V32 and phase=='zero':
+            check(1<=len(ticket['sequence'])<=24 and ticket['start']+len(ticket['sequence'])<=48,'dry scope')
     check(ticket['gpu']==(phase not in ('cpu','observe')),'phase device')
     check(not n or ticket['reserve']['updates']==n,'reserved updates')
     if phase in ('formal','initial'):
@@ -102,6 +136,10 @@ def run(ticket,folder,cfg,program,observe,card):
     from ai_painter.complete_world.native_stage0_joint_data_v31 import Release, SLOT
     from ai_painter.complete_world.native_stage0_joint_v31 import Renderer
     from ai_painter.complete_world.native_stage0_joint_update_v31 import pair, additions, scalar
+    if V32:
+        from ai_painter.complete_world.native_stage0_joint_data_v32 import Release
+        from ai_painter.complete_world.native_stage0_joint_v32 import Renderer
+        from ai_painter.complete_world.native_stage0_joint_update_v32 import pair, additions, scalar
     from ai_painter.complete_world.native_rgb_conditional_texture_cpu import build_conditional_texture_discriminator
     from ai_painter.complete_world.native_stage0_training import rng,restore_rng,modes,optimizer_check,adamw_pair
 
@@ -162,7 +200,15 @@ def run(ticket,folder,cfg,program,observe,card):
     if gpu:
         check(torch.cuda.device_count()==1 and '5050' in torch.cuda.get_device_name(0),'physical card')
         torch.cuda.set_per_process_memory_fraction(min(.7,3072/card.total),0)
-    source=Release(cfg['source'],review=phase=='review')
+    if V32:
+        plan=program['schedule']
+        source=Release(cfg['source'],review=phase=='review',plan=plan if phase in ('formal','pair','restore','zero','reload') else None)
+        expected=json.loads(read(program['audit']))
+        check(expected['ready'] and expected['plan']==plan,'coverage')
+        def tokens(i):
+            return [v['token'] for v in expected['windows'] if v['step']==i+1]
+    else:
+        source=Release(cfg['source'],review=phase=='review')
     def create():
         model=Renderer(source.order,cfg['math'])
         critic=build_conditional_texture_discriminator()
@@ -170,7 +216,7 @@ def run(ticket,folder,cfg,program,observe,card):
         return nets,adamw_pair(*nets)
     nets,opts=create()
     g,d=nets
-    step=ticket['start']
+    step=0 if V32 and phase=='zero' else ticket['start']
     history=[]
     parent=ticket['parent']
     initial=(phase in ('initial','cpu','pair','calibrate','zero','check'))
@@ -178,7 +224,8 @@ def run(ticket,folder,cfg,program,observe,card):
     point('model',True)
 
     def state():
-        return dict(version=program['identity'],order=ORDER,formula=program['weights'],run=ticket['runId'],
+        cursor=dict(windowCursor=sum(len(x['windows']) for x in history),plan=plan,initFrom=program['zero']) if V32 else {}
+        return dict(**cursor,version=program['identity'],order=ORDER,formula=program['weights'],run=ticket['runId'],
                     parent=parent,origin=ticket['id'],step=step,d=step,g=step,history=history,
                     historySHA=sha(packed(history)),cursor=source.at(step) if step<1152 else None,
                     models=[net.state_dict() for net in nets],opts=[opt.state_dict() for opt in opts],
@@ -209,6 +256,11 @@ def run(ticket,folder,cfg,program,observe,card):
             stable(optim,opt.state_dict())
             optimizer_check(opt,model,step)
         stable(modes(local_nets),st['modes'])
+        if V32:
+            check(st['plan']==plan and st['initFrom']==program['zero'],'checkpoint plan')
+            check(st['windowCursor']==sum(len(tokens(j)) for j in range(step)),'checkpoint window cursor')
+            for j,h in enumerate(st['history']):
+                check(h['windows']==tokens(j),'checkpoint token chain')
         if training:
             for j,h in enumerate(st['history']):
                 if phase!='restore':
@@ -243,6 +295,16 @@ def run(ticket,folder,cfg,program,observe,card):
         Image.fromarray(a).save(buf,format='PNG')
         return put(name+'.png',buf.getvalue())
 
+    if V32 and initial:
+        base=torch.load(io.BytesIO(read(program['zero'])),weights_only=True,map_location='cpu')
+        check(base['step']==base['d']==base['g']==base['windowCursor']==0 and base['parent'] is None,'initial state')
+        check(base['order']==list(source.order) and base['cursor']==source.at(0),'zero input')
+        check(base['initFrom']==json.loads(read(base['rank']))['chosen'],'inheritance selection')
+        for model,opt,values in zip(nets,opts,base['models'],strict=True):
+            model.load_state_dict(values,strict=True)
+            stable(values,model.state_dict())
+            optimizer_check(opt,model,0)
+        del base
     if ticket.get('prior'):
         read(ticket['prior'])
     if parent:
@@ -296,7 +358,7 @@ def run(ticket,folder,cfg,program,observe,card):
             for k,val in ev['headRgb'].items():
                 m['headLeak'][k]=scalar((val*(~ev['visibleObjectSupportMasks'][k])).abs().sum())
                 check(not m['headLeak'][k],'typed leak')
-            if phase in ('cpu','check'):
+            if phase in ('cpu','check') and not V32:
                 base,_=g(x,branch=False)
                 check(torch.equal(base,pred),'nonzero initial branch')
                 m['zeroEqual']=True
@@ -330,7 +392,7 @@ def run(ticket,folder,cfg,program,observe,card):
     def identities():
         return [fingerprint(x.state_dict()) for x in (*nets,*opts)]
 
-    if phase in ('cpu','pair','initial'):
+    if phase in ('cpu','pair','initial') or (V32 and phase=='zero'):
         report['initial']=identities()
     if phase=='cpu':
         report['firstSample']=source.at(0)['sampleId']
@@ -344,7 +406,11 @@ def run(ticket,folder,cfg,program,observe,card):
     def fixed():
         prior=identities()
         with torch.no_grad():
-            sample,scene,hd=source.load(source.at(0)['sampleId'])
+            if V32:
+                sample,scene,windows=source.load(source.at(0)['sampleId'],index=0)
+                hd=windows[0]
+            else:
+                sample,scene,hd=source.load(source.at(0)['sampleId'])
             g.eval()
             try:
                 full=fingerprint(g(scene)[0])
@@ -414,7 +480,15 @@ def run(ticket,folder,cfg,program,observe,card):
                 check(requested==pos['sampleId'],'qualification sample order')
             sid=requested
             point('before-decode')
-            batch=source.load(sid,pos['epoch'],ticket.get('focus'))
+            if V32:
+                index=ticket['start']+len(evidence) if phase=='zero' else step
+                pos=source.at(index)
+                idx=index+1
+                check(sid==pos['sampleId'],'sample identity')
+                batch=source.load(sid,pos['epoch'],index=index)
+                check(batch[0]['windowManifest']==tokens(index),'scheduled sequence')
+            else:
+                batch=source.load(sid,pos['epoch'],ticket.get('focus'))
             point('loaded',not evidence)
             if phase=='calibrate':
                 report['before']=inspect(batch,'before')
@@ -429,7 +503,12 @@ def run(ticket,folder,cfg,program,observe,card):
             if phase=='calibrate':
                 report['after']=inspect(batch,'after')
             if phase!='zero':
-                history.append(dict(position=pos,window=row['window']))
+                if V32:
+                    actual=[w['meta']['token'] for w in row['windows']]
+                    check(actual==tokens(step),'executed windows')
+                    history.append(dict(position=pos,windows=actual))
+                else:
+                    history.append(dict(position=pos,window=row['window']))
                 step=idx
             row['sample']=sid
             evidence.append(put(f'{len(evidence):03}.json',packed(row)))
@@ -438,11 +517,13 @@ def run(ticket,folder,cfg,program,observe,card):
             del batch
             if phase!='zero':
                 del snapshot
+    if V32 and phase=='zero':
+        check(report['initial']==identities(),'dry state mutation')
     if phase in ('pair','restore'):
         report['fixed']=fixed()
     if phase in ('initial','pair','formal'):
         report['state']=seal()
-    check(step==ticket['start']+ticket['pairs'],'physical end')
+    check(step==(0 if V32 and phase=='zero' else ticket['start']+ticket['pairs']),'physical end')
     point('exit')
     report.update(end=step,cpu=time.process_time(),wall=time.monotonic()-t0,job=observe())
     put('result.json',packed(report))

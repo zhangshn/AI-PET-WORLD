@@ -109,8 +109,13 @@ export function checkWeatherHistoryCapacity(policy, memory, memoryBytes) {
   const p = policy.historyPolicy
   assert.equal(p.selectorId,'seven-completed-daily-rows')
   assert.equal(memory.rows.length,7)
+  assert(memory.rows.every((row,i)=>row.tick===memory.current.tick-6+i),'noncontiguous weather history')
+  assert.equal(new Set(memory.rows.map(row=>row.eventSha256)).size,7,'duplicate weather event')
+  assert.equal(memory.rows.at(-1).eventSha256,memory.finalWeatherEventSha256)
+  assert(Number.isSafeInteger(p.maxBytes)&&p.maxBytes>0,'invalid history byte limit')
   const events = memory.rows.length + Number(memory.current.eventSha256 !== memory.rows.at(-1).eventSha256)
   if (p.summaryMode === 'registered_summary') {
+    assert(memory.summarizerRef&&memory.sourceValidationRef,'missing registered memory provenance')
     assert.deepEqual(p.summarizerRef,memory.summarizerRef)
     assert.deepEqual(p.sourceValidationRef,memory.sourceValidationRef)
     assert(Number.isSafeInteger(memoryBytes) && memoryBytes > 0 && memoryBytes <= p.maxBytes, 'summary byte budget')
@@ -190,12 +195,23 @@ export async function inspectWorldWeatherSuccessor(...args) {
     [handoff.current.fileSha256,handoff.current.eventSha256,handoff.current.historyValueSha256,handoff.hypotheticalWindow.firstInput.interval])
   const transfer = {before:input.before, head:input.head, interval:input.interval,
     randomBeforeSha256:input.randomBeforeSha256, historyValueSha256:input.historyValueSha256}
+  // Project the exact required history contract even when no successor has
+  // been enrolled. This descriptor grants neither execution nor extra events.
+  const rawMemory=reader.read(savedInput.historyInputRef.id,65536)
+  assert.equal(baselineSha256(rawMemory),savedInput.historyInputRef.sha256)
+  const {memory}=JSON.parse(rawMemory)
+  assert.equal(memory.historyValueSha256,transfer.historyValueSha256)
+  assert.equal(memory.current.eventSha256,transfer.head.eventSha256)
+  const historyPolicy={selectorId:'seven-completed-daily-rows',summaryMode:'registered_summary',
+    maxBytes:savedInput.maxHistoryBytes,summarizerRef:memory.summarizerRef,sourceValidationRef:memory.sourceValidationRef}
+  const historyRequirement={...checkWeatherHistoryCapacity({historyPolicy},memory,rawMemory.length),
+    historyPolicy,initialMemory:savedInput.historyInputRef}
   const binding = lookupWeatherSuccessor(root, handoff, savedInput, reader.read)
   const recheck = createEvolutionInputReader(root)
   for (const ref of [...reader.coverage().refs, handoff.evidence.store, handoff.evidence.registry, handoff.evidence.ledger]) {
     assert.equal(baselineSha256(recheck.read(ref.path, ref.bytes)), ref.sha256, 'weather transfer changed during inspection')
   }
-  return {...handoff, successor:{...handoff.successor, qualification, binding,
+  return {...handoff, successor:{...handoff.successor, qualification, binding, historyRequirement,
     eligible:binding.eligible, status:binding.eligible ? binding.status : handoff.successor.status}, savedInput, transfer}
 }
 

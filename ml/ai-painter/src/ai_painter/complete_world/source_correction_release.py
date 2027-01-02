@@ -45,6 +45,7 @@ VERIFIER_FILES = (
 # Keep whole version sets together. Node checks each archived file by digest
 # while replaying the committed release, never while accepting a new input.
 _GUIDE_PROGRAMS = {
+    "scripts/lib/ai-painter-guide-source-review-parent.mjs": "3f4e310233195827536478cea2b26068c24255416b09a5a279be2df7d8bc7b99",
     "scripts/build-ai-assisted-cold-start-dataset-package.mjs": "d8eb33e0b8ee7aaa3c0c77b25ee100611fc98f45d91b86387b51db1359d37018",
     "ml/ai-painter/src/ai_painter/complete_world/source_correction_release.py": "414b3acab93ed12830d6a6604d7db636822ebc7cc7a831b36d6966cfcc64457e",
     "scripts/lib/ai-painter-guide-source-dataset.mjs": "fa4b627db8c7881606460d5b567f27a4d015f1c930de4af6a55a4bf3c48325bc",

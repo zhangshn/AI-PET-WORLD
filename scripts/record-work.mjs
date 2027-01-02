@@ -12,6 +12,7 @@ export async function runRecordWork(argv,stream=process.stdin) {
   if(argv.length===1&&argv[0]==='--help')return {help:HELP}
   if(argv.length!==2||argv[0]!=='--reporter'||!CODEX_REPORTERS.some(r=>r.id===argv[1]))throw Error('work_cli_arguments_invalid')
   const reporter=CODEX_REPORTERS.find(r=>r.id===argv[1])
+  if(reporter.id==='codex-v32-resume'||(reporter.id==='codex-v32-transfer-2'&&reporter.threadId!==process.env.CODEX_THREAD_ID))throw Error('work_cli_reporter_context_conflict')
   if(process.env.CODEX_THREAD_ID&&CODEX_REPORTERS.some(r=>r.threadId===process.env.CODEX_THREAD_ID)&&reporter.threadId!==process.env.CODEX_THREAD_ID)throw Error('work_cli_reporter_context_conflict')
   const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
   if(path.resolve(process.cwd())!==root)throw Error('work_cli_source_root_required')

@@ -683,7 +683,7 @@ function AiConsoleStandardWorkspaceWorkbench({ initialProjection, workspace }: {
 
   return (
     <div className={styles.projectionSurface}>
-      {workspace.moduleSlug === "training" && workspace.slug === "overview" && <p className={styles.sourceNote}>公共登记投影 · 与上方 V30 正式训练分开记录</p>}
+      {workspace.moduleSlug === "training" && workspace.slug === "overview" && <p className={styles.sourceNote}>公共登记投影 · 与上方当前正式训练分开记录</p>}
       <div className={styles.viewDirectory} aria-label="工作区视图目录">
 
         {workspace.workAreas.map((area, index) => (
